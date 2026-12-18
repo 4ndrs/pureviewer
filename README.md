@@ -114,3 +114,41 @@ size on both platforms.
   events did not reach the macOS window.
 - On Wayland, also check floating and tiled launches, compositor resizing,
   display scaling and idle CPU. Only dependency selection was checked here.
+
+## Open images from a Gentoo file manager
+
+Install `desktop-file-utils` for validation and registration. From the
+repository root, install PureViewer for your user account. Make sure
+`~/.local/bin` is on the desktop session's `PATH`.
+
+```sh
+cargo build --release --locked
+desktop-file-validate pureviewer.desktop
+apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
+install -Dm755 target/release/pureviewer "$HOME/.local/bin/pureviewer"
+install -Dm644 pureviewer.desktop "$apps/pureviewer.desktop"
+update-desktop-database "$apps"
+```
+
+Choose **Open With → PureViewer** on an image. The desktop entry passes
+one local path per launch and requests no terminal. Installation leaves
+your default associations alone. To optionally make PureViewer the
+default for PNG files, use `xdg-utils` to check the current handler and
+then set the new one. Repeat for other MIME types in `pureviewer.desktop`
+as desired.
+
+```sh
+xdg-mime query default image/png
+xdg-mime default pureviewer.desktop image/png
+```
+
+### Verification for issue #11
+
+The desktop entry passed `desktop-file-validate`. On macOS, launching
+the binary directly with a copy of the 4 × 4 PNG named `red image.png`
+produced a 2 × 2 point window on Retina.
+
+Pending on Gentoo/Wayland, put two visibly different images in one
+directory. Use **Open With** on a filename containing spaces. Check
+that the selected image opens without a terminal, Right and Space leave
+it unchanged in single-image mode, and `q` closes the viewer.
