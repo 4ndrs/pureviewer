@@ -1,10 +1,25 @@
 use crate::loading::LoadError;
 use eframe::egui::{self, Color32, FontId, Rect, Stroke, vec2};
 
-pub fn show(ctx: &egui::Context, error: &LoadError) {
+pub fn drag_window(ctx: &egui::Context) {
     if ctx.input(|i| i.pointer.primary_pressed()) {
         ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
+}
+
+pub fn loading(ctx: &egui::Context) {
+    drag_window(ctx);
+    ctx.layer_painter(egui::LayerId::background()).text(
+        ctx.content_rect().center(),
+        egui::Align2::CENTER_CENTER,
+        "Loading…",
+        FontId::proportional(19.),
+        Color32::WHITE,
+    );
+}
+
+pub fn show(ctx: &egui::Context, error: &LoadError) {
+    drag_window(ctx);
     let painter = ctx.layer_painter(egui::LayerId::background());
     let window = ctx.content_rect();
     let width = (window.width() - 32.).max(1.);
