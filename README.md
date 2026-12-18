@@ -14,11 +14,13 @@ subdirectories and unsupported extensions. Corrupt files keep their place
 and show the error placeholder. Empty or unreadable directories show a reason.
 
 Press Right or Space to advance, or Left or Backspace to go back. Navigation
-wraps at either end. Changing images resets zoom and pan.
+wraps at either end. Changing images resets manual zoom and pan. If you press
+`0`, fit mode stays active as you browse until you zoom manually or press `1`.
 
 Pending manual checks for #8 on macOS and Gentoo/Wayland include browsing
 `tests/images` past the corrupt file, checking both wrap directions, verifying
-zoom and pan reset, and trying the same keys on a single file.
+manual zoom and pan reset, checking that `0` keeps fitting each new image,
+and trying the same keys on a single file.
 
 The initial window requests one physical pixel per image pixel, capped at
 90% of the monitor's width and height. The compositor controls the final

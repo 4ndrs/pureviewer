@@ -72,7 +72,7 @@ impl Session {
             Key::ArrowLeft | Key::Backspace => (self.index + count - 1) % count,
             _ => return false,
         };
-        self.view = Default::default();
+        self.view.reset_for_image_change();
         true
     }
 }
@@ -145,6 +145,34 @@ mod tests {
             assert_eq!(session.current(), expected);
         }
     }
+    #[test]
+    fn fit_mode_follows_navigation_in_both_directions() {
+        use eframe::egui::{Event, Rect, pos2, vec2};
+        let dir = Directory::new(&["a.png", "b.png"]);
+        let mut session = Session::open(dir.0.clone()).unwrap();
+        let window = Rect::from_min_size(pos2(0., 0.), vec2(100., 100.));
+        let fit = Event::Key {
+            key: Key::Num0,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        session.view.update(vec2(20., 10.), window, 1., &[fit]);
+        assert!(session.navigate(Key::ArrowRight));
+        let portrait = session.view.update(vec2(10., 20.), window, 1., &[]);
+        assert_eq!(
+            portrait,
+            Rect::from_center_size(window.center(), vec2(50., 100.))
+        );
+        assert!(session.navigate(Key::ArrowLeft));
+        let landscape = session.view.update(vec2(20., 10.), window, 1., &[]);
+        assert_eq!(
+            landscape,
+            Rect::from_center_size(window.center(), vec2(100., 50.))
+        );
+    }
+
     #[test]
     fn changing_images_resets_zoom_and_pan() {
         use eframe::egui::{Event, Rect, pos2, vec2};

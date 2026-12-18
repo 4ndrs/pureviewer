@@ -45,6 +45,14 @@ pub struct View {
 }
 
 impl View {
+    pub fn reset_for_image_change(&mut self) {
+        let fit = matches!(self.zoom, Zoom::Fit);
+        *self = Self::default();
+        if fit {
+            self.zoom = Zoom::Fit;
+        }
+    }
+
     pub fn take_window_drag(&mut self) -> bool {
         std::mem::take(&mut self.window_drag)
     }
