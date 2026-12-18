@@ -17,7 +17,6 @@ pub fn command(event: &Event, fullscreen: bool) -> Option<ViewportCommand> {
     match key {
         Key::F if modifiers.is_none() => Some(ViewportCommand::Fullscreen(!fullscreen)),
         Key::Escape if fullscreen => Some(ViewportCommand::Fullscreen(false)),
-        Key::Escape => Some(ViewportCommand::Close),
         #[cfg(target_os = "macos")]
         Key::Q if modifiers.mac_cmd && !modifiers.shift => Some(ViewportCommand::Close),
         _ => None,
@@ -47,13 +46,13 @@ mod tests {
     }
 
     #[test]
-    fn escape_leaves_fullscreen_before_quitting() {
+    fn escape_leaves_fullscreen_and_does_nothing_when_windowed() {
         let esc = press(Key::Escape, Modifiers::NONE);
         assert_eq!(
             command(&esc, true),
             Some(ViewportCommand::Fullscreen(false))
         );
-        assert_eq!(command(&esc, false), Some(ViewportCommand::Close));
+        assert_eq!(command(&esc, false), None);
     }
 
     #[test]

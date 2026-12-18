@@ -16,7 +16,7 @@ smaller images at actual size. All zoom levels preserve the aspect ratio.
 | Input | Action |
 | --- | --- |
 | `f` | Toggle fullscreen |
-| Escape | Leave fullscreen or quit if already windowed |
+| Escape | Leave fullscreen. Does nothing when windowed. |
 | Lowercase `q` or Command-Q (macOS) | Quit directly in either mode |
 
 ## Inspecting an image
@@ -40,12 +40,12 @@ move, especially when tiled.
 
 On macOS, a native window driven by simulated key events returned to its
 original position and size (200 × 150 points) after leaving fullscreen with
-both `f` and Escape. A second Escape closed the window.
+both `f` and Escape.
 
-Pending manual checks on macOS and Wayland include using the physical keys,
-checking for visual changes after fullscreen, and quitting directly from
-both modes. Check Command-Q on macOS and restoration in floating and tiled
-windows on Wayland.
+Manual testing on macOS and Gentoo passed before the change to windowed
+Escape. On both platforms, repeat the check by pressing Escape twice from
+fullscreen. The viewer should remain open in windowed mode until you quit
+with `q` or Command-Q on macOS.
 
 ## Verification for issue #3
 
