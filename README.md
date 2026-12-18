@@ -8,8 +8,29 @@ TIFF, ICO and the first frame of a GIF. Transparent areas appear black.
 
 The initial window requests one physical pixel per image pixel, capped at
 90% of the monitor's width and height. The compositor controls the final
-size. Resizing centers the image and shrinks it as needed without stretching
+size. In fit mode, resizing centers the image and shrinks it as needed without stretching
 or enlarging it.
+
+## Inspecting an image
+
+| Input | Action |
+| --- | --- |
+| Mouse wheel or macOS pinch | Zoom around the pointer |
+| Up or `+` | Zoom in around the window center |
+| Down or `-` | Zoom out around the window center |
+| Left drag | Pan while keeping part of the image visible |
+| `0` | Restore fit mode |
+| `1` | Center at actual size, one physical pixel per image pixel |
+
+Manual zoom stays fixed when the window resizes. Once the whole image fits,
+it returns to the center.
+
+## Verification for issue #3
+
+Automated tests cover input events, cursor anchoring, pan limits, resizing
+and display scaling. Pending on macOS and native Wayland, check the controls
+above with a real image, including trackpad pinch on macOS and tiled resizing
+on Wayland. Check that the image stays sharp at actual size.
 
 ## Verification for issue #2
 

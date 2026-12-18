@@ -1,5 +1,11 @@
-pub fn fit(image: [f32; 2], bounds: [f32; 2]) -> [f32; 2] {
-    let scale = (bounds[0] / image[0]).min(bounds[1] / image[1]).min(1.0);
+use eframe::egui::{self, Event, Key, MouseWheelUnit, Pos2, Rect, Vec2};
+
+fn fit_scale(image: Vec2, bounds: Vec2) -> f32 {
+    (bounds.x / image.x).min(bounds.y / image.y).min(1.)
+}
+
+fn fit(image: [f32; 2], bounds: [f32; 2]) -> [f32; 2] {
+    let scale = fit_scale(image.into(), bounds.into());
     image.map(|side| side * scale)
 }
 
@@ -8,6 +14,90 @@ pub fn initial_size(image: [f32; 2], pixels_per_point: f32, display: [f32; 2]) -
         image.map(|side| side / pixels_per_point),
         display.map(|side| side * 0.9),
     )
+}
+
+#[derive(Default)]
+pub struct View {
+    dragging: bool,
+    pointer: Option<Pos2>,
+    // Physical pixels per image pixel. None follows the window in fit mode.
+    zoom: Option<f32>,
+    // Image center relative to window center, in physical pixels.
+    offset: Vec2,
+}
+
+impl View {
+    pub fn update(&mut self, image: Vec2, window: Rect, dpi: f32, events: &[Event]) -> Rect {
+        let viewport = window.size() * dpi;
+        let fit_zoom = fit_scale(image, viewport);
+        self.constrain(image * self.zoom.unwrap_or(fit_zoom), viewport, dpi);
+        for event in events {
+            let anchor = (self.pointer.unwrap_or(window.center()) - window.center()) * dpi;
+            match event {
+                Event::Key {
+                    key, pressed: true, ..
+                } => match key {
+                    Key::ArrowUp | Key::Plus => self.magnify(fit_zoom, 1.25, Vec2::ZERO),
+                    Key::ArrowDown | Key::Minus => self.magnify(fit_zoom, 0.8, Vec2::ZERO),
+                    Key::Num0 => self.zoom = None,
+                    Key::Num1 => {
+                        self.zoom = Some(1.);
+                        self.offset = Vec2::ZERO;
+                    }
+                    _ => {}
+                },
+                Event::Zoom(factor) => self.magnify(fit_zoom, *factor, anchor),
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    ..
+                } => {
+                    self.pointer = Some(*pos);
+                    self.dragging = *pressed;
+                }
+                Event::WindowFocused(false) => self.dragging = false,
+                Event::PointerMoved(pos) => {
+                    if self.dragging
+                        && let Some(last) = self.pointer
+                    {
+                        self.offset += (*pos - last) * dpi;
+                    }
+                    self.pointer = Some(*pos);
+                }
+                Event::PointerGone => self.pointer = None,
+                Event::MouseWheel { unit, delta, .. } if delta.y != 0. => {
+                    let steps = match unit {
+                        MouseWheelUnit::Point => delta.y / 50.,
+                        MouseWheelUnit::Line | MouseWheelUnit::Page => delta.y,
+                    };
+                    self.magnify(fit_zoom, 1.25_f32.powf(steps), anchor);
+                }
+                _ => {}
+            }
+            self.constrain(image * self.zoom.unwrap_or(fit_zoom), viewport, dpi);
+        }
+        let size = image * self.zoom.unwrap_or(fit_zoom);
+        Rect::from_center_size(window.center() + self.offset / dpi, size / dpi)
+    }
+
+    fn constrain(&mut self, size: Vec2, viewport: Vec2, dpi: f32) {
+        if self.zoom.is_none() || (size.x <= viewport.x && size.y <= viewport.y) {
+            self.offset = Vec2::ZERO;
+        } else {
+            // Keep up to 16 points visible along each axis.
+            let visible = size.min(viewport).min(Vec2::splat(16. * dpi));
+            let limit = (size + viewport) * 0.5 - visible;
+            self.offset = self.offset.clamp(-limit, limit);
+        }
+    }
+
+    fn magnify(&mut self, fit_zoom: f32, factor: f32, anchor: Vec2) {
+        let old = self.zoom.unwrap_or(fit_zoom);
+        let new = (old * factor).clamp(fit_zoom / 64., 64.);
+        self.offset = anchor + (self.offset - anchor) * (new / old);
+        self.zoom = Some(new);
+    }
 }
 
 #[cfg(test)]
@@ -21,6 +111,7 @@ mod tests {
         assert_eq!(fit(image, [600., 100.]), [200., 100.]);
         assert_eq!(fit(image, [1200., 800.]), image);
     }
+
     #[test]
     fn window_uses_physical_pixels_and_leaves_display_margin() {
         assert_eq!(initial_size([800., 400.], 2., [1000., 800.]), [400., 200.]);
@@ -28,5 +119,144 @@ mod tests {
             initial_size([4000., 2000.], 2., [1000., 800.]),
             [900., 450.]
         );
+    }
+}
+
+#[cfg(test)]
+mod interaction {
+    use super::*;
+    use eframe::egui::{pos2, vec2};
+
+    fn window() -> Rect {
+        Rect::from_min_size(Pos2::ZERO, vec2(400., 300.))
+    }
+
+    #[test]
+    fn wheel_keeps_the_same_image_point_under_the_cursor() {
+        let cursor = pos2(300., 75.);
+        let rect = View::default().update(
+            vec2(800., 600.),
+            window(),
+            1.,
+            &[
+                Event::PointerMoved(cursor),
+                Event::MouseWheel {
+                    unit: MouseWheelUnit::Line,
+                    delta: vec2(0., 1.),
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+        assert!(rect.width() > 400.);
+        assert_eq!(rect.min + rect.size() * vec2(0.75, 0.25), cursor);
+    }
+
+    #[test]
+    fn pinch_preserves_manual_scale_on_resize_and_recenters_when_it_fits() {
+        let mut view = View::default();
+        let image = vec2(1600., 1200.);
+        let rect = view.update(
+            image,
+            window(),
+            2.,
+            &[Event::PointerMoved(pos2(100., 100.)), Event::Zoom(2.)],
+        );
+        assert_eq!(rect.min, pos2(-100., -100.));
+        let larger = Rect::from_min_size(Pos2::ZERO, vec2(1000., 800.));
+        let resized = view.update(image, larger, 2., &[]);
+        assert_eq!(resized.size(), vec2(800., 600.));
+        assert_eq!(resized.center(), larger.center());
+    }
+
+    fn key(key: Key) -> Event {
+        Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }
+    }
+
+    #[test]
+    fn actual_size_uses_physical_pixels_and_zero_restores_fit() {
+        let mut view = View::default();
+        let image = vec2(1600., 1200.);
+        assert_eq!(
+            view.update(image, window(), 2., &[key(Key::Num1)]).size(),
+            vec2(800., 600.)
+        );
+        assert_eq!(view.update(image, window(), 1., &[]).size(), image);
+        assert_eq!(
+            view.update(image, window(), 1., &[key(Key::Num0)]),
+            window()
+        );
+    }
+
+    #[test]
+    fn keyboard_steps_zoom_about_the_center() {
+        let image = vec2(800., 600.);
+        for (up, down) in [(Key::ArrowUp, Key::ArrowDown), (Key::Plus, Key::Minus)] {
+            let mut view = View::default();
+            let rect = view.update(image, window(), 1., &[key(up)]);
+            assert_eq!(rect.center(), window().center());
+            assert!(rect.width() > 400.);
+            assert_eq!(view.update(image, window(), 1., &[key(down)]), window());
+        }
+    }
+
+    #[test]
+    fn left_drag_tracks_pointer_then_stops_at_visible_edges() {
+        let mut view = View::default();
+        let image = vec2(1600., 1200.);
+        let button = |pressed| Event::PointerButton {
+            pos: pos2(200., 150.),
+            button: eframe::egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let rect = view.update(
+            image,
+            window(),
+            2.,
+            &[
+                key(Key::Num1),
+                button(true),
+                Event::PointerMoved(pos2(230., 130.)),
+            ],
+        );
+        assert_eq!(rect.center(), pos2(230., 130.));
+        let edge = view.update(
+            image,
+            window(),
+            2.,
+            &[Event::PointerMoved(pos2(5000., -5000.)), button(false)],
+        );
+        assert!(edge.intersect(window()).is_positive());
+        assert!(edge.left() > 0. && edge.bottom() < 300.);
+        assert_eq!(
+            view.update(image, window(), 2., &[Event::PointerMoved(Pos2::ZERO)]),
+            edge
+        );
+        assert_eq!(
+            view.update(image, window(), 2., &[key(Key::Num0)]),
+            window()
+        );
+    }
+
+    #[test]
+    fn fit_clears_pan_before_the_next_zoom_in_the_same_frame() {
+        let rect = View::default().update(
+            vec2(800., 600.),
+            window(),
+            1.,
+            &[
+                Event::PointerMoved(pos2(300., 75.)),
+                Event::Zoom(2.),
+                key(Key::Num0),
+                key(Key::ArrowUp),
+            ],
+        );
+        assert_eq!(rect.center(), window().center());
     }
 }
