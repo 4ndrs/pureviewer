@@ -19,6 +19,17 @@ If a file is missing, unreadable, unsupported or corrupt, the viewer stays
 open and shows a broken-image symbol, a short reason and the filename.
 Window controls remain available.
 
+### Photo orientation
+
+PureViewer applies EXIF rotation and mirroring once before sizing the
+window or fitting the image. Missing or invalid orientation leaves the
+pixels unchanged.
+
+Automated tests check dimensions and corner positions. Pending on macOS
+and Wayland, open a rotated portrait and a mirrored photo. Check the
+initial orientation and window size, then press `0` to fit and `1` for
+actual size. Confirm that neither action changes the orientation.
+
 ### Image limits
 
 Before decoding pixels, PureViewer checks both dimensions against the

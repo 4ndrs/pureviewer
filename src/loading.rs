@@ -49,9 +49,14 @@ pub fn load(path: &Path, max_side: usize) -> Result<image::RgbaImage, LoadError>
             }
             limits.reserve(decoder.total_bytes())?;
             decoder.set_limits(limits)?;
-            image::DynamicImage::from_decoder(decoder)
+            let orientation = decoder
+                .orientation()
+                .unwrap_or(image::metadata::Orientation::NoTransforms);
+            let pixels = image::DynamicImage::from_decoder(decoder)?.into_rgba8();
+            let mut image = image::DynamicImage::ImageRgba8(pixels);
+            image.apply_orientation(orientation);
+            Ok(image.into_rgba8())
         })
-        .map(|img| img.into_rgba8())
         .map_err(|error| {
             let reason = match error {
                 ImageError::IoError(e) if e.kind() == ErrorKind::NotFound => "File not found",
@@ -151,4 +156,23 @@ fn over_budget_header_is_rejected_before_reading_pixels() {
 #[test]
 fn float_rgba_samples_count_toward_the_budget() {
     assert!(!fits_budget(8192, 4096, image::ColorType::Rgba32F));
+}
+
+#[test]
+fn exif_orientation_sets_display_dimensions_and_corner_positions_once() {
+    // Each 3 × 2 source has grayscale rows [10, 20, 30] and [40, 50, 60].
+    for (tag, size, corners) in [
+        ("rotate", (2, 3), [40, 10, 60, 30]),
+        ("mirror", (3, 2), [30, 10, 60, 40]),
+        ("untagged", (3, 2), [10, 30, 40, 60]),
+        ("invalid", (3, 2), [10, 30, 40, 60]),
+    ] {
+        let path = format!("tests/images/corners-{tag}.png");
+        let image = load(Path::new(&path), 3).unwrap();
+        assert_eq!(image.dimensions(), size, "{tag}");
+        let (right, bottom) = (image.width() - 1, image.height() - 1);
+        let actual = [(0, 0), (right, 0), (0, bottom), (right, bottom)]
+            .map(|(x, y)| image.get_pixel(x, y)[0]);
+        assert_eq!(actual, corners, "{tag}");
+    }
 }
