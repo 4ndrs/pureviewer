@@ -20,7 +20,7 @@ or enlarging it.
 | Down or `-` | Zoom out around the window center |
 | Left drag when the entire image fits | Move the window |
 | Left drag when the image extends beyond the window | Pan the image |
-| Option (macOS) or Alt (Linux) + left drag | Move the window at any zoom |
+| Command (macOS) or Alt (Linux) + left drag | Move the window at any zoom |
 | `0` | Restore fit mode |
 | `1` | Center at actual size, one physical pixel per image pixel |
 
@@ -31,9 +31,11 @@ move, especially when tiled.
 ## Verification for issue #3
 
 Automated tests cover input events, cursor anchoring, pan limits, resizing
-and display scaling. Keyboard zoom and pinch were confirmed on macOS. Pending on both
-platforms, check window movement with a fitting image, pan with a cropped
-image, and Option or Alt dragging. Check tiled resizing on Wayland. Check that the image stays sharp at actual size.
+and display scaling. On macOS, keyboard zoom, pinch, panning and dragging
+the window when the image fits were confirmed. Command-drag still needs a
+manual check with a zoomed-in image. On Wayland, check zoom, panning,
+window movement, Alt-drag and tiled resizing. Check sharpness at actual
+size on both platforms.
 
 ## Verification for issue #2
 

@@ -59,7 +59,12 @@ impl View {
                 } => {
                     self.pointer = Some(*pos);
                     let size = image * self.zoom.unwrap_or(fit_zoom);
-                    let move_window = modifiers.alt || self.fits(size, viewport);
+                    let force_move = if cfg!(target_os = "macos") {
+                        modifiers.mac_cmd
+                    } else {
+                        modifiers.alt
+                    };
+                    let move_window = force_move || self.fits(size, viewport);
                     self.window_drag |= *pressed && move_window;
                     self.panning = *pressed && !move_window;
                 }
@@ -272,15 +277,12 @@ mod interaction {
         assert_eq!(rect.center(), window().center());
     }
 
-    fn press(alt: bool) -> Event {
+    fn press(modifiers: egui::Modifiers) -> Event {
         Event::PointerButton {
             pos: window().center(),
             button: egui::PointerButton::Primary,
             pressed: true,
-            modifiers: egui::Modifiers {
-                alt,
-                ..Default::default()
-            },
+            modifiers,
         }
     }
 
@@ -288,27 +290,54 @@ mod interaction {
     fn drag_moves_window_when_manually_zoomed_image_still_fits() {
         let mut view = View::default();
         let image = vec2(200., 120.);
-        let rect = view.update(image, window(), 2., &[Event::Zoom(2.), press(false)]);
+        let rect = view.update(
+            image,
+            window(),
+            2.,
+            &[Event::Zoom(2.), press(egui::Modifiers::NONE)],
+        );
         assert_eq!(rect.center(), window().center());
         assert!(view.take_window_drag());
         assert!(!view.take_window_drag());
     }
 
     #[test]
-    fn alt_drag_moves_window_instead_of_panning_an_overflowing_image() {
+    fn platform_modifier_drag_moves_window_instead_of_panning_an_overflowing_image() {
         let mut view = View::default();
         let image = vec2(1600., 600.);
+        #[cfg(target_os = "macos")]
+        let modifier = egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND;
+        #[cfg(not(target_os = "macos"))]
+        let modifier = egui::Modifiers::ALT;
         let rect = view.update(
             image,
             window(),
             2.,
             &[
                 key(Key::Num1),
-                press(true),
+                press(modifier),
                 Event::PointerMoved(pos2(230., 130.)),
             ],
         );
         assert!(view.take_window_drag());
         assert_eq!(rect.center(), window().center());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn option_drag_does_not_request_window_movement_when_panning() {
+        let mut view = View::default();
+        let rect = view.update(
+            vec2(1600., 600.),
+            window(),
+            2.,
+            &[
+                key(Key::Num1),
+                press(egui::Modifiers::ALT),
+                Event::PointerMoved(pos2(230., 130.)),
+            ],
+        );
+        assert!(!view.take_window_drag());
+        assert_eq!(rect.center(), pos2(230., 130.));
     }
 }
