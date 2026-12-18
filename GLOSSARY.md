@@ -1,0 +1,37 @@
+# PureViewer
+
+PureViewer is an image viewer for opening and inspecting local images.
+
+## Language
+
+**Current image**:
+The image selected for viewing. Moving to the previous or next image changes the **current image**.
+_Avoid_: Active file, selected photo
+
+**Cursor-centered zoom**:
+A change in magnification that keeps the same point of the **current image** under the pointer.
+_Avoid_: Mouse zoom, focus zoom
+
+**Pan**:
+A change in the position of the **current image** within the window that preserves its magnification.
+_Avoid_: Scroll, move file
+
+**Single-image mode**:
+Viewing one explicitly opened file. Other images in the same directory are outside the viewing session.
+_Avoid_: File mode
+
+**Directory mode**:
+Viewing an ordered collection of images directly inside an explicitly opened directory, one **current image** at a time.
+_Avoid_: Gallery mode, slideshow
+
+**Fit mode**:
+A view in which the entire **current image** is centered at the largest size that fits the window without enlargement or distortion.
+_Avoid_: Auto zoom
+
+**Actual size**:
+A magnification at which one image pixel corresponds to one physical display pixel.
+_Avoid_: Original window size
+
+**Error placeholder**:
+A broken-image symbol and a short explanation shown in place of an image that cannot be displayed.
+_Avoid_: Error dialog
