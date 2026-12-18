@@ -3,8 +3,22 @@
 Run `cargo run -- path/to/image.png` on macOS or native Wayland. Run
 `cargo run` without a path to print usage. Press lowercase `q` to quit.
 
-PureViewer opens only the named file. It supports JPEG, PNG, WebP, BMP,
+Opening a file, even a hidden one, keeps the viewer in single-image mode.
+Navigation keys have no effect. PureViewer supports JPEG, PNG, WebP, BMP,
 TIFF, ICO and the first frame of a GIF. Transparent areas appear black.
+
+Run `cargo run -- path/to/directory` to browse the visible images directly
+inside a directory. PureViewer sorts filenames by their bytes, comparing
+digit runs numerically so photo2 precedes photo10. It skips dotfiles,
+subdirectories and unsupported extensions. Corrupt files keep their place
+and show the error placeholder. Empty or unreadable directories show a reason.
+
+Press Right or Space to advance, or Left or Backspace to go back. Navigation
+wraps at either end. Changing images resets zoom and pan.
+
+Pending manual checks for #8 on macOS and Gentoo/Wayland include browsing
+`tests/images` past the corrupt file, checking both wrap directions, verifying
+zoom and pan reset, and trying the same keys on a single file.
 
 The initial window requests one physical pixel per image pixel, capped at
 90% of the monitor's width and height. The compositor controls the final
