@@ -8,8 +8,8 @@ TIFF, ICO and the first frame of a GIF. Transparent areas appear black.
 
 The initial window requests one physical pixel per image pixel, capped at
 90% of the monitor's width and height. The compositor controls the final
-size. In fit mode, resizing centers the image and shrinks it as needed without stretching
-or enlarging it.
+size. On opening, the viewer shrinks large images as needed and leaves
+smaller images at actual size. All zoom levels preserve the aspect ratio.
 
 ## Inspecting an image
 
@@ -21,10 +21,10 @@ or enlarging it.
 | Left drag when the entire image fits | Move the window |
 | Left drag when the image extends beyond the window | Pan the image |
 | Command (macOS) or Alt (Linux) + left drag | Move the window at any zoom |
-| `0` | Restore fit mode |
+| `0` | Fit the whole image to the window, enlarging or shrinking as needed |
 | `1` | Center at actual size, one physical pixel per image pixel |
 
-Manual zoom stays fixed when the window resizes. Once the whole image fits,
+Fit mode follows the window as it resizes. Manual zoom stays fixed when the window resizes. Once the whole image fits,
 it returns to the center. The window manager controls whether a window can
 move, especially when tiled.
 
@@ -32,8 +32,8 @@ move, especially when tiled.
 
 Automated tests cover input events, cursor anchoring, pan limits, resizing
 and display scaling. On macOS, keyboard zoom, pinch, panning and dragging
-the window when the image fits were confirmed. Command-drag still needs a
-manual check with a zoomed-in image. On Wayland, check zoom, panning,
+the window when the image fits were confirmed. Command-drag was also confirmed.
+Check that 0 enlarges a small image proportionally and 1 restores actual size. On Wayland, check zoom, panning,
 window movement, Alt-drag and tiled resizing. Check sharpness at actual
 size on both platforms.
 

@@ -25,7 +25,7 @@ Viewing an ordered collection of images directly inside an explicitly opened dir
 _Avoid_: Gallery mode, slideshow
 
 **Fit mode**:
-A view in which the entire **current image** is centered at the largest size that fits the window without enlargement or distortion.
+A view in which the entire **current image** is centered at the largest size that fits the window while preserving its aspect ratio. The image may be enlarged or reduced.
 _Avoid_: Auto zoom
 
 **Actual size**:

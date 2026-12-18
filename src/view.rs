@@ -1,11 +1,11 @@
 use eframe::egui::{self, Event, Key, MouseWheelUnit, Pos2, Rect, Vec2};
 
 fn fit_scale(image: Vec2, bounds: Vec2) -> f32 {
-    (bounds.x / image.x).min(bounds.y / image.y).min(1.)
+    (bounds.x / image.x).min(bounds.y / image.y)
 }
 
 fn fit(image: [f32; 2], bounds: [f32; 2]) -> [f32; 2] {
-    let scale = fit_scale(image.into(), bounds.into());
+    let scale = fit_scale(image.into(), bounds.into()).min(1.);
     image.map(|side| side * scale)
 }
 
@@ -17,12 +17,29 @@ pub fn initial_size(image: [f32; 2], pixels_per_point: f32, display: [f32; 2]) -
 }
 
 #[derive(Default)]
+enum Zoom {
+    #[default]
+    Initial,
+    Fit,
+    Manual(f32),
+}
+
+impl Zoom {
+    fn scale(&self, fit: f32) -> f32 {
+        match self {
+            Self::Initial => fit.min(1.),
+            Self::Fit => fit,
+            Self::Manual(scale) => *scale,
+        }
+    }
+}
+
+#[derive(Default)]
 pub struct View {
     panning: bool,
     window_drag: bool,
     pointer: Option<Pos2>,
-    // Physical pixels per image pixel. None follows the window in fit mode.
-    zoom: Option<f32>,
+    zoom: Zoom,
     // Image center relative to window center, in physical pixels.
     offset: Vec2,
 }
@@ -34,7 +51,7 @@ impl View {
     pub fn update(&mut self, image: Vec2, window: Rect, dpi: f32, events: &[Event]) -> Rect {
         let viewport = window.size() * dpi;
         let fit_zoom = fit_scale(image, viewport);
-        self.constrain(image * self.zoom.unwrap_or(fit_zoom), viewport, dpi);
+        self.constrain(image * self.zoom.scale(fit_zoom), viewport, dpi);
         for event in events {
             let anchor = (self.pointer.unwrap_or(window.center()) - window.center()) * dpi;
             match event {
@@ -43,9 +60,9 @@ impl View {
                 } => match key {
                     Key::ArrowUp | Key::Plus => self.magnify(fit_zoom, 1.25, Vec2::ZERO),
                     Key::ArrowDown | Key::Minus => self.magnify(fit_zoom, 0.8, Vec2::ZERO),
-                    Key::Num0 => self.zoom = None,
+                    Key::Num0 => self.zoom = Zoom::Fit,
                     Key::Num1 => {
-                        self.zoom = Some(1.);
+                        self.zoom = Zoom::Manual(1.);
                         self.offset = Vec2::ZERO;
                     }
                     _ => {}
@@ -58,7 +75,7 @@ impl View {
                     modifiers,
                 } => {
                     self.pointer = Some(*pos);
-                    let size = image * self.zoom.unwrap_or(fit_zoom);
+                    let size = image * self.zoom.scale(fit_zoom);
                     let force_move = if cfg!(target_os = "macos") {
                         modifiers.mac_cmd
                     } else {
@@ -87,14 +104,14 @@ impl View {
                 }
                 _ => {}
             }
-            self.constrain(image * self.zoom.unwrap_or(fit_zoom), viewport, dpi);
+            self.constrain(image * self.zoom.scale(fit_zoom), viewport, dpi);
         }
-        let size = image * self.zoom.unwrap_or(fit_zoom);
+        let size = image * self.zoom.scale(fit_zoom);
         Rect::from_center_size(window.center() + self.offset / dpi, size / dpi)
     }
 
     fn fits(&self, size: Vec2, viewport: Vec2) -> bool {
-        self.zoom.is_none() || (size.x <= viewport.x && size.y <= viewport.y)
+        !matches!(self.zoom, Zoom::Manual(_)) || (size.x <= viewport.x && size.y <= viewport.y)
     }
 
     fn constrain(&mut self, size: Vec2, viewport: Vec2, dpi: f32) {
@@ -109,10 +126,12 @@ impl View {
     }
 
     fn magnify(&mut self, fit_zoom: f32, factor: f32, anchor: Vec2) {
-        let old = self.zoom.unwrap_or(fit_zoom);
-        let new = (old * factor).clamp(fit_zoom / 64., 64.);
+        let old = self.zoom.scale(fit_zoom);
+        // Tiny images can already exceed 64x in fit mode.
+        let max_zoom = 64_f32.max(fit_zoom * 2.).max(old);
+        let new = (old * factor).clamp(fit_zoom.min(1.) / 64., max_zoom);
         self.offset = anchor + (self.offset - anchor) * (new / old);
-        self.zoom = Some(new);
+        self.zoom = Zoom::Manual(new);
     }
 }
 
@@ -121,7 +140,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fit_responds_to_resize_without_enlarging() {
+    fn initial_sizing_shrinks_without_enlarging() {
         let image = [800., 400.];
         assert_eq!(fit(image, [400., 600.]), [400., 200.]);
         assert_eq!(fit(image, [600., 100.]), [200., 100.]);
@@ -339,5 +358,32 @@ mod interaction {
         );
         assert!(!view.take_window_drag());
         assert_eq!(rect.center(), pos2(230., 130.));
+    }
+
+    #[test]
+    fn zero_enlarges_proportionally_on_resize_while_one_restores_actual_size() {
+        let mut view = View::default();
+        let image = vec2(200., 100.);
+        let actual = Rect::from_center_size(window().center(), vec2(100., 50.));
+        assert_eq!(view.update(image, window(), 2., &[]), actual);
+        assert_eq!(
+            view.update(image, window(), 2., &[key(Key::Num0)]),
+            Rect::from_min_size(pos2(0., 50.), vec2(400., 200.))
+        );
+        let wide = Rect::from_min_size(Pos2::ZERO, vec2(800., 300.));
+        assert_eq!(
+            view.update(image, wide, 2., &[]),
+            Rect::from_min_size(pos2(100., 0.), vec2(600., 300.))
+        );
+        assert_eq!(view.update(image, window(), 2., &[key(Key::Num1)]), actual);
+    }
+
+    #[test]
+    fn zooming_in_from_fit_never_shrinks_a_tiny_image() {
+        let mut view = View::default();
+        let image = vec2(2., 1.);
+        let fitted = view.update(image, window(), 1., &[key(Key::Num0)]);
+        let larger = view.update(image, window(), 1., &[key(Key::ArrowUp)]);
+        assert!(larger.width() > fitted.width());
     }
 }
