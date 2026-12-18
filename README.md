@@ -11,6 +11,10 @@ The initial window requests one physical pixel per image pixel, capped at
 size. On opening, the viewer shrinks large images as needed and leaves
 smaller images at actual size. All zoom levels preserve the aspect ratio.
 
+If a file is missing, unreadable, unsupported or corrupt, the viewer stays
+open and shows a broken-image symbol, a short reason and the filename.
+Window controls remain available.
+
 ## Window controls
 
 | Input | Action |
@@ -35,6 +39,14 @@ smaller images at actual size. All zoom levels preserve the aspect ratio.
 Fit mode follows the window as it resizes. Manual zoom stays fixed when the window resizes. Once the whole image fits,
 it returns to the center. The window manager controls whether a window can
 move, especially when tiled.
+
+## Verification for issue #5
+
+On macOS, a native window displayed a centered broken-image symbol,
+“Invalid or corrupt image” and `corrupt.png`. A simulated `q` closed it.
+To check the placeholder, run `cargo run -- tests/images/corrupt.png`.
+Physical keyboard and drag checks are pending on macOS and Wayland,
+along with a visual check on Wayland.
 
 ## Verification for issue #4
 
