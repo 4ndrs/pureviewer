@@ -19,6 +19,20 @@ If a file is missing, unreadable, unsupported or corrupt, the viewer stays
 open and shows a broken-image symbol, a short reason and the filename.
 Window controls remain available.
 
+### Image limits
+
+Before decoding pixels, PureViewer checks both dimensions against the
+device texture limit and estimates peak image storage. The 512 MiB budget
+allows up to 8192 × 4096 pixels at 16 bytes per pixel, subject to the
+device limit. The estimate reserves at least 8 bytes per pixel for decoded
+samples (more for floating-point formats), 4 for RGBA conversion and 4 for
+the texture. Decoder allocation limits also apply. Codec scratch space and
+driver overhead can vary, so total process memory may exceed this estimate.
+
+PureViewer checks the device limit again before upload. If an image exceeds
+a limit, the error placeholder shows “Image too large” and the filename.
+You can still quit with `q`.
+
 ## Window controls
 
 | Input | Action |
@@ -43,6 +57,14 @@ Window controls remain available.
 Fit mode follows the window as it resizes. Manual zoom stays fixed when the window resizes. Once the whole image fits,
 it returns to the center. The window manager controls whether a window can
 move, especially when tiled.
+
+## Verification for issue #7
+
+Automated tests cover overflow, memory and texture boundaries, rejection
+before pixel decoding, and the error returned before texture upload.
+Pending on macOS and Wayland, open an image larger than 8192 × 4096 in
+both dimensions, check the symbol, reason and filename, then press `q`.
+Also check that a small image opens normally on the same device.
 
 ## Verification for issue #6
 

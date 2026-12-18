@@ -31,11 +31,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Box::new(move |cc| {
             cc.egui_ctx
                 .options_mut(|options| options.zoom_with_keyboard = false);
-            let mut loader = Loader::new(cc.egui_ctx.clone());
-            loader.request(path.into(), Instant::now());
+            let loader = Loader::new(cc.egui_ctx.clone());
             Ok(Box::new(Viewer {
                 view: view::View::default(),
                 loader,
+                initial_path: Some(path.into()),
                 requested_size: false,
             }))
         }),
@@ -46,6 +46,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 struct Viewer {
     view: view::View,
     loader: Loader,
+    initial_path: Option<std::path::PathBuf>,
     requested_size: bool,
 }
 
@@ -65,6 +66,10 @@ impl eframe::App for Viewer {
             ctx.send_viewport_cmd(command);
         }
 
+        // The backend supplies its texture limit with the first frame.
+        if let Some(path) = self.initial_path.take() {
+            self.loader.request(path, Instant::now());
+        }
         let texture = match self.loader.poll(ctx, Instant::now()) {
             Content::Image(texture) => texture,
             Content::Error(error) => return placeholder::show(ctx, error),
