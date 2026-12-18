@@ -1,6 +1,7 @@
 mod loader;
 mod loading;
 mod placeholder;
+mod session;
 mod view;
 mod window;
 
@@ -11,11 +12,11 @@ use std::time::Instant;
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let Some(path) = args.next() else {
-        println!("Usage: pureviewer <image>");
+        println!("Usage: pureviewer <image-or-directory>");
         return Ok(());
     };
     if args.next().is_some() {
-        return Err("Usage: pureviewer <image>".into());
+        return Err("Usage: pureviewer <image-or-directory>".into());
     }
     let viewport = egui::ViewportBuilder::default()
         .with_decorations(false)
@@ -33,9 +34,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .options_mut(|options| options.zoom_with_keyboard = false);
             let loader = Loader::new(cc.egui_ctx.clone());
             Ok(Box::new(Viewer {
-                view: view::View::default(),
+                session: session::Session::open(path.into()),
                 loader,
-                initial_path: Some(path.into()),
+                initial_load: true,
                 requested_size: false,
             }))
         }),
@@ -44,9 +45,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 struct Viewer {
-    view: view::View,
+    session: Result<session::Session, loading::LoadError>,
     loader: Loader,
-    initial_path: Option<std::path::PathBuf>,
+    initial_load: bool,
     requested_size: bool,
 }
 
@@ -67,8 +68,28 @@ impl eframe::App for Viewer {
         }
 
         // The backend supplies its texture limit with the first frame.
-        if let Some(path) = self.initial_path.take() {
-            self.loader.request(path, Instant::now());
+        let session = match &mut self.session {
+            Ok(session) => session,
+            Err(error) => return placeholder::show(ctx, error),
+        };
+        let mut changed = std::mem::take(&mut self.initial_load);
+        ctx.input(|input| {
+            for event in &input.events {
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                    && modifiers.is_none()
+                {
+                    changed |= session.navigate(*key);
+                }
+            }
+        });
+        if changed {
+            self.loader
+                .request(session.current().to_owned(), Instant::now());
         }
         let texture = match self.loader.poll(ctx, Instant::now()) {
             Content::Image(texture) => texture,
@@ -91,8 +112,8 @@ impl eframe::App for Viewer {
         }
 
         let window = ctx.content_rect();
-        let target = ctx.input(|input| self.view.update(image, window, scale, &input.events));
-        if self.view.take_window_drag() {
+        let target = ctx.input(|input| session.view.update(image, window, scale, &input.events));
+        if session.view.take_window_drag() {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
         let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
