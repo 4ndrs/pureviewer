@@ -18,19 +18,22 @@ or enlarging it.
 | Mouse wheel or macOS pinch | Zoom around the pointer |
 | Up or `+` | Zoom in around the window center |
 | Down or `-` | Zoom out around the window center |
-| Left drag | Pan while keeping part of the image visible |
+| Left drag when the entire image fits | Move the window |
+| Left drag when the image extends beyond the window | Pan the image |
+| Option (macOS) or Alt (Linux) + left drag | Move the window at any zoom |
 | `0` | Restore fit mode |
 | `1` | Center at actual size, one physical pixel per image pixel |
 
 Manual zoom stays fixed when the window resizes. Once the whole image fits,
-it returns to the center.
+it returns to the center. The window manager controls whether a window can
+move, especially when tiled.
 
 ## Verification for issue #3
 
 Automated tests cover input events, cursor anchoring, pan limits, resizing
-and display scaling. Pending on macOS and native Wayland, check the controls
-above with a real image, including trackpad pinch on macOS and tiled resizing
-on Wayland. Check that the image stays sharp at actual size.
+and display scaling. Keyboard zoom and pinch were confirmed on macOS. Pending on both
+platforms, check window movement with a fitting image, pan with a cropped
+image, and Option or Alt dragging. Check tiled resizing on Wayland. Check that the image stays sharp at actual size.
 
 ## Verification for issue #2
 

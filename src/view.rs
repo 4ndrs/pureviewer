@@ -18,7 +18,8 @@ pub fn initial_size(image: [f32; 2], pixels_per_point: f32, display: [f32; 2]) -
 
 #[derive(Default)]
 pub struct View {
-    dragging: bool,
+    panning: bool,
+    window_drag: bool,
     pointer: Option<Pos2>,
     // Physical pixels per image pixel. None follows the window in fit mode.
     zoom: Option<f32>,
@@ -27,6 +28,9 @@ pub struct View {
 }
 
 impl View {
+    pub fn take_window_drag(&mut self) -> bool {
+        std::mem::take(&mut self.window_drag)
+    }
     pub fn update(&mut self, image: Vec2, window: Rect, dpi: f32, events: &[Event]) -> Rect {
         let viewport = window.size() * dpi;
         let fit_zoom = fit_scale(image, viewport);
@@ -51,14 +55,17 @@ impl View {
                     pos,
                     button: egui::PointerButton::Primary,
                     pressed,
-                    ..
+                    modifiers,
                 } => {
                     self.pointer = Some(*pos);
-                    self.dragging = *pressed;
+                    let size = image * self.zoom.unwrap_or(fit_zoom);
+                    let move_window = modifiers.alt || self.fits(size, viewport);
+                    self.window_drag |= *pressed && move_window;
+                    self.panning = *pressed && !move_window;
                 }
-                Event::WindowFocused(false) => self.dragging = false,
+                Event::WindowFocused(false) => self.panning = false,
                 Event::PointerMoved(pos) => {
-                    if self.dragging
+                    if self.panning
                         && let Some(last) = self.pointer
                     {
                         self.offset += (*pos - last) * dpi;
@@ -81,8 +88,12 @@ impl View {
         Rect::from_center_size(window.center() + self.offset / dpi, size / dpi)
     }
 
+    fn fits(&self, size: Vec2, viewport: Vec2) -> bool {
+        self.zoom.is_none() || (size.x <= viewport.x && size.y <= viewport.y)
+    }
+
     fn constrain(&mut self, size: Vec2, viewport: Vec2, dpi: f32) {
-        if self.zoom.is_none() || (size.x <= viewport.x && size.y <= viewport.y) {
+        if self.fits(size, viewport) {
             self.offset = Vec2::ZERO;
         } else {
             // Keep up to 16 points visible along each axis.
@@ -225,6 +236,7 @@ mod interaction {
                 Event::PointerMoved(pos2(230., 130.)),
             ],
         );
+        assert!(!view.take_window_drag());
         assert_eq!(rect.center(), pos2(230., 130.));
         let edge = view.update(
             image,
@@ -257,6 +269,46 @@ mod interaction {
                 key(Key::ArrowUp),
             ],
         );
+        assert_eq!(rect.center(), window().center());
+    }
+
+    fn press(alt: bool) -> Event {
+        Event::PointerButton {
+            pos: window().center(),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: egui::Modifiers {
+                alt,
+                ..Default::default()
+            },
+        }
+    }
+
+    #[test]
+    fn drag_moves_window_when_manually_zoomed_image_still_fits() {
+        let mut view = View::default();
+        let image = vec2(200., 120.);
+        let rect = view.update(image, window(), 2., &[Event::Zoom(2.), press(false)]);
+        assert_eq!(rect.center(), window().center());
+        assert!(view.take_window_drag());
+        assert!(!view.take_window_drag());
+    }
+
+    #[test]
+    fn alt_drag_moves_window_instead_of_panning_an_overflowing_image() {
+        let mut view = View::default();
+        let image = vec2(1600., 600.);
+        let rect = view.update(
+            image,
+            window(),
+            2.,
+            &[
+                key(Key::Num1),
+                press(true),
+                Event::PointerMoved(pos2(230., 130.)),
+            ],
+        );
+        assert!(view.take_window_drag());
         assert_eq!(rect.center(), window().center());
     }
 }

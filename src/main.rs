@@ -74,6 +74,9 @@ impl eframe::App for Viewer {
 
         let window = ctx.content_rect();
         let target = ctx.input(|input| self.view.update(image, window, scale, &input.events));
+        if self.view.take_window_drag() {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
         let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
         ctx.layer_painter(egui::LayerId::background()).image(
             self.texture.id(),
