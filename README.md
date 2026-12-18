@@ -11,6 +11,14 @@ The initial window requests one physical pixel per image pixel, capped at
 size. On opening, the viewer shrinks large images as needed and leaves
 smaller images at actual size. All zoom levels preserve the aspect ratio.
 
+## Window controls
+
+| Input | Action |
+| --- | --- |
+| `f` | Toggle fullscreen |
+| Escape | Leave fullscreen or quit if already windowed |
+| Lowercase `q` or Command-Q (macOS) | Quit directly in either mode |
+
 ## Inspecting an image
 
 | Input | Action |
@@ -27,6 +35,17 @@ smaller images at actual size. All zoom levels preserve the aspect ratio.
 Fit mode follows the window as it resizes. Manual zoom stays fixed when the window resizes. Once the whole image fits,
 it returns to the center. The window manager controls whether a window can
 move, especially when tiled.
+
+## Verification for issue #4
+
+On macOS, a native window driven by simulated key events returned to its
+original position and size (200 × 150 points) after leaving fullscreen with
+both `f` and Escape. A second Escape closed the window.
+
+Pending manual checks on macOS and Wayland include using the physical keys,
+checking for visual changes after fullscreen, and quitting directly from
+both modes. Check Command-Q on macOS and restoration in floating and tiled
+windows on Wayland.
 
 ## Verification for issue #3
 
