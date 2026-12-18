@@ -3,6 +3,8 @@ mod loading;
 mod placeholder;
 mod session;
 mod view;
+#[cfg(any(target_os = "linux", test))]
+mod wayland;
 mod window;
 
 use eframe::egui::{self, Color32, Rect, ViewportCommand};
@@ -33,7 +35,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             cc.egui_ctx
                 .options_mut(|options| options.zoom_with_keyboard = false);
             let loader = Loader::new(cc.egui_ctx.clone());
+            #[cfg(target_os = "linux")]
+            let drops = {
+                // winit 0.30 does not deliver file drops on Wayland.
+                let ctx = cc.egui_ctx.clone();
+                let drops = guth_wayland_dnd::FileDnd::attach(cc, move || ctx.request_repaint());
+                if let Some(source) = &drops {
+                    source.set_incoming_drop_policy(false, guth_wayland_dnd::DropAction::Copy);
+                }
+                drops
+            };
             Ok(Box::new(Viewer {
+                #[cfg(target_os = "linux")]
+                drops,
                 session: session::Session::open(path.into()),
                 loader,
                 initial_load: true,
@@ -45,6 +59,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 struct Viewer {
+    #[cfg(target_os = "linux")]
+    drops: Option<guth_wayland_dnd::FileDnd>,
     session: Result<session::Session, loading::LoadError>,
     loader: Loader,
     initial_load: bool,
@@ -52,6 +68,21 @@ struct Viewer {
 }
 
 impl eframe::App for Viewer {
+    #[cfg(target_os = "linux")]
+    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        if let Some(source) = &self.drops {
+            for event in source.poll() {
+                wayland::forward_drop(event, input);
+            }
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        // Stop the worker while the native window is still alive.
+        self.drops.take();
+    }
+
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         [0., 0., 0., 1.]
     }
@@ -67,10 +98,23 @@ impl eframe::App for Viewer {
             ctx.send_viewport_cmd(command);
         }
 
+        let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
+        if session::replace_from_drop(&mut self.session, &files) {
+            if self.session.is_err() {
+                self.loader.clear();
+            }
+            self.initial_load = true;
+            self.requested_size = true;
+        }
+
         // The backend supplies its texture limit with the first frame.
         let session = match &mut self.session {
             Ok(session) => session,
-            Err(error) => return placeholder::show(ctx, error),
+            Err(error) => {
+                // Drain any worker from the previous session without uploading it.
+                self.loader.poll(ctx, Instant::now());
+                return placeholder::show(ctx, error);
+            }
         };
         let mut changed = std::mem::take(&mut self.initial_load);
         ctx.input(|input| {
