@@ -1,4 +1,5 @@
 mod view;
+mod window;
 
 use eframe::egui::{self, Color32, Rect, ViewportCommand};
 use std::path::Path;
@@ -52,13 +53,14 @@ impl eframe::App for Viewer {
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
-        if ctx.input(|i| {
-            !i.modifiers.shift
-                && i.events
-                    .iter()
-                    .any(|e| matches!(e, egui::Event::Text(text) if text == "q"))
+        if let Some(command) = ctx.input(|input| {
+            let fullscreen = input.viewport().fullscreen.unwrap_or(false);
+            input
+                .events
+                .iter()
+                .find_map(|event| window::command(event, fullscreen))
         }) {
-            ctx.send_viewport_cmd(ViewportCommand::Close);
+            ctx.send_viewport_cmd(command);
         }
 
         let image = self.texture.size_vec2();

@@ -11,6 +11,14 @@ The initial window requests one physical pixel per image pixel, capped at
 size. On opening, the viewer shrinks large images as needed and leaves
 smaller images at actual size. All zoom levels preserve the aspect ratio.
 
+## Window controls
+
+| Input | Action |
+| --- | --- |
+| `f` | Toggle fullscreen |
+| Escape | Leave fullscreen. Does nothing when windowed. |
+| Lowercase `q` or Command-Q (macOS) | Quit directly in either mode |
+
 ## Inspecting an image
 
 | Input | Action |
@@ -27,6 +35,17 @@ smaller images at actual size. All zoom levels preserve the aspect ratio.
 Fit mode follows the window as it resizes. Manual zoom stays fixed when the window resizes. Once the whole image fits,
 it returns to the center. The window manager controls whether a window can
 move, especially when tiled.
+
+## Verification for issue #4
+
+On macOS, a native window driven by simulated key events returned to its
+original position and size (200 × 150 points) after leaving fullscreen with
+both `f` and Escape.
+
+Manual testing on macOS and Gentoo passed before the change to windowed
+Escape. On both platforms, repeat the check by pressing Escape twice from
+fullscreen. The viewer should remain open in windowed mode until you quit
+with `q` or Command-Q on macOS.
 
 ## Verification for issue #3
 
