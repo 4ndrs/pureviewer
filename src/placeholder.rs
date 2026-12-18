@@ -1,0 +1,48 @@
+use crate::loading::LoadError;
+use eframe::egui::{self, Color32, FontId, Rect, Stroke, vec2};
+
+pub fn show(ctx: &egui::Context, error: &LoadError) {
+    if ctx.input(|i| i.pointer.primary_pressed()) {
+        ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+    }
+    let painter = ctx.layer_painter(egui::LayerId::background());
+    let window = ctx.content_rect();
+    let width = (window.width() - 32.).max(1.);
+    let reason = painter.layout(
+        error.reason.to_owned(),
+        FontId::proportional(19.),
+        Color32::WHITE,
+        width,
+    );
+    let name = painter.layout(
+        error.filename.clone(),
+        FontId::proportional(15.),
+        Color32::from_gray(180),
+        width,
+    );
+    let height = reason.size().y + 8. + name.size().y;
+    let center = window.center();
+    let top = center.y - (height + 56.) / 2.;
+    let icon = egui::pos2(center.x, top + 18.);
+    let stroke = Stroke::new(2_f32, Color32::from_gray(165));
+    let frame = Rect::from_center_size(icon, vec2(44., 34.));
+    painter.rect_stroke(frame, 4., stroke, egui::StrokeKind::Inside);
+    painter.circle_filled(icon + vec2(-10., -7.), 3., stroke.color);
+    let line = |a, b| painter.line_segment([icon + a, icon + b], stroke);
+    line(vec2(-21., 10.), vec2(-10., 0.));
+    line(vec2(-10., 0.), vec2(-3., 7.));
+    line(vec2(1., 4.), vec2(10., -6.));
+    line(vec2(10., -6.), vec2(21., 6.));
+    let slash = [icon + vec2(-13., 20.), icon + vec2(13., -20.)];
+    painter.line_segment(slash, Stroke::new(7_f32, Color32::BLACK));
+    painter.line_segment(
+        slash,
+        Stroke::new(2.5_f32, Color32::from_rgb(255, 154, 120)),
+    );
+    let mut y = top + 56.;
+    for text in [reason, name] {
+        let pos = egui::pos2(center.x - text.size().x / 2., y);
+        y += text.size().y + 8.;
+        painter.galley(pos, text, Color32::WHITE);
+    }
+}

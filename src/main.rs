@@ -1,3 +1,5 @@
+mod loading;
+mod placeholder;
 mod view;
 mod window;
 
@@ -13,12 +15,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.next().is_some() {
         return Err("Usage: pureviewer <image>".into());
     }
-    let pixels = load(Path::new(&path))?;
-    let size = [pixels.width() as usize, pixels.height() as usize];
+    let loaded = loading::load(Path::new(&path));
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_decorations(false)
+        .with_resizable(true);
+    if loaded.is_err() {
+        viewport = viewport.with_inner_size([480., 280.]);
+    }
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_decorations(false)
-            .with_resizable(true),
+        viewport,
         ..Default::default()
     };
     eframe::run_native(
@@ -27,13 +32,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Box::new(move |cc| {
             cc.egui_ctx
                 .options_mut(|options| options.zoom_with_keyboard = false);
-            let image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
-            let texture =
+            let content = loaded.map(|pixels| {
+                let size = [pixels.width() as usize, pixels.height() as usize];
+                let image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
                 cc.egui_ctx
-                    .load_texture("current image", image, egui::TextureOptions::LINEAR);
+                    .load_texture("current image", image, egui::TextureOptions::LINEAR)
+            });
             Ok(Box::new(Viewer {
                 view: view::View::default(),
-                texture,
+                content,
                 requested_size: false,
             }))
         }),
@@ -43,7 +50,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 struct Viewer {
     view: view::View,
-    texture: egui::TextureHandle,
+    content: Result<egui::TextureHandle, loading::LoadError>,
     requested_size: bool,
 }
 
@@ -63,7 +70,11 @@ impl eframe::App for Viewer {
             ctx.send_viewport_cmd(command);
         }
 
-        let image = self.texture.size_vec2();
+        let texture = match &self.content {
+            Ok(texture) => texture,
+            Err(error) => return placeholder::show(ctx, error),
+        };
+        let image = texture.size_vec2();
         let scale = ctx.pixels_per_point();
         // Request once so later compositor and user resizes always win.
         if !self.requested_size
@@ -81,25 +92,10 @@ impl eframe::App for Viewer {
         }
         let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
         ctx.layer_painter(egui::LayerId::background()).image(
-            self.texture.id(),
+            texture.id(),
             target,
             uv,
             Color32::WHITE,
         );
-    }
-}
-
-fn load(path: &Path) -> image::ImageResult<image::RgbaImage> {
-    image::open(path).map(|img| img.into_rgba8())
-}
-
-#[test]
-fn opens_supported_images_including_only_the_first_gif_frame() {
-    for extension in ["jpg", "png", "webp", "bmp", "tiff", "ico", "gif"] {
-        let path = format!("tests/images/red.{extension}");
-        let image = load(Path::new(&path)).unwrap();
-        assert_eq!(image.dimensions(), (4, 4));
-        let [r, g, b, a] = image.get_pixel(0, 0).0;
-        assert!(r > 240 && g < 15 && b < 15 && a == 255, "{path}");
     }
 }
