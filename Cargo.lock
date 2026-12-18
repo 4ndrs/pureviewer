@@ -796,6 +796,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "guth-wayland-dnd"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6f717a15a77db790a71bf4d11a40b20c3e6f3d4a8a960ca5b92b53ba04658ae"
+dependencies = [
+ "raw-window-handle",
+ "rustix 1.1.6",
+ "smithay-client-toolkit 0.19.2",
+ "wayland-backend",
+]
+
+[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1724,6 +1736,7 @@ name = "pureviewer"
 version = "0.1.0"
 dependencies = [
  "eframe",
+ "guth-wayland-dnd",
  "image",
 ]
 

@@ -17,6 +17,15 @@ Press Right or Space to advance, or Left or Backspace to go back. Navigation
 wraps at either end. Changing images resets manual zoom and pan. If you press
 `0`, fit mode stays active as you browse until you zoom manually or press `1`.
 
+Drop one local file or directory into the window to replace the session.
+The window keeps its size. A new session resets zoom and pan, including
+fit mode. Dropping several items together leaves the session unchanged.
+
+Pending manual checks for #9 on macOS and Gentoo/Wayland include dropping
+a directory onto a zoomed image, navigating, then dropping a single file.
+Check that navigation stops, the window stays in place, multiple items are
+ignored, and a valid drop recovers from an error placeholder.
+
 Pending manual checks for #8 on macOS and Gentoo/Wayland include browsing
 `tests/images` past the corrupt file, checking both wrap directions, verifying
 manual zoom and pan reset, checking that `0` keeps fitting each new image,

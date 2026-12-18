@@ -21,6 +21,22 @@ pub struct Session {
     pub view: crate::view::View,
 }
 
+pub fn replace_from_drop(
+    session: &mut Result<Session, LoadError>,
+    files: &[eframe::egui::DroppedFile],
+) -> bool {
+    let [
+        eframe::egui::DroppedFile {
+            path: Some(path), ..
+        },
+    ] = files
+    else {
+        return false;
+    };
+    *session = Session::open(path.clone());
+    true
+}
+
 impl Session {
     pub fn open(path: PathBuf) -> Result<Self, LoadError> {
         if !path.is_dir() {
@@ -189,5 +205,51 @@ mod tests {
         assert_ne!(target.center(), window.center());
         assert!(session.navigate(Key::Space));
         assert_eq!(session.view.update(image, window, 1., &[]), window);
+    }
+
+    fn dropped(path: PathBuf) -> eframe::egui::DroppedFile {
+        eframe::egui::DroppedFile {
+            path: Some(path),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn dropping_a_directory_enables_navigation_and_a_file_restores_single_image_mode() {
+        use eframe::egui::{Event, Rect, pos2, vec2};
+        let dir = Directory::new(&["a.png", "b.png"]);
+        let file = dir.0.join("b.png");
+        let mut session = Session::open(file.clone());
+        assert!(replace_from_drop(&mut session, &[dropped(dir.0.clone())]));
+        let directory = session.as_mut().unwrap();
+        assert_eq!(directory.current(), dir.0.join("a.png"));
+        assert!(directory.navigate(Key::Space));
+
+        let image = vec2(200., 200.);
+        let window = Rect::from_min_size(pos2(0., 0.), vec2(100., 100.));
+        let zoomed = directory.view.update(
+            image,
+            window,
+            1.,
+            &[Event::PointerMoved(pos2(25., 25.)), Event::Zoom(2.)],
+        );
+        assert_ne!(zoomed.center(), window.center());
+        assert!(replace_from_drop(&mut session, &[dropped(file.clone())]));
+        let mut single = session.unwrap();
+        assert_eq!(single.current(), file);
+        assert!(!single.navigate(Key::Space));
+        assert_eq!(single.view.update(image, window, 1., &[]), window);
+    }
+
+    #[test]
+    fn dropping_multiple_files_preserves_the_directory_and_current_image() {
+        let dir = Directory::new(&["a.png", "b.png"]);
+        let mut session = Session::open(dir.0.clone());
+        assert!(session.as_mut().unwrap().navigate(Key::Space));
+        let files = [dropped(dir.0.join("a.png")), dropped(dir.0.join("b.png"))];
+        assert!(!replace_from_drop(&mut session, &files));
+        let mut directory = session.unwrap();
+        assert_eq!(directory.current(), dir.0.join("b.png"));
+        assert!(directory.navigate(Key::Space));
     }
 }
