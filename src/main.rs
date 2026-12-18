@@ -1,10 +1,12 @@
+mod loader;
 mod loading;
 mod placeholder;
 mod view;
 mod window;
 
 use eframe::egui::{self, Color32, Rect, ViewportCommand};
-use std::path::Path;
+use loader::{Content, Loader};
+use std::time::Instant;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
@@ -15,13 +17,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.next().is_some() {
         return Err("Usage: pureviewer <image>".into());
     }
-    let loaded = loading::load(Path::new(&path));
-    let mut viewport = egui::ViewportBuilder::default()
+    let viewport = egui::ViewportBuilder::default()
         .with_decorations(false)
-        .with_resizable(true);
-    if loaded.is_err() {
-        viewport = viewport.with_inner_size([480., 280.]);
-    }
+        .with_resizable(true)
+        .with_inner_size([480., 280.]);
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
@@ -32,15 +31,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Box::new(move |cc| {
             cc.egui_ctx
                 .options_mut(|options| options.zoom_with_keyboard = false);
-            let content = loaded.map(|pixels| {
-                let size = [pixels.width() as usize, pixels.height() as usize];
-                let image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
-                cc.egui_ctx
-                    .load_texture("current image", image, egui::TextureOptions::LINEAR)
-            });
+            let mut loader = Loader::new(cc.egui_ctx.clone());
+            loader.request(path.into(), Instant::now());
             Ok(Box::new(Viewer {
                 view: view::View::default(),
-                content,
+                loader,
                 requested_size: false,
             }))
         }),
@@ -50,7 +45,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 struct Viewer {
     view: view::View,
-    content: Result<egui::TextureHandle, loading::LoadError>,
+    loader: Loader,
     requested_size: bool,
 }
 
@@ -70,9 +65,14 @@ impl eframe::App for Viewer {
             ctx.send_viewport_cmd(command);
         }
 
-        let texture = match &self.content {
-            Ok(texture) => texture,
-            Err(error) => return placeholder::show(ctx, error),
+        let texture = match self.loader.poll(ctx, Instant::now()) {
+            Content::Image(texture) => texture,
+            Content::Error(error) => return placeholder::show(ctx, error),
+            Content::Waiting(delay) => {
+                ctx.request_repaint_after(*delay);
+                return placeholder::drag_window(ctx);
+            }
+            Content::Loading => return placeholder::loading(ctx),
         };
         let image = texture.size_vec2();
         let scale = ctx.pixels_per_point();

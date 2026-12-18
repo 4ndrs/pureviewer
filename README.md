@@ -11,6 +11,10 @@ The initial window requests one physical pixel per image pixel, capped at
 size. On opening, the viewer shrinks large images as needed and leaves
 smaller images at actual size. All zoom levels preserve the aspect ratio.
 
+Images decode in the background. The window stays responsive and shows
+“Loading…” only if the image is still pending after 150 ms. Fast loads skip
+the message. PureViewer does not preload other files or cache images on disk.
+
 If a file is missing, unreadable, unsupported or corrupt, the viewer stays
 open and shows a broken-image symbol, a short reason and the filename.
 Window controls remain available.
@@ -39,6 +43,16 @@ Window controls remain available.
 Fit mode follows the window as it resizes. Manual zoom stays fixed when the window resizes. Once the whole image fits,
 it returns to the center. The window manager controls whether a window can
 move, especially when tiled.
+
+## Verification for issue #6
+
+On macOS, a native test window showed a fast image without a loading message.
+With a two-second delay, the centered message appeared about 160 ms after
+the request and disappeared when the image arrived. In a separate run, a
+simulated `q` closed the viewer while the load was pending.
+
+Pending on macOS and Wayland, try physical keyboard shortcuts and window
+dragging during a slow load. Check the message and final image on Wayland.
 
 ## Verification for issue #5
 
