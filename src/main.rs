@@ -1,6 +1,6 @@
 mod view;
 
-use eframe::egui::{self, Color32, Rect, Vec2, ViewportCommand};
+use eframe::egui::{self, Color32, Rect, ViewportCommand};
 use std::path::Path;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -24,11 +24,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         "PureViewer",
         options,
         Box::new(move |cc| {
+            cc.egui_ctx
+                .options_mut(|options| options.zoom_with_keyboard = false);
             let image = egui::ColorImage::from_rgba_unmultiplied(size, &pixels);
             let texture =
                 cc.egui_ctx
                     .load_texture("current image", image, egui::TextureOptions::LINEAR);
             Ok(Box::new(Viewer {
+                view: view::View::default(),
                 texture,
                 requested_size: false,
             }))
@@ -38,6 +41,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 struct Viewer {
+    view: view::View,
     texture: egui::TextureHandle,
     requested_size: bool,
 }
@@ -57,20 +61,22 @@ impl eframe::App for Viewer {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
 
-        let image = self.texture.size_vec2().into();
+        let image = self.texture.size_vec2();
         let scale = ctx.pixels_per_point();
         // Request once so later compositor and user resizes always win.
         if !self.requested_size
             && let Some(display) = ctx.input(|i| i.viewport().monitor_size)
         {
-            let size = view::initial_size(image, scale, display.into());
+            let size = view::initial_size(image.into(), scale, display.into());
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(size.into()));
             self.requested_size = true;
         }
 
         let window = ctx.content_rect();
-        let physical = view::fit(image, (window.size() * scale).into());
-        let target = Rect::from_center_size(window.center(), Vec2::from(physical) / scale);
+        let target = ctx.input(|input| self.view.update(image, window, scale, &input.events));
+        if self.view.take_window_drag() {
+            ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+        }
         let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
         ctx.layer_painter(egui::LayerId::background()).image(
             self.texture.id(),
