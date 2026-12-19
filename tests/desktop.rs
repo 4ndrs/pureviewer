@@ -19,6 +19,8 @@ fn desktop_entry_advertises_the_supported_image_formats() {
         [
             "image/bmp",
             "image/gif",
+            "image/heic",
+            "image/heif",
             "image/jpeg",
             "image/png",
             "image/tiff",

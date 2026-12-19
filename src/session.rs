@@ -55,7 +55,9 @@ impl Session {
                 .unwrap()
                 .as_encoded_bytes()
                 .starts_with(b".")
-                && image::ImageFormat::from_path(&file).is_ok_and(|format| format.reading_enabled())
+                && (crate::loading::is_heic(&file)
+                    || image::ImageFormat::from_path(&file)
+                        .is_ok_and(|format| format.reading_enabled()))
                 && file.is_file()
             {
                 images.push(file);
@@ -126,6 +128,28 @@ mod tests {
         let session = Session::open(dir.0.clone()).unwrap();
         assert_eq!(session.current(), dir.0.join("photo2.JPG"));
     }
+    #[test]
+    fn heic_drops_and_directories_keep_corrupt_entries_navigable() {
+        let dir = Directory::new(&["a.HEIF", "b.HeIc"]);
+        let file = dir.0.join("b.HeIc");
+        fs::copy("tests/heic/split.heic", &file).unwrap();
+        let mut session = Session::open(dir.0.clone()).unwrap();
+        assert_eq!(session.current(), dir.0.join("a.HEIF"));
+        assert!(crate::loading::load(session.current(), 8192).is_err());
+        assert!(session.navigate(Key::ArrowRight));
+        assert_eq!(session.current(), file);
+        let mut session = Ok(session);
+        assert!(replace_from_drop(&mut session, &[dropped(file)]));
+        let mut single = session.unwrap();
+        assert!(!single.navigate(Key::ArrowRight));
+        assert_eq!(
+            crate::loading::load(single.current(), 8192)
+                .unwrap()
+                .dimensions(),
+            (96, 64)
+        );
+    }
+
     #[test]
     fn empty_directory_reports_a_reason() {
         let dir = Directory::new(&["ignore.txt"]);

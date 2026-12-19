@@ -4,8 +4,9 @@ Run `cargo run -- path/to/image.png` on macOS or native Wayland. Run
 `cargo run` without a path to print usage. Press lowercase `q` to quit.
 
 Opening a file, even a hidden one, keeps the viewer in single-image mode.
-Navigation keys have no effect. PureViewer supports JPEG, PNG, WebP, BMP,
-TIFF, ICO and the first frame of a GIF. Transparent areas appear black.
+Navigation keys have no effect. PureViewer supports HEIC/HEIF stills, JPEG, PNG,
+WebP, BMP, TIFF, ICO and the first frame of a GIF. Transparent areas
+appear black.
 
 Run `cargo run -- path/to/directory` to browse the visible images directly
 inside a directory. PureViewer sorts filenames by their bytes, comparing
@@ -65,6 +66,41 @@ the message. PureViewer does not preload other files or cache images on disk.
 If a file is missing, unreadable, unsupported or corrupt, the viewer stays
 open and shows a broken-image symbol, a short reason and the filename.
 Window controls remain available.
+
+### HEIC and HEIF still photos
+
+Open a local `.heic` or `.heif` file with `cargo run -- tests/heic/portrait.heic`,
+drop it into the viewer or browse its directory. PureViewer decodes the primary
+HEVC still directly. It ignores motion, depth and animation. Video files
+and other HEIF codecs are unsupported.
+
+Building requires a C compiler. macOS uses the system Image I/O framework.
+On Gentoo, install pkg-config and `media-libs/libheif` 1.17 or newer with
+the `de265` USE flag. Keep the system library and HEVC decoder installed
+and up to date. Without an HEVC decoder, expect an error placeholder.
+The Linux executable dynamically links libheif. Codec redistribution and
+bundle verification remain separate packaging checks.
+
+Output is 8-bit SDR with alpha. macOS draws into sRGB. On Gentoo, libheif
+converts to RGBA without a separate ICC conversion, so wide-gamut colors
+can differ. HDR gain maps are ignored. Container rotation and reflection
+take priority over EXIF. The EXIF fallback reads one primary-linked,
+single-extent block up to 256 KiB. Unusual metadata layouts may lose
+orientation. The reader accepts ordinary HEIC/HEIX still brands, including
+compatible MIF1 files, with 32-bit box sizes and up to 8 MiB of metadata.
+
+The image limits below also apply to uncropped dimensions, including
+ancillary images. A large auxiliary image can therefore cause rejection,
+and 48 MP stills exceed the current budget. Native decoder working memory
+can vary.
+
+For #70, browse `tests/heic`. The portrait and EXIF rotation fixtures show translucent
+red above blue. Both mirrored fixtures show blue on the left. The primary
+fixture shows red and blue despite the first item being green. Check that
+invalid and oversized entries allow navigation onward. Pending on both
+platforms are physical drops, file-manager launches and comparison with
+iPhone portrait, mirrored, wide-gamut and HDR photos. On Gentoo also
+check a system without the HEVC decoder.
 
 ### Photo orientation
 
