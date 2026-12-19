@@ -22,6 +22,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.next().is_some() {
         return Err("Usage: pureviewer <image-or-directory>".into());
     }
+    if let Err(error) = pureviewer::preferences::Store::for_user().and_then(|store| store.read()) {
+        eprintln!("Cannot load PureViewer preferences: {error}");
+    }
     let session = session::Session::open(path.into());
     let viewport = egui::ViewportBuilder::default()
         .with_app_id("pureviewer")
