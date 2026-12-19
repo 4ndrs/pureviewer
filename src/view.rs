@@ -45,6 +45,19 @@ pub struct View {
 }
 
 impl View {
+    pub fn cancel_pan(&mut self) {
+        self.panning = false;
+    }
+
+    pub fn fit_to_window(&mut self) {
+        self.zoom = Zoom::Fit;
+    }
+
+    pub fn actual_size(&mut self) {
+        self.zoom = Zoom::Manual(1.);
+        self.offset = Vec2::ZERO;
+    }
+
     pub fn reset_for_image_change(&mut self) {
         let fit = matches!(self.zoom, Zoom::Fit);
         *self = Self::default();
@@ -68,11 +81,8 @@ impl View {
                 } => match key {
                     Key::ArrowUp | Key::Plus => self.magnify(fit_zoom, 1.25, Vec2::ZERO),
                     Key::ArrowDown | Key::Minus => self.magnify(fit_zoom, 0.8, Vec2::ZERO),
-                    Key::Num0 => self.zoom = Zoom::Fit,
-                    Key::Num1 => {
-                        self.zoom = Zoom::Manual(1.);
-                        self.offset = Vec2::ZERO;
-                    }
+                    Key::Num0 => self.fit_to_window(),
+                    Key::Num1 => self.actual_size(),
                     _ => {}
                 },
                 Event::Zoom(factor) => self.magnify(fit_zoom, *factor, anchor),
