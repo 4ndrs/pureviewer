@@ -21,9 +21,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("Usage: pureviewer <image-or-directory>".into());
     }
     let viewport = egui::ViewportBuilder::default()
+        .with_app_id("pureviewer")
         .with_decorations(false)
         .with_resizable(true)
         .with_inner_size([480., 280.]);
+    #[cfg(target_os = "macos")]
+    let viewport = viewport.with_icon(eframe::icon_data::from_png_bytes(include_bytes!(
+        "../pureviewer.png"
+    ))?);
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
