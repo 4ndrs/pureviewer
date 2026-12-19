@@ -125,20 +125,7 @@ impl eframe::App for Viewer {
             }
         };
         let mut changed = std::mem::take(&mut self.initial_load);
-        ctx.input(|input| {
-            for event in &input.events {
-                if let egui::Event::Key {
-                    key,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } = event
-                    && modifiers.is_none()
-                {
-                    changed |= session.navigate(*key);
-                }
-            }
-        });
+        changed |= session.handle_navigation(ctx);
         if changed {
             self.loader
                 .request(session.current().to_owned(), Instant::now());
