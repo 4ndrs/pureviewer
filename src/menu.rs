@@ -50,7 +50,7 @@ impl Menu {
         let mut dismiss = ctx.input(|i| !i.focused || i.key_pressed(Key::Escape));
         // The viewer reads raw events after this, including on the dismissal frame.
         ctx.input_mut(|i| {
-            for event in i.events.drain(..) {
+            for event in &i.events {
                 if let egui::Event::Key {
                     key, pressed: true, ..
                 } = event
@@ -69,6 +69,14 @@ impl Menu {
                     moved = true;
                 }
             }
+            // Opening cancels pan. Keep tracking the next zoom anchor without
+            // passing through the press that dismissed the menu.
+            i.events.retain(|event| {
+                matches!(
+                    event,
+                    egui::Event::PointerMoved(_) | egui::Event::PointerGone
+                )
+            });
         });
         let size = (ctx.content_rect().size() - egui::Vec2::splat(16.)).max(egui::Vec2::splat(1.));
         let area = egui::Area::new("viewer menu".into())
@@ -247,5 +255,59 @@ mod tests {
             );
         }
         assert_eq!(action, Some(Action::Fit));
+    }
+
+    #[test]
+    fn wheel_after_dismissal_uses_latest_pointer_or_center_if_gone() {
+        use egui::{Rect, vec2};
+        let window = Rect::from_min_size(egui::Pos2::ZERO, vec2(400., 300.));
+        let cursor = pos2(350., 225.);
+        for gone in [false, true] {
+            let ctx = Context::default();
+            let mut menu = Menu::default();
+            let mut view = crate::view::View::default();
+            let mut frame = |event| {
+                let mut target = Rect::NOTHING;
+                let _ = ctx.run(
+                    RawInput {
+                        screen_rect: Some(window),
+                        events: vec![event],
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        assert_eq!(menu.show(ctx), None);
+                        target =
+                            ctx.input(|i| view.update(vec2(800., 600.), window, 1., &i.events));
+                    },
+                );
+                target
+            };
+            frame(Event::PointerMoved(pos2(100., 100.)));
+            let before = frame(press(Key::Num1));
+            frame(open());
+            assert_eq!(frame(Event::PointerMoved(cursor)), before);
+            if gone {
+                frame(Event::PointerGone);
+                assert_eq!(frame(press(Key::Escape)), before);
+            } else {
+                assert_eq!(
+                    frame(Event::PointerButton {
+                        pos: cursor,
+                        button: PointerButton::Primary,
+                        pressed: true,
+                        modifiers: Modifiers::NONE
+                    }),
+                    before
+                );
+            }
+            let after = frame(Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Line,
+                delta: vec2(0., 1.),
+                modifiers: Modifiers::NONE,
+            });
+            let anchor = if gone { window.center() } else { cursor };
+            assert!(after.width() > before.width());
+            assert_eq!(after.min + (anchor - before.min) * 1.25, anchor);
+        }
     }
 }
