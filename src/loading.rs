@@ -1,12 +1,12 @@
 mod heic;
 
+use image::{ImageDecoder, ImageError};
+use std::{io::ErrorKind, path::Path};
+
 pub fn is_heic(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("heic") || ext.eq_ignore_ascii_case("heif"))
 }
-
-use image::{ImageDecoder, ImageError};
-use std::{io::ErrorKind, path::Path};
 
 const BUDGET: u64 = 512 * 1024 * 1024;
 
@@ -228,6 +228,12 @@ fn decodes_primary_heic_still_at_its_display_size() {
 #[test]
 fn rejects_heic_above_the_texture_limit_and_malformed_input() {
     assert_eq!(
+        load(Path::new("tests/heic/oversized.heic"), 8192)
+            .unwrap_err()
+            .reason,
+        "Image too large"
+    );
+    assert_eq!(
         load(Path::new("tests/heic/split.heic"), 95)
             .unwrap_err()
             .reason,
@@ -255,4 +261,32 @@ fn distinguishes_missing_heic_from_an_unrelated_format() {
             .reason,
         "Unsupported image format"
     );
+}
+
+#[test]
+fn heic_orientation_is_applied_once_and_alpha_is_straight() {
+    for name in ["portrait.heic", "exif.heic", "other-transform.heic"] {
+        let path = Path::new("tests/heic").join(name);
+        let image = load(&path, 8192).unwrap();
+        assert_eq!(image.dimensions(), (64, 96), "{name}");
+        assert_eq!(display_dimensions(&path), Some([64., 96.]));
+        let top = image.get_pixel(8, 8);
+        assert!(
+            top[0] > 220 && (120..=135).contains(&top[3]),
+            "{name}: {top:?}"
+        );
+        assert!(image.get_pixel(8, 80)[2] > 220);
+    }
+    for name in ["mirror.heif", "exif-mirror.heic"] {
+        let mirrored = load(&Path::new("tests/heic").join(name), 8192).unwrap();
+        assert!(mirrored.get_pixel(8, 8)[2] > 220);
+        assert!(mirrored.get_pixel(80, 8)[0] > 220);
+    }
+}
+
+#[test]
+fn heic_primary_can_follow_another_still() {
+    let image = load(Path::new("tests/heic/primary.heic"), 8192).unwrap();
+    assert!(image.get_pixel(8, 8)[0] > 220);
+    assert!(image.get_pixel(80, 8)[2] > 220);
 }

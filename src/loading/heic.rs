@@ -1,3 +1,4 @@
+mod metadata;
 use super::{LoadError, fits_budget};
 use image::{DynamicImage, RgbaImage, metadata::Orientation};
 use std::{
@@ -38,7 +39,7 @@ impl Drop for Source {
 }
 
 // HEIF also carries AV1 and video. Only accept still-image HEVC brands.
-fn check_brand(path: &Path) -> Result<(), LoadError> {
+fn check_brand(path: &Path) -> Result<std::fs::File, LoadError> {
     let mut file = std::fs::File::open(path).map_err(|error| {
         LoadError::new(
             path,
@@ -62,7 +63,7 @@ fn check_brand(path: &Path) -> Result<(), LoadError> {
     if hevc(&header[8..12])
         || (&header[8..12] == b"mif1" && brands.as_chunks::<4>().0.iter().any(|brand| hevc(brand)))
     {
-        Ok(())
+        Ok(file)
     } else {
         Err(LoadError::new(path, "Unsupported image format"))
     }
@@ -71,14 +72,16 @@ fn check_brand(path: &Path) -> Result<(), LoadError> {
 impl Source {
     pub(super) fn open(path: &Path, max_side: usize) -> Result<Self, LoadError> {
         let invalid = || LoadError::new(path, "Invalid or corrupt image");
-        check_brand(path)?;
+        let mut file = check_brand(path)?;
+        let exif = metadata::inspect(&mut file, path, max_side)?;
         let name = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| invalid())?;
         let mut info = Info::default();
         // SAFETY: name and info are valid for this call and neither pointer is retained.
         let handle =
             NonNull::new(unsafe { pv_open(name.as_ptr(), &mut info) }).ok_or_else(invalid)?;
-        let orientation =
-            Orientation::from_exif(info.orientation as u8).unwrap_or(Orientation::NoTransforms);
+        let orientation = exif
+            .or_else(|| Orientation::from_exif(info.orientation as u8))
+            .unwrap_or(Orientation::NoTransforms);
         let source = Self {
             handle,
             info,

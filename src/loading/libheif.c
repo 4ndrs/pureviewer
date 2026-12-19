@@ -1,5 +1,4 @@
 #include <libheif/heif.h>
-#include <libheif/heif_properties.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -30,8 +29,13 @@ void pv_close(struct heif_image_handle *handle) {
 int pv_decode(struct heif_image_handle *handle, uint32_t width, uint32_t height, uint8_t *rgba) {
     if (!heif_have_decoder_for_format(heif_compression_HEVC)) return 2;
     struct heif_image *image = NULL;
-    if (heif_decode_image(handle, &image, heif_colorspace_RGB, heif_chroma_interleaved_RGBA, NULL).code)
-        return 1;
+    struct heif_decoding_options *options = heif_decoding_options_alloc();
+    if (!options) return 1;
+    options->strict_decoding = 1;
+    struct heif_error error = heif_decode_image(handle, &image, heif_colorspace_RGB,
+                                                heif_chroma_interleaved_RGBA, options);
+    heif_decoding_options_free(options);
+    if (error.code) return 1;
     int result = 1;
     int stride = 0;
     const uint8_t *plane = heif_image_get_plane_readonly(image, heif_channel_interleaved, &stride);
