@@ -1,3 +1,4 @@
+mod empty;
 mod loader;
 mod loading;
 mod placeholder;
@@ -13,16 +14,36 @@ use std::time::Instant;
 
 const LOADING_SIZE: [f32; 2] = [480., 280.];
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let mut args = std::env::args_os().skip(1);
-    let Some(path) = args.next() else {
-        println!("Usage: pureviewer <image-or-directory>");
-        return Ok(());
-    };
-    if args.next().is_some() {
-        return Err("Usage: pureviewer <image-or-directory>".into());
+const USAGE: &str = "Usage: pureviewer [image-or-directory]";
+
+#[derive(Debug, PartialEq)]
+enum Launch {
+    Empty,
+    Help,
+    Open(std::path::PathBuf),
+}
+
+fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, &'static str> {
+    let mut args = args.into_iter();
+    match (args.next(), args.next()) {
+        (None, None) => Ok(Launch::Empty),
+        (Some(arg), None) if arg == "--help" => Ok(Launch::Help),
+        (Some(arg), None) if !arg.as_encoded_bytes().starts_with(b"-") => {
+            Ok(Launch::Open(arg.into()))
+        }
+        _ => Err(USAGE),
     }
-    let session = session::Session::open(path.into());
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let session = match launch(std::env::args_os().skip(1))? {
+        Launch::Help => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        Launch::Open(path) => session::Session::open(path).map(Some),
+        Launch::Empty => Ok(None),
+    };
     let viewport = egui::ViewportBuilder::default()
         .with_app_id("pureviewer")
         .with_decorations(false)
@@ -38,7 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (output, drops) = wayland::setup(event_loop.owned_display_handle()).unwrap_or_default();
     #[cfg(target_os = "linux")]
     let viewport = match (&session, output) {
-        (Ok(session), Some(output)) => viewport.with_inner_size(startup_size(
+        (Ok(Some(session)), Some(output)) => viewport.with_inner_size(startup_size(
             session.current(),
             output.display,
             output.scale,
@@ -77,7 +98,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 struct Viewer {
     #[cfg(target_os = "linux")]
     drops: Option<wayland::Listener>,
-    session: Result<session::Session, loading::LoadError>,
+    session: Result<Option<session::Session>, loading::LoadError>,
     loader: Loader,
     initial_load: bool,
     requested_size: bool,
@@ -95,7 +116,7 @@ impl eframe::App for Viewer {
         [0., 0., 0., 1.]
     }
 
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         if let Some(command) = ctx.input(|input| {
             let fullscreen = input.viewport().fullscreen.unwrap_or(false);
             input
@@ -117,7 +138,18 @@ impl eframe::App for Viewer {
 
         // The backend supplies its texture limit with the first frame.
         let session = match &mut self.session {
-            Ok(session) => session,
+            Ok(Some(session)) => session,
+            Ok(None) => {
+                if let Some(path) =
+                    empty::show(ctx, || rfd::FileDialog::new().set_parent(frame).pick_file())
+                {
+                    self.session = session::Session::open(path).map(Some);
+                    self.initial_load = true;
+                    self.requested_size = true;
+                    ctx.request_repaint();
+                }
+                return;
+            }
             Err(error) => {
                 // Drain any worker from the previous session without uploading it.
                 self.loader.poll(ctx, Instant::now());
@@ -213,4 +245,13 @@ fn first_window_uses_oriented_pixels_before_the_first_frame() {
 fn slow_metadata_keeps_the_loading_window() {
     let (_sender, pending) = std::sync::mpsc::channel();
     assert_eq!(size_from_probe(pending, [2560., 1440.], 1.), [480., 280.]);
+}
+
+#[test]
+fn launch_without_a_path_is_empty_and_dot_slash_escapes_help() {
+    assert_eq!(launch([]), Ok(Launch::Empty));
+    assert_eq!(
+        launch(["./--help".into()]),
+        Ok(Launch::Open("./--help".into()))
+    );
 }
