@@ -2,6 +2,7 @@
 Type=Application
 Name=PureViewer
 Exec=pureviewer %f
+Icon=pureviewer
 Terminal=false
 Categories=Graphics;Viewer;
 MimeType=image/jpeg;image/png;image/webp;image/bmp;image/tiff;image/vnd.microsoft.icon;image/gif;

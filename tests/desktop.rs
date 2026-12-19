@@ -27,3 +27,12 @@ fn desktop_entry_advertises_the_supported_image_formats() {
         ]
     );
 }
+
+#[test]
+fn desktop_icon_is_a_square_transparent_png() {
+    let entry = include_str!("../pureviewer.desktop");
+    assert!(entry.lines().any(|line| line == "Icon=pureviewer"));
+    let icon = image::open(concat!(env!("CARGO_MANIFEST_DIR"), "/pureviewer.png")).unwrap();
+    assert_eq!((icon.width(), icon.height()), (512, 512));
+    assert_eq!(icon.to_rgba8().get_pixel(0, 0)[3], 0);
+}

@@ -178,6 +178,7 @@ cargo build --release --locked
 desktop-file-validate pureviewer.desktop
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 install -Dm755 target/release/pureviewer "$HOME/.local/bin/pureviewer"
+install -Dm644 pureviewer.png "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/512x512/apps/pureviewer.png"
 install -Dm644 pureviewer.desktop "$apps/pureviewer.desktop"
 update-desktop-database "$apps"
 ```
@@ -196,11 +197,10 @@ xdg-mime default pureviewer.desktop image/png
 
 ### Verification for issue #11
 
-The desktop entry passed `desktop-file-validate`. On macOS, launching
-the binary directly with a copy of the 4 × 4 PNG named `red image.png`
-produced a 2 × 2 point window on Retina.
-
-Pending on Gentoo/Wayland, put two visibly different images in one
+On macOS, run `cargo run -- pureviewer.png` and check the kitten in the Dock.
+On Gentoo/Wayland, check the kitten beside PureViewer in **Open With**.
+Leave any option to remember the selection unchecked to preserve your defaults.
+Put two visibly different images in one
 directory. Use **Open With** on a filename containing spaces. Check
 that the selected image opens without a terminal, Right and Space leave
 it unchanged in single-image mode, and `q` closes the viewer.
