@@ -201,6 +201,19 @@ xdg-mime query default image/png
 xdg-mime default pureviewer.desktop image/png
 ```
 
+### Desktop name (#45)
+
+PureViewer keeps the executable and Wayland app ID lowercase. On Gentoo
+with Hyprland, GIO resolved the launcher name as **PureViewer** and
+`hyprctl clients` reported title `PureViewer`, class `pureviewer` and
+native Wayland.
+
+On macOS, both `cargo run -- tests/images/red.png` and
+`target/debug/pureviewer tests/images/red.png` showed **PureViewer** in
+the active menu bar. macOS still reported the unbundled executable as
+`pureviewer` through NSWorkspace. Repeat the menu check when
+`PureViewer.app` is available (#19).
+
 ### Verification for issue #11
 
 On macOS, run `cargo run -- pureviewer.png` and check the kitten in the Dock.
