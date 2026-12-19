@@ -210,3 +210,13 @@ Put two visibly different images in one
 directory. Use **Open With** on a filename containing spaces. Check
 that the selected image opens without a terminal, Right and Space leave
 it unchanged in single-image mode, and `q` closes the viewer.
+
+### Checking native macOS corners (#44)
+
+On macOS, AppKit clips the image to the window's rounded corners. Open a
+bright image against a dark desktop and check that the image reaches the
+edges without a title bar, buttons or padding. Check the shadow and resize
+from edges and corners. Press `0` and drag to move the window, then zoom
+until the image overflows. Drag to pan and Command-drag to move. Toggle
+fullscreen with `f`, then leave with Escape and check that the rounded
+corners and original content bounds return.
