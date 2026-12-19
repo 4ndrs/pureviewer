@@ -1,0 +1,140 @@
+use super::{LoadError, fits_budget};
+use image::{DynamicImage, RgbaImage, metadata::Orientation};
+use std::{
+    ffi::{CString, c_char, c_void},
+    io::{ErrorKind, Read},
+    path::Path,
+    ptr::NonNull,
+};
+
+unsafe extern "C" {
+    fn pv_open(path: *const c_char, info: &mut Info) -> *mut c_void;
+    fn pv_close(source: *mut c_void);
+    fn pv_decode(source: *mut c_void, width: u32, height: u32, rgba: *mut u8) -> i32;
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct Info {
+    width: u32,
+    height: u32,
+    orientation: u32,
+    premultiplied: u32,
+    coded_width: u32,
+    coded_height: u32,
+}
+
+pub(super) struct Source {
+    handle: NonNull<c_void>,
+    info: Info,
+    orientation: Orientation,
+}
+
+impl Drop for Source {
+    fn drop(&mut self) {
+        // SAFETY: this is the unique owner of the retained native source.
+        unsafe { pv_close(self.handle.as_ptr()) };
+    }
+}
+
+// HEIF also carries AV1 and video. Only accept still-image HEVC brands.
+fn check_brand(path: &Path) -> Result<(), LoadError> {
+    let mut file = std::fs::File::open(path).map_err(|error| {
+        LoadError::new(
+            path,
+            match error.kind() {
+                ErrorKind::NotFound => "File not found",
+                ErrorKind::PermissionDenied => "Permission denied",
+                _ => "Could not read image",
+            },
+        )
+    })?;
+    let invalid = || LoadError::new(path, "Invalid or corrupt image");
+    let mut header = [0; 16];
+    file.read_exact(&mut header).map_err(|_| invalid())?;
+    let size = u32::from_be_bytes(header[..4].try_into().unwrap());
+    if &header[4..8] != b"ftyp" || !(16..=4096).contains(&size) || !size.is_multiple_of(4) {
+        return Err(invalid());
+    }
+    let mut brands = vec![0; size as usize - 16];
+    file.read_exact(&mut brands).map_err(|_| invalid())?;
+    let hevc = |brand: &[u8]| matches!(brand, b"heic" | b"heix");
+    if hevc(&header[8..12])
+        || (&header[8..12] == b"mif1" && brands.as_chunks::<4>().0.iter().any(|brand| hevc(brand)))
+    {
+        Ok(())
+    } else {
+        Err(LoadError::new(path, "Unsupported image format"))
+    }
+}
+
+impl Source {
+    pub(super) fn open(path: &Path, max_side: usize) -> Result<Self, LoadError> {
+        let invalid = || LoadError::new(path, "Invalid or corrupt image");
+        check_brand(path)?;
+        let name = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| invalid())?;
+        let mut info = Info::default();
+        // SAFETY: name and info are valid for this call and neither pointer is retained.
+        let handle =
+            NonNull::new(unsafe { pv_open(name.as_ptr(), &mut info) }).ok_or_else(invalid)?;
+        let orientation =
+            Orientation::from_exif(info.orientation as u8).unwrap_or(Orientation::NoTransforms);
+        let source = Self {
+            handle,
+            info,
+            orientation,
+        };
+        let (w, h) = (source.info.width, source.info.height);
+        if w == 0 || h == 0 {
+            return Err(invalid());
+        }
+        let (cw, ch) = (source.info.coded_width, source.info.coded_height);
+        if w.max(h).max(cw).max(ch) as usize > max_side
+            || !fits_budget(w, h, image::ColorType::Rgba8)
+            || !fits_budget(cw, ch, image::ColorType::Rgba8)
+        {
+            return Err(LoadError::new(path, "Image too large"));
+        }
+        Ok(source)
+    }
+
+    #[cfg(any(test, target_os = "linux"))]
+    pub(super) fn dimensions(&self) -> [f32; 2] {
+        let (w, h) = (self.info.width as f32, self.info.height as f32);
+        if self.orientation.to_exif() >= 5 {
+            [h, w]
+        } else {
+            [w, h]
+        }
+    }
+
+    pub(super) fn decode(self, path: &Path) -> Result<RgbaImage, LoadError> {
+        let (w, h) = (self.info.width, self.info.height);
+        let mut pixels = RgbaImage::new(w, h);
+        // SAFETY: the live source writes at most w*h RGBA pixels into this buffer.
+        let result = unsafe { pv_decode(self.handle.as_ptr(), w, h, pixels.as_mut_ptr()) };
+        if result != 0 {
+            return Err(LoadError::new(
+                path,
+                if result == 2 {
+                    "HEVC decoder unavailable"
+                } else {
+                    "Invalid or corrupt image"
+                },
+            ));
+        }
+        if self.info.premultiplied != 0 {
+            for pixel in pixels.pixels_mut() {
+                let alpha = u32::from(pixel[3]);
+                if (1..255).contains(&alpha) {
+                    for value in &mut pixel.0[..3] {
+                        *value = ((u32::from(*value) * 255 + alpha / 2) / alpha).min(255) as u8;
+                    }
+                }
+            }
+        }
+        let mut image = DynamicImage::ImageRgba8(pixels);
+        image.apply_orientation(self.orientation);
+        Ok(image.into_rgba8())
+    }
+}

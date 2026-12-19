@@ -1,3 +1,10 @@
+mod heic;
+
+pub fn is_heic(path: &Path) -> bool {
+    path.extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("heic") || ext.eq_ignore_ascii_case("heif"))
+}
+
 use image::{ImageDecoder, ImageError};
 use std::{io::ErrorKind, path::Path};
 
@@ -65,6 +72,9 @@ pub fn display_dimensions(path: &Path) -> Option<[f32; 2]> {
     if !path.is_file() {
         return None;
     }
+    if is_heic(path) {
+        return Some(heic::Source::open(path, usize::MAX).ok()?.dimensions());
+    }
     let (decoder, orientation) = open(path, usize::MAX).ok()?;
     let (width, height) = decoder.dimensions();
     let dimensions = match orientation {
@@ -75,6 +85,9 @@ pub fn display_dimensions(path: &Path) -> Option<[f32; 2]> {
 }
 
 pub fn load(path: &Path, max_side: usize) -> Result<image::RgbaImage, LoadError> {
+    if is_heic(path) {
+        return heic::Source::open(path, max_side)?.decode(path);
+    }
     open(path, max_side)
         .and_then(|(decoder, orientation)| {
             let pixels = image::DynamicImage::from_decoder(decoder)?.into_rgba8();
@@ -200,4 +213,46 @@ fn exif_orientation_sets_display_dimensions_and_corner_positions_once() {
             .map(|(x, y)| image.get_pixel(x, y)[0]);
         assert_eq!(actual, corners, "{tag}");
     }
+}
+
+#[test]
+fn decodes_primary_heic_still_at_its_display_size() {
+    let path = Path::new("tests/heic/split.heic");
+    let image = load(path, 96).unwrap();
+    assert_eq!(image.dimensions(), (96, 64));
+    assert!(image.get_pixel(8, 8)[0] > 220);
+    assert!(image.get_pixel(80, 8)[2] > 220);
+    assert_eq!(display_dimensions(path), Some([96., 64.]));
+}
+
+#[test]
+fn rejects_heic_above_the_texture_limit_and_malformed_input() {
+    assert_eq!(
+        load(Path::new("tests/heic/split.heic"), 95)
+            .unwrap_err()
+            .reason,
+        "Image too large"
+    );
+    assert_eq!(
+        load(Path::new("tests/heic/invalid.heif"), 8192)
+            .unwrap_err()
+            .reason,
+        "Invalid or corrupt image"
+    );
+}
+
+#[test]
+fn distinguishes_missing_heic_from_an_unrelated_format() {
+    assert_eq!(
+        load(Path::new("tests/heic/missing.heic"), 8192)
+            .unwrap_err()
+            .reason,
+        "File not found"
+    );
+    assert_eq!(
+        load(Path::new("tests/heic/other.heic"), 8192)
+            .unwrap_err()
+            .reason,
+        "Unsupported image format"
+    );
 }

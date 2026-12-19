@@ -13,3 +13,7 @@ calloop-wayland-source = "0.4"
 url = "2"
 wayland-client = { version = "0.31", features = ["system"] }
 winit = { version = "0.30", default-features = false, features = ["wayland", "rwh_06"] }
+
+[build-dependencies]
+cc = "1"
+pkg-config = "0.3"
