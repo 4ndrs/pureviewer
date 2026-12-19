@@ -25,5 +25,6 @@ See `docs/agents/domain.md`.
 
 ## Manual testing
 
+- Run PR jobs only for owner-authored branches in this repository. Review external PRs manually and keep fork workflow approval required for all external contributors. Pushes to main still run Rust CI.
 - Rust CI runs formatting, Clippy and tests on Linux and macOS. Record remaining desktop checks in the PR and add needs-testing after CI passes.
 - The owner applies tested after manual verification or changes-requested for revisions. The approval workflow records the tested SHA and clears tested on updates. Match the current SHA to the owner event and workflow record before merging on explicit instruction. Reapply tested after retesting a new revision.
