@@ -99,6 +99,19 @@ You can still quit with `q`.
 | Escape | Leave fullscreen. Does nothing when windowed. |
 | Lowercase `q` or Command-Q (macOS) | Quit directly in either mode |
 
+Right-click an image (secondary click on macOS) to open the context menu.
+Click an action or use Up and Down followed by Enter. Choose Fit to Window,
+Actual Size, Fullscreen or Close. Escape or a click outside dismisses the
+menu without changing the view. Scroll in a short window to reach more items.
+
+### Context menu checks
+
+On macOS and Gentoo with Hyprland, zoom and pan an image, enter fullscreen,
+then open the menu near each corner. Dismiss with Escape and an outside
+click. Check that the image, position, zoom and fullscreen state stay put.
+Repeat in a small window. Try each action with both mouse and keyboard,
+checking that Close leaves a separately launched viewer open.
+
 ## Inspecting an image
 
 | Input | Action |

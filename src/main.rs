@@ -1,5 +1,6 @@
 mod loader;
 mod loading;
+mod menu;
 mod placeholder;
 mod session;
 mod view;
@@ -58,6 +59,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(Box::new(Viewer {
             #[cfg(target_os = "linux")]
             drops,
+            menu: Default::default(),
             session,
             loader,
             initial_load: true,
@@ -77,6 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 struct Viewer {
     #[cfg(target_os = "linux")]
     drops: Option<wayland::Listener>,
+    menu: menu::Menu,
     session: Result<session::Session, loading::LoadError>,
     loader: Loader,
     initial_load: bool,
@@ -96,6 +99,35 @@ impl eframe::App for Viewer {
     }
 
     fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
+        if session::replace_from_drop(&mut self.session, &files) {
+            self.menu = Default::default();
+            if self.session.is_err() {
+                self.loader.clear();
+            }
+            self.initial_load = true;
+            self.requested_size = true;
+        }
+
+        if !self.initial_load
+            && self.loader.showing_image()
+            && let Ok(session) = &mut self.session
+        {
+            if ctx.input(|i| i.pointer.secondary_pressed()) {
+                session.view.cancel_pan();
+            }
+            match self.menu.show(ctx) {
+                Some(menu::Action::Fit) => session.view.fit_to_window(),
+                Some(menu::Action::Actual) => session.view.actual_size(),
+                Some(menu::Action::Fullscreen) => {
+                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(
+                        !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)),
+                    ))
+                }
+                Some(menu::Action::Close) => ctx.send_viewport_cmd(ViewportCommand::Close),
+                None => {}
+            }
+        }
         if let Some(command) = ctx.input(|input| {
             let fullscreen = input.viewport().fullscreen.unwrap_or(false);
             input
@@ -104,15 +136,6 @@ impl eframe::App for Viewer {
                 .find_map(|event| window::command(event, fullscreen))
         }) {
             ctx.send_viewport_cmd(command);
-        }
-
-        let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
-        if session::replace_from_drop(&mut self.session, &files) {
-            if self.session.is_err() {
-                self.loader.clear();
-            }
-            self.initial_load = true;
-            self.requested_size = true;
         }
 
         // The backend supplies its texture limit with the first frame.
