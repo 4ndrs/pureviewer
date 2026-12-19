@@ -210,3 +210,29 @@ Put two visibly different images in one
 directory. Use **Open With** on a filename containing spaces. Check
 that the selected image opens without a terminal, Right and Space leave
 it unchanged in single-image mode, and `q` closes the viewer.
+
+## Preferences
+
+To edit preferences, close PureViewer, create the directory if needed and
+save a UTF-8 text file at the following location for your system.
+
+- Gentoo uses `$XDG_CONFIG_HOME/pureviewer/preferences.toml`, falling back
+  to `~/.config/pureviewer/preferences.toml` if XDG_CONFIG_HOME is unset or relative.
+- macOS uses `~/Library/Application Support/PureViewer/preferences.toml`.
+
+Missing files and omitted settings use these defaults.
+
+```toml
+remember_recent_images = true
+thumbnail_size = 256
+```
+
+Set `remember_recent_images` to `false` to disable recording. Thumbnail sizes
+are 128, 192, 256, 320, 384 or 512 logical pixels. These settings prepare
+for recent images (#51) and the gallery (#47). Their menu controls and
+history storage are still pending. No image paths belong in this file.
+
+PureViewer checks the file at launch and reports errors in the terminal.
+Invalid preferences leave the viewer usable and block recording and automatic
+saves until you fix the file. Changes through the preferences API save
+immediately and other windows read the latest values on their next access.

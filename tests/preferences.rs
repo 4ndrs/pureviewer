@@ -1,0 +1,100 @@
+use pureviewer::preferences::Store;
+
+#[test]
+fn missing_file_uses_defaults_without_creating_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let prefs = Store::new(path.clone()).read().unwrap();
+    assert!(prefs.remember_recent_images);
+    assert_eq!(prefs.thumbnail_size, 256);
+    assert!(!path.exists());
+}
+
+#[test]
+fn partial_file_defaults_only_missing_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "remember_recent_images = false").unwrap();
+    let prefs = Store::new(path).read().unwrap();
+    assert!(!prefs.remember_recent_images);
+    assert_eq!(prefs.thumbnail_size, 256);
+}
+
+#[test]
+fn independent_windows_preserve_concurrent_changes_across_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "other = 1\n").unwrap();
+    let running = Store::new(path.clone());
+    assert!(running.read().unwrap().remember_recent_images);
+    std::thread::scope(|s| {
+        s.spawn(|| Store::new(path.clone()).set_history(false).unwrap());
+        s.spawn(|| Store::new(path.clone()).set_thumbnail_size(128).unwrap());
+    });
+    assert!(!running.read().unwrap().remember_recent_images);
+    assert_eq!(Store::new(path.clone()).read().unwrap().thumbnail_size, 128);
+    assert!(std::fs::read_to_string(path).unwrap().contains("other = 1"));
+}
+
+#[test]
+fn invalid_preferences_block_writes_and_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    for text in ["[", "thumbnail_size = 0", "remember_recent_images = 1"] {
+        std::fs::write(&path, text).unwrap();
+        assert!(store.read().is_err());
+        assert!(store.set_history(true).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+    }
+    let impossible = Store::new(path.join("preferences.toml"));
+    assert!(impossible.set_history(false).is_err());
+}
+
+#[test]
+fn disabling_history_stops_other_instances_before_their_next_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let running = Store::new(path.clone());
+    let mut count = 0;
+    running
+        .with_history_enabled(|| {
+            count += 1;
+            Ok(())
+        })
+        .unwrap();
+    Store::new(path).set_history(false).unwrap();
+    running
+        .with_history_enabled(|| {
+            count += 1;
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(count, 1);
+}
+
+#[test]
+fn only_gallery_sizes_can_be_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    for size in [128, 192, 256, 320, 384, 512] {
+        store.set_thumbnail_size(size).unwrap();
+        assert_eq!(store.read().unwrap().thumbnail_size, size);
+    }
+    for size in [0, 129, u32::MAX] {
+        assert!(store.set_thumbnail_size(size).is_err());
+    }
+    assert_eq!(store.read().unwrap().thumbnail_size, 512);
+}
+
+#[test]
+fn malformed_file_does_not_leak_contents_or_allow_recording() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "private text").unwrap();
+    let store = Store::new(path);
+    let error = store
+        .with_history_enabled(|| panic!("must not record"))
+        .unwrap_err();
+    assert!(!error.to_string().contains("private text"));
+}
