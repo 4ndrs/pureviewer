@@ -30,7 +30,10 @@ impl LoadError {
     }
 }
 
-pub fn load(path: &Path, max_side: usize) -> Result<image::RgbaImage, LoadError> {
+fn open(
+    path: &Path,
+    max_side: usize,
+) -> image::ImageResult<(impl ImageDecoder, image::metadata::Orientation)> {
     image::ImageReader::open(path)
         .map_err(ImageError::IoError)
         .and_then(|mut reader| {
@@ -52,6 +55,28 @@ pub fn load(path: &Path, max_side: usize) -> Result<image::RgbaImage, LoadError>
             let orientation = decoder
                 .orientation()
                 .unwrap_or(image::metadata::Orientation::NoTransforms);
+            Ok((decoder, orientation))
+        })
+}
+
+#[cfg(any(test, target_os = "linux"))]
+pub fn display_dimensions(path: &Path) -> Option<[f32; 2]> {
+    use image::metadata::Orientation::*;
+    if !path.is_file() {
+        return None;
+    }
+    let (decoder, orientation) = open(path, usize::MAX).ok()?;
+    let (width, height) = decoder.dimensions();
+    let dimensions = match orientation {
+        Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH => [height, width],
+        _ => [width, height],
+    };
+    Some(dimensions.map(|side| side as f32))
+}
+
+pub fn load(path: &Path, max_side: usize) -> Result<image::RgbaImage, LoadError> {
+    open(path, max_side)
+        .and_then(|(decoder, orientation)| {
             let pixels = image::DynamicImage::from_decoder(decoder)?.into_rgba8();
             let mut image = image::DynamicImage::ImageRgba8(pixels);
             image.apply_orientation(orientation);

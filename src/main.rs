@@ -11,6 +11,8 @@ use eframe::egui::{self, Color32, Rect, ViewportCommand};
 use loader::{Content, Loader};
 use std::time::Instant;
 
+const LOADING_SIZE: [f32; 2] = [480., 280.];
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args_os().skip(1);
     let Some(path) = args.next() else {
@@ -20,24 +22,33 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.next().is_some() {
         return Err("Usage: pureviewer <image-or-directory>".into());
     }
+    let session = session::Session::open(path.into());
     let viewport = egui::ViewportBuilder::default()
         .with_app_id("pureviewer")
         .with_decorations(false)
         .with_resizable(true)
-        .with_inner_size([480., 280.]);
+        .with_inner_size(LOADING_SIZE);
     #[cfg(target_os = "macos")]
     let viewport = viewport.with_icon(eframe::icon_data::from_png_bytes(include_bytes!(
         "../pureviewer.png"
     ))?);
+    #[cfg(target_os = "linux")]
+    let event_loop = winit::event_loop::EventLoop::with_user_event().build()?;
+    #[cfg(target_os = "linux")]
+    let (output, drops) = wayland::setup(event_loop.owned_display_handle()).unwrap_or_default();
+    #[cfg(target_os = "linux")]
+    let viewport = match (&session, output) {
+        (Ok(session), Some(output)) => viewport.with_inner_size(startup_size(
+            session.current(),
+            output.display,
+            output.scale,
+        )),
+        _ => viewport,
+    };
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
     };
-    #[cfg(target_os = "linux")]
-    let event_loop = winit::event_loop::EventLoop::with_user_event().build()?;
-    #[cfg(target_os = "linux")]
-    let drops = wayland::listen(event_loop.owned_display_handle());
-
     let create: eframe::AppCreator<'_> = Box::new(move |cc| {
         cc.egui_ctx
             .options_mut(|options| options.zoom_with_keyboard = false);
@@ -47,7 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Ok(Box::new(Viewer {
             #[cfg(target_os = "linux")]
             drops,
-            session: session::Session::open(path.into()),
+            session,
             loader,
             initial_load: true,
             requested_size: false,
@@ -165,4 +176,41 @@ impl eframe::App for Viewer {
             Color32::WHITE,
         );
     }
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn startup_size(path: &std::path::Path, display: [f32; 2], scale: f32) -> [f32; 2] {
+    // Slow storage must not hold up the first frame indefinitely.
+    let path = path.to_owned();
+    let (sender, pending) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        if let Some(size) = loading::display_dimensions(&path) {
+            let _ = sender.send(size);
+        }
+    });
+    size_from_probe(pending, display, scale)
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn size_from_probe(
+    pending: std::sync::mpsc::Receiver<[f32; 2]>,
+    display: [f32; 2],
+    scale: f32,
+) -> [f32; 2] {
+    pending
+        .recv_timeout(std::time::Duration::from_millis(100))
+        .map(|image| view::initial_size(image, scale, display))
+        .unwrap_or(LOADING_SIZE)
+}
+
+#[test]
+fn first_window_uses_oriented_pixels_before_the_first_frame() {
+    let path = std::path::Path::new("tests/images/corners-rotate.png");
+    assert_eq!(startup_size(path, [2560., 1440.], 1.), [2., 3.]);
+}
+
+#[test]
+fn slow_metadata_keeps_the_loading_window() {
+    let (_sender, pending) = std::sync::mpsc::channel();
+    assert_eq!(size_from_probe(pending, [2560., 1440.], 1.), [480., 280.]);
 }
