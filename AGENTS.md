@@ -22,3 +22,8 @@ See `docs/agents/domain.md`.
 - Use the Matt Pocock TDD skill for testable behavior. Start with a failing behavior test, implement the smallest passing change, then refactor.
 - Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`. Record manual checks for appearance, input, and platform behavior, including any checks still pending.
 - Commit Cargo.lock with application dependency changes. Use Conventional Commits and update documentation alongside behavior changes.
+
+## Manual testing
+
+- Rust CI runs formatting, Clippy and tests on Linux and macOS. Record remaining desktop checks in the PR and add needs-testing after CI passes.
+- The owner applies tested after manual verification or changes-requested for revisions. The approval workflow records the tested SHA and clears tested on updates. Match the current SHA to the owner event and workflow record before merging on explicit instruction. Reapply tested after retesting a new revision.
