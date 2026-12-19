@@ -1,39 +1,300 @@
-use eframe::egui;
-use guth_wayland_dnd::{DndEvent, DropAction};
+//! Register before eframe's clipboard. Hyprland routes drag events to the
+//! first data device on the connection, even if it only handles selections.
+use std::{
+    io::Read,
+    os::{fd::AsFd, unix::net::UnixStream},
+    path::PathBuf,
+    sync::{Mutex, mpsc},
+    thread,
+    time::{Duration, Instant},
+};
 
-#[test]
-fn wayland_drop_keeps_all_paths_together_for_session_validation() {
-    let mut input = egui::RawInput::default();
-    let paths = vec!["one image.png".into(), "album".into()];
-    let event = DndEvent::Dropped {
-        paths: paths.clone(),
-        x: 0.,
-        y: 0.,
-        action: DropAction::Copy,
-        completion_id: None,
-        actions: Default::default(),
-    };
-    forward_drop(event, &mut input);
-    let received: Vec<_> = input
-        .dropped_files
-        .into_iter()
-        .map(|file| file.path.unwrap())
-        .collect();
-    assert_eq!(received, paths);
+use calloop::{EventLoop, channel};
+use calloop_wayland_source::WaylandSource;
+use eframe::egui;
+use wayland_client::{
+    Connection, Dispatch, EventQueue, Proxy, QueueHandle, WEnum,
+    backend::Backend,
+    delegate_noop, event_created_child,
+    globals::{GlobalListContents, registry_queue_init},
+    protocol::{
+        wl_data_device::{self, WlDataDevice},
+        wl_data_device_manager::{DndAction, WlDataDeviceManager},
+        wl_data_offer::{self, WlDataOffer},
+        wl_registry,
+        wl_seat::WlSeat,
+    },
+};
+use winit::{
+    event_loop::OwnedDisplayHandle,
+    raw_window_handle::{HasDisplayHandle, RawDisplayHandle},
+};
+
+const MIME: &str = "text/uri-list";
+
+pub struct Receiver {
+    queue: EventQueue<State>,
+    connection: Connection,
+    display: OwnedDisplayHandle,
 }
 
-pub fn forward_drop(event: DndEvent, input: &mut egui::RawInput) {
-    if let DndEvent::Dropped {
-        paths,
-        action: DropAction::Copy,
-        ..
-    } = event
-    {
-        input
-            .dropped_files
-            .extend(paths.into_iter().map(|path| egui::DroppedFile {
+pub fn listen(display: OwnedDisplayHandle) -> Option<Receiver> {
+    let RawDisplayHandle::Wayland(raw) = display.display_handle().ok()?.as_raw() else {
+        return None;
+    };
+    // SAFETY: the owned winit display outlives the queue and worker.
+    let backend = unsafe { Backend::from_foreign_display(raw.display.as_ptr().cast()) };
+    let connection = Connection::from_backend(backend);
+    let (globals, queue) = registry_queue_init::<State>(&connection).ok()?;
+    let qh = queue.handle();
+    let manager: WlDataDeviceManager = globals.bind(&qh, 1..=3, ()).ok()?;
+    let seat: WlSeat = globals.bind(&qh, 1..=1, ()).ok()?;
+    manager.get_data_device(&seat, &qh, ());
+    connection.flush().ok()?;
+    Some(Receiver {
+        display,
+        connection,
+        queue,
+    })
+}
+
+pub struct Listener {
+    paths: mpsc::Receiver<PathBuf>,
+    stop: channel::Sender<()>,
+    worker: Option<thread::JoinHandle<()>>,
+    _display: OwnedDisplayHandle,
+}
+
+impl Receiver {
+    pub fn attach(self, ctx: egui::Context) -> Listener {
+        let (send, paths) = mpsc::channel();
+        let (stop, shutdown) = channel::channel();
+        let worker = thread::spawn(move || {
+            let mut state = State {
+                send,
+                ctx,
+                drag: None,
+            };
+            if let Err(error) = state.run(self.connection, self.queue, shutdown) {
+                eprintln!("Wayland drop handling stopped: {error}");
+            }
+        });
+        Listener {
+            paths,
+            stop,
+            worker: Some(worker),
+            _display: self.display,
+        }
+    }
+}
+
+impl Listener {
+    pub fn forward(&self, input: &mut egui::RawInput) {
+        if let Some(path) = self.paths.try_iter().last() {
+            input.dropped_files.push(egui::DroppedFile {
                 path: Some(path),
                 ..Default::default()
-            }));
+            });
+        }
+    }
+}
+
+impl Drop for Listener {
+    fn drop(&mut self) {
+        let _ = self.stop.send(());
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
+}
+
+struct State {
+    send: mpsc::Sender<PathBuf>,
+    ctx: egui::Context,
+    drag: Option<WlDataOffer>,
+}
+
+impl State {
+    fn run(
+        &mut self,
+        connection: Connection,
+        queue: EventQueue<Self>,
+        shutdown: channel::Channel<()>,
+    ) -> calloop::Result<()> {
+        let mut events = EventLoop::try_new()?;
+        let signal = events.get_signal();
+        events
+            .handle()
+            .insert_source(shutdown, move |_, _, _| signal.stop())?;
+        WaylandSource::new(connection, queue).insert(events.handle())?;
+        events.run(None, self, |_| {})
+    }
+}
+
+delegate_noop!(State: ignore WlSeat);
+delegate_noop!(State: WlDataDeviceManager);
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+struct Offer {
+    files: bool,
+    supports_copy: Option<bool>,
+    action: Option<WEnum<DndAction>>,
+}
+
+impl Dispatch<WlDataOffer, Mutex<Offer>> for State {
+    fn event(
+        _: &mut Self,
+        _: &WlDataOffer,
+        event: wl_data_offer::Event,
+        data: &Mutex<Offer>,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        let mut offer = data.lock().unwrap();
+        match event {
+            wl_data_offer::Event::Offer { mime_type } => offer.files |= mime_type == MIME,
+            wl_data_offer::Event::SourceActions { source_actions } => {
+                offer.supports_copy = Some(
+                    matches!(source_actions, WEnum::Value(actions) if actions.contains(DndAction::Copy)),
+                )
+            }
+            wl_data_offer::Event::Action { dnd_action } => offer.action = Some(dnd_action),
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<WlDataDevice, ()> for State {
+    event_created_child!(State, WlDataDevice, [
+        wl_data_device::EVT_DATA_OFFER_OPCODE => (WlDataOffer, Mutex::<Offer>::default())
+    ]);
+
+    fn event(
+        state: &mut Self,
+        _: &WlDataDevice,
+        event: wl_data_device::Event,
+        _: &(),
+        conn: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use wl_data_device::Event;
+        match event {
+            Event::Selection { id: Some(offer) } => offer.destroy(),
+            Event::Enter {
+                id: Some(offer),
+                serial,
+                ..
+            } => {
+                let mut data = offer.data::<Mutex<Offer>>().unwrap().lock().unwrap();
+                if !data.files || data.supports_copy == Some(false) {
+                    offer.accept(serial, None);
+                    offer.destroy();
+                    return;
+                }
+                offer.accept(serial, Some(MIME.into()));
+                if offer.version() >= 3 {
+                    // Hyprland can send its initial Move before Enter and never
+                    // send another action. Only trust actions after negotiation.
+                    data.action = None;
+                    offer.set_actions(DndAction::Copy, DndAction::Copy);
+                }
+                drop(data);
+                state.drag = Some(offer);
+            }
+            Event::Leave => {
+                if let Some(offer) = state.drag.take() {
+                    offer.destroy();
+                }
+            }
+            Event::Drop => {
+                let Some(offer) = state.drag.take() else {
+                    return;
+                };
+                let data = *offer.data::<Mutex<Offer>>().unwrap().lock().unwrap();
+                let confirmed = data.action == Some(WEnum::Value(DndAction::Copy));
+                if data.supports_copy != Some(false)
+                    && (confirmed || data.action.is_none())
+                    && let Some(path) = receive(conn, &offer)
+                {
+                    // Never acknowledge an unconfirmed action as a successful move.
+                    if confirmed {
+                        offer.finish();
+                    }
+                    let _ = state.send.send(path);
+                    state.ctx.request_repaint();
+                }
+                offer.destroy();
+            }
+            _ => {}
+        }
+    }
+}
+
+fn receive(conn: &Connection, offer: &WlDataOffer) -> Option<PathBuf> {
+    let (mut reader, writer) = UnixStream::pair().ok()?;
+    offer.receive(MIME.into(), writer.as_fd());
+    drop(writer);
+    conn.flush().ok()?;
+    // Bound a stalled or oversized transfer on the dedicated drop thread.
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut bytes = Vec::new();
+    let mut buf = [0; 4096];
+    loop {
+        reader
+            .set_read_timeout(Some(deadline.checked_duration_since(Instant::now())?))
+            .ok()?;
+        let n = reader.read(&mut buf).ok()?;
+        if n == 0 {
+            break;
+        }
+        bytes.extend_from_slice(&buf[..n]);
+        if bytes.len() > 65536 {
+            return None;
+        }
+    }
+    single_file(&bytes)
+}
+
+fn single_file(bytes: &[u8]) -> Option<PathBuf> {
+    let mut entries = std::str::from_utf8(bytes)
+        .ok()?
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'));
+    let uri = entries.next()?;
+    if entries.next().is_some() || !uri.get(..6)?.eq_ignore_ascii_case("file:/") {
+        return None;
+    }
+    let url = url::Url::parse(uri).ok()?;
+    if url.query().is_some() || url.fragment().is_some() {
+        return None;
+    }
+    url.to_file_path().ok()
+}
+
+#[test]
+fn wayland_drop_requires_one_local_file_uri() {
+    assert_eq!(
+        single_file(b"# comment\r\nfile:///tmp/one%20image.png\r\n"),
+        Some(PathBuf::from("/tmp/one image.png"))
+    );
+    for list in [
+        "file:///tmp/a.png\r\nfile:///tmp/b.png\r\n",
+        "file:///tmp/a.png\ninvalid",
+        "file://remote/tmp/a.png",
+        "https://localhost/tmp/a.png",
+        "file:relative.png",
+    ] {
+        assert_eq!(single_file(list.as_bytes()), None, "{list}");
     }
 }

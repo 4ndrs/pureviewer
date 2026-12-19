@@ -3,7 +3,7 @@ mod loading;
 mod placeholder;
 mod session;
 mod view;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(target_os = "linux")]
 mod wayland;
 mod window;
 
@@ -28,39 +28,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         viewport,
         ..Default::default()
     };
-    eframe::run_native(
-        "PureViewer",
-        options,
-        Box::new(move |cc| {
-            cc.egui_ctx
-                .options_mut(|options| options.zoom_with_keyboard = false);
-            let loader = Loader::new(cc.egui_ctx.clone());
+    #[cfg(target_os = "linux")]
+    let event_loop = winit::event_loop::EventLoop::with_user_event().build()?;
+    #[cfg(target_os = "linux")]
+    let drops = wayland::listen(event_loop.owned_display_handle());
+
+    let create: eframe::AppCreator<'_> = Box::new(move |cc| {
+        cc.egui_ctx
+            .options_mut(|options| options.zoom_with_keyboard = false);
+        let loader = Loader::new(cc.egui_ctx.clone());
+        #[cfg(target_os = "linux")]
+        let drops = drops.map(|listener| listener.attach(cc.egui_ctx.clone()));
+        Ok(Box::new(Viewer {
             #[cfg(target_os = "linux")]
-            let drops = {
-                // winit 0.30 does not deliver file drops on Wayland.
-                let ctx = cc.egui_ctx.clone();
-                let drops = guth_wayland_dnd::FileDnd::attach(cc, move || ctx.request_repaint());
-                if let Some(source) = &drops {
-                    source.set_incoming_drop_policy(false, guth_wayland_dnd::DropAction::Copy);
-                }
-                drops
-            };
-            Ok(Box::new(Viewer {
-                #[cfg(target_os = "linux")]
-                drops,
-                session: session::Session::open(path.into()),
-                loader,
-                initial_load: true,
-                requested_size: false,
-            }))
-        }),
-    )?;
+            drops,
+            session: session::Session::open(path.into()),
+            loader,
+            initial_load: true,
+            requested_size: false,
+        }))
+    });
+    #[cfg(target_os = "linux")]
+    {
+        let mut app = eframe::create_native("PureViewer", options, create, &event_loop);
+        event_loop.run_app(&mut app)?;
+    }
+    #[cfg(not(target_os = "linux"))]
+    eframe::run_native("PureViewer", options, create)?;
     Ok(())
 }
 
 struct Viewer {
     #[cfg(target_os = "linux")]
-    drops: Option<guth_wayland_dnd::FileDnd>,
+    drops: Option<wayland::Listener>,
     session: Result<session::Session, loading::LoadError>,
     loader: Loader,
     initial_load: bool,
@@ -70,17 +70,9 @@ struct Viewer {
 impl eframe::App for Viewer {
     #[cfg(target_os = "linux")]
     fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
-        if let Some(source) = &self.drops {
-            for event in source.poll() {
-                wayland::forward_drop(event, input);
-            }
+        if let Some(drops) = &self.drops {
+            drops.forward(input);
         }
-    }
-
-    #[cfg(target_os = "linux")]
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
-        // Stop the worker while the native window is still alive.
-        self.drops.take();
     }
 
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {

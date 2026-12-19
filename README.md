@@ -21,10 +21,26 @@ Drop one local file or directory into the window to replace the session.
 The window keeps its size. A new session resets zoom and pan, including
 fit mode. Dropping several items together leaves the session unchanged.
 
-Pending manual checks for #9 on macOS and Gentoo/Wayland include dropping
-a directory onto a zoomed image, navigating, then dropping a single file.
-Check that navigation stops, the window stays in place, multiple items are
-ignored, and a valid drop recovers from an error placeholder.
+### Checking drag and drop on Wayland (#33)
+
+Tested on Gentoo with Hyprland 0.57.2 and Thunar. To repeat the check,
+prepare a folder with blue and green PNGs named `blue.png` and `green.png`,
+and a separate yellow PNG named `one image.png`.
+
+1. Run `cargo run -- tests/images/red.png`. Drag the folder over the
+   viewer, then release outside it. Red should remain visible.
+2. Select both the folder and the yellow PNG in Thunar and drop them
+   together. Red should still be visible.
+3. Drop the folder alone. Blue should appear. Press Right to see green.
+4. Drop the yellow PNG. Press Right again. Yellow should stay visible.
+   Check that the window kept its size and all source files are intact.
+
+These checks passed with simulated pointer and keyboard input. Dropping
+the folder after opening `tests/images/corrupt.png` also restored viewing.
+Physical input, dropping onto a manually zoomed image, and macOS checks
+are still pending (#9).
+
+### Directory navigation checks
 
 Pending manual checks for #8 on macOS and Gentoo/Wayland include browsing
 `tests/images` past the corrupt file, checking both wrap directions, verifying

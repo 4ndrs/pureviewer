@@ -796,18 +796,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "guth-wayland-dnd"
-version = "0.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6f717a15a77db790a71bf4d11a40b20c3e6f3d4a8a960ca5b92b53ba04658ae"
-dependencies = [
- "raw-window-handle",
- "rustix 1.1.6",
- "smithay-client-toolkit 0.19.2",
- "wayland-backend",
-]
-
-[[package]]
 name = "half"
 version = "2.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1735,9 +1723,13 @@ checksum = "3d595e54a326bc53c1c197b32d295e14b169e3cfeaa8dc82b529f947fba6bcf5"
 name = "pureviewer"
 version = "0.1.0"
 dependencies = [
+ "calloop 0.14.5",
+ "calloop-wayland-source 0.4.2",
  "eframe",
- "guth-wayland-dnd",
  "image",
+ "url",
+ "wayland-client",
+ "winit",
 ]
 
 [[package]]
