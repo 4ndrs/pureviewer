@@ -1,0 +1,255 @@
+use crate::loading::LoadError;
+use eframe::egui::Key;
+use std::path::{Path, PathBuf};
+
+// Compare digit runs by significant length and digits without parsing an integer.
+fn parts(name: &[u8]) -> impl Iterator<Item = (u8, usize, &[u8])> {
+    name.chunk_by(|a, b| a.is_ascii_digit() && b.is_ascii_digit())
+        .map(|part| {
+            if part[0].is_ascii_digit() {
+                let start = part.iter().position(|b| *b != b'0').unwrap_or(part.len());
+                (b'0', part.len() - start, &part[start..])
+            } else {
+                (part[0], 0, part)
+            }
+        })
+}
+
+pub struct Session {
+    images: Vec<PathBuf>,
+    index: usize,
+    pub view: crate::view::View,
+}
+
+pub fn replace_from_drop(
+    session: &mut Result<Session, LoadError>,
+    files: &[eframe::egui::DroppedFile],
+) -> bool {
+    let [
+        eframe::egui::DroppedFile {
+            path: Some(path), ..
+        },
+    ] = files
+    else {
+        return false;
+    };
+    *session = Session::open(path.clone());
+    true
+}
+
+impl Session {
+    pub fn open(path: PathBuf) -> Result<Self, LoadError> {
+        if !path.is_dir() {
+            return Ok(Self {
+                images: vec![path],
+                index: 0,
+                view: Default::default(),
+            });
+        }
+        let unreadable = |_| LoadError::new(&path, "Could not read directory");
+        let mut images = Vec::new();
+        for entry in std::fs::read_dir(&path).map_err(unreadable)? {
+            let file = entry.map_err(unreadable)?.path();
+            if !file
+                .file_name()
+                .unwrap()
+                .as_encoded_bytes()
+                .starts_with(b".")
+                && image::ImageFormat::from_path(&file).is_ok_and(|format| format.reading_enabled())
+                && file.is_file()
+            {
+                images.push(file);
+            }
+        }
+        if images.is_empty() {
+            return Err(LoadError::new(&path, "No supported images in directory"));
+        }
+        images.sort_unstable_by(|a, b| {
+            let left = a.file_name().unwrap().as_encoded_bytes();
+            let right = b.file_name().unwrap().as_encoded_bytes();
+            parts(left).cmp(parts(right)).then_with(|| left.cmp(right))
+        });
+        Ok(Self {
+            images,
+            index: 0,
+            view: Default::default(),
+        })
+    }
+    pub fn current(&self) -> &Path {
+        &self.images[self.index]
+    }
+    pub fn navigate(&mut self, key: Key) -> bool {
+        let count = self.images.len();
+        if count == 1 {
+            return false;
+        }
+        self.index = match key {
+            Key::ArrowRight | Key::Space => (self.index + 1) % count,
+            Key::ArrowLeft | Key::Backspace => (self.index + count - 1) % count,
+            _ => return false,
+        };
+        self.view.reset_for_image_change();
+        true
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    struct Directory(PathBuf);
+    impl Directory {
+        fn new(names: &[&str]) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "pureviewer-{}-{}",
+                std::process::id(),
+                std::thread::current().name().unwrap()
+            ));
+            fs::create_dir(&path).unwrap();
+            for name in names {
+                fs::write(path.join(name), b"bad").unwrap();
+            }
+            Self(path)
+        }
+    }
+    impl Drop for Directory {
+        fn drop(&mut self) {
+            fs::remove_dir_all(&self.0).unwrap();
+        }
+    }
+
+    #[test]
+    fn opens_first_visible_supported_file_in_natural_order() {
+        let dir = Directory::new(&[".hidden.png", "a.txt", "photo10.png", "photo2.JPG"]);
+        fs::create_dir(dir.0.join("album.png")).unwrap();
+        fs::write(dir.0.join("album.png/a.png"), []).unwrap();
+        let session = Session::open(dir.0.clone()).unwrap();
+        assert_eq!(session.current(), dir.0.join("photo2.JPG"));
+    }
+    #[test]
+    fn empty_directory_reports_a_reason() {
+        let dir = Directory::new(&["ignore.txt"]);
+        let error = Session::open(dir.0.clone()).err().unwrap();
+        assert_eq!(error.reason, "No supported images in directory");
+    }
+    #[test]
+    fn all_corrupt_images_remain_navigable_and_wrap_both_ways() {
+        let dir = Directory::new(&["img12.jpg", "img1.jpg", "img2.png"]);
+        let mut session = Session::open(dir.0.clone()).unwrap();
+        for (key, name) in [
+            (Key::ArrowLeft, "img12.jpg"),
+            (Key::Space, "img1.jpg"),
+            (Key::ArrowRight, "img2.png"),
+            (Key::Backspace, "img1.jpg"),
+        ] {
+            assert!(session.navigate(key));
+            assert_eq!(session.current(), dir.0.join(name));
+            assert!(crate::loading::load(session.current(), 8192).is_err());
+        }
+    }
+    #[test]
+    fn explicit_hidden_file_ignores_neighbors_and_one_image_directory_stays_put() {
+        let dir = Directory::new(&[".private.png", "photo.png"]);
+        let hidden = dir.0.join(".private.png");
+        for (path, expected) in [
+            (hidden.clone(), hidden),
+            (dir.0.clone(), dir.0.join("photo.png")),
+        ] {
+            let mut session = Session::open(path).unwrap();
+            assert!(!session.navigate(Key::Space));
+            assert!(!session.navigate(Key::ArrowLeft));
+            assert_eq!(session.current(), expected);
+        }
+    }
+    #[test]
+    fn fit_mode_follows_navigation_in_both_directions() {
+        use eframe::egui::{Event, Rect, pos2, vec2};
+        let dir = Directory::new(&["a.png", "b.png"]);
+        let mut session = Session::open(dir.0.clone()).unwrap();
+        let window = Rect::from_min_size(pos2(0., 0.), vec2(100., 100.));
+        let fit = Event::Key {
+            key: Key::Num0,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        };
+        session.view.update(vec2(20., 10.), window, 1., &[fit]);
+        assert!(session.navigate(Key::ArrowRight));
+        let portrait = session.view.update(vec2(10., 20.), window, 1., &[]);
+        assert_eq!(
+            portrait,
+            Rect::from_center_size(window.center(), vec2(50., 100.))
+        );
+        assert!(session.navigate(Key::ArrowLeft));
+        let landscape = session.view.update(vec2(20., 10.), window, 1., &[]);
+        assert_eq!(
+            landscape,
+            Rect::from_center_size(window.center(), vec2(100., 50.))
+        );
+    }
+
+    #[test]
+    fn changing_images_resets_zoom_and_pan() {
+        use eframe::egui::{Event, Rect, pos2, vec2};
+        let dir = Directory::new(&["a.png", "b.png"]);
+        let mut session = Session::open(dir.0.clone()).unwrap();
+        let image = vec2(200., 200.);
+        let window = Rect::from_min_size(pos2(0., 0.), vec2(100., 100.));
+        let target = session.view.update(
+            image,
+            window,
+            1.,
+            &[Event::PointerMoved(pos2(25., 25.)), Event::Zoom(2.)],
+        );
+        assert_ne!(target.center(), window.center());
+        assert!(session.navigate(Key::Space));
+        assert_eq!(session.view.update(image, window, 1., &[]), window);
+    }
+
+    fn dropped(path: PathBuf) -> eframe::egui::DroppedFile {
+        eframe::egui::DroppedFile {
+            path: Some(path),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn dropping_a_directory_enables_navigation_and_a_file_restores_single_image_mode() {
+        use eframe::egui::{Event, Rect, pos2, vec2};
+        let dir = Directory::new(&["a.png", "b.png"]);
+        let file = dir.0.join("b.png");
+        let mut session = Session::open(file.clone());
+        assert!(replace_from_drop(&mut session, &[dropped(dir.0.clone())]));
+        let directory = session.as_mut().unwrap();
+        assert_eq!(directory.current(), dir.0.join("a.png"));
+        assert!(directory.navigate(Key::Space));
+
+        let image = vec2(200., 200.);
+        let window = Rect::from_min_size(pos2(0., 0.), vec2(100., 100.));
+        let zoomed = directory.view.update(
+            image,
+            window,
+            1.,
+            &[Event::PointerMoved(pos2(25., 25.)), Event::Zoom(2.)],
+        );
+        assert_ne!(zoomed.center(), window.center());
+        assert!(replace_from_drop(&mut session, &[dropped(file.clone())]));
+        let mut single = session.unwrap();
+        assert_eq!(single.current(), file);
+        assert!(!single.navigate(Key::Space));
+        assert_eq!(single.view.update(image, window, 1., &[]), window);
+    }
+
+    #[test]
+    fn dropping_multiple_files_preserves_the_directory_and_current_image() {
+        let dir = Directory::new(&["a.png", "b.png"]);
+        let mut session = Session::open(dir.0.clone());
+        assert!(session.as_mut().unwrap().navigate(Key::Space));
+        let files = [dropped(dir.0.join("a.png")), dropped(dir.0.join("b.png"))];
+        assert!(!replace_from_drop(&mut session, &files));
+        let mut directory = session.unwrap();
+        assert_eq!(directory.current(), dir.0.join("b.png"));
+        assert!(directory.navigate(Key::Space));
+    }
+}

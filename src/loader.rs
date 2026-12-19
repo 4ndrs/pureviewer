@@ -58,6 +58,12 @@ impl Loader {
         }
     }
 
+    pub fn clear(&mut self) {
+        self.content = Content::Loading;
+        self.queued = None;
+        self.deadline = None;
+    }
+
     pub fn request(&mut self, path: PathBuf, now: Instant) {
         self.content = Content::Waiting(DELAY);
         if self.active.is_some() {
@@ -84,7 +90,8 @@ impl Loader {
             if let Some(path) = self.queued.take() {
                 drop(result);
                 self.active = Some((path.clone(), (self.start)(path)));
-            } else {
+            } else if self.deadline.is_some() {
+                // A failed directory drop can clear the request while decoding.
                 self.content = match result {
                     Ok(image) => Content::Image(ctx.load_texture(
                         "current image",
@@ -240,5 +247,21 @@ mod tests {
         assert!(
             matches!(loader.poll(&ctx, now), Content::Error(e) if e.filename == "wide.png" && e.reason == "Image too large")
         );
+    }
+
+    #[test]
+    fn dropping_an_empty_directory_supersedes_pending_and_queued_images() {
+        let ctx = egui::Context::default();
+        let now = Instant::now();
+        let (mut loader, jobs) = controlled();
+        loader.request("old.png".into(), now);
+        let (_, tx) = jobs.try_recv().unwrap();
+        loader.request("queued.png".into(), now);
+        loader.clear();
+        tx.send(pixels()).unwrap();
+        assert!(matches!(loader.poll(&ctx, now), Content::Loading));
+        assert!(jobs.try_recv().is_err());
+        loader.request("new.png".into(), now);
+        assert_eq!(jobs.try_recv().unwrap().0, PathBuf::from("new.png"));
     }
 }

@@ -6,5 +6,5 @@ fn no_arguments_prints_usage_and_exits() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert_eq!(output.stdout, b"Usage: pureviewer <image>\n");
+    assert_eq!(output.stdout, b"Usage: pureviewer <image-or-directory>\n");
 }

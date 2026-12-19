@@ -3,8 +3,49 @@
 Run `cargo run -- path/to/image.png` on macOS or native Wayland. Run
 `cargo run` without a path to print usage. Press lowercase `q` to quit.
 
-PureViewer opens only the named file. It supports JPEG, PNG, WebP, BMP,
+Opening a file, even a hidden one, keeps the viewer in single-image mode.
+Navigation keys have no effect. PureViewer supports JPEG, PNG, WebP, BMP,
 TIFF, ICO and the first frame of a GIF. Transparent areas appear black.
+
+Run `cargo run -- path/to/directory` to browse the visible images directly
+inside a directory. PureViewer sorts filenames by their bytes, comparing
+digit runs numerically so photo2 precedes photo10. It skips dotfiles,
+subdirectories and unsupported extensions. Corrupt files keep their place
+and show the error placeholder. Empty or unreadable directories show a reason.
+
+Press Right or Space to advance, or Left or Backspace to go back. Navigation
+wraps at either end. Changing images resets manual zoom and pan. If you press
+`0`, fit mode stays active as you browse until you zoom manually or press `1`.
+
+Drop one local file or directory into the window to replace the session.
+The window keeps its size. A new session resets zoom and pan, including
+fit mode. Dropping several items together leaves the session unchanged.
+
+### Checking drag and drop on Wayland (#33)
+
+Tested on Gentoo with Hyprland 0.57.2 and Thunar. To repeat the check,
+prepare a folder with blue and green PNGs named `blue.png` and `green.png`,
+and a separate yellow PNG named `one image.png`.
+
+1. Run `cargo run -- tests/images/red.png`. Drag the folder over the
+   viewer, then release outside it. Red should remain visible.
+2. Select both the folder and the yellow PNG in Thunar and drop them
+   together. Red should still be visible.
+3. Drop the folder alone. Blue should appear. Press Right to see green.
+4. Drop the yellow PNG. Press Right again. Yellow should stay visible.
+   Check that the window kept its size and all source files are intact.
+
+These checks passed with simulated pointer and keyboard input. Dropping
+the folder after opening `tests/images/corrupt.png` also restored viewing.
+Physical input, dropping onto a manually zoomed image, and macOS checks
+are still pending (#9).
+
+### Directory navigation checks
+
+Pending manual checks for #8 on macOS and Gentoo/Wayland include browsing
+`tests/images` past the corrupt file, checking both wrap directions, verifying
+manual zoom and pan reset, checking that `0` keeps fitting each new image,
+and trying the same keys on a single file.
 
 The initial window requests one physical pixel per image pixel, capped at
 90% of the monitor's width and height. The compositor controls the final
@@ -18,6 +59,17 @@ the message. PureViewer does not preload other files or cache images on disk.
 If a file is missing, unreadable, unsupported or corrupt, the viewer stays
 open and shows a broken-image symbol, a short reason and the filename.
 Window controls remain available.
+
+### Photo orientation
+
+PureViewer applies EXIF rotation and mirroring once before sizing the
+window or fitting the image. Missing or invalid orientation leaves the
+pixels unchanged.
+
+Automated tests check dimensions and corner positions. Pending on macOS
+and Wayland, open a rotated portrait and a mirrored photo. Check the
+initial orientation and window size, then press `0` to fit and `1` for
+actual size. Confirm that neither action changes the orientation.
 
 ### Image limits
 
