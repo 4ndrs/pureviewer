@@ -52,6 +52,12 @@ The initial window requests one physical pixel per image pixel, capped at
 size. On opening, the viewer shrinks large images as needed and leaves
 smaller images at actual size. All zoom levels preserve the aspect ratio.
 
+On Wayland, PureViewer uses the first advertised output and waits up to
+100 ms for image dimensions and orientation before creating the window.
+The first decoded image provides a second size request for the actual
+monitor. A compositor that ignores later resizes may keep the initial
+size, including the 480 × 280 fallback when metadata is unavailable.
+
 Images decode in the background. The window stays responsive and shows
 “Loading…” only if the image is still pending after 150 ms. Fast loads skip
 the message. PureViewer does not preload other files or cache images on disk.

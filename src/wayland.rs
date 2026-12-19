@@ -21,7 +21,7 @@ use wayland_client::{
         wl_data_device::{self, WlDataDevice},
         wl_data_device_manager::{DndAction, WlDataDeviceManager},
         wl_data_offer::{self, WlDataOffer},
-        wl_registry,
+        wl_output, wl_registry,
         wl_seat::WlSeat,
     },
 };
@@ -38,7 +38,7 @@ pub struct Receiver {
     display: OwnedDisplayHandle,
 }
 
-pub fn listen(display: OwnedDisplayHandle) -> Option<Receiver> {
+pub fn setup(display: OwnedDisplayHandle) -> Option<(Option<Output>, Option<Receiver>)> {
     let RawDisplayHandle::Wayland(raw) = display.display_handle().ok()?.as_raw() else {
         return None;
     };
@@ -46,6 +46,17 @@ pub fn listen(display: OwnedDisplayHandle) -> Option<Receiver> {
     let backend = unsafe { Backend::from_foreign_display(raw.display.as_ptr().cast()) };
     let connection = Connection::from_backend(backend);
     let (globals, queue) = registry_queue_init::<State>(&connection).ok()?;
+    let output = Output::first(&connection, &globals);
+    let drops = listen(display, connection, queue, &globals);
+    Some((output, drops))
+}
+
+fn listen(
+    display: OwnedDisplayHandle,
+    connection: Connection,
+    queue: EventQueue<State>,
+    globals: &wayland_client::globals::GlobalList,
+) -> Option<Receiver> {
     let qh = queue.handle();
     let manager: WlDataDeviceManager = globals.bind(&qh, 1..=3, ()).ok()?;
     let seat: WlSeat = globals.bind(&qh, 1..=1, ()).ok()?;
@@ -296,5 +307,74 @@ fn wayland_drop_requires_one_local_file_uri() {
         "file:relative.png",
     ] {
         assert_eq!(single_file(list.as_bytes()), None, "{list}");
+    }
+}
+
+// Before the first surface enters a monitor, Wayland only advertises outputs.
+// Use the first one for the initial hint. The mapped window can refine it.
+#[derive(Default)]
+pub struct Output {
+    pub display: [f32; 2],
+    pub scale: f32,
+    rotated: bool,
+}
+
+impl Output {
+    fn first(
+        connection: &Connection,
+        globals: &wayland_client::globals::GlobalList,
+    ) -> Option<Self> {
+        let mut queue = connection.new_event_queue();
+        let proxy: wl_output::WlOutput = globals.bind(&queue.handle(), 3..=4, ()).ok()?;
+        let mut output = Self {
+            scale: 1.,
+            ..Default::default()
+        };
+        let result = queue.roundtrip(&mut output);
+        proxy.release();
+        result.ok()?;
+        if output.rotated {
+            output.display.swap(0, 1);
+        }
+        output.display = output.display.map(|side| side / output.scale);
+        output
+            .display
+            .iter()
+            .all(|side| *side > 0.)
+            .then_some(output)
+    }
+}
+
+impl Dispatch<wl_output::WlOutput, ()> for Output {
+    fn event(
+        state: &mut Self,
+        _: &wl_output::WlOutput,
+        event: wl_output::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        use wl_output::{Event, Mode, Transform};
+        match event {
+            Event::Mode {
+                flags: WEnum::Value(flags),
+                width,
+                height,
+                ..
+            } if flags.contains(Mode::Current) => {
+                state.display = [width as f32, height as f32];
+            }
+            Event::Scale { factor } => state.scale = factor.max(1) as f32,
+            Event::Geometry {
+                transform: WEnum::Value(transform),
+                ..
+            } => {
+                state.rotated = matches!(
+                    transform,
+                    Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270
+                );
+            }
+            _ => {}
+        }
     }
 }
