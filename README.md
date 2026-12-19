@@ -1,13 +1,33 @@
 # PureViewer
 
-Run `cargo run -- path/to/image.png` on macOS or native Wayland. Run
-`cargo run` without a path to print usage. Press lowercase `q` to quit.
+Open an image with `pview "path/to/my image.png"` on macOS or native
+Wayland. The short command `pview` links to `pureviewer`. Both names run
+the same executable. Run `pview` without a path to print usage. Press
+lowercase `q` to quit.
+
+## Install the command line viewer
+
+From the repository root, install both names for your user account.
+Include `~/.local/bin` in your `PATH`.
+
+```sh
+cargo build --release --locked
+mkdir -p "$HOME/.local/bin"
+install -m 755 target/release/pureviewer "$HOME/.local/bin/pureviewer"
+ln -s pureviewer "$HOME/.local/bin/pview"
+```
+
+For updates, repeat the build and install commands. The existing link
+follows the replacement executable. For development without installing,
+run `cargo run -- path/to/image.png`.
+
+## Browse images
 
 Opening a file, even a hidden one, keeps the viewer in single-image mode.
 Navigation keys have no effect. PureViewer supports JPEG, PNG, WebP, BMP,
 TIFF, ICO and the first frame of a GIF. Transparent areas appear black.
 
-Run `cargo run -- path/to/directory` to browse the visible images directly
+Run `pview path/to/directory` to browse the visible images directly
 inside a directory. PureViewer sorts filenames by their bytes, comparing
 digit runs numerically so photo2 precedes photo10. It skips dotfiles,
 subdirectories and unsupported extensions. Corrupt files keep their place
@@ -175,15 +195,13 @@ size on both platforms.
 
 ## Open images from a Gentoo file manager
 
-Install `desktop-file-utils` for validation and registration. From the
-repository root, install PureViewer for your user account. Make sure
+Install the command line viewer above and `desktop-file-utils` for validation
+and registration. Run the following from the repository root. Make sure
 `~/.local/bin` is on the desktop session's `PATH`.
 
 ```sh
-cargo build --release --locked
 desktop-file-validate pureviewer.desktop
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-install -Dm755 target/release/pureviewer "$HOME/.local/bin/pureviewer"
 install -Dm644 pureviewer.png "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/512x512/apps/pureviewer.png"
 install -Dm644 pureviewer.desktop "$apps/pureviewer.desktop"
 update-desktop-database "$apps"
