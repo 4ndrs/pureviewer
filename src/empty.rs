@@ -1,0 +1,102 @@
+use eframe::egui::{self, Context, Key, Modifiers};
+use std::path::PathBuf;
+
+pub fn show(ctx: &Context, pick: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
+    let mut open = ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::O));
+    egui::CentralPanel::default()
+        .frame(egui::Frame::NONE)
+        .show(ctx, |ui| {
+            let bounds = ui.max_rect();
+            if !bounds.is_positive() {
+                return;
+            }
+            let scale = (bounds.width() / 224.).min(bounds.height() / 112.).min(1.);
+            let center = bounds.center();
+            let prompt = egui::Rect::from_center_size(center, egui::vec2(224., 112.) * scale);
+            let response = ui
+                .interact(prompt, ui.id().with("open"), egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            open |= response.clicked();
+            if !prompt.contains(ui.input(|i| i.pointer.interact_pos().unwrap_or_default())) {
+                crate::placeholder::drag_window(ctx);
+            }
+            let painter = ui.painter();
+            let muted = egui::Color32::from_gray(if response.hovered() { 220 } else { 165 });
+            let icon = egui::Rect::from_center_size(
+                center - egui::vec2(0., 29.) * scale,
+                egui::vec2(40., 31.) * scale,
+            );
+            let stroke = egui::Stroke::new(1.6 * scale, muted);
+            painter.rect_stroke(icon, 4., stroke, egui::StrokeKind::Inside);
+            for axis in [egui::Vec2::X, egui::Vec2::Y] {
+                painter.line_segment(
+                    [
+                        icon.center() - axis * 8. * scale,
+                        icon.center() + axis * 8. * scale,
+                    ],
+                    stroke,
+                );
+            }
+            for (text, y, size, color) in [
+                ("Drop images or folders", 10., 18., egui::Color32::WHITE),
+                ("or click to open", 34., 15., muted),
+            ] {
+                painter.text(
+                    center + egui::vec2(0., y) * scale,
+                    egui::Align2::CENTER_CENTER,
+                    text,
+                    egui::FontId::proportional(size * scale),
+                    color,
+                );
+            }
+        });
+    if open { pick() } else { None }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, PointerButton, RawInput, Rect, pos2, vec2};
+    #[test]
+    fn cancel_then_click_in_a_small_window_still_opens_the_selection() {
+        let ctx = Context::default();
+        let screen = Rect::from_min_size(pos2(0., 0.), vec2(180., 90.));
+        let press = |pressed| Event::PointerButton {
+            pos: screen.center(),
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let shortcut = Event::Key {
+            key: Key::O,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::COMMAND,
+        };
+        let mut calls = 0;
+        let mut path = None;
+        for event in [
+            shortcut,
+            Event::PointerMoved(screen.center()),
+            press(true),
+            press(false),
+        ] {
+            let _ = ctx.run(
+                RawInput {
+                    screen_rect: Some(screen),
+                    events: vec![event],
+                    ..Default::default()
+                },
+                |ctx| {
+                    path = show(ctx, || {
+                        calls += 1;
+                        (calls == 2).then(|| PathBuf::from("chosen.png"))
+                    });
+                },
+            );
+        }
+        assert_eq!(calls, 2);
+        assert_eq!(path, Some("chosen.png".into()));
+    }
+}
