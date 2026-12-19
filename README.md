@@ -13,7 +13,8 @@ digit runs numerically so photo2 precedes photo10. It skips dotfiles,
 subdirectories and unsupported extensions. Corrupt files keep their place
 and show the error placeholder. Empty or unreadable directories show a reason.
 
-Press Right or Space to advance, or Left or Backspace to go back. Navigation
+Press Right or Enter to advance and Left to go back, without modifiers.
+Space and Backspace leave the current image unchanged. Navigation
 wraps at either end. Changing images resets manual zoom and pan. If you press
 `0`, fit mode stays active as you browse until you zoom manually or press `1`.
 
@@ -42,10 +43,15 @@ are still pending (#9).
 
 ### Directory navigation checks
 
-Pending manual checks for #8 on macOS and Gentoo/Wayland include browsing
-`tests/images` past the corrupt file, checking both wrap directions, verifying
-manual zoom and pan reset, checking that `0` keeps fitting each new image,
-and trying the same keys on a single file.
+On macOS and Gentoo with Hyprland, open `tests/images` and check the following.
+
+1. Browse past the corrupt file with Enter and Right. Wrap in both directions
+   with Enter and Left. Space and Backspace should leave the image unchanged.
+2. Hold Shift, Control, Alt (Option), or Command on macOS while pressing
+   Enter. Each combination should leave the image unchanged.
+3. Check that navigation resets manual zoom and pan and that `0` keeps
+   fitting each new image. Open one file directly and verify that none of
+   the navigation keys opens a neighbor.
 
 The initial window requests one physical pixel per image pixel, capped at
 90% of the monitor's width and height. The compositor controls the final
@@ -208,5 +214,5 @@ On Gentoo/Wayland, check the kitten beside PureViewer in **Open With**.
 Leave any option to remember the selection unchecked to preserve your defaults.
 Put two visibly different images in one
 directory. Use **Open With** on a filename containing spaces. Check
-that the selected image opens without a terminal, Right and Space leave
+that the selected image opens without a terminal, Right and Enter leave
 it unchanged in single-image mode, and `q` closes the viewer.
