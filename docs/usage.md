@@ -81,6 +81,14 @@ error placeholder with a broken-image symbol, a reason, and the filename.
 Empty or unreadable directories also report a reason. Window controls stay
 available, and in directory mode you can navigate past a failed image.
 
+## About PureViewer
+
+Open **About PureViewer** from the image context menu to see the version,
+license, and credits. Click the email address to copy it. Use the links
+to open the project, contributor list, issue form, or license in your
+browser. Scroll in a short window. Choose **Close**, press Escape, or
+click outside the dialog to return to the image.
+
 ## Preferences
 
 To change image memory or prefetch settings, close PureViewer, create the parent

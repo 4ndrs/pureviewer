@@ -189,6 +189,7 @@ impl eframe::App for Viewer {
                         !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)),
                     ))
                 }
+                Some(menu::Action::About) => self.menu.open_about(ctx),
                 Some(menu::Action::Close) => ctx.send_viewport_cmd(ViewportCommand::Close),
                 Some(menu::Action::Rotate(turn)) => session.turn(turn),
                 None => session.handle_turns(ctx),

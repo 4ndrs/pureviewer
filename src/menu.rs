@@ -1,3 +1,4 @@
+mod about;
 use crate::rotation::Turn;
 use eframe::egui::{self, Context, Key};
 
@@ -5,6 +6,7 @@ use eframe::egui::{self, Context, Key};
 pub struct Menu {
     position: Option<egui::Pos2>,
     selected: usize,
+    about: Option<about::About>,
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -14,11 +16,31 @@ pub enum Action {
     Actual,
     Fullscreen,
     Background,
+    About,
     Close,
 }
 
+fn pointer_tracking(event: &egui::Event) -> bool {
+    matches!(
+        event,
+        egui::Event::PointerMoved(_) | egui::Event::PointerGone
+    )
+}
+
 impl Menu {
+    pub fn open_about(&mut self, ctx: &Context) {
+        self.about = Some(about::About::new(ctx));
+        ctx.request_repaint();
+    }
     pub fn show(&mut self, ctx: &Context) -> Option<Action> {
+        if let Some(about) = &self.about {
+            if !about.show(ctx) {
+                self.about = None;
+                ctx.request_repaint();
+            }
+            ctx.input_mut(|i| i.events.retain(pointer_tracking));
+            return None;
+        }
         let items = [
             (Action::Rotate(Turn::Left), "Rotate Left", "Shift+R"),
             (Action::Rotate(Turn::Right), "Rotate Right", "R"),
@@ -26,6 +48,7 @@ impl Menu {
             (Action::Actual, "Actual Size", "1"),
             (Action::Fullscreen, "Fullscreen", "F"),
             (Action::Background, "Background", "▶"),
+            (Action::About, "About PureViewer", ""),
             (
                 Action::Close,
                 "Close",
@@ -77,12 +100,7 @@ impl Menu {
             }
             // Opening cancels pan. Keep tracking the next zoom anchor without
             // passing through the press that dismissed the menu.
-            i.events.retain(|event| {
-                matches!(
-                    event,
-                    egui::Event::PointerMoved(_) | egui::Event::PointerGone
-                )
-            });
+            i.events.retain(pointer_tracking);
         });
         let size = (ctx.content_rect().size() - egui::Vec2::splat(16.)).max(egui::Vec2::splat(1.));
         let area = egui::Area::new("viewer menu".into())
@@ -97,12 +115,19 @@ impl Menu {
                         .min_scrolled_height(1.)
                         .show(ui, |ui| {
                             for (n, (item, label, shortcut)) in items.into_iter().enumerate() {
-                                if matches!(item, Action::Fit | Action::Background | Action::Close)
-                                {
+                                if matches!(
+                                    item,
+                                    Action::Fit
+                                        | Action::Background
+                                        | Action::About
+                                        | Action::Close
+                                ) {
                                     ui.separator();
                                 }
                                 let selected = n == self.selected;
-                                let button = if ui.available_width() < 130. {
+                                let button = if shortcut.is_empty() {
+                                    egui::Button::new(label).wrap()
+                                } else if ui.available_width() < 130. {
                                     egui::Button::new(format!("{label} ({shortcut})")).wrap()
                                 } else {
                                     egui::Button::new(label).shortcut_text(shortcut)
@@ -233,6 +258,7 @@ mod tests {
             "Actual Size",
             "Fullscreen",
             "Background",
+            "About PureViewer",
             "Close",
         ] {
             assert!(visible.iter().any(|text| text == label), "{visible:?}");
@@ -248,6 +274,7 @@ mod tests {
             Action::Actual,
             Action::Fullscreen,
             Action::Background,
+            Action::About,
             Action::Close,
         ]
         .into_iter()
@@ -379,5 +406,101 @@ mod tests {
             assert!(after.width() > before.width());
             assert_eq!(after.min + (anchor - before.min) * 1.25, anchor);
         }
+    }
+
+    #[test]
+    fn about_shows_credits_copies_contact_and_opens_project_links() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        menu.open_about(&ctx);
+        let mut draw = |events| {
+            ctx.run(
+                RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(520., 560.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    assert_eq!(menu.show(ctx), None);
+                    assert!(
+                        ctx.input(|i| i.events.iter().all(|e| matches!(e, Event::PointerMoved(_))))
+                    );
+                },
+            )
+        };
+        draw(vec![]);
+        draw(vec![press(Key::R)]);
+        let output = draw(vec![]);
+        let text = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t)
+                        if t.galley.text() == label
+                            && s.clip_rect.contains_rect(t.visual_bounding_rect()) =>
+                    {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_else(|| panic!("missing {label}"))
+        };
+        text("PureViewer");
+        text(&format!("Version {}", env!("CARGO_PKG_VERSION")));
+        text("A fast, lightweight image viewer.");
+        text("Developed by");
+        text("Andres Eloy Rivera Garcia");
+        let mut click = |pos| {
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            };
+            draw(vec![Event::PointerMoved(pos), button(true)]);
+            draw(vec![button(false)]).platform_output.commands
+        };
+        assert!(
+            click(text("me@4ndrs.dev"))
+                .iter()
+                .any(|c| matches!(c, egui::OutputCommand::CopyText(s) if s == "me@4ndrs.dev"))
+        );
+        for (label, url) in [
+            (
+                "PureViewer contributors",
+                "https://github.com/4ndrs/pureviewer/graphs/contributors",
+            ),
+            ("GitHub", "https://github.com/4ndrs/pureviewer"),
+            (
+                "Report an issue",
+                "https://github.com/4ndrs/pureviewer/issues/new/choose",
+            ),
+            (
+                "GPL-3.0-or-later",
+                "https://www.gnu.org/licenses/gpl-3.0.html",
+            ),
+        ] {
+            assert!(
+                click(text(label)).iter().any(|command| {
+                    matches!(command, egui::OutputCommand::OpenUrl(link) if link.url == url)
+                }),
+                "{label}"
+            );
+        }
+        click(text("Close"));
+        let _ = ctx.run(
+            RawInput {
+                events: vec![press(Key::ArrowRight)],
+                ..Default::default()
+            },
+            |ctx| {
+                menu.show(ctx);
+                assert!(ctx.input(|i| i.key_pressed(Key::ArrowRight)));
+            },
+        );
     }
 }
