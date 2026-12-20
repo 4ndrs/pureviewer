@@ -219,8 +219,7 @@ You can still quit with `q`.
 | Lowercase `q` or Command-Q (macOS) | Quit directly in either mode |
 
 Right-click an image (secondary click on macOS) to open the context menu.
-Click an action or use Up and Down followed by Enter. Choose Rotate Left,
-Rotate Right, Fit to Window,
+Click an action or use Up and Down followed by Enter. Choose Fit to Window,
 Actual Size, Fullscreen or Close. Escape or a click outside dismisses the
 menu without changing the view. Scroll in a short window to reach more items.
 
