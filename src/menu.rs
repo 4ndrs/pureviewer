@@ -391,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn about_offers_contact_copy_and_license_and_consumes_dismissal() {
+    fn about_shows_credits_copies_contact_and_opens_project_links() {
         let ctx = Context::default();
         let mut menu = Menu::default();
         menu.open_about(&ctx);
@@ -400,7 +400,7 @@ mod tests {
                 RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
-                        egui::vec2(480., 280.),
+                        egui::vec2(520., 560.),
                     )),
                     events,
                     ..Default::default()
@@ -431,9 +431,11 @@ mod tests {
                 })
                 .unwrap_or_else(|| panic!("missing {label}"))
         };
-        text(&format!("PureViewer {}", env!("CARGO_PKG_VERSION")));
-        text("Andres Eloy Rivera Garcia (me@4ndrs.dev)");
-        text("Andres Eloy Rivera Garcia and PureViewer contributors");
+        text("PureViewer");
+        text(&format!("Version {}", env!("CARGO_PKG_VERSION")));
+        text("A fast, lightweight image viewer.");
+        text("Developed by");
+        text("Andres Eloy Rivera Garcia");
         let mut click = |pos| {
             let button = |pressed| Event::PointerButton {
                 pos,
@@ -445,15 +447,32 @@ mod tests {
             draw(vec![button(false)]).platform_output.commands
         };
         assert!(
-            click(text("Copy email"))
+            click(text("me@4ndrs.dev"))
                 .iter()
                 .any(|c| matches!(c, egui::OutputCommand::CopyText(s) if s == "me@4ndrs.dev"))
         );
-        let commands = click(text("GPL-3.0-or-later"));
-        assert!(commands.iter().any(|command| {
-            matches!(command, egui::OutputCommand::OpenUrl(link)
-                if link.url == "https://www.gnu.org/licenses/gpl-3.0.html")
-        }));
+        for (label, url) in [
+            (
+                "PureViewer contributors",
+                "https://github.com/4ndrs/pureviewer/graphs/contributors",
+            ),
+            ("GitHub", "https://github.com/4ndrs/pureviewer"),
+            (
+                "Report an issue",
+                "https://github.com/4ndrs/pureviewer/issues/new/choose",
+            ),
+            (
+                "GPL-3.0-or-later",
+                "https://www.gnu.org/licenses/gpl-3.0.html",
+            ),
+        ] {
+            assert!(
+                click(text(label)).iter().any(|command| {
+                    matches!(command, egui::OutputCommand::OpenUrl(link) if link.url == url)
+                }),
+                "{label}"
+            );
+        }
         click(text("Close"));
         let _ = ctx.run(
             RawInput {

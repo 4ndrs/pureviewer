@@ -223,14 +223,14 @@ checking that Close leaves a separately launched viewer open.
 ### About PureViewer
 
 Right-click the current image and choose **About PureViewer** to see
-the kitten icon, version, credits and contact details. Select the
-address or choose **Copy email** to copy just `me@4ndrs.dev`.
-The **GPL-3.0-or-later** link opens the license in the default browser.
+the kitten icon, version and credits. Click the email address to copy
+`me@4ndrs.dev`, or select the address and copy it manually. The dialog
+links to the project, its contributors, the issue form and the license.
 
 On macOS and Gentoo with Hyprland, open About after zooming and panning.
-Paste into a scratch document and verify that the address has no parentheses.
-Check the license link, then dismiss About with Close or Escape. Verify
-that the current image, zoom and pan are unchanged.
+Verify the layout and scroll to Close in a small window. Copy and paste
+the email address, try the links, then dismiss About with Close or Escape.
+Verify that the current image, zoom and pan are unchanged.
 
 ## Inspecting an image
 
