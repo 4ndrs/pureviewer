@@ -1,3 +1,4 @@
+mod empty;
 mod loader;
 mod loading;
 mod menu;
@@ -15,7 +16,36 @@ use std::time::Instant;
 const PRODUCT_NAME: &str = "PureViewer";
 const LOADING_SIZE: [f32; 2] = [480., 280.];
 
+const USAGE: &str = "Usage: pureviewer [image-or-directory]";
+
+#[derive(Debug, PartialEq)]
+enum Launch {
+    Empty,
+    Help,
+    Open(std::path::PathBuf),
+}
+
+fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, &'static str> {
+    let mut args = args.into_iter();
+    match (args.next(), args.next()) {
+        (None, None) => Ok(Launch::Empty),
+        (Some(arg), None) if arg == "--help" => Ok(Launch::Help),
+        (Some(arg), None) if !arg.as_encoded_bytes().starts_with(b"-") => {
+            Ok(Launch::Open(arg.into()))
+        }
+        _ => Err(USAGE),
+    }
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let session = match launch(std::env::args_os().skip(1))? {
+        Launch::Help => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        Launch::Open(path) => session::Session::open(path).map(Some),
+        Launch::Empty => Ok(None),
+    };
     // winit builds About, Hide and Quit labels from the process name.
     #[cfg(target_os = "macos")]
     {
@@ -23,18 +53,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         NSProcessInfo::processInfo().setProcessName(&NSString::from_str(PRODUCT_NAME));
     }
 
-    let mut args = std::env::args_os().skip(1);
-    let Some(path) = args.next() else {
-        println!("Usage: pureviewer <image-or-directory>");
-        return Ok(());
-    };
-    if args.next().is_some() {
-        return Err("Usage: pureviewer <image-or-directory>".into());
-    }
     if let Err(error) = pureviewer::preferences::Store::for_user().and_then(|store| store.read()) {
         eprintln!("Cannot load PureViewer preferences: {error}");
     }
-    let session = session::Session::open(path.into());
     let viewport = egui::ViewportBuilder::default()
         .with_app_id("pureviewer")
         .with_decorations(cfg!(target_os = "macos"))
@@ -55,7 +76,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (output, drops) = wayland::setup(event_loop.owned_display_handle()).unwrap_or_default();
     #[cfg(target_os = "linux")]
     let viewport = match (&session, output) {
-        (Ok(session), Some(output)) => viewport.with_inner_size(startup_size(
+        (Ok(Some(session)), Some(output)) => viewport.with_inner_size(startup_size(
             session.current(),
             output.display,
             output.scale,
@@ -78,6 +99,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             menu: Default::default(),
             session,
             loader,
+            picker: Default::default(),
             initial_load: true,
             requested_size: false,
         }))
@@ -96,8 +118,9 @@ struct Viewer {
     #[cfg(target_os = "linux")]
     drops: Option<wayland::Listener>,
     menu: menu::Menu,
-    session: Result<session::Session, loading::LoadError>,
+    session: Result<Option<session::Session>, loading::LoadError>,
     loader: Loader,
+    picker: empty::Picker,
     initial_load: bool,
     requested_size: bool,
 }
@@ -114,10 +137,11 @@ impl eframe::App for Viewer {
         [0., 0., 0., 1.]
     }
 
-    fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
         if session::replace_from_drop(&mut self.session, &files) {
             self.menu = Default::default();
+            self.picker = Default::default();
             if self.session.is_err() {
                 self.loader.clear();
             }
@@ -127,7 +151,7 @@ impl eframe::App for Viewer {
 
         if !self.initial_load
             && self.loader.showing_image()
-            && let Ok(session) = &mut self.session
+            && let Ok(Some(session)) = &mut self.session
         {
             if ctx.input(|i| i.pointer.secondary_pressed()) {
                 session.view.cancel_pan();
@@ -156,7 +180,19 @@ impl eframe::App for Viewer {
 
         // The backend supplies its texture limit with the first frame.
         let session = match &mut self.session {
-            Ok(session) => session,
+            Ok(Some(session)) => session,
+            Ok(None) => {
+                if let Some(path) = self.picker.show(ctx, || {
+                    let selection = rfd::AsyncFileDialog::new().set_parent(frame).pick_file();
+                    async move { selection.await.map(|file| file.path().to_owned()) }
+                }) {
+                    self.session = session::Session::open(path).map(Some);
+                    self.initial_load = true;
+                    self.requested_size = true;
+                    ctx.request_repaint();
+                }
+                return;
+            }
             Err(error) => {
                 // Drain any worker from the previous session without uploading it.
                 self.loader.poll(ctx, Instant::now());
@@ -239,4 +275,13 @@ fn first_window_uses_oriented_pixels_before_the_first_frame() {
 fn slow_metadata_keeps_the_loading_window() {
     let (_sender, pending) = std::sync::mpsc::channel();
     assert_eq!(size_from_probe(pending, [2560., 1440.], 1.), [480., 280.]);
+}
+
+#[test]
+fn launch_without_a_path_is_empty_and_dot_slash_escapes_help() {
+    assert_eq!(launch([]), Ok(Launch::Empty));
+    assert_eq!(
+        launch(["./--help".into()]),
+        Ok(Launch::Open("./--help".into()))
+    );
 }

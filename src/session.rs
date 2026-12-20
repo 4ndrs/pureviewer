@@ -22,7 +22,7 @@ pub struct Session {
 }
 
 pub fn replace_from_drop(
-    session: &mut Result<Session, LoadError>,
+    session: &mut Result<Option<Session>, LoadError>,
     files: &[eframe::egui::DroppedFile],
 ) -> bool {
     let [
@@ -33,7 +33,7 @@ pub fn replace_from_drop(
     else {
         return false;
     };
-    *session = Session::open(path.clone());
+    *session = Session::open(path.clone()).map(Some);
     true
 }
 
@@ -234,9 +234,9 @@ mod tests {
         assert!(crate::loading::load(session.current(), 8192).is_err());
         assert!(session.navigate(Key::ArrowRight));
         assert_eq!(session.current(), file);
-        let mut session = Ok(session);
+        let mut session = Ok(Some(session));
         assert!(replace_from_drop(&mut session, &[dropped(file)]));
-        let mut single = session.unwrap();
+        let mut single = session.unwrap().unwrap();
         assert!(!single.navigate(Key::ArrowRight));
         assert_eq!(
             crate::loading::load(single.current(), 8192)
@@ -341,9 +341,9 @@ mod tests {
         use eframe::egui::{Event, Rect, pos2, vec2};
         let dir = Directory::new(&["a.png", "b.png"]);
         let file = dir.0.join("b.png");
-        let mut session = Session::open(file.clone());
+        let mut session = Ok(None);
         assert!(replace_from_drop(&mut session, &[dropped(dir.0.clone())]));
-        let directory = session.as_mut().unwrap();
+        let directory = session.as_mut().unwrap().as_mut().unwrap();
         assert_eq!(directory.current(), dir.0.join("a.png"));
         assert!(directory.navigate(Key::Enter));
 
@@ -357,7 +357,7 @@ mod tests {
         );
         assert_ne!(zoomed.center(), window.center());
         assert!(replace_from_drop(&mut session, &[dropped(file.clone())]));
-        let mut single = session.unwrap();
+        let mut single = session.unwrap().unwrap();
         assert_eq!(single.current(), file);
         assert!(!single.navigate(Key::Enter));
         assert_eq!(single.view.update(image, window, 1., &[]), window);
@@ -368,9 +368,10 @@ mod tests {
         let dir = Directory::new(&["a.png", "b.png"]);
         let mut session = Session::open(dir.0.clone());
         assert!(session.as_mut().unwrap().navigate(Key::Enter));
+        let mut session = session.map(Some);
         let files = [dropped(dir.0.join("a.png")), dropped(dir.0.join("b.png"))];
         assert!(!replace_from_drop(&mut session, &files));
-        let mut directory = session.unwrap();
+        let mut directory = session.unwrap().unwrap();
         assert_eq!(directory.current(), dir.0.join("b.png"));
         assert!(directory.navigate(Key::Enter));
     }

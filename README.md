@@ -2,8 +2,24 @@
 
 Open an image with `pview "path/to/my image.png"` on macOS or native
 Wayland. The short command `pview` links to `pureviewer`. Both names run
-the same executable. Run `pview` without a path to print usage. Press
+the same executable. Run `pview --help` to print usage. Press
 lowercase `q` to quit.
+
+Prefix a filename starting with a dash with `./`, for example `./--help`.
+
+## Start with an empty window
+
+Launch `pureviewer` without a path (or run `cargo run`). Drop a file or
+directory on the window, click the prompt or press Command+O on macOS
+or Ctrl+O on Gentoo. The picker opens one file in this window. Cancel to
+return to the prompt. On Wayland, provide an XDG desktop portal with a
+file chooser backend or install Zenity for fallback.
+
+To check on either desktop, resize the empty window, open the picker
+with the keyboard and leave it open for at least ten seconds. Check that
+the compositor reports no hang, then cancel. Click the prompt and choose an image.
+Confirm it appears in the same window. In separate empty windows, try
+dropping one file and one directory. Verify `q` closes the empty window.
 
 ## Install the command line viewer
 
@@ -279,7 +295,7 @@ size on both platforms.
 
 ## Verification for issue #2
 
-- On macOS, the CLI printed usage and exited without a window. A 400 × 300
+- On macOS, the original CLI printed usage on bare launch (superseded by #50). A 400 × 300
   transparent PNG opened in a 200 × 150 point Retina window. Rendered pixels
   showed the expected red center and black background. Idle CPU sampled at 0%.
 - Pending on macOS and Wayland, check borderless appearance, resize by hand,
