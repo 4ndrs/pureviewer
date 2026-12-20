@@ -44,6 +44,10 @@ pub struct Loader {
 }
 
 impl Loader {
+    pub fn showing_image(&self) -> bool {
+        matches!(self.content, Content::Image(_))
+    }
+
     pub fn new(ctx: egui::Context) -> Self {
         Self::with_decoder(move |path| start_decode(path, ctx.clone()))
     }
