@@ -193,12 +193,12 @@ impl Prefetch {
         }
     }
 
-    fn evict_farthest(&mut self) -> bool {
+    fn evict_farthest(&mut self) -> Option<u64> {
         self.neighbors
             .iter()
             .rev()
             .find_map(|path| self.cached.remove(path))
-            .is_some()
+            .map(|pixels| pixels.reservation.bytes())
     }
 }
 
@@ -339,15 +339,18 @@ impl Loader {
     }
 
     fn foreground_failed(&mut self, error: LoadError) {
-        if error.reason == loading::BUDGET_IN_USE {
+        if let Some(mut remaining) = error.budget_shortfall {
             if self.waiting_for_release() {
                 if let Some(wanted) = &mut self.wanted {
                     wanted.wait_for_release = true;
                 }
                 return;
             }
-            if self.prefetch.evict_farthest() {
-                return;
+            while let Some(bytes) = self.prefetch.evict_farthest() {
+                remaining = remaining.saturating_sub(bytes);
+                if remaining == 0 {
+                    return;
+                }
             }
             if let Some(active) = &self.prefetch.active {
                 active.cancel();
@@ -376,13 +379,13 @@ impl Loader {
         }
         pixels.reservation.remove_headroom();
         let bytes = pixels.image.pixels.len() as u64 * 8;
-        while !pixels.reservation.resize(bytes) {
+        while let Err(shortfall) = pixels.reservation.try_resize(bytes) {
             // Keep the ready image while a local reservation is about to be released.
             if !self.retired.is_empty() || self.active.is_some() {
                 wanted.ready = Some(pixels);
                 return;
             }
-            if self.prefetch.evict_farthest() {
+            if self.prefetch.evict_farthest().is_some() {
                 continue;
             }
             if let Some(active) = &self.prefetch.active {
@@ -390,7 +393,7 @@ impl Loader {
                 wanted.ready = Some(pixels);
                 return;
             }
-            let error = LoadError::new(&wanted.path, loading::BUDGET_IN_USE);
+            let error = LoadError::budget(&wanted.path, shortfall);
             self.foreground_failed(error);
             return;
         }
@@ -432,7 +435,7 @@ impl Loader {
                     pixels.keep_in_ram();
                     self.prefetch.cached.insert(active.job.path, pixels);
                 }
-                Err(error) if error.reason == loading::BUDGET_IN_USE => {
+                Err(error) if error.budget_shortfall.is_some() => {
                     self.prefetch.make_room_for(&active.job.path);
                 }
                 Err(_) => {
@@ -631,8 +634,7 @@ mod tests {
         let (path, _, tx) = jobs.try_recv().unwrap();
         let _ = ctx.run(Default::default(), |_| {});
         assert!(budget.reserve(96).is_none());
-        tx.send(Err(LoadError::new(&path, loading::BUDGET_IN_USE)))
-            .unwrap();
+        tx.send(Err(LoadError::budget(&path, 8))).unwrap();
         assert!(matches!(loader.poll(&ctx, now), Content::Waiting(_)));
         let (_, _, retry) = jobs.try_recv().unwrap();
         retry.send(pool_pixels(&budget)).unwrap();
@@ -735,8 +737,7 @@ mod tests {
         let (near, task, tx) = jobs.try_recv().unwrap();
         assert!(task.is_some());
         assert_eq!(near, PathBuf::from("near.png"));
-        tx.send(Err(LoadError::new(&near, loading::BUDGET_IN_USE)))
-            .unwrap();
+        tx.send(Err(LoadError::budget(&near, 8))).unwrap();
         assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
         assert!(far_budget.reserve(96).is_some());
         let (retried, task, tx) = jobs.try_recv().unwrap();
@@ -747,8 +748,7 @@ mod tests {
         assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
         let (remaining, _, tx) = jobs.try_recv().unwrap();
         assert_eq!(remaining, far);
-        tx.send(Err(LoadError::new(&far, loading::BUDGET_IN_USE)))
-            .unwrap();
+        tx.send(Err(LoadError::budget(&far, 8))).unwrap();
         loader.poll(&ctx, now);
         assert!(jobs.try_recv().is_err());
     }
@@ -849,10 +849,10 @@ mod tests {
         let (_, tx) = jobs.try_recv().unwrap();
         let later = now + Duration::from_secs(1);
         assert!(matches!(loader.poll(&ctx, later), Content::Loading));
-        tx.send(Err(LoadError {
-            filename: "bad.png".into(),
-            reason: "Invalid or corrupt image",
-        }))
+        tx.send(Err(LoadError::new(
+            Path::new("bad.png"),
+            "Invalid or corrupt image",
+        )))
         .unwrap();
         assert!(matches!(loader.poll(&ctx, later), Content::Error(e) if e.filename == "bad.png"));
     }

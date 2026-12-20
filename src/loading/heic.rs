@@ -114,9 +114,9 @@ impl Source {
                 .ok_or_else(large)?;
             estimate = estimate.max(bytes);
         }
-        if !reservation.resize(estimate) {
-            return Err(LoadError::new(path, super::BUDGET_IN_USE));
-        }
+        reservation
+            .try_resize(estimate)
+            .map_err(|shortfall| LoadError::budget(path, shortfall))?;
         Ok((source, reservation))
     }
 

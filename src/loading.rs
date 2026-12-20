@@ -74,6 +74,7 @@ fn estimated_bytes(width: u32, height: u32, color: image::ColorType) -> Option<u
 pub struct LoadError {
     pub filename: String,
     pub reason: &'static str,
+    pub budget_shortfall: Option<u64>,
 }
 
 impl LoadError {
@@ -85,6 +86,14 @@ impl LoadError {
                 .to_string_lossy()
                 .into_owned(),
             reason,
+            budget_shortfall: None,
+        }
+    }
+
+    pub fn budget(path: &Path, shortfall: u64) -> Self {
+        Self {
+            budget_shortfall: Some(shortfall),
+            ..Self::new(path, "Image memory budget in use")
         }
     }
 }
@@ -115,15 +124,15 @@ impl std::io::Seek for CancelableFile<'_> {
     }
 }
 
-fn open(
+fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
     path: &Path,
     format: Option<image::ImageFormat>,
     max_side: usize,
     budget: &Budget,
-    cancelled: &AtomicBool,
+    read_file: impl FnOnce(std::fs::File) -> R,
 ) -> Result<
     (
-        impl ImageDecoder,
+        impl ImageDecoder + 'reader,
         image::metadata::Orientation,
         u64,
         Option<Reservation>,
@@ -147,8 +156,7 @@ fn open(
     } else {
         None
     };
-    let mut reader =
-        image::ImageReader::new(std::io::BufReader::new(CancelableFile { file, cancelled }));
+    let mut reader = image::ImageReader::new(std::io::BufReader::new(read_file(file)));
     if let Some(format) = format {
         reader.set_format(format);
     }
@@ -197,7 +205,7 @@ pub fn display_dimensions(path: &Path, budget: &Budget) -> Option<[f32; 2]> {
         }
     };
     let (decoder, orientation, _, _input) =
-        open(path, format, usize::MAX, budget, &cancelled).ok()?;
+        open(path, format, usize::MAX, budget, std::convert::identity).ok()?;
     let (width, height) = decoder.dimensions();
     let dimensions = match orientation {
         Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH => [height, width],
@@ -216,7 +224,14 @@ pub fn load_reserved(
     max_side: usize,
     budget: &Budget,
 ) -> Result<(image::RgbaImage, Reservation), LoadError> {
-    load_cancelable(path, max_side, budget, &Default::default())
+    // Keep File's specialized read_to_end for decoders that buffer the input.
+    load_with_reader(
+        path,
+        max_side,
+        budget,
+        &Default::default(),
+        std::convert::identity,
+    )
 }
 
 pub fn load_cancelable(
@@ -224,6 +239,19 @@ pub fn load_cancelable(
     max_side: usize,
     budget: &Budget,
     cancelled: &AtomicBool,
+) -> Result<(image::RgbaImage, Reservation), LoadError> {
+    load_with_reader(path, max_side, budget, cancelled, |file| CancelableFile {
+        file,
+        cancelled,
+    })
+}
+
+fn load_with_reader<R: std::io::Read + std::io::Seek>(
+    path: &Path,
+    max_side: usize,
+    budget: &Budget,
+    cancelled: &AtomicBool,
+    read_file: impl FnOnce(std::fs::File) -> R,
 ) -> Result<(image::RgbaImage, Reservation), LoadError> {
     let check = || check_cancelled(cancelled).map_err(|_| LoadError::new(path, "Decode cancelled"));
     check()?;
@@ -240,7 +268,7 @@ pub fn load_cancelable(
             return Ok((pixels, reservation));
         }
     };
-    let (decoder, orientation, estimate, input) = open(path, format, max_side, budget, cancelled)?;
+    let (decoder, orientation, estimate, input) = open(path, format, max_side, budget, read_file)?;
     check()?;
     let reservation = reserve(path, budget, estimate)?;
     let pixels = image::DynamicImage::from_decoder(decoder)
@@ -253,12 +281,10 @@ pub fn load_cancelable(
     Ok((image.into_rgba8(), reservation))
 }
 
-pub const BUDGET_IN_USE: &str = "Image memory budget in use";
-
 fn reserve(path: &Path, budget: &Budget, estimate: u64) -> Result<Reservation, LoadError> {
     budget
-        .reserve(estimate)
-        .ok_or_else(|| LoadError::new(path, BUDGET_IN_USE))
+        .try_reserve(estimate)
+        .map_err(|shortfall| LoadError::budget(path, shortfall))
 }
 
 fn decode_error(path: &Path, error: ImageError) -> LoadError {

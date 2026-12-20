@@ -27,13 +27,19 @@ impl Budget {
         self.0.limit
     }
 
+    #[cfg(test)]
     pub fn reserve(&self, bytes: u64) -> Option<Reservation> {
+        self.try_reserve(bytes).ok()
+    }
+
+    pub fn try_reserve(&self, bytes: u64) -> Result<Reservation, u64> {
         let mut used = self.0.used.lock().unwrap();
-        if bytes > self.0.limit.saturating_sub(*used).saturating_sub(self.1) {
-            return None;
+        let available = self.0.limit.saturating_sub(*used).saturating_sub(self.1);
+        if bytes > available {
+            return Err(bytes - available);
         }
         *used += bytes;
-        Some(Reservation {
+        Ok(Reservation {
             budget: self.clone(),
             bytes,
         })
@@ -63,22 +69,24 @@ impl Reservation {
     }
 
     pub fn resize(&mut self, bytes: u64) -> bool {
+        self.try_resize(bytes).is_ok()
+    }
+
+    pub fn try_resize(&mut self, bytes: u64) -> Result<(), u64> {
         let mut used = self.budget.0.used.lock().unwrap();
         let other = *used - self.bytes;
-        if bytes > self.bytes
-            && bytes
-                > self
-                    .budget
-                    .0
-                    .limit
-                    .saturating_sub(other)
-                    .saturating_sub(self.budget.1)
-        {
-            return false;
+        let available = self
+            .budget
+            .0
+            .limit
+            .saturating_sub(other)
+            .saturating_sub(self.budget.1);
+        if bytes > self.bytes && bytes > available {
+            return Err(bytes - available);
         }
         *used = other + bytes;
         self.bytes = bytes;
-        true
+        Ok(())
     }
 }
 
