@@ -1,3 +1,4 @@
+mod background;
 mod empty;
 mod loader;
 mod loading;
@@ -59,6 +60,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let viewport = egui::ViewportBuilder::default()
         .with_app_id("pureviewer")
         .with_decorations(cfg!(target_os = "macos"))
+        .with_transparent(true)
+        .with_mouse_passthrough(false)
         .with_resizable(true)
         .with_inner_size(LOADING_SIZE);
     #[cfg(target_os = "macos")]
@@ -102,6 +105,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             picker: Default::default(),
             initial_load: true,
             requested_size: false,
+            background: background::Canvas::new(cc),
         }))
     });
     #[cfg(target_os = "linux")]
@@ -123,6 +127,7 @@ struct Viewer {
     picker: empty::Picker,
     initial_load: bool,
     requested_size: bool,
+    background: background::Canvas,
 }
 
 impl eframe::App for Viewer {
@@ -134,13 +139,17 @@ impl eframe::App for Viewer {
     }
 
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
-        [0., 0., 0., 1.]
+        [0.; 4]
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // Keep prompts and status text on black until an image is available.
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let base = painter.rect_filled(ctx.content_rect(), 0., Color32::BLACK);
         let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
         if session::replace_from_drop(&mut self.session, &files) {
             self.menu = Default::default();
+            self.background.dismiss();
             self.picker = Default::default();
             if self.session.is_err() {
                 self.loader.clear();
@@ -149,6 +158,7 @@ impl eframe::App for Viewer {
             self.requested_size = true;
         }
 
+        self.background.interact(ctx);
         if !self.initial_load
             && self.loader.showing_image()
             && let Ok(Some(session)) = &mut self.session
@@ -157,6 +167,7 @@ impl eframe::App for Viewer {
                 session.view.cancel_pan();
             }
             match self.menu.show(ctx) {
+                Some(menu::Action::Background) => self.background.open(ctx),
                 Some(menu::Action::Fit) => session.view.fit_to_window(),
                 Some(menu::Action::Actual) => session.view.actual_size(),
                 Some(menu::Action::Fullscreen) => {
@@ -225,6 +236,7 @@ impl eframe::App for Viewer {
             self.requested_size = true;
         }
 
+        painter.set(base, self.background.paint(ctx));
         let window = ctx.content_rect();
         let target = ctx.input(|input| session.view.update(image, window, scale, &input.events));
         if session.view.take_window_drag() {

@@ -42,7 +42,7 @@ run `cargo run -- path/to/image.png`.
 Opening a file, even a hidden one, keeps the viewer in single-image mode.
 Navigation keys have no effect. PureViewer supports HEIC/HEIF stills, JPEG, PNG,
 WebP, BMP, TIFF, ICO and the first frame of a GIF. Transparent areas
-appear black. PureViewer checks image headers before trusting filename extensions,
+appear black by default. PureViewer checks image headers before trusting filename extensions,
 so a PNG named `./--help` or `photo.jpg` opens as a PNG.
 
 Run `pview path/to/directory` to browse the visible images directly
@@ -210,13 +210,47 @@ Click an action or use Up and Down followed by Enter. Choose Fit to Window,
 Actual Size, Fullscreen or Close. Escape or a click outside dismisses the
 menu without changing the view. Scroll in a short window to reach more items.
 
+### Image background
+
+Right-click the current image and choose **Background**. Use **Black**
+(the default), **White**, **Checkerboard**, **Transparent** or **Custom
+Color…**. The last choice shows a swatch. Pick a color or type a value
+such as `#2659BE` and choose **Apply**. Escape cancels. The background
+fills the margins and shows through image transparency without moving
+the image. Loading and error messages stay on black.
+
+The preferences file also accepts these defaults.
+
+```toml
+background = "black"
+background_color = "#000000"
+```
+
+Valid names are `black`, `white`, `checkerboard`, `transparent` and
+`custom`. The last custom color stays available when switching modes.
+Other windows reload saved choices on focus.
+
+Transparent asks the compositor to show what is underneath. A framebuffer
+without alpha falls back to black without changing the saved setting.
+On macOS, a green window showed through transparent pixels. On Gentoo
+with Hyprland 0.57.2, X-ray blur showed the desktop instead of the window
+behind the image. Disabling blur on the test window revealed that window.
+Fullscreen showed the desktop, then restored the underlying window on exit.
+PureViewer leaves compositor settings alone.
+
+To verify on each platform, put a contrasting window behind an image
+with transparent, semitransparent and opaque regions. Switch backgrounds
+after zooming and panning. Check that opaque pixels retain their colors.
+Drag and right-click over transparent margins, resize from the corners,
+toggle fullscreen twice and check the restored bounds and clipping.
+
 ### Context menu checks
 
 On macOS and Gentoo with Hyprland, zoom and pan an image, enter fullscreen,
 then open the menu near each corner. Dismiss with Escape and an outside
 click. Check that the image, position, zoom and fullscreen state stay put.
 In a short window, scroll to Close and dismiss with Escape. Enlarge the
-window and reopen the menu. All four actions should appear together.
+window and reopen the menu. All actions should appear together.
 Try each action with both mouse and keyboard,
 checking that Close leaves a separately launched viewer open.
 

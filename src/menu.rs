@@ -11,6 +11,7 @@ pub enum Action {
     Fit,
     Actual,
     Fullscreen,
+    Background,
     Close,
 }
 
@@ -20,6 +21,7 @@ impl Menu {
             (Action::Fit, "Fit to Window", "0"),
             (Action::Actual, "Actual Size", "1"),
             (Action::Fullscreen, "Fullscreen", "F"),
+            (Action::Background, "Background", "▶"),
             (
                 Action::Close,
                 "Close",
@@ -91,7 +93,7 @@ impl Menu {
                         .min_scrolled_height(1.)
                         .show(ui, |ui| {
                             for (n, (item, label, shortcut)) in items.into_iter().enumerate() {
-                                if item == Action::Close {
+                                if matches!(item, Action::Background | Action::Close) {
                                     ui.separator();
                                 }
                                 let selected = n == self.selected;
@@ -219,7 +221,13 @@ mod tests {
         draw(large, vec![click(large)]);
         draw(large, vec![]);
         let visible = draw(large, vec![]);
-        for label in ["Fit to Window", "Actual Size", "Fullscreen", "Close"] {
+        for label in [
+            "Fit to Window",
+            "Actual Size",
+            "Fullscreen",
+            "Background",
+            "Close",
+        ] {
             assert!(visible.iter().any(|text| text == label), "{visible:?}");
         }
     }
@@ -230,6 +238,7 @@ mod tests {
             Action::Fit,
             Action::Actual,
             Action::Fullscreen,
+            Action::Background,
             Action::Close,
         ]
         .into_iter()
