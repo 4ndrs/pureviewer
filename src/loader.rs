@@ -112,6 +112,12 @@ impl Job {
     }
 }
 
+struct ForegroundJob {
+    request_id: u64,
+    overlaps_retirement: bool,
+    job: Job,
+}
+
 struct PrefetchJob {
     order: u64,
     task: PrefetchTask,
@@ -132,12 +138,17 @@ impl PrefetchJob {
     }
 }
 
+enum AwaitedRelease {
+    RetiredTexture,
+    Prefetch,
+}
+
 struct Request {
     id: u64,
     path: PathBuf,
     deadline: Instant,
     ready: Option<Pixels>,
-    wait_for_release: bool,
+    wait_for_release: Option<AwaitedRelease>,
 }
 
 #[derive(Default)]
@@ -206,7 +217,7 @@ pub struct Loader {
     start: Box<dyn Fn(PathBuf, Option<PrefetchTask>) -> Receiver<Decoded>>,
     request_id: u64,
     wanted: Option<Request>,
-    active: Option<(u64, Job)>,
+    active: Option<ForegroundJob>,
     content: Content,
     displayed: Option<Displayed>,
     retired: Vec<(u64, Reservation)>,
@@ -269,7 +280,7 @@ impl Loader {
             path,
             deadline: now + DELAY,
             ready,
-            wait_for_release: false,
+            wait_for_release: None,
         });
         self.start_foreground();
     }
@@ -308,23 +319,19 @@ impl Loader {
             .retain(|(retired_frame, _)| *retired_frame == frame);
     }
 
-    fn waiting_for_release(&self) -> bool {
-        !self.retired.is_empty()
-            || self
-                .prefetch
-                .active
-                .as_ref()
-                .is_some_and(PrefetchJob::cancelled)
-    }
-
     fn start_foreground(&mut self) {
-        let waiting_for_release = self.waiting_for_release();
+        let overlaps_retirement = !self.retired.is_empty();
         let Some(wanted) = &mut self.wanted else {
             return;
         };
+        let still_waiting = match wanted.wait_for_release {
+            Some(AwaitedRelease::RetiredTexture) => overlaps_retirement,
+            Some(AwaitedRelease::Prefetch) => self.prefetch.active.is_some(),
+            None => false,
+        };
         if self.active.is_some()
             || wanted.ready.is_some()
-            || (wanted.wait_for_release && waiting_for_release)
+            || still_waiting
             || self
                 .prefetch
                 .active
@@ -333,16 +340,23 @@ impl Loader {
         {
             return;
         }
+        wanted.wait_for_release = None;
         let path = wanted.path.clone();
         let result = (self.start)(path.clone(), None);
-        self.active = Some((wanted.id, Job { path, result }));
+        self.active = Some(ForegroundJob {
+            request_id: wanted.id,
+            overlaps_retirement,
+            job: Job { path, result },
+        });
     }
 
-    fn foreground_failed(&mut self, error: LoadError) {
+    fn foreground_failed(&mut self, error: LoadError, overlaps_retirement: bool) {
         if let Some(mut remaining) = error.budget_shortfall {
-            if self.waiting_for_release() {
+            if overlaps_retirement {
+                // A failed attempt can arrive after the next frame released the
+                // old texture. The attempt that retries then has no overlap.
                 if let Some(wanted) = &mut self.wanted {
-                    wanted.wait_for_release = true;
+                    wanted.wait_for_release = Some(AwaitedRelease::RetiredTexture);
                 }
                 return;
             }
@@ -355,7 +369,7 @@ impl Loader {
             if let Some(active) = &self.prefetch.active {
                 active.cancel();
                 if let Some(wanted) = &mut self.wanted {
-                    wanted.wait_for_release = true;
+                    wanted.wait_for_release = Some(AwaitedRelease::Prefetch);
                 }
                 return;
             }
@@ -374,7 +388,7 @@ impl Loader {
         let max_side = ctx.input(|input| input.max_texture_side);
         if pixels.image.size.iter().any(|&side| side > max_side) {
             let error = LoadError::new(&wanted.path, "Image too large");
-            self.foreground_failed(error);
+            self.foreground_failed(error, false);
             return;
         }
         pixels.reservation.remove_headroom();
@@ -394,7 +408,7 @@ impl Loader {
                 return;
             }
             let error = LoadError::budget(&wanted.path, shortfall);
-            self.foreground_failed(error);
+            self.foreground_failed(error, false);
             return;
         }
         let texture = ctx.load_texture(
@@ -479,17 +493,18 @@ impl Loader {
 
     pub fn poll(&mut self, ctx: &egui::Context, now: Instant) -> &Content {
         self.release_retired(ctx);
-        if let Some((id, job)) = &self.active
-            && let Some(result) = job.poll()
+        if let Some(active) = &self.active
+            && let Some(result) = active.job.poll()
         {
-            let id = *id;
+            let id = active.request_id;
+            let overlaps_retirement = active.overlaps_retirement;
             self.active = None;
             if let Some(wanted) = &mut self.wanted
                 && wanted.id == id
             {
                 match result {
                     Ok(pixels) => wanted.ready = Some(Pixels::new(pixels)),
-                    Err(error) => self.foreground_failed(error),
+                    Err(error) => self.foreground_failed(error, overlaps_retirement),
                 }
             }
         }
@@ -634,7 +649,13 @@ mod tests {
         let (path, _, tx) = jobs.try_recv().unwrap();
         let _ = ctx.run(Default::default(), |_| {});
         assert!(budget.reserve(96).is_none());
-        tx.send(Err(LoadError::budget(&path, 8))).unwrap();
+        tx.send(Err(LoadError::budget(&path, 56))).unwrap();
+        assert!(matches!(loader.poll(&ctx, now), Content::Waiting(_)));
+        let (_, _, after_retirement) = jobs.try_recv().unwrap();
+        let shortfall = budget.try_reserve(96).err().unwrap();
+        after_retirement
+            .send(Err(LoadError::budget(&path, shortfall)))
+            .unwrap();
         assert!(matches!(loader.poll(&ctx, now), Content::Waiting(_)));
         let (_, _, retry) = jobs.try_recv().unwrap();
         retry.send(pool_pixels(&budget)).unwrap();
@@ -642,6 +663,90 @@ mod tests {
         assert!(budget.reserve(65).is_none());
         loader.request_window(&ctx, 1, "near.png".into(), vec![], now);
         assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
+    }
+
+    #[test]
+    fn foreground_budget_failure_during_texture_retirement_retries_after_rollover() {
+        for error_arrives_before_rollover in [true, false] {
+            let ctx = egui::Context::default();
+            let now = Instant::now();
+            let budget = Budget::new(100);
+            let (mut loader, jobs) = controlled();
+            let _ = ctx.run(Default::default(), |ctx| {
+                loader.request(ctx, "previous.png".into(), now);
+                jobs.try_recv()
+                    .unwrap()
+                    .1
+                    .send(pool_pixels(&budget))
+                    .unwrap();
+                assert!(matches!(loader.poll(ctx, now), Content::Image(_)));
+            });
+            let mut failed = None;
+            let _ = ctx.run(Default::default(), |ctx| {
+                loader.request(ctx, "next.png".into(), now);
+                let (path, tx) = jobs.try_recv().unwrap();
+                let shortfall = budget.try_reserve(80).err().unwrap();
+                let error = Err(LoadError::budget(&path, shortfall));
+                if error_arrives_before_rollover {
+                    tx.send(error).unwrap();
+                } else {
+                    failed = Some((tx, error));
+                }
+            });
+            let _ = ctx.run(Default::default(), |ctx| {
+                if let Some((tx, error)) = failed.take() {
+                    assert!(matches!(loader.poll(ctx, now), Content::Waiting(_)));
+                    assert!(budget.reserve(80).is_some());
+                    tx.send(error).unwrap();
+                }
+                let later = now + Duration::from_millis(151);
+                assert!(matches!(loader.poll(ctx, later), Content::Loading));
+                let (path, retry) = jobs.try_recv().unwrap();
+                assert_eq!(path, PathBuf::from("next.png"));
+                retry
+                    .send(Ok((
+                        egui::ColorImage::filled([3, 2], egui::Color32::RED),
+                        budget.reserve(80).unwrap(),
+                    )))
+                    .unwrap();
+                assert!(matches!(loader.poll(ctx, later), Content::Image(_)));
+                assert!(jobs.try_recv().is_err());
+            });
+        }
+    }
+
+    #[test]
+    fn persistent_pressure_after_retirement_exhausts_the_one_retry() {
+        let ctx = egui::Context::default();
+        let now = Instant::now();
+        let budget = Budget::new(100);
+        let (mut loader, jobs) = controlled();
+        let _ = ctx.run(Default::default(), |ctx| {
+            loader.request(ctx, "previous.png".into(), now);
+            jobs.try_recv()
+                .unwrap()
+                .1
+                .send(pool_pixels(&budget))
+                .unwrap();
+            loader.poll(ctx, now);
+        });
+        let _ = ctx.run(Default::default(), |ctx| {
+            loader.request(ctx, "next.png".into(), now);
+            let (path, tx) = jobs.try_recv().unwrap();
+            tx.send(Err(LoadError::budget(
+                &path,
+                budget.try_reserve(80).err().unwrap(),
+            )))
+            .unwrap();
+        });
+        let _other = budget.reserve(32).unwrap();
+        let _ = ctx.run(Default::default(), |ctx| {
+            assert!(matches!(loader.poll(ctx, now), Content::Waiting(_)));
+            let (path, retry) = jobs.try_recv().unwrap();
+            retry.send(Err(LoadError::budget(&path, budget.try_reserve(80).err().unwrap()))).unwrap();
+            assert!(matches!(loader.poll(ctx, now), Content::Error(error) if error.filename == "next.png"));
+            assert!(jobs.try_recv().is_err());
+        });
     }
 
     #[test]
