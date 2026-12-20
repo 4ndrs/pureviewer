@@ -2,7 +2,6 @@
 // orientation. Inspect the bounded HEIF metadata box before decoding pixels.
 use super::{LoadError, Orientation, estimated_bytes};
 use std::{
-    fs::File,
     io::{Read, Seek, SeekFrom},
     path::Path,
 };
@@ -27,7 +26,7 @@ fn child<'a>(data: &'a [u8], kind: &[u8; 4]) -> Option<&'a [u8]> {
 }
 
 pub(super) fn inspect(
-    file: &mut File,
+    file: &mut (impl Read + Seek),
     path: &Path,
     max_side: usize,
     budget_limit: u64,
@@ -140,7 +139,11 @@ fn has_transform(
 }
 
 // Only ordinary single-extent EXIF associated with the primary still.
-fn exif_orientation(meta: &[u8], primary: u64, file: &mut File) -> Option<Orientation> {
+fn exif_orientation(
+    meta: &[u8],
+    primary: u64,
+    file: &mut (impl Read + Seek),
+) -> Option<Orientation> {
     let mut refs = child(meta, b"iref")?;
     let ref_len = if take(&mut refs, 4)? == 0 { 2 } else { 4 };
     let mut items = child(meta, b"iinf")?;

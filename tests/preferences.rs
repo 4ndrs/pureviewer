@@ -121,3 +121,29 @@ fn memory_budget_can_be_increased_and_invalid_values_preserve_preferences() {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
     }
 }
+
+#[test]
+fn prefetch_counts_default_to_zero_and_are_independent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    let defaults = store.read().unwrap();
+    assert_eq!(
+        (defaults.prefetch_backward, defaults.prefetch_forward),
+        (0, 0)
+    );
+    std::fs::write(&path, "prefetch_forward = 5\n").unwrap();
+    let updated = store.read().unwrap();
+    assert_eq!(
+        (updated.prefetch_backward, updated.prefetch_forward),
+        (0, 5)
+    );
+    std::fs::write(&path, "prefetch_backward = 7\nprefetch_forward = 2\n").unwrap();
+    let updated = store.read().unwrap();
+    assert_eq!(
+        (updated.prefetch_backward, updated.prefetch_forward),
+        (7, 2)
+    );
+    std::fs::write(&path, "prefetch_forward = -1\n").unwrap();
+    assert!(store.read().is_err());
+}
