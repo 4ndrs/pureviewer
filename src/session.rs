@@ -189,7 +189,10 @@ mod tests {
                 (4, 4)
             );
             assert_eq!(
-                crate::loading::display_dimensions(session.current()),
+                crate::loading::display_dimensions(
+                    session.current(),
+                    &crate::memory::Budget::new(crate::loading::BUDGET)
+                ),
                 Some([4., 4.])
             );
         }

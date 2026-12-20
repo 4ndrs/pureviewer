@@ -7,6 +7,7 @@ fn missing_file_uses_defaults_without_creating_it() {
     let prefs = Store::new(path.clone()).read().unwrap();
     assert!(prefs.remember_recent_images);
     assert_eq!(prefs.thumbnail_size, 256);
+    assert_eq!(prefs.memory_budget_mib, 512);
     assert!(!path.exists());
 }
 
@@ -41,7 +42,13 @@ fn invalid_preferences_block_writes_and_history() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("preferences.toml");
     let store = Store::new(path.clone());
-    for text in ["[", "thumbnail_size = 0", "remember_recent_images = 1"] {
+    for text in [
+        "[",
+        "thumbnail_size = 0",
+        "remember_recent_images = 1",
+        "memory_budget_mib = 0",
+        "memory_budget_mib = 9223372036854775807",
+    ] {
         std::fs::write(&path, text).unwrap();
         assert!(store.read().is_err());
         assert!(store.set_history(true).is_err());
@@ -97,4 +104,20 @@ fn malformed_file_does_not_leak_contents_or_allow_recording() {
         .with_history_enabled(|| panic!("must not record"))
         .unwrap_err();
     assert!(!error.to_string().contains("private text"));
+}
+
+#[test]
+fn memory_budget_can_be_increased_and_invalid_values_preserve_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    std::fs::write(&path, "unknown = true\n").unwrap();
+    store.set_memory_budget_mib(1024).unwrap();
+    let saved = std::fs::read_to_string(&path).unwrap();
+    assert_eq!(store.read().unwrap().memory_budget_mib, 1024);
+    assert!(saved.contains("unknown = true"));
+    for value in [0, -1, i64::MAX] {
+        assert!(store.set_memory_budget_mib(value).is_err());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), saved);
+    }
 }

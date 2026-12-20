@@ -1,4 +1,7 @@
-use crate::loading::{self, LoadError};
+use crate::{
+    loading::{self, LoadError},
+    memory::{Budget, Reservation},
+};
 use eframe::egui;
 use std::{
     path::PathBuf,
@@ -6,18 +9,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-type Decoded = Result<egui::ColorImage, LoadError>;
+type Decoded = Result<(egui::ColorImage, Reservation), LoadError>;
 
 const DELAY: Duration = Duration::from_millis(150);
 
-fn start_decode(path: PathBuf, ctx: egui::Context) -> Receiver<Decoded> {
+fn start_decode(path: PathBuf, ctx: egui::Context, budget: Budget) -> Receiver<Decoded> {
     let (tx, rx) = std::sync::mpsc::channel();
     let max_side = ctx.input(|input| input.max_texture_side);
     std::thread::spawn(move || {
         let result = std::panic::catch_unwind(|| {
-            loading::load(&path, max_side).map(|pixels| {
+            loading::load_reserved(&path, max_side, &budget).map(|(pixels, reservation)| {
                 let size = [pixels.width() as usize, pixels.height() as usize];
-                egui::ColorImage::from_rgba_unmultiplied(size, &pixels)
+                (
+                    egui::ColorImage::from_rgba_unmultiplied(size, &pixels),
+                    reservation,
+                )
             })
         })
         .unwrap_or_else(|_| Err(LoadError::new(&path, "Could not decode image")));
@@ -40,6 +46,7 @@ pub struct Loader {
     queued: Option<PathBuf>,
     active: Option<(PathBuf, Receiver<Decoded>)>,
     content: Content,
+    texture_reservation: Option<Reservation>,
     deadline: Option<Instant>,
 }
 
@@ -48,8 +55,8 @@ impl Loader {
         matches!(self.content, Content::Image(_))
     }
 
-    pub fn new(ctx: egui::Context) -> Self {
-        Self::with_decoder(move |path| start_decode(path, ctx.clone()))
+    pub fn new(ctx: egui::Context, budget: Budget) -> Self {
+        Self::with_decoder(move |path| start_decode(path, ctx.clone(), budget.clone()))
     }
 
     fn with_decoder(start: impl Fn(PathBuf) -> Receiver<Decoded> + 'static) -> Self {
@@ -58,18 +65,21 @@ impl Loader {
             queued: None,
             active: None,
             content: Content::Loading,
+            texture_reservation: None,
             deadline: None,
         }
     }
 
     pub fn clear(&mut self) {
         self.content = Content::Loading;
+        self.texture_reservation = None;
         self.queued = None;
         self.deadline = None;
     }
 
     pub fn request(&mut self, path: PathBuf, now: Instant) {
         self.content = Content::Waiting(DELAY);
+        self.texture_reservation = None;
         if self.active.is_some() {
             self.queued = Some(path);
         } else {
@@ -82,12 +92,12 @@ impl Loader {
         if let Some((path, rx)) = &self.active
             && let Ok(result) = rx.try_recv()
         {
-            let result = result.and_then(|image| {
+            let result = result.and_then(|(image, reservation)| {
                 let max_side = ctx.input(|i| i.max_texture_side);
                 if image.size.iter().any(|&side| side > max_side) {
                     return Err(LoadError::new(path, "Image too large"));
                 }
-                Ok(image)
+                Ok((image, reservation))
             });
             self.active = None;
             // A queued request supersedes any result from the active worker.
@@ -97,11 +107,16 @@ impl Loader {
             } else if self.deadline.is_some() {
                 // A failed directory drop can clear the request while decoding.
                 self.content = match result {
-                    Ok(image) => Content::Image(ctx.load_texture(
-                        "current image",
-                        image,
-                        egui::TextureOptions::LINEAR,
-                    )),
+                    Ok((image, mut reservation)) => {
+                        // Allow for the queued upload as well as the texture.
+                        assert!(reservation.resize(image.pixels.len() as u64 * 8));
+                        self.texture_reservation = Some(reservation);
+                        Content::Image(ctx.load_texture(
+                            "current image",
+                            image,
+                            egui::TextureOptions::LINEAR,
+                        ))
+                    }
                     Err(error) => Content::Error(error),
                 };
                 self.deadline = None;
@@ -150,8 +165,13 @@ mod tests {
         ));
     }
 
+    fn decoded(image: egui::ColorImage) -> Decoded {
+        let bytes = image.pixels.len() as u64 * 16;
+        Ok((image, Budget::new(bytes).reserve(bytes).unwrap()))
+    }
+
     fn pixels() -> Decoded {
-        Ok(egui::ColorImage::filled([3, 2], egui::Color32::RED))
+        decoded(egui::ColorImage::filled([3, 2], egui::Color32::RED))
     }
 
     #[test]
@@ -215,13 +235,22 @@ mod tests {
         let (mut loader, jobs) = controlled();
         loader.request("first.png".into(), now);
         let (_, tx) = jobs.try_recv().unwrap();
-        tx.send(pixels()).unwrap();
+        let budget = Budget::new(96);
+        let reservation = budget.reserve(96).unwrap();
+        tx.send(Ok((
+            egui::ColorImage::filled([3, 2], egui::Color32::RED),
+            reservation,
+        )))
+        .unwrap();
         let Content::Image(texture) = loader.poll(&ctx, now) else {
             panic!()
         };
         let id = texture.id();
+        assert!(budget.reserve(49).is_none());
+        assert!(budget.reserve(48).is_some());
         loader.request("next.png".into(), now);
         assert!(ctx.tex_manager().read().meta(id).is_none());
+        assert!(budget.reserve(96).is_some());
     }
 
     #[test]
@@ -246,8 +275,11 @@ mod tests {
         loader.request("folder/wide.png".into(), now);
         let (_, tx) = jobs.try_recv().unwrap();
         let width = ctx.input(|i| i.max_texture_side) + 1;
-        tx.send(Ok(egui::ColorImage::filled([width, 1], egui::Color32::RED)))
-            .unwrap();
+        tx.send(decoded(egui::ColorImage::filled(
+            [width, 1],
+            egui::Color32::RED,
+        )))
+        .unwrap();
         assert!(
             matches!(loader.poll(&ctx, now), Content::Error(e) if e.filename == "wide.png" && e.reason == "Image too large")
         );
