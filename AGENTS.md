@@ -28,3 +28,11 @@ See `docs/agents/domain.md`.
 - Run PR jobs only for owner-authored branches in this repository. Review external PRs manually and keep fork workflow approval required for all external contributors. Pushes to main still run Rust CI.
 - Rust CI runs formatting, Clippy and tests on Linux and macOS. Record remaining desktop checks in the PR and add needs-testing after CI passes.
 - The owner applies tested after manual verification or changes-requested for revisions. The approval workflow records the tested SHA and clears tested on updates. Match the current SHA to the owner event and workflow record before merging on explicit instruction. Reapply tested after retesting a new revision.
+
+## Documentation conventions
+
+- Keep `README.md` focused on what PureViewer does, supported platforms, a quick start, and links to detailed guides.
+- Update [installation](docs/install.md) for build, dependency, and desktop setup changes. Update [usage](docs/usage.md) for user workflows, controls, and preferences.
+- Keep stable implementation details and platform limitations in [technical notes](docs/technical-notes.md). Verify documented behavior against the code, tests, and current platform requirements.
+- Put repeatable desktop procedures and expected outcomes in [manual testing](docs/manual-testing.md). Record the tested SHA, environment, results, and pending checks in the relevant GitHub issue or PR.
+- Keep each detailed instruction or limitation in one place and link to it from summaries. Use relative links for repository files and check them when moving content.
