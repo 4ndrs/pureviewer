@@ -30,16 +30,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.next().is_some() {
         return Err("Usage: pureviewer <image-or-directory>".into());
     }
+    if let Err(error) = pureviewer::preferences::Store::for_user().and_then(|store| store.read()) {
+        eprintln!("Cannot load PureViewer preferences: {error}");
+    }
     let session = session::Session::open(path.into());
     let viewport = egui::ViewportBuilder::default()
         .with_app_id("pureviewer")
-        .with_decorations(false)
+        .with_decorations(cfg!(target_os = "macos"))
         .with_resizable(true)
         .with_inner_size(LOADING_SIZE);
     #[cfg(target_os = "macos")]
-    let viewport = viewport.with_icon(eframe::icon_data::from_png_bytes(include_bytes!(
-        "../pureviewer.png"
-    ))?);
+    let viewport = viewport
+        .with_fullsize_content_view(true)
+        .with_title_shown(false)
+        .with_titlebar_shown(false)
+        .with_titlebar_buttons_shown(false)
+        .with_icon(eframe::icon_data::from_png_bytes(include_bytes!(
+            "../pureviewer.png"
+        ))?);
     #[cfg(target_os = "linux")]
     let event_loop = winit::event_loop::EventLoop::with_user_event().build()?;
     #[cfg(target_os = "linux")]
@@ -133,20 +141,7 @@ impl eframe::App for Viewer {
             }
         };
         let mut changed = std::mem::take(&mut self.initial_load);
-        ctx.input(|input| {
-            for event in &input.events {
-                if let egui::Event::Key {
-                    key,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } = event
-                    && modifiers.is_none()
-                {
-                    changed |= session.navigate(*key);
-                }
-            }
-        });
+        changed |= session.handle_navigation(ctx);
         if changed {
             self.loader
                 .request(session.current().to_owned(), Instant::now());
