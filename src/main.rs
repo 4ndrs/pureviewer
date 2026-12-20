@@ -97,6 +97,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             drops,
             session,
             loader,
+            picker: Default::default(),
             initial_load: true,
             requested_size: false,
         }))
@@ -116,6 +117,7 @@ struct Viewer {
     drops: Option<wayland::Listener>,
     session: Result<Option<session::Session>, loading::LoadError>,
     loader: Loader,
+    picker: empty::Picker,
     initial_load: bool,
     requested_size: bool,
 }
@@ -145,6 +147,7 @@ impl eframe::App for Viewer {
 
         let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
         if session::replace_from_drop(&mut self.session, &files) {
+            self.picker = Default::default();
             if self.session.is_err() {
                 self.loader.clear();
             }
@@ -156,9 +159,10 @@ impl eframe::App for Viewer {
         let session = match &mut self.session {
             Ok(Some(session)) => session,
             Ok(None) => {
-                if let Some(path) =
-                    empty::show(ctx, || rfd::FileDialog::new().set_parent(frame).pick_file())
-                {
+                if let Some(path) = self.picker.show(ctx, || {
+                    let selection = rfd::AsyncFileDialog::new().set_parent(frame).pick_file();
+                    async move { selection.await.map(|file| file.path().to_owned()) }
+                }) {
                     self.session = session::Session::open(path).map(Some);
                     self.initial_load = true;
                     self.requested_size = true;

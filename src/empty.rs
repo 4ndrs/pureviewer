@@ -1,7 +1,48 @@
 use eframe::egui::{self, Context, Key, Modifiers};
-use std::path::PathBuf;
+use std::{
+    path::PathBuf,
+    pin::Pin,
+    sync::Arc,
+    task::{Poll, Wake, Waker},
+};
 
-pub fn show(ctx: &Context, pick: impl FnOnce() -> Option<PathBuf>) -> Option<PathBuf> {
+#[derive(Default)]
+pub struct Picker {
+    pending: Option<Pin<Box<dyn Future<Output = Option<PathBuf>>>>>,
+}
+
+struct Repaint(Context);
+
+impl Wake for Repaint {
+    fn wake(self: Arc<Self>) {
+        self.0.request_repaint();
+    }
+}
+
+impl Picker {
+    pub fn show<F>(&mut self, ctx: &Context, pick: impl FnOnce() -> F) -> Option<PathBuf>
+    where
+        F: Future<Output = Option<PathBuf>> + 'static,
+    {
+        if prompt(ctx) && self.pending.is_none() {
+            self.pending = Some(Box::pin(pick()));
+        }
+        let pending = self.pending.as_mut()?;
+        let waker = Waker::from(Arc::new(Repaint(ctx.clone())));
+        match pending
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(&waker))
+        {
+            Poll::Pending => None,
+            Poll::Ready(path) => {
+                self.pending = None;
+                path
+            }
+        }
+    }
+}
+
+fn prompt(ctx: &Context) -> bool {
     let mut open = ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::O));
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
@@ -50,7 +91,7 @@ pub fn show(ctx: &Context, pick: impl FnOnce() -> Option<PathBuf>) -> Option<Pat
                 );
             }
         });
-    if open { pick() } else { None }
+    open
 }
 
 #[cfg(test)]
@@ -74,9 +115,11 @@ mod tests {
             repeat: false,
             modifiers: Modifiers::COMMAND,
         };
+        let mut picker = Picker::default();
         let mut calls = 0;
         let mut path = None;
         for event in [
+            shortcut.clone(),
             shortcut,
             Event::PointerMoved(screen.center()),
             press(true),
@@ -89,9 +132,17 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    path = show(ctx, || {
+                    path = picker.show(ctx, || {
                         calls += 1;
-                        (calls == 2).then(|| PathBuf::from("chosen.png"))
+                        let mut pending = calls == 1;
+                        let selected = calls == 2;
+                        std::future::poll_fn(move |cx| {
+                            if std::mem::take(&mut pending) {
+                                cx.waker().wake_by_ref();
+                                return std::task::Poll::Pending;
+                            }
+                            std::task::Poll::Ready(selected.then(|| PathBuf::from("chosen.png")))
+                        })
                     });
                 },
             );

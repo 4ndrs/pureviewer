@@ -16,7 +16,8 @@ return to the prompt. On Wayland, provide an XDG desktop portal with a
 file chooser backend or install Zenity for fallback.
 
 To check on either desktop, resize the empty window, open the picker
-with the keyboard and cancel it. Click the prompt and choose an image.
+with the keyboard and leave it open for at least ten seconds. Check that
+the compositor reports no hang, then cancel. Click the prompt and choose an image.
 Confirm it appears in the same window. In separate empty windows, try
 dropping one file and one directory. Verify `q` closes the empty window.
 
