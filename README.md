@@ -26,12 +26,14 @@ run `cargo run -- path/to/image.png`.
 Opening a file, even a hidden one, keeps the viewer in single-image mode.
 Navigation keys have no effect. PureViewer supports HEIC/HEIF stills, JPEG, PNG,
 WebP, BMP, TIFF, ICO and the first frame of a GIF. Transparent areas
-appear black.
+appear black. PureViewer checks image headers before trusting filename extensions,
+so a PNG named `./--help` or `photo.jpg` opens as a PNG.
 
 Run `pview path/to/directory` to browse the visible images directly
 inside a directory. PureViewer sorts filenames by their bytes, comparing
 digit runs numerically so photo2 precedes photo10. It skips dotfiles,
-subdirectories and unsupported extensions. Corrupt files keep their place
+subdirectories and files with neither a supported extension nor a recognized
+image header. Corrupt files with supported extensions keep their place
 and show the error placeholder. Empty or unreadable directories show a reason.
 
 Press Right or Enter to advance and Left to go back, without modifiers.
