@@ -82,6 +82,24 @@ for release-candidate results.
    plus Enter. Keep a second viewer process open to verify **Close**
    affects only the current window.
 
+## File information and paths
+
+1. Open a directory containing a filename with spaces or accented characters.
+   Right-click the image. Verify **File Info** stays compact and shows only
+   the filename and available image metadata. Choose **Copy File Path** and
+   paste into a text editor. Expect the full absolute path with the filename.
+2. Zoom and pan, then toggle **Options → Show File Path**. Expect small
+   white text on a translucent black background at the lower left, with the
+   image and view unchanged. Press `p` to toggle it off and on. Repeat in
+   fullscreen and on a bright image, including with a long path in a narrow
+   window.
+3. Navigate in both directions, including after enabling prefetch. Verify
+   the path and menu update to the image shown. Drop another image and
+   verify the overlay updates. An error placeholder carries no overlay
+   from the previous image.
+4. Close and reopen PureViewer. Expect the saved visibility to apply.
+   Toggle off and verify **Copy File Path** still copies the same path.
+
 ## Backgrounds
 
 1. Place a contrasting window behind an image with transparent,

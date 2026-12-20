@@ -4,7 +4,7 @@ use crate::memory::{Budget, Reservation};
 use image::{ImageDecoder, ImageError};
 use std::{
     io::ErrorKind,
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
 
@@ -124,25 +124,32 @@ impl std::io::Seek for CancelableFile<'_> {
     }
 }
 
+#[derive(Default)]
+pub struct ImageMetadata {
+    pub absolute_path: Option<PathBuf>,
+    pub format: Option<&'static str>,
+    pub bytes: Option<u64>,
+}
+
+struct OpenImage<D> {
+    decoder: D,
+    orientation: image::metadata::Orientation,
+    estimate: u64,
+    input_reservation: Option<Reservation>,
+    metadata: ImageMetadata,
+}
+
 fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
     path: &Path,
     format: Option<image::ImageFormat>,
     max_side: usize,
     budget: &Budget,
     read_file: impl FnOnce(std::fs::File) -> R,
-) -> Result<
-    (
-        impl ImageDecoder + 'reader,
-        image::metadata::Orientation,
-        u64,
-        Option<Reservation>,
-    ),
-    LoadError,
-> {
+) -> Result<OpenImage<impl ImageDecoder + 'reader>, LoadError> {
     let file = std::fs::File::open(path).map_err(|error| decode_error(path, error.into()))?;
     let format = format.or_else(|| image::ImageFormat::from_path(path).ok());
     // The JPEG decoder buffers the compressed input during construction.
-    let input_reservation = if format == Some(image::ImageFormat::Jpeg) {
+    let (input_reservation, bytes) = if format == Some(image::ImageFormat::Jpeg) {
         let len = file
             .metadata()
             .map_err(|error| decode_error(path, error.into()))?
@@ -152,9 +159,9 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
             .and_then(|bytes| bytes.checked_add(8192))
             .filter(|&bytes| bytes <= budget.limit())
             .ok_or_else(|| LoadError::new(path, "Image too large"))?;
-        Some(reserve(path, budget, bytes)?)
+        (Some(reserve(path, budget, bytes)?), Some(len))
     } else {
-        None
+        (None, file.metadata().ok().map(|metadata| metadata.len()))
     };
     let mut reader = image::ImageReader::new(std::io::BufReader::new(read_file(file)));
     if let Some(format) = format {
@@ -182,7 +189,27 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
     let orientation = decoder
         .orientation()
         .unwrap_or(image::metadata::Orientation::NoTransforms);
-    Ok((decoder, orientation, estimate, input_reservation))
+    let format = format.and_then(|format| match format {
+        image::ImageFormat::Jpeg => Some("JPEG"),
+        image::ImageFormat::Png => Some("PNG"),
+        image::ImageFormat::WebP => Some("WebP"),
+        image::ImageFormat::Bmp => Some("BMP"),
+        image::ImageFormat::Tiff => Some("TIFF"),
+        image::ImageFormat::Ico => Some("ICO"),
+        image::ImageFormat::Gif => Some("GIF"),
+        _ => None,
+    });
+    Ok(OpenImage {
+        decoder,
+        orientation,
+        estimate,
+        input_reservation,
+        metadata: ImageMetadata {
+            absolute_path: std::path::absolute(path).ok(),
+            format,
+            bytes,
+        },
+    })
 }
 
 #[cfg(any(test, target_os = "linux"))]
@@ -204,10 +231,9 @@ pub fn display_dimensions(path: &Path, budget: &Budget) -> Option<[f32; 2]> {
             );
         }
     };
-    let (decoder, orientation, _, _input) =
-        open(path, format, usize::MAX, budget, std::convert::identity).ok()?;
-    let (width, height) = decoder.dimensions();
-    let dimensions = match orientation {
+    let source = open(path, format, usize::MAX, budget, std::convert::identity).ok()?;
+    let (width, height) = source.decoder.dimensions();
+    let dimensions = match source.orientation {
         Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH => [height, width],
         _ => [width, height],
     };
@@ -216,14 +242,14 @@ pub fn display_dimensions(path: &Path, budget: &Budget) -> Option<[f32; 2]> {
 
 #[cfg(test)]
 pub fn load(path: &Path, max_side: usize) -> Result<image::RgbaImage, LoadError> {
-    load_reserved(path, max_side, &Budget::new(BUDGET)).map(|(pixels, _)| pixels)
+    load_reserved(path, max_side, &Budget::new(BUDGET)).map(|(pixels, _, _)| pixels)
 }
 
 pub fn load_reserved(
     path: &Path,
     max_side: usize,
     budget: &Budget,
-) -> Result<(image::RgbaImage, Reservation), LoadError> {
+) -> Result<(image::RgbaImage, Reservation, ImageMetadata), LoadError> {
     // Keep File's specialized read_to_end for decoders that buffer the input.
     load_with_reader(
         path,
@@ -239,7 +265,7 @@ pub fn load_cancelable(
     max_side: usize,
     budget: &Budget,
     cancelled: &AtomicBool,
-) -> Result<(image::RgbaImage, Reservation), LoadError> {
+) -> Result<(image::RgbaImage, Reservation, ImageMetadata), LoadError> {
     load_with_reader(path, max_side, budget, cancelled, |file| CancelableFile {
         file,
         cancelled,
@@ -252,7 +278,7 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
     budget: &Budget,
     cancelled: &AtomicBool,
     read_file: impl FnOnce(std::fs::File) -> R,
-) -> Result<(image::RgbaImage, Reservation), LoadError> {
+) -> Result<(image::RgbaImage, Reservation, ImageMetadata), LoadError> {
     let check = || check_cancelled(cancelled).map_err(|_| LoadError::new(path, "Decode cancelled"));
     check()?;
     let detected = format_for(path, cancelled);
@@ -264,21 +290,30 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
             let (source, reservation) = heic::Source::open(path, max_side, budget, cancelled)?;
             check()?;
             let pixels = source.decode(path)?;
+            let bytes = std::fs::metadata(path).ok().map(|metadata| metadata.len());
             check()?;
-            return Ok((pixels, reservation));
+            return Ok((
+                pixels,
+                reservation,
+                ImageMetadata {
+                    absolute_path: std::path::absolute(path).ok(),
+                    format: Some("HEIC"),
+                    bytes,
+                },
+            ));
         }
     };
-    let (decoder, orientation, estimate, input) = open(path, format, max_side, budget, read_file)?;
+    let source = open(path, format, max_side, budget, read_file)?;
     check()?;
-    let reservation = reserve(path, budget, estimate)?;
-    let pixels = image::DynamicImage::from_decoder(decoder)
+    let reservation = reserve(path, budget, source.estimate)?;
+    let pixels = image::DynamicImage::from_decoder(source.decoder)
         .map_err(|error| decode_error(path, error))?
         .into_rgba8();
-    drop(input);
+    drop(source.input_reservation);
     check()?;
     let mut image = image::DynamicImage::ImageRgba8(pixels);
-    image.apply_orientation(orientation);
-    Ok((image.into_rgba8(), reservation))
+    image.apply_orientation(source.orientation);
+    Ok((image.into_rgba8(), reservation, source.metadata))
 }
 
 fn reserve(path: &Path, budget: &Budget, estimate: u64) -> Result<Reservation, LoadError> {
@@ -500,4 +535,22 @@ fn decoded_results_hold_shared_capacity_until_they_are_dropped() {
     assert_eq!(error.reason, "Image memory budget in use");
     drop(image);
     assert!(load_reserved(path, 8192, &budget).is_ok());
+}
+
+#[test]
+fn loaded_metadata_reports_content_format_and_size_for_a_misleading_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo é.jpg");
+    let png = include_bytes!("../tests/images/red.png");
+    std::fs::write(&path, png).unwrap();
+    let (_, _, source) = load_reserved(&path, 8192, &Budget::new(BUDGET)).unwrap();
+    assert_eq!(source.format, Some("PNG"));
+    assert_eq!(source.bytes, Some(png.len() as u64));
+
+    let relative = Path::new("tests/images/red.png");
+    let (_, _, source) = load_reserved(relative, 8192, &Budget::new(BUDGET)).unwrap();
+    assert_eq!(
+        source.absolute_path.unwrap(),
+        std::env::current_dir().unwrap().join(relative)
+    );
 }

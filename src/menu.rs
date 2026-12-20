@@ -1,5 +1,5 @@
 mod about;
-use crate::rotation::Turn;
+use crate::{file_info::FileInfo, rotation::Turn};
 use eframe::egui::{self, Context, Key};
 
 #[derive(Default)]
@@ -16,6 +16,8 @@ pub enum Action {
     Actual,
     Fullscreen,
     Background,
+    CopyFilePath,
+    TogglePath,
     About,
     Close,
 }
@@ -32,7 +34,12 @@ impl Menu {
         self.about = Some(about::About::new(ctx));
         ctx.request_repaint();
     }
-    pub fn show(&mut self, ctx: &Context) -> Option<Action> {
+    pub fn show(
+        &mut self,
+        ctx: &Context,
+        file_info: Option<&FileInfo<'_>>,
+        show_file_path: bool,
+    ) -> Option<Action> {
         if let Some(about) = &self.about {
             if !about.show(ctx) {
                 self.about = None;
@@ -47,7 +54,9 @@ impl Menu {
             (Action::Fit, "Fit to Window", "0"),
             (Action::Actual, "Actual Size", "1"),
             (Action::Fullscreen, "Fullscreen", "F"),
+            (Action::CopyFilePath, "Copy File Path", ""),
             (Action::Background, "Background", "▶"),
+            (Action::TogglePath, "Show File Path", "P"),
             (Action::About, "About PureViewer", ""),
             (
                 Action::Close,
@@ -73,7 +82,19 @@ impl Menu {
             self.position = Some(pos);
             self.selected = 0;
         }
-        let pos = self.position?;
+        let Some(pos) = self.position else {
+            return (!ctx.wants_keyboard_input()
+                && !egui::Popup::is_any_open(ctx)
+                && ctx.memory(|m| m.top_modal_layer().is_none())
+                && ctx.input(|i| {
+                    i.events.iter().any(|e| {
+                        matches!(e, egui::Event::Key {
+                        key: Key::P, pressed: true, repeat: false, modifiers, ..
+                    } if modifiers.is_none())
+                    })
+                }))
+            .then_some(Action::TogglePath);
+        };
         let mut action = None;
         let mut moved = false;
         let mut dismiss = ctx.input(|i| !i.focused || i.key_pressed(Key::Escape));
@@ -114,27 +135,52 @@ impl Menu {
                     egui::ScrollArea::vertical()
                         .min_scrolled_height(1.)
                         .show(ui, |ui| {
+                            if let Some(info) = file_info {
+                                info.show_header(ui);
+                            }
                             for (n, (item, label, shortcut)) in items.into_iter().enumerate() {
                                 if matches!(
                                     item,
                                     Action::Fit
+                                        | Action::CopyFilePath
                                         | Action::Background
+                                        | Action::TogglePath
                                         | Action::About
                                         | Action::Close
                                 ) {
                                     ui.separator();
                                 }
-                                let selected = n == self.selected;
-                                let button = if shortcut.is_empty() {
-                                    egui::Button::new(label).wrap()
-                                } else if ui.available_width() < 130. {
-                                    egui::Button::new(format!("{label} ({shortcut})")).wrap()
-                                } else {
-                                    egui::Button::new(label).shortcut_text(shortcut)
+                                if item == Action::TogglePath {
+                                    ui.strong("Options");
                                 }
-                                .selected(selected)
-                                .min_size(egui::vec2(ui.available_width(), 22.));
-                                let response = ui.add(button);
+                                let selected = n == self.selected;
+                                let size = egui::vec2(ui.available_width(), 22.);
+                                let response = if item == Action::TogglePath {
+                                    let mut checked = show_file_path;
+                                    let selected_fill = if selected {
+                                        ui.visuals().selection.bg_fill
+                                    } else {
+                                        egui::Color32::TRANSPARENT
+                                    };
+                                    let row =
+                                        egui::Frame::new().fill(selected_fill).show(ui, |ui| {
+                                            ui.add_sized(
+                                                size,
+                                                egui::Checkbox::new(&mut checked, label),
+                                            )
+                                            .on_hover_text("P")
+                                        });
+                                    row.inner
+                                } else {
+                                    let button = if shortcut.is_empty() {
+                                        egui::Button::new(label).wrap()
+                                    } else if ui.available_width() < 130. {
+                                        egui::Button::new(format!("{label} ({shortcut})")).wrap()
+                                    } else {
+                                        egui::Button::new(label).shortcut_text(shortcut)
+                                    };
+                                    ui.add(button.selected(selected).min_size(size))
+                                };
                                 if response.hovered()
                                     && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO)
                                 {
@@ -180,7 +226,7 @@ mod tests {
                 ..Default::default()
             },
             |ctx| {
-                action = menu.show(ctx);
+                action = menu.show(ctx, None, false);
                 assert!(ctx.input(|i| i.events.is_empty()));
             },
         );
@@ -217,7 +263,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    menu.show(ctx);
+                    menu.show(ctx, None, false);
                 },
             );
             output
@@ -257,12 +303,39 @@ mod tests {
             "Fit to Window",
             "Actual Size",
             "Fullscreen",
+            "Copy File Path",
             "Background",
+            "Show File Path",
             "About PureViewer",
             "Close",
         ] {
             assert!(visible.iter().any(|text| text == label), "{visible:?}");
         }
+    }
+
+    #[test]
+    fn plain_p_toggles_the_path_and_menu_keeps_the_shortcut_to_itself() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        let shortcut = |menu: &mut Menu, event: Event| {
+            let mut action = None;
+            let _ = ctx.run(
+                RawInput {
+                    events: vec![event],
+                    ..Default::default()
+                },
+                |ctx| action = menu.show(ctx, None, false),
+            );
+            action
+        };
+        assert_eq!(shortcut(&mut menu, press(Key::P)), Some(Action::TogglePath));
+        let mut repeated = press(Key::P);
+        if let Event::Key { repeat, .. } = &mut repeated {
+            *repeat = true;
+        }
+        assert_eq!(shortcut(&mut menu, repeated), None);
+        frame(&ctx, &mut menu, open());
+        assert_eq!(shortcut(&mut menu, press(Key::P)), None);
     }
 
     #[test]
@@ -273,7 +346,9 @@ mod tests {
             Action::Fit,
             Action::Actual,
             Action::Fullscreen,
+            Action::CopyFilePath,
             Action::Background,
+            Action::TogglePath,
             Action::About,
             Action::Close,
         ]
@@ -310,7 +385,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    assert_eq!(menu.show(ctx), None);
+                    assert_eq!(menu.show(ctx, None, false), None);
                     assert!(ctx.input(|i| i.key_pressed(Key::ArrowRight)));
                 },
             );
@@ -347,7 +422,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    action = menu.show(ctx);
+                    action = menu.show(ctx, None, false);
                 },
             );
         }
@@ -372,7 +447,7 @@ mod tests {
                         ..Default::default()
                     },
                     |ctx| {
-                        assert_eq!(menu.show(ctx), None);
+                        assert_eq!(menu.show(ctx, None, false), None);
                         target =
                             ctx.input(|i| view.update(vec2(800., 600.), window, 1., &i.events));
                     },
@@ -424,7 +499,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    assert_eq!(menu.show(ctx), None);
+                    assert_eq!(menu.show(ctx, None, false), None);
                     assert!(
                         ctx.input(|i| i.events.iter().all(|e| matches!(e, Event::PointerMoved(_))))
                     );
@@ -498,7 +573,7 @@ mod tests {
                 ..Default::default()
             },
             |ctx| {
-                menu.show(ctx);
+                menu.show(ctx, None, false);
                 assert!(ctx.input(|i| i.key_pressed(Key::ArrowRight)));
             },
         );

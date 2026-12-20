@@ -1,5 +1,6 @@
 use crate::{
-    loading::{self, LoadError},
+    file_info::FileInfo,
+    loading::{self, ImageMetadata, LoadError},
     memory::{Budget, Reservation},
 };
 use eframe::egui;
@@ -14,7 +15,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-type Decoded = Result<(egui::ColorImage, Reservation), LoadError>;
+type Decoded = Result<(egui::ColorImage, Reservation, ImageMetadata), LoadError>;
 
 const DELAY: Duration = Duration::from_millis(150);
 
@@ -43,11 +44,12 @@ fn start_decode(
                 ),
                 None => loading::load_reserved(&path, max_side, &budget),
             };
-            result.map(|(pixels, reservation)| {
+            result.map(|(pixels, reservation, metadata)| {
                 let size = [pixels.width() as usize, pixels.height() as usize];
                 (
                     egui::ColorImage::from_rgba_unmultiplied(size, &pixels),
                     reservation,
+                    metadata,
                 )
             })
         })
@@ -67,14 +69,16 @@ pub enum Content {
 }
 
 struct Pixels {
+    metadata: ImageMetadata,
     image: Arc<egui::ColorImage>,
     reservation: Reservation,
     decode_bytes: u64,
 }
 
 impl Pixels {
-    fn new((image, reservation): (egui::ColorImage, Reservation)) -> Self {
+    fn new((image, reservation, metadata): (egui::ColorImage, Reservation, ImageMetadata)) -> Self {
         Self {
+            metadata,
             image: Arc::new(image),
             decode_bytes: reservation.bytes(),
             reservation,
@@ -88,6 +92,8 @@ impl Pixels {
 }
 
 struct Displayed {
+    metadata: ImageMetadata,
+    dimensions: [usize; 2],
     upload_frame: u64,
     path: PathBuf,
     image: Option<Arc<egui::ColorImage>>,
@@ -229,6 +235,18 @@ impl Loader {
         matches!(self.content, Content::Image(_))
     }
 
+    pub fn file_info(&self) -> Option<FileInfo<'_>> {
+        let displayed = self.displayed.as_ref()?;
+        Some(FileInfo {
+            filename: displayed
+                .path
+                .file_name()
+                .unwrap_or(displayed.path.as_os_str()),
+            dimensions: displayed.dimensions,
+            source: &displayed.metadata,
+        })
+    }
+
     pub fn new(ctx: egui::Context, budget: Budget) -> Self {
         Self::with_workers(move |path, task| start_decode(path, ctx.clone(), budget.clone(), task))
     }
@@ -299,6 +317,7 @@ impl Loader {
                 .reservation
                 .split_off(image.pixels.len() as u64 * 4);
             let pixels = Pixels {
+                metadata: previous.metadata,
                 image,
                 reservation: previous.reservation,
                 decode_bytes: previous.decode_bytes,
@@ -417,6 +436,8 @@ impl Loader {
             egui::TextureOptions::LINEAR,
         );
         self.displayed = Some(Displayed {
+            metadata: pixels.metadata,
+            dimensions: pixels.image.size,
             upload_frame: ctx.cumulative_frame_nr(),
             path: wanted.path.clone(),
             image: (!self.prefetch.neighbors.is_empty()).then_some(pixels.image),
@@ -566,6 +587,7 @@ mod tests {
         Ok((
             egui::ColorImage::filled([3, 2], egui::Color32::RED),
             budget.reserve(96).unwrap(),
+            ImageMetadata::default(),
         ))
     }
 
@@ -631,6 +653,7 @@ mod tests {
             Ok((
                 egui::ColorImage::filled([3, 2], egui::Color32::RED),
                 budget.reserve(40).unwrap(),
+                ImageMetadata::default(),
             ))
         };
         jobs.try_recv().unwrap().2.send(neighbor(&budget)).unwrap();
@@ -707,6 +730,7 @@ mod tests {
                     .send(Ok((
                         egui::ColorImage::filled([3, 2], egui::Color32::RED),
                         budget.reserve(80).unwrap(),
+                        ImageMetadata::default(),
                     )))
                     .unwrap();
                 assert!(matches!(loader.poll(ctx, later), Content::Image(_)));
@@ -792,19 +816,43 @@ mod tests {
         assert_eq!(a, PathBuf::from("a.png"));
         assert!(task.is_none());
         assert!(jobs.try_recv().is_err());
-        tx.send(pixels()).unwrap();
+        let image = |path| {
+            let (image, reservation, _) = pixels().unwrap();
+            Ok((
+                image,
+                reservation,
+                ImageMetadata {
+                    absolute_path: Some(PathBuf::from(path)),
+                    ..Default::default()
+                },
+            ))
+        };
+        tx.send(image("/images/a.png")).unwrap();
         assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
         let (b, task, tx) = jobs.try_recv().unwrap();
         assert_eq!(b, PathBuf::from("b.png"));
         assert!(task.is_some());
-        tx.send(pixels()).unwrap();
+        tx.send(image("/other/b.png")).unwrap();
         assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
+        let file_path = |loader: &Loader| {
+            loader
+                .file_info()
+                .unwrap()
+                .source
+                .absolute_path
+                .clone()
+                .unwrap()
+        };
+        assert_eq!(file_path(&loader), Path::new("/images/a.png"));
         let _ = ctx.run(Default::default(), |_| {});
         loader.request_window(&ctx, 1, b, window(&["a.png"]), now);
+        assert!(loader.file_info().is_none());
         assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
+        assert_eq!(file_path(&loader), Path::new("/other/b.png"));
         let _ = ctx.run(Default::default(), |_| {});
         loader.request_window(&ctx, 1, a, window(&["b.png"]), now);
         assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
+        assert_eq!(file_path(&loader), Path::new("/images/a.png"));
         assert!(jobs.try_recv().is_err());
     }
 
@@ -824,6 +872,7 @@ mod tests {
         tx.send(Ok((
             egui::ColorImage::filled([3, 2], egui::Color32::RED),
             far_budget.reserve(96).unwrap(),
+            ImageMetadata::default(),
         )))
         .unwrap();
         loader.poll(&ctx, now);
@@ -921,7 +970,11 @@ mod tests {
 
     fn decoded(image: egui::ColorImage) -> Decoded {
         let bytes = image.pixels.len() as u64 * 16;
-        Ok((image, Budget::new(bytes).reserve(bytes).unwrap()))
+        Ok((
+            image,
+            Budget::new(bytes).reserve(bytes).unwrap(),
+            ImageMetadata::default(),
+        ))
     }
 
     fn pixels() -> Decoded {
@@ -994,6 +1047,7 @@ mod tests {
         tx.send(Ok((
             egui::ColorImage::filled([3, 2], egui::Color32::RED),
             reservation,
+            ImageMetadata::default(),
         )))
         .unwrap();
         let Content::Image(texture) = loader.poll(&ctx, now) else {

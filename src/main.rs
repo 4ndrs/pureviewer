@@ -1,5 +1,6 @@
 mod background;
 mod empty;
+mod file_info;
 mod loader;
 mod loading;
 mod memory;
@@ -57,16 +58,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     use pureviewer::preferences::{DEFAULT_MEMORY_BUDGET_MIB, MIB, Store};
-    let (budget_mib, prefetch) = match Store::for_user().and_then(|store| store.read()) {
-        Ok(preferences) => (
-            preferences.memory_budget_mib,
-            [preferences.prefetch_backward, preferences.prefetch_forward],
-        ),
-        Err(error) => {
-            eprintln!("Cannot load PureViewer preferences: {error}");
-            (DEFAULT_MEMORY_BUDGET_MIB, [0, 0])
-        }
-    };
+    let (budget_mib, prefetch, show_file_path) =
+        match Store::for_user().and_then(|store| store.read()) {
+            Ok(preferences) => (
+                preferences.memory_budget_mib,
+                [preferences.prefetch_backward, preferences.prefetch_forward],
+                preferences.show_file_path,
+            ),
+            Err(error) => {
+                eprintln!("Cannot load PureViewer preferences: {error}");
+                (DEFAULT_MEMORY_BUDGET_MIB, [0, 0], false)
+            }
+        };
     let budget = memory::Budget::new(budget_mib * MIB);
     let viewport = egui::ViewportBuilder::default()
         .with_app_id("pureviewer")
@@ -115,6 +118,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             session,
             loader,
             prefetch,
+            show_file_path,
             picker: Default::default(),
             initial_load: true,
             requested_size: false,
@@ -138,6 +142,7 @@ struct Viewer {
     session: Result<Option<session::Session>, loading::LoadError>,
     loader: Loader,
     prefetch: [usize; 2],
+    show_file_path: bool,
     picker: empty::Picker,
     initial_load: bool,
     requested_size: bool,
@@ -180,7 +185,21 @@ impl eframe::App for Viewer {
             if ctx.input(|i| i.pointer.secondary_pressed()) {
                 session.view.cancel_pan();
             }
-            match self.menu.show(ctx) {
+            let file_info = self.loader.file_info();
+            match self.menu.show(ctx, file_info.as_ref(), self.show_file_path) {
+                Some(menu::Action::TogglePath) => {
+                    self.show_file_path = !self.show_file_path;
+                    if let Err(error) = pureviewer::preferences::Store::for_user()
+                        .and_then(|store| store.set_show_file_path(self.show_file_path))
+                    {
+                        eprintln!("Cannot save PureViewer file path preference: {error}");
+                    }
+                }
+                Some(menu::Action::CopyFilePath) => {
+                    if let Some(info) = file_info {
+                        info.copy_path(ctx);
+                    }
+                }
                 Some(menu::Action::Background) => self.background.open(ctx),
                 Some(menu::Action::Fit) => session.view.fit_to_window(),
                 Some(menu::Action::Actual) => session.view.actual_size(),
@@ -271,6 +290,11 @@ impl eframe::App for Viewer {
         }
         ctx.layer_painter(egui::LayerId::background())
             .add(rotation.mesh(texture.id(), target));
+        if self.show_file_path
+            && let Some(info) = self.loader.file_info()
+        {
+            info.paint_path(ctx);
+        }
     }
 }
 
