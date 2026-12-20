@@ -85,8 +85,9 @@ impl Menu {
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
                     ui.set_width(size.x.min(172.));
+                    // Area remembers its previous size, even after the window grows.
+                    ui.set_max_height(size.y);
                     egui::ScrollArea::vertical()
-                        .max_height(size.y)
                         .min_scrolled_height(1.)
                         .show(ui, |ui| {
                             for (n, (item, label, shortcut)) in items.into_iter().enumerate() {
@@ -169,6 +170,57 @@ mod tests {
             pressed: true,
             repeat: false,
             modifiers: Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn reopening_after_enlarging_shows_all_actions_without_scrolling() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        let mut draw = |size, events| {
+            let output = ctx.run(
+                RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    menu.show(ctx);
+                },
+            );
+            output
+                .shapes
+                .into_iter()
+                .filter_map(|shape| {
+                    if let egui::Shape::Text(text) = shape.shape
+                        && shape.clip_rect.contains_rect(text.visual_bounding_rect())
+                    {
+                        Some(text.galley.text().to_owned())
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+        };
+        let small = egui::vec2(240., 80.);
+        let large = egui::vec2(1437., 975.);
+        let click = |size: egui::Vec2| Event::PointerButton {
+            pos: (size * 0.5).to_pos2(),
+            button: PointerButton::Secondary,
+            pressed: true,
+            modifiers: Modifiers::NONE,
+        };
+        draw(small, vec![click(small)]);
+        draw(small, vec![]);
+        assert!(!draw(small, vec![]).contains(&"Close".into()));
+        draw(small, vec![press(Key::ArrowUp)]);
+        draw(small, vec![press(Key::Escape)]);
+        draw(large, vec![]);
+        draw(large, vec![click(large)]);
+        draw(large, vec![]);
+        let visible = draw(large, vec![]);
+        for label in ["Fit to Window", "Actual Size", "Fullscreen", "Close"] {
+            assert!(visible.iter().any(|text| text == label), "{visible:?}");
         }
     }
 
