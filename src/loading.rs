@@ -79,11 +79,38 @@ impl LoadError {
     }
 }
 
+struct CancelableFile<'a> {
+    file: std::fs::File,
+    cancelled: &'a std::sync::atomic::AtomicBool,
+}
+
+fn check_cancelled(cancelled: &std::sync::atomic::AtomicBool) -> std::io::Result<()> {
+    if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+        return Err(std::io::Error::other("Decode cancelled"));
+    }
+    Ok(())
+}
+
+impl std::io::Read for CancelableFile<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        check_cancelled(self.cancelled)?;
+        self.file.read(buf)
+    }
+}
+
+impl std::io::Seek for CancelableFile<'_> {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        check_cancelled(self.cancelled)?;
+        self.file.seek(pos)
+    }
+}
+
 fn open(
     path: &Path,
     format: Option<image::ImageFormat>,
     max_side: usize,
     budget: &Budget,
+    cancelled: &std::sync::atomic::AtomicBool,
 ) -> Result<
     (
         impl ImageDecoder,
@@ -110,7 +137,8 @@ fn open(
     } else {
         None
     };
-    let mut reader = image::ImageReader::new(std::io::BufReader::new(file));
+    let mut reader =
+        image::ImageReader::new(std::io::BufReader::new(CancelableFile { file, cancelled }));
     if let Some(format) = format {
         reader.set_format(format);
     }
@@ -157,7 +185,9 @@ pub fn display_dimensions(path: &Path, budget: &Budget) -> Option<[f32; 2]> {
             );
         }
     };
-    let (decoder, orientation, _, _input) = open(path, format, usize::MAX, budget).ok()?;
+    let cancelled = Default::default();
+    let (decoder, orientation, _, _input) =
+        open(path, format, usize::MAX, budget, &cancelled).ok()?;
     let (width, height) = decoder.dimensions();
     let dimensions = match orientation {
         Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH => [height, width],
@@ -176,29 +206,47 @@ pub fn load_reserved(
     max_side: usize,
     budget: &Budget,
 ) -> Result<(image::RgbaImage, Reservation), LoadError> {
+    load_cancelable(path, max_side, budget, &Default::default())
+}
+
+pub fn load_cancelable(
+    path: &Path,
+    max_side: usize,
+    budget: &Budget,
+    cancelled: &std::sync::atomic::AtomicBool,
+) -> Result<(image::RgbaImage, Reservation), LoadError> {
+    let check = || check_cancelled(cancelled).map_err(|_| LoadError::new(path, "Decode cancelled"));
+    check()?;
     let format = match format_for(path) {
         Some(Format::Image(format)) => Some(format),
         None => None,
         Some(Format::Heic) => {
             let (source, reservation) = heic::Source::open(path, max_side, budget)?;
-            return source.decode(path).map(|pixels| (pixels, reservation));
+            check()?;
+            let pixels = source.decode(path)?;
+            check()?;
+            return Ok((pixels, reservation));
         }
     };
-    let (decoder, orientation, estimate, input) = open(path, format, max_side, budget)?;
+    let (decoder, orientation, estimate, input) = open(path, format, max_side, budget, cancelled)?;
+    check()?;
     let reservation = reserve(path, budget, estimate)?;
     let pixels = image::DynamicImage::from_decoder(decoder)
         .map_err(|error| decode_error(path, error))?
         .into_rgba8();
     drop(input);
+    check()?;
     let mut image = image::DynamicImage::ImageRgba8(pixels);
     image.apply_orientation(orientation);
     Ok((image.into_rgba8(), reservation))
 }
 
+pub const BUDGET_IN_USE: &str = "Image memory budget in use";
+
 fn reserve(path: &Path, budget: &Budget, estimate: u64) -> Result<Reservation, LoadError> {
     budget
         .reserve(estimate)
-        .ok_or_else(|| LoadError::new(path, "Image memory budget in use"))
+        .ok_or_else(|| LoadError::new(path, BUDGET_IN_USE))
 }
 
 fn decode_error(path: &Path, error: ImageError) -> LoadError {

@@ -65,8 +65,19 @@ close the window.
 
 The loader decodes the current image off the UI thread and shows
 “Loading…” only if a request is still pending after 150 ms. It keeps only
-the latest waiting request and discards stale results. PureViewer has
-no neighbor prefetch or disk image cache.
+the latest waiting request and discards stale results. Optional directory
+prefetch uses one separate decode slot. It keeps canonical decoded pixels
+in RAM and uploads a texture when the image becomes current. The worker
+reuses existing decode reservations, leaving room for a foreground decode
+estimated from the last displayed image. Cached neighbors also use this
+shared budget. Moving through a directory retains overlapping entries,
+evicts outside the active window first, and favors closer neighbors when
+space is tight.
+
+Prefetch can stop ordinary file reads at read and seek boundaries. A blocking
+OS read or native codec call may finish later. In that case the job keeps
+its reservation until its resources are released, and obsolete results are
+discarded. The cache writes no image data to disk.
 
 When launched with a path, the viewer requests a size based on one
 physical display pixel per image pixel, capped at 90% of the monitor's
