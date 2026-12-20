@@ -159,6 +159,17 @@ distinct fixtures, including a corrupt image.
 4. On a Linux test setup with libheif installed but no HEVC decoder,
    open `tests/heic/portrait.heic` and check for the decoder error.
 
+## About PureViewer
+
+1. Zoom and pan, then open **About PureViewer** from the image context
+   menu. Check the icon, version, license, and credits. Resize to a short,
+   narrow window and scroll to **Close**.
+2. Click the email address and paste it into a text editor. Verify that
+   the project, contributors, issue form, and license links open in
+   the default browser.
+3. Try **Close**, Escape, and an outside click on separate openings.
+   In each case, verify that the current image, zoom, and pan are preserved.
+
 ## Installed command and desktop integration
 
 1. Follow [installation](install.md) and run `pview --help` and
