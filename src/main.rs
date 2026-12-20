@@ -3,13 +3,14 @@ mod loader;
 mod loading;
 mod menu;
 mod placeholder;
+mod rotation;
 mod session;
 mod view;
 #[cfg(target_os = "linux")]
 mod wayland;
 mod window;
 
-use eframe::egui::{self, Color32, Rect, ViewportCommand};
+use eframe::egui::{self, ViewportCommand};
 use loader::{Content, Loader};
 use std::time::Instant;
 
@@ -165,7 +166,8 @@ impl eframe::App for Viewer {
                     ))
                 }
                 Some(menu::Action::Close) => ctx.send_viewport_cmd(ViewportCommand::Close),
-                None => {}
+                Some(menu::Action::Rotate(turn)) => session.turn(turn),
+                None => session.handle_turns(ctx),
             }
         }
         if let Some(command) = ctx.input(|input| {
@@ -226,17 +228,17 @@ impl eframe::App for Viewer {
         }
 
         let window = ctx.content_rect();
-        let target = ctx.input(|input| session.view.update(image, window, scale, &input.events));
+        let rotation = session.rotation();
+        let target = ctx.input(|input| {
+            session
+                .view
+                .update(rotation.size(image), window, scale, &input.events)
+        });
         if session.view.take_window_drag() {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
-        let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
-        ctx.layer_painter(egui::LayerId::background()).image(
-            texture.id(),
-            target,
-            uv,
-            Color32::WHITE,
-        );
+        ctx.layer_painter(egui::LayerId::background())
+            .add(rotation.mesh(texture.id(), target));
     }
 }
 

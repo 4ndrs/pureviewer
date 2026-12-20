@@ -45,6 +45,14 @@ pub struct View {
 }
 
 impl View {
+    pub fn turn(&mut self, turn: crate::rotation::Turn) {
+        use crate::rotation::Turn;
+        self.offset = match turn {
+            Turn::Left => self.offset.rot90(),
+            Turn::Right => -self.offset.rot90(),
+        };
+    }
+
     pub fn cancel_pan(&mut self) {
         self.panning = false;
     }

@@ -152,10 +152,23 @@ PureViewer applies EXIF rotation and mirroring once before sizing the
 window or fitting the image. Missing or invalid orientation leaves the
 pixels unchanged.
 
+Press `r` to rotate the current image 90° clockwise or `Shift+R` to
+rotate counterclockwise. The context menu offers Rotate Left and Rotate
+Right. Turns apply after EXIF orientation and leave the file and its
+metadata unchanged. Each window remembers turns by image path while
+you browse. Dropping a replacement or closing the window clears them.
+
+The window keeps its size. Fit mode recomputes the scale and actual size
+stays at one physical pixel per image pixel. Manual zoom keeps the same
+image point centered where pan limits allow.
+
 Automated tests check dimensions and corner positions. Pending on macOS
 and Wayland, open a rotated portrait and a mirrored photo. Check the
 initial orientation and window size, then press `0` to fit and `1` for
 actual size. Confirm that neither action changes the orientation.
+Try the rotation shortcuts and menu items on both platforms. Check four
+turns, opposite turns, zoomed and panned views, returning to an image and
+dropping the directory again.
 
 ### Preferences
 
@@ -206,7 +219,8 @@ You can still quit with `q`.
 | Lowercase `q` or Command-Q (macOS) | Quit directly in either mode |
 
 Right-click an image (secondary click on macOS) to open the context menu.
-Click an action or use Up and Down followed by Enter. Choose Fit to Window,
+Click an action or use Up and Down followed by Enter. Choose Rotate Left,
+Rotate Right, Fit to Window,
 Actual Size, Fullscreen or Close. Escape or a click outside dismisses the
 menu without changing the view. Scroll in a short window to reach more items.
 
@@ -216,7 +230,7 @@ On macOS and Gentoo with Hyprland, zoom and pan an image, enter fullscreen,
 then open the menu near each corner. Dismiss with Escape and an outside
 click. Check that the image, position, zoom and fullscreen state stay put.
 In a short window, scroll to Close and dismiss with Escape. Enlarge the
-window and reopen the menu. All four actions should appear together.
+window and reopen the menu. All actions should appear together.
 Try each action with both mouse and keyboard,
 checking that Close leaves a separately launched viewer open.
 

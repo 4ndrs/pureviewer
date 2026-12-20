@@ -1,3 +1,4 @@
+use crate::rotation::Turn;
 use eframe::egui::{self, Context, Key};
 
 #[derive(Default)]
@@ -8,6 +9,7 @@ pub struct Menu {
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Action {
+    Rotate(Turn),
     Fit,
     Actual,
     Fullscreen,
@@ -17,6 +19,8 @@ pub enum Action {
 impl Menu {
     pub fn show(&mut self, ctx: &Context) -> Option<Action> {
         let items = [
+            (Action::Rotate(Turn::Left), "Rotate Left", "Shift+R"),
+            (Action::Rotate(Turn::Right), "Rotate Right", "R"),
             (Action::Fit, "Fit to Window", "0"),
             (Action::Actual, "Actual Size", "1"),
             (Action::Fullscreen, "Fullscreen", "F"),
@@ -91,7 +95,7 @@ impl Menu {
                         .min_scrolled_height(1.)
                         .show(ui, |ui| {
                             for (n, (item, label, shortcut)) in items.into_iter().enumerate() {
-                                if item == Action::Close {
+                                if matches!(item, Action::Fit | Action::Close) {
                                     ui.separator();
                                 }
                                 let selected = n == self.selected;
@@ -219,7 +223,14 @@ mod tests {
         draw(large, vec![click(large)]);
         draw(large, vec![]);
         let visible = draw(large, vec![]);
-        for label in ["Fit to Window", "Actual Size", "Fullscreen", "Close"] {
+        for label in [
+            "Rotate Left",
+            "Rotate Right",
+            "Fit to Window",
+            "Actual Size",
+            "Fullscreen",
+            "Close",
+        ] {
             assert!(visible.iter().any(|text| text == label), "{visible:?}");
         }
     }
@@ -227,6 +238,8 @@ mod tests {
     #[test]
     fn arrows_and_enter_choose_viewer_actions_without_passing_keys_to_image() {
         for (index, action) in [
+            Action::Rotate(Turn::Left),
+            Action::Rotate(Turn::Right),
             Action::Fit,
             Action::Actual,
             Action::Fullscreen,
@@ -306,7 +319,7 @@ mod tests {
                 },
             );
         }
-        assert_eq!(action, Some(Action::Fit));
+        assert_eq!(action, Some(Action::Rotate(Turn::Left)));
     }
 
     #[test]
