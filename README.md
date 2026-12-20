@@ -211,10 +211,6 @@ directory. Use **Open With** on a filename containing spaces. Check
 that the selected image opens without a terminal, Right and Space leave
 it unchanged in single-image mode, and `q` closes the viewer.
 
-## Author
-
-Andres Eloy Rivera Garcia <me@4ndrs.dev>
-
 ## License
 
 Copyright © 2026 Andres Eloy Rivera Garcia and PureViewer contributors.
