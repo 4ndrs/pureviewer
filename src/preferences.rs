@@ -1,0 +1,112 @@
+use std::{io, path::PathBuf};
+
+pub struct Preferences {
+    pub remember_recent_images: bool,
+    pub thumbnail_size: u32,
+}
+
+pub struct Store(PathBuf);
+
+impl Store {
+    pub fn new(path: PathBuf) -> Self {
+        Self(path)
+    }
+
+    fn document(&self) -> io::Result<toml_edit::DocumentMut> {
+        match std::fs::read_to_string(&self.0) {
+            Ok(text) => text
+                .parse()
+                .map_err(|_| io::Error::other("invalid TOML in preferences.toml")),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(Default::default()),
+            Err(e) => Err(e),
+        }
+    }
+
+    pub fn read(&self) -> io::Result<Preferences> {
+        let doc = self.document()?;
+        Self::parse(&doc)
+    }
+
+    fn parse(doc: &toml_edit::DocumentMut) -> io::Result<Preferences> {
+        let remember_recent_images = match doc.get("remember_recent_images") {
+            None => true,
+            Some(item) => item
+                .as_bool()
+                .ok_or_else(|| io::Error::other("expected boolean remember_recent_images"))?,
+        };
+        let thumbnail_size = match doc.get("thumbnail_size") {
+            None => 256,
+            Some(item) => item
+                .as_integer()
+                .and_then(|n| u32::try_from(n).ok())
+                .filter(|n| [128, 192, 256, 320, 384, 512].contains(n))
+                .ok_or_else(|| io::Error::other("unsupported thumbnail_size"))?,
+        };
+        Ok(Preferences {
+            remember_recent_images,
+            thumbnail_size,
+        })
+    }
+
+    pub fn set_history(&self, enabled: bool) -> io::Result<()> {
+        self.save("remember_recent_images", toml_edit::value(enabled))
+    }
+
+    pub fn set_thumbnail_size(&self, size: u32) -> io::Result<()> {
+        self.save("thumbnail_size", toml_edit::value(i64::from(size)))
+    }
+
+    /// Keep the preference lock through the history write so disabling waits for
+    /// any in-flight record. The callback must not re-enter a locking method.
+    pub fn with_history_enabled(&self, record: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+        let _lock = self.lock()?;
+        if self.read()?.remember_recent_images {
+            record()?;
+        }
+        Ok(())
+    }
+
+    pub fn for_user() -> io::Result<Self> {
+        #[cfg(target_os = "macos")]
+        let config =
+            std::env::home_dir().map(|home| home.join("Library/Application Support/PureViewer"));
+        #[cfg(not(target_os = "macos"))]
+        let config = std::env::var_os("XDG_CONFIG_HOME")
+            .map(PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| std::env::home_dir().map(|home| home.join(".config")))
+            .map(|dir| dir.join("pureviewer"));
+        config
+            .map(|dir| Self::new(dir.join("preferences.toml")))
+            .ok_or_else(|| io::Error::other("no configuration directory"))
+    }
+
+    fn lock(&self) -> io::Result<std::fs::File> {
+        use std::fs;
+        let dir = self
+            .0
+            .parent()
+            .ok_or_else(|| io::Error::other("missing configuration directory"))?;
+        fs::create_dir_all(dir)?;
+        let lock = fs::File::options()
+            .create(true)
+            .append(true)
+            .open(dir.join(".preferences.lock"))?;
+        lock.lock()?;
+        Ok(lock)
+    }
+
+    fn save(&self, key: &str, value: toml_edit::Item) -> io::Result<()> {
+        use std::io::Write;
+        let _lock = self.lock()?;
+        let dir = self.0.parent().expect("lock requires parent");
+        let mut doc = self.document()?;
+        Self::parse(&doc)?;
+        doc[key] = value;
+        Self::parse(&doc)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
+        tmp.write_all(doc.to_string().as_bytes())?;
+        tmp.persist(&self.0)?;
+        Ok(())
+    }
+}

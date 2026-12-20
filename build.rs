@@ -1,0 +1,30 @@
+fn main() {
+    let mut build = cc::Build::new();
+    let source = match std::env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
+        "macos" => {
+            for framework in ["ImageIO", "CoreGraphics", "CoreFoundation"] {
+                println!("cargo:rustc-link-lib=framework={framework}");
+            }
+            "src/loading/image_io.c"
+        }
+        "linux" => {
+            let lib = pkg_config::Config::new()
+                .cargo_metadata(false)
+                .atleast_version("1.17")
+                .probe("libheif")
+                .unwrap();
+            build.includes(lib.include_paths);
+            for path in lib.link_paths {
+                println!("cargo:rustc-link-search=native={}", path.display());
+            }
+            "src/loading/libheif.c"
+        }
+        _ => return,
+    };
+    println!("cargo:rerun-if-changed=src/loading/heic.h");
+    println!("cargo:rerun-if-changed={source}");
+    build.file(source).compile("heic");
+    if std::env::var("CARGO_CFG_TARGET_OS").unwrap() == "linux" {
+        println!("cargo:rustc-link-lib=heif");
+    }
+}

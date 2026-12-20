@@ -1,10 +1,13 @@
 # PureViewer
 
-Run `cargo run -- path/to/image.png` on macOS or native Wayland. Press
-lowercase `q` to quit. Run `cargo run -- --help` for terminal usage.
+Open an image with `pview "path/to/my image.png"` on macOS or native
+Wayland. The short command `pview` links to `pureviewer`. Both names run
+the same executable. Run `pview --help` to print usage. Press
+lowercase `q` to quit.
+
 Prefix a filename starting with a dash with `./`, for example `./--help`.
 
-### Start with an empty window
+## Start with an empty window
 
 Launch `pureviewer` without a path (or run `cargo run`). Drop a file or
 directory on the window, click the prompt or press Command+O on macOS
@@ -17,17 +20,37 @@ with the keyboard and cancel it. Click the prompt and choose an image.
 Confirm it appears in the same window. In separate empty windows, try
 dropping one file and one directory. Verify `q` closes the empty window.
 
-Opening a file, even a hidden one, keeps the viewer in single-image mode.
-Navigation keys have no effect. PureViewer supports JPEG, PNG, WebP, BMP,
-TIFF, ICO and the first frame of a GIF. Transparent areas appear black.
+## Install the command line viewer
 
-Run `cargo run -- path/to/directory` to browse the visible images directly
+From the repository root, install both names for your user account.
+Include `~/.local/bin` in your `PATH`.
+
+```sh
+cargo build --release --locked
+mkdir -p "$HOME/.local/bin"
+install -m 755 target/release/pureviewer "$HOME/.local/bin/pureviewer"
+ln -s pureviewer "$HOME/.local/bin/pview"
+```
+
+For updates, repeat the build and install commands. The existing link
+follows the replacement executable. For development without installing,
+run `cargo run -- path/to/image.png`.
+
+## Browse images
+
+Opening a file, even a hidden one, keeps the viewer in single-image mode.
+Navigation keys have no effect. PureViewer supports HEIC/HEIF stills, JPEG, PNG,
+WebP, BMP, TIFF, ICO and the first frame of a GIF. Transparent areas
+appear black.
+
+Run `pview path/to/directory` to browse the visible images directly
 inside a directory. PureViewer sorts filenames by their bytes, comparing
 digit runs numerically so photo2 precedes photo10. It skips dotfiles,
 subdirectories and unsupported extensions. Corrupt files keep their place
 and show the error placeholder. Empty or unreadable directories show a reason.
 
-Press Right or Space to advance, or Left or Backspace to go back. Navigation
+Press Right or Enter to advance and Left to go back, without modifiers.
+Space and Backspace leave the current image unchanged. Navigation
 wraps at either end. Changing images resets manual zoom and pan. If you press
 `0`, fit mode stays active as you browse until you zoom manually or press `1`.
 
@@ -56,10 +79,15 @@ are still pending (#9).
 
 ### Directory navigation checks
 
-Pending manual checks for #8 on macOS and Gentoo/Wayland include browsing
-`tests/images` past the corrupt file, checking both wrap directions, verifying
-manual zoom and pan reset, checking that `0` keeps fitting each new image,
-and trying the same keys on a single file.
+On macOS and Gentoo with Hyprland, open `tests/images` and check the following.
+
+1. Browse past the corrupt file with Enter and Right. Wrap in both directions
+   with Enter and Left. Space and Backspace should leave the image unchanged.
+2. Hold Shift, Control, Alt (Option), or Command on macOS while pressing
+   Enter. Each combination should leave the image unchanged.
+3. Check that navigation resets manual zoom and pan and that `0` keeps
+   fitting each new image. Open one file directly and verify that none of
+   the navigation keys opens a neighbor.
 
 The initial window requests one physical pixel per image pixel, capped at
 90% of the monitor's width and height. The compositor controls the final
@@ -80,6 +108,41 @@ If a file is missing, unreadable, unsupported or corrupt, the viewer stays
 open and shows a broken-image symbol, a short reason and the filename.
 Window controls remain available.
 
+### HEIC and HEIF still photos
+
+Open a local `.heic` or `.heif` file with `cargo run -- tests/heic/portrait.heic`,
+drop it into the viewer or browse its directory. PureViewer decodes the primary
+HEVC still directly. It ignores motion, depth and animation. Video files
+and other HEIF codecs are unsupported.
+
+Building requires a C compiler. macOS uses the system Image I/O framework.
+On Gentoo, install pkg-config and `media-libs/libheif` 1.17 or newer with
+the `de265` USE flag. Keep the system library and HEVC decoder installed
+and up to date. Without an HEVC decoder, expect an error placeholder.
+The Linux executable dynamically links libheif. Codec redistribution and
+bundle verification remain separate packaging checks.
+
+Output is 8-bit SDR with alpha. macOS draws into sRGB. On Gentoo, libheif
+converts to RGBA without a separate ICC conversion, so wide-gamut colors
+can differ. HDR gain maps are ignored. Container rotation and reflection
+take priority over EXIF. The EXIF fallback reads one primary-linked,
+single-extent block up to 256 KiB. Unusual metadata layouts may lose
+orientation. The reader accepts ordinary HEIC/HEIX still brands, including
+compatible MIF1 files, with 32-bit box sizes and up to 8 MiB of metadata.
+
+The image limits below also apply to uncropped dimensions, including
+ancillary images. A large auxiliary image can therefore cause rejection,
+and 48 MP stills exceed the current budget. Native decoder working memory
+can vary.
+
+For #70, browse `tests/heic`. The portrait and EXIF rotation fixtures show translucent
+red above blue. Both mirrored fixtures show blue on the left. The primary
+fixture shows red and blue despite the first item being green. Check that
+invalid and oversized entries allow navigation onward. Pending on both
+platforms are physical drops, file-manager launches and comparison with
+iPhone portrait, mirrored, wide-gamut and HDR photos. On Gentoo also
+check a system without the HEVC decoder.
+
 ### Photo orientation
 
 PureViewer applies EXIF rotation and mirroring once before sizing the
@@ -90,6 +153,32 @@ Automated tests check dimensions and corner positions. Pending on macOS
 and Wayland, open a rotated portrait and a mirrored photo. Check the
 initial orientation and window size, then press `0` to fit and `1` for
 actual size. Confirm that neither action changes the orientation.
+
+### Preferences
+
+To edit preferences, close PureViewer, create the directory if needed and
+save a UTF-8 text file at the following location for your system.
+
+- Gentoo uses `$XDG_CONFIG_HOME/pureviewer/preferences.toml`, falling back
+  to `~/.config/pureviewer/preferences.toml` if XDG_CONFIG_HOME is unset or relative.
+- macOS uses `~/Library/Application Support/PureViewer/preferences.toml`.
+
+Missing files and omitted settings use these defaults.
+
+```toml
+remember_recent_images = true
+thumbnail_size = 256
+```
+
+Set `remember_recent_images` to `false` to disable recording. Thumbnail sizes
+are 128, 192, 256, 320, 384 or 512 logical pixels. These settings prepare
+for recent images (#51) and the gallery (#47). Their menu controls and
+history storage are still pending. No image paths belong in this file.
+
+PureViewer checks the file at launch and reports errors in the terminal.
+Invalid preferences leave the viewer usable and block recording and automatic
+saves until you fix the file. Changes through the preferences API save
+immediately and other windows read the latest values on their next access.
 
 ### Image limits
 
@@ -156,6 +245,16 @@ To check the placeholder, run `cargo run -- tests/images/corrupt.png`.
 Physical keyboard and drag checks are pending on macOS and Wayland,
 along with a visual check on Wayland.
 
+### Checking native macOS corners (#44)
+
+On macOS, AppKit clips the image to the window's rounded corners. Open a
+bright image against a dark desktop and check that the image reaches the
+edges without a title bar, buttons or padding. Check the shadow and resize
+from edges and corners. Press `0` and drag to move the window, then zoom
+until the image overflows. Drag to pan and Command-drag to move. Toggle
+fullscreen with `f`, then leave with Escape and check that the rounded
+corners and original content bounds return.
+
 ## Verification for issue #4
 
 On macOS, a native window driven by simulated key events returned to its
@@ -189,15 +288,13 @@ size on both platforms.
 
 ## Open images from a Gentoo file manager
 
-Install `desktop-file-utils` for validation and registration. From the
-repository root, install PureViewer for your user account. Make sure
+Install the command line viewer above and `desktop-file-utils` for validation
+and registration. Run the following from the repository root. Make sure
 `~/.local/bin` is on the desktop session's `PATH`.
 
 ```sh
-cargo build --release --locked
 desktop-file-validate pureviewer.desktop
 apps="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
-install -Dm755 target/release/pureviewer "$HOME/.local/bin/pureviewer"
 install -Dm644 pureviewer.png "${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/512x512/apps/pureviewer.png"
 install -Dm644 pureviewer.desktop "$apps/pureviewer.desktop"
 update-desktop-database "$apps"
@@ -215,6 +312,19 @@ xdg-mime query default image/png
 xdg-mime default pureviewer.desktop image/png
 ```
 
+### Desktop name (#45)
+
+PureViewer keeps the executable and Wayland app ID lowercase. On Gentoo
+with Hyprland, GIO resolved the launcher name as **PureViewer** and
+`hyprctl clients` reported title `PureViewer`, class `pureviewer` and
+native Wayland.
+
+On macOS, both `cargo run -- tests/images/red.png` and
+`target/debug/pureviewer tests/images/red.png` showed **PureViewer** in
+the active menu bar. macOS still reported the unbundled executable as
+`pureviewer` through NSWorkspace. Repeat the menu check when
+`PureViewer.app` is available (#19).
+
 ### Verification for issue #11
 
 On macOS, run `cargo run -- pureviewer.png` and check the kitten in the Dock.
@@ -222,5 +332,5 @@ On Gentoo/Wayland, check the kitten beside PureViewer in **Open With**.
 Leave any option to remember the selection unchecked to preserve your defaults.
 Put two visibly different images in one
 directory. Use **Open With** on a filename containing spaces. Check
-that the selected image opens without a terminal, Right and Space leave
+that the selected image opens without a terminal, Right and Enter leave
 it unchanged in single-image mode, and `q` closes the viewer.

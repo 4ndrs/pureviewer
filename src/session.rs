@@ -1,5 +1,5 @@
 use crate::loading::LoadError;
-use eframe::egui::Key;
+use eframe::egui::{self, Key};
 use std::path::{Path, PathBuf};
 
 // Compare digit runs by significant length and digits without parsing an integer.
@@ -55,7 +55,9 @@ impl Session {
                 .unwrap()
                 .as_encoded_bytes()
                 .starts_with(b".")
-                && image::ImageFormat::from_path(&file).is_ok_and(|format| format.reading_enabled())
+                && (crate::loading::is_heic(&file)
+                    || image::ImageFormat::from_path(&file)
+                        .is_ok_and(|format| format.reading_enabled()))
                 && file.is_file()
             {
                 images.push(file);
@@ -78,14 +80,38 @@ impl Session {
     pub fn current(&self) -> &Path {
         &self.images[self.index]
     }
-    pub fn navigate(&mut self, key: Key) -> bool {
+    pub fn handle_navigation(&mut self, ctx: &egui::Context) -> bool {
+        if ctx.wants_keyboard_input()
+            || egui::Popup::is_any_open(ctx)
+            || ctx.memory(|m| m.top_modal_layer().is_some())
+        {
+            return false;
+        }
+        let mut changed = false;
+        ctx.input(|input| {
+            for event in &input.events {
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                    && modifiers.is_none()
+                {
+                    changed |= self.navigate(*key);
+                }
+            }
+        });
+        changed
+    }
+    fn navigate(&mut self, key: Key) -> bool {
         let count = self.images.len();
         if count == 1 {
             return false;
         }
         self.index = match key {
-            Key::ArrowRight | Key::Space => (self.index + 1) % count,
-            Key::ArrowLeft | Key::Backspace => (self.index + count - 1) % count,
+            Key::ArrowRight | Key::Enter => (self.index + 1) % count,
+            Key::ArrowLeft => (self.index + count - 1) % count,
             _ => return false,
         };
         self.view.reset_for_image_change();
@@ -96,6 +122,39 @@ impl Session {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn only_plain_enter_without_keyboard_focus_advances() {
+        use egui::{Context, Event, Modifiers, RawInput};
+        let dir = Directory::new(&["a.png", "b.png"]);
+        let mut session = Session::open(dir.0.clone()).unwrap();
+        for (modifiers, focused, advances) in [
+            (Modifiers::SHIFT, false, false),
+            (Modifiers::ALT, false, false),
+            (Modifiers::CTRL, false, false),
+            (Modifiers::COMMAND, false, false),
+            (Modifiers::NONE, true, false),
+            (Modifiers::NONE, false, true),
+        ] {
+            let ctx = Context::default();
+            let input = RawInput {
+                events: vec![Event::Key {
+                    key: Key::Enter,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }],
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| {
+                if focused {
+                    ctx.memory_mut(|m| m.request_focus(egui::Id::new("control")));
+                }
+                assert_eq!(session.handle_navigation(ctx), advances);
+            });
+        }
+    }
 
     struct Directory(PathBuf);
     impl Directory {
@@ -127,6 +186,28 @@ mod tests {
         assert_eq!(session.current(), dir.0.join("photo2.JPG"));
     }
     #[test]
+    fn heic_drops_and_directories_keep_corrupt_entries_navigable() {
+        let dir = Directory::new(&["a.HEIF", "b.HeIc"]);
+        let file = dir.0.join("b.HeIc");
+        fs::copy("tests/heic/split.heic", &file).unwrap();
+        let mut session = Session::open(dir.0.clone()).unwrap();
+        assert_eq!(session.current(), dir.0.join("a.HEIF"));
+        assert!(crate::loading::load(session.current(), 8192).is_err());
+        assert!(session.navigate(Key::ArrowRight));
+        assert_eq!(session.current(), file);
+        let mut session = Ok(Some(session));
+        assert!(replace_from_drop(&mut session, &[dropped(file)]));
+        let mut single = session.unwrap().unwrap();
+        assert!(!single.navigate(Key::ArrowRight));
+        assert_eq!(
+            crate::loading::load(single.current(), 8192)
+                .unwrap()
+                .dimensions(),
+            (96, 64)
+        );
+    }
+
+    #[test]
     fn empty_directory_reports_a_reason() {
         let dir = Directory::new(&["ignore.txt"]);
         let error = Session::open(dir.0.clone()).err().unwrap();
@@ -136,11 +217,13 @@ mod tests {
     fn all_corrupt_images_remain_navigable_and_wrap_both_ways() {
         let dir = Directory::new(&["img12.jpg", "img1.jpg", "img2.png"]);
         let mut session = Session::open(dir.0.clone()).unwrap();
+        assert!(!session.navigate(Key::Space));
+        assert!(!session.navigate(Key::Backspace));
         for (key, name) in [
             (Key::ArrowLeft, "img12.jpg"),
-            (Key::Space, "img1.jpg"),
+            (Key::Enter, "img1.jpg"),
             (Key::ArrowRight, "img2.png"),
-            (Key::Backspace, "img1.jpg"),
+            (Key::ArrowLeft, "img1.jpg"),
         ] {
             assert!(session.navigate(key));
             assert_eq!(session.current(), dir.0.join(name));
@@ -156,7 +239,7 @@ mod tests {
             (dir.0.clone(), dir.0.join("photo.png")),
         ] {
             let mut session = Session::open(path).unwrap();
-            assert!(!session.navigate(Key::Space));
+            assert!(!session.navigate(Key::Enter));
             assert!(!session.navigate(Key::ArrowLeft));
             assert_eq!(session.current(), expected);
         }
@@ -203,7 +286,7 @@ mod tests {
             &[Event::PointerMoved(pos2(25., 25.)), Event::Zoom(2.)],
         );
         assert_ne!(target.center(), window.center());
-        assert!(session.navigate(Key::Space));
+        assert!(session.navigate(Key::Enter));
         assert_eq!(session.view.update(image, window, 1., &[]), window);
     }
 
@@ -223,7 +306,7 @@ mod tests {
         assert!(replace_from_drop(&mut session, &[dropped(dir.0.clone())]));
         let directory = session.as_mut().unwrap().as_mut().unwrap();
         assert_eq!(directory.current(), dir.0.join("a.png"));
-        assert!(directory.navigate(Key::Space));
+        assert!(directory.navigate(Key::Enter));
 
         let image = vec2(200., 200.);
         let window = Rect::from_min_size(pos2(0., 0.), vec2(100., 100.));
@@ -237,7 +320,7 @@ mod tests {
         assert!(replace_from_drop(&mut session, &[dropped(file.clone())]));
         let mut single = session.unwrap().unwrap();
         assert_eq!(single.current(), file);
-        assert!(!single.navigate(Key::Space));
+        assert!(!single.navigate(Key::Enter));
         assert_eq!(single.view.update(image, window, 1., &[]), window);
     }
 
@@ -245,12 +328,12 @@ mod tests {
     fn dropping_multiple_files_preserves_the_directory_and_current_image() {
         let dir = Directory::new(&["a.png", "b.png"]);
         let mut session = Session::open(dir.0.clone());
-        assert!(session.as_mut().unwrap().navigate(Key::Space));
+        assert!(session.as_mut().unwrap().navigate(Key::Enter));
         let mut session = session.map(Some);
         let files = [dropped(dir.0.join("a.png")), dropped(dir.0.join("b.png"))];
         assert!(!replace_from_drop(&mut session, &files));
         let mut directory = session.unwrap().unwrap();
         assert_eq!(directory.current(), dir.0.join("b.png"));
-        assert!(directory.navigate(Key::Space));
+        assert!(directory.navigate(Key::Enter));
     }
 }

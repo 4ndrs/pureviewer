@@ -1,6 +1,7 @@
 #[test]
 fn desktop_entry_opens_one_local_image_without_a_terminal() {
     let entry = std::fs::read_to_string("pureviewer.desktop").unwrap();
+    assert!(entry.lines().any(|line| line == "Name=PureViewer"));
     assert!(entry.lines().any(|line| line == "Exec=pureviewer %f"));
     assert!(entry.lines().any(|line| line == "Terminal=false"));
 }
@@ -19,6 +20,8 @@ fn desktop_entry_advertises_the_supported_image_formats() {
         [
             "image/bmp",
             "image/gif",
+            "image/heic",
+            "image/heif",
             "image/jpeg",
             "image/png",
             "image/tiff",
