@@ -95,3 +95,10 @@ corners. The window hides the title and window buttons. macOS can report
 the unbundled executable as `pureviewer` through NSWorkspace while the
 app menu uses PureViewer. On Wayland, the app requests an undecorated
 window and uses the app ID `pureviewer`.
+
+## Window transparency
+
+The **Transparent** background asks the compositor to show what is behind
+the viewer. A framebuffer without alpha displays black and preserves the
+saved setting. Wayland compositor rules for blur and fullscreen can change
+what shows through. PureViewer leaves those rules to the compositor.

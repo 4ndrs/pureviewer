@@ -4,6 +4,8 @@ pub const DEFAULT_MEMORY_BUDGET_MIB: u64 = 512;
 pub const MIB: u64 = 1024 * 1024;
 
 pub struct Preferences {
+    pub background: Background,
+    pub background_color: [u8; 3],
     pub remember_recent_images: bool,
     pub thumbnail_size: u32,
     pub memory_budget_mib: u64,
@@ -34,6 +36,7 @@ impl Store {
     }
 
     fn parse(doc: &toml_edit::DocumentMut) -> io::Result<Preferences> {
+        let (background, background_color) = background::read(doc)?;
         let remember_recent_images = match doc.get("remember_recent_images") {
             None => true,
             Some(item) => item
@@ -64,6 +67,8 @@ impl Store {
                 .ok_or_else(|| io::Error::other(format!("invalid {key}"))),
         };
         Ok(Preferences {
+            background,
+            background_color,
             remember_recent_images,
             thumbnail_size,
             memory_budget_mib,
@@ -125,12 +130,16 @@ impl Store {
     }
 
     fn save(&self, key: &str, value: toml_edit::Item) -> io::Result<()> {
+        self.update(|doc| doc[key] = value)
+    }
+
+    fn update(&self, apply: impl FnOnce(&mut toml_edit::DocumentMut)) -> io::Result<()> {
         use std::io::Write;
         let _lock = self.lock()?;
         let dir = self.0.parent().expect("lock requires parent");
         let mut doc = self.document()?;
         Self::parse(&doc)?;
-        doc[key] = value;
+        apply(&mut doc);
         Self::parse(&doc)?;
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
         tmp.write_all(doc.to_string().as_bytes())?;
@@ -138,3 +147,6 @@ impl Store {
         Ok(())
     }
 }
+
+mod background;
+pub use background::{Background, hex_color, parse_color};

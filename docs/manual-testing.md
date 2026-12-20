@@ -82,6 +82,22 @@ for release-candidate results.
    plus Enter. Keep a second viewer process open to verify **Close**
    affects only the current window.
 
+## Backgrounds
+
+1. Place a contrasting window behind an image with transparent,
+   semitransparent, and opaque regions. Zoom and pan, then switch among
+   backgrounds. Verify that only margins and transparent areas change
+   and that the image stays in place. Check what shows through in
+   **Transparent** mode and record any compositor rules in effect.
+2. Open **Custom Color…** in a short window. Scroll to reach the controls,
+   use the picker, and apply a valid hex value. Check that an invalid value
+   prevents applying and that Escape cancels the edit. Launch a second
+   viewer, change the background in the first, then focus the second to
+   confirm it picks up the saved choice.
+3. In **Transparent** mode, check secondary click and dragging over
+   margins, edge and corner resizing, shadows, and fullscreen entry
+   and exit. Confirm that the window restores its bounds and clipping.
+
 ## Loading, errors, and photo orientation
 
 1. Open a small image on fast storage. Check that the image appears
