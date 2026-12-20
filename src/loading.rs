@@ -2,7 +2,11 @@ mod heic;
 
 use crate::memory::{Budget, Reservation};
 use image::{ImageDecoder, ImageError};
-use std::{io::ErrorKind, path::Path};
+use std::{
+    io::ErrorKind,
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
 
 fn heic_extension(path: &Path) -> bool {
     path.extension()
@@ -13,7 +17,7 @@ fn heic_extension(path: &Path) -> bool {
 pub fn is_candidate(path: &Path) -> bool {
     heic_extension(path)
         || image::ImageFormat::from_path(path).is_ok_and(|format| format.reading_enabled())
-        || matches!(detect(path), Ok(Some(_)))
+        || matches!(detect(path, &AtomicBool::new(false)), Ok(Some(_)))
 }
 
 enum Format {
@@ -21,26 +25,32 @@ enum Format {
     Heic,
 }
 
-fn format_for(path: &Path) -> Option<Format> {
-    detect(path)
+fn format_for(path: &Path, cancelled: &AtomicBool) -> Option<Format> {
+    detect(path, cancelled)
         .ok()
         .flatten()
         .or_else(|| heic_extension(path).then_some(Format::Heic))
 }
 
-fn detect(path: &Path) -> std::io::Result<Option<Format>> {
-    use std::io::Read;
+fn detect(path: &Path, cancelled: &AtomicBool) -> std::io::Result<Option<Format>> {
+    use std::io::{Read, Seek, SeekFrom};
+    check_cancelled(cancelled)?;
     let mut bytes = Vec::with_capacity(32);
-    std::fs::File::open(path)?
-        .take(32)
-        .read_to_end(&mut bytes)?;
+    let mut file = CancelableFile {
+        file: std::fs::File::open(path)?,
+        cancelled,
+    };
+    file.by_ref().take(32).read_to_end(&mut bytes)?;
     if let Ok(format) = image::guess_format(&bytes)
         && format.reading_enabled()
     {
         return Ok(Some(Format::Image(format)));
     }
-    if bytes.get(4..8) == Some(b"ftyp") && heic::check_brand(path).is_ok() {
-        return Ok(Some(Format::Heic));
+    if bytes.get(4..8) == Some(b"ftyp") {
+        file.seek(SeekFrom::Start(0))?;
+        if heic::check_brand(&mut file, path).is_ok() {
+            return Ok(Some(Format::Heic));
+        }
     }
     Ok(None)
 }
@@ -81,11 +91,11 @@ impl LoadError {
 
 struct CancelableFile<'a> {
     file: std::fs::File,
-    cancelled: &'a std::sync::atomic::AtomicBool,
+    cancelled: &'a AtomicBool,
 }
 
-fn check_cancelled(cancelled: &std::sync::atomic::AtomicBool) -> std::io::Result<()> {
-    if cancelled.load(std::sync::atomic::Ordering::Relaxed) {
+fn check_cancelled(cancelled: &AtomicBool) -> std::io::Result<()> {
+    if cancelled.load(Ordering::Relaxed) {
         return Err(std::io::Error::other("Decode cancelled"));
     }
     Ok(())
@@ -110,7 +120,7 @@ fn open(
     format: Option<image::ImageFormat>,
     max_side: usize,
     budget: &Budget,
-    cancelled: &std::sync::atomic::AtomicBool,
+    cancelled: &AtomicBool,
 ) -> Result<
     (
         impl ImageDecoder,
@@ -173,19 +183,19 @@ pub fn display_dimensions(path: &Path, budget: &Budget) -> Option<[f32; 2]> {
     if !path.is_file() {
         return None;
     }
-    let format = match format_for(path) {
+    let cancelled = AtomicBool::new(false);
+    let format = match format_for(path, &cancelled) {
         Some(Format::Image(format)) => Some(format),
         None => None,
         Some(Format::Heic) => {
             return Some(
-                heic::Source::open(path, usize::MAX, budget)
+                heic::Source::open(path, usize::MAX, budget, &cancelled)
                     .ok()?
                     .0
                     .dimensions(),
             );
         }
     };
-    let cancelled = Default::default();
     let (decoder, orientation, _, _input) =
         open(path, format, usize::MAX, budget, &cancelled).ok()?;
     let (width, height) = decoder.dimensions();
@@ -213,15 +223,17 @@ pub fn load_cancelable(
     path: &Path,
     max_side: usize,
     budget: &Budget,
-    cancelled: &std::sync::atomic::AtomicBool,
+    cancelled: &AtomicBool,
 ) -> Result<(image::RgbaImage, Reservation), LoadError> {
     let check = || check_cancelled(cancelled).map_err(|_| LoadError::new(path, "Decode cancelled"));
     check()?;
-    let format = match format_for(path) {
+    let detected = format_for(path, cancelled);
+    check()?;
+    let format = match detected {
         Some(Format::Image(format)) => Some(format),
         None => None,
         Some(Format::Heic) => {
-            let (source, reservation) = heic::Source::open(path, max_side, budget)?;
+            let (source, reservation) = heic::Source::open(path, max_side, budget, cancelled)?;
             check()?;
             let pixels = source.decode(path)?;
             check()?;

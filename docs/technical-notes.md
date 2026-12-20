@@ -46,7 +46,8 @@ process. Separate viewer processes have their own budgets. See
 [preferences](usage.md#preferences) to set it for the next launch.
 
 The estimate accounts for decoded samples, RGBA conversion, queued
-uploads, and the current texture. JPEG decoding also reserves an estimate
+uploads, and the current texture. A dropped texture stays reserved through
+the frame that processes its removal. JPEG decoding also reserves an estimate
 for compressed input. The device limit is checked again before uploading
 the texture, and decoder limits still apply. Codec metadata, native decoder
 scratch space, allocator overhead, and driver memory can vary, so process

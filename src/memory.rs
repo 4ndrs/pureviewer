@@ -50,6 +50,14 @@ impl Reservation {
         self.bytes
     }
 
+    pub fn split_off(&mut self, bytes: u64) -> Self {
+        self.bytes -= bytes;
+        Self {
+            budget: self.budget.clone(),
+            bytes,
+        }
+    }
+
     pub fn remove_headroom(&mut self) {
         self.budget.1 = 0;
     }

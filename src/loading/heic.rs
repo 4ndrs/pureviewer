@@ -39,17 +39,7 @@ impl Drop for Source {
 }
 
 // HEIF also carries AV1 and video. Only accept still-image HEVC brands.
-pub(super) fn check_brand(path: &Path) -> Result<std::fs::File, LoadError> {
-    let mut file = std::fs::File::open(path).map_err(|error| {
-        LoadError::new(
-            path,
-            match error.kind() {
-                ErrorKind::NotFound => "File not found",
-                ErrorKind::PermissionDenied => "Permission denied",
-                _ => "Could not read image",
-            },
-        )
-    })?;
+pub(super) fn check_brand(file: &mut impl Read, path: &Path) -> Result<(), LoadError> {
     let invalid = || LoadError::new(path, "Invalid or corrupt image");
     let mut header = [0; 16];
     file.read_exact(&mut header).map_err(|_| invalid())?;
@@ -63,7 +53,7 @@ pub(super) fn check_brand(path: &Path) -> Result<std::fs::File, LoadError> {
     if hevc(&header[8..12])
         || (&header[8..12] == b"mif1" && brands.as_chunks::<4>().0.iter().any(|brand| hevc(brand)))
     {
-        Ok(file)
+        Ok(())
     } else {
         Err(LoadError::new(path, "Unsupported image format"))
     }
@@ -74,13 +64,30 @@ impl Source {
         path: &Path,
         max_side: usize,
         budget: &Budget,
+        cancelled: &super::AtomicBool,
     ) -> Result<(Self, Reservation), LoadError> {
         let invalid = || LoadError::new(path, "Invalid or corrupt image");
-        let mut file = check_brand(path)?;
+        let check = || {
+            super::check_cancelled(cancelled).map_err(|_| LoadError::new(path, "Decode cancelled"))
+        };
+        check()?;
+        let file = std::fs::File::open(path).map_err(|error| {
+            LoadError::new(
+                path,
+                match error.kind() {
+                    ErrorKind::NotFound => "File not found",
+                    ErrorKind::PermissionDenied => "Permission denied",
+                    _ => "Could not read image",
+                },
+            )
+        })?;
+        let mut file = super::CancelableFile { file, cancelled };
+        check_brand(&mut file, path)?;
         let (exif, mut estimate) = metadata::inspect(&mut file, path, max_side, budget.limit())?;
         let mut reservation = reserve(path, budget, estimate)?;
         let name = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| invalid())?;
         let mut info = Info::default();
+        check()?;
         // SAFETY: name and info are valid for this call and neither pointer is retained.
         let handle =
             NonNull::new(unsafe { pv_open(name.as_ptr(), &mut info) }).ok_or_else(invalid)?;
@@ -108,7 +115,7 @@ impl Source {
             estimate = estimate.max(bytes);
         }
         if !reservation.resize(estimate) {
-            return Err(LoadError::new(path, "Image memory budget in use"));
+            return Err(LoadError::new(path, super::BUDGET_IN_USE));
         }
         Ok((source, reservation))
     }

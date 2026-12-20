@@ -88,6 +88,7 @@ impl Pixels {
 }
 
 struct Displayed {
+    upload_frame: u64,
     path: PathBuf,
     image: Option<Arc<egui::ColorImage>>,
     reservation: Reservation,
@@ -135,7 +136,8 @@ struct Request {
     id: u64,
     path: PathBuf,
     deadline: Instant,
-    retried: bool,
+    ready: Option<Pixels>,
+    wait_for_release: bool,
 }
 
 #[derive(Default)]
@@ -207,6 +209,7 @@ pub struct Loader {
     active: Option<(u64, Job)>,
     content: Content,
     displayed: Option<Displayed>,
+    retired: Vec<(u64, Reservation)>,
     prefetch: Prefetch,
 }
 
@@ -229,24 +232,26 @@ impl Loader {
             active: None,
             content: Content::Loading,
             displayed: None,
+            retired: Vec::new(),
             prefetch: Prefetch::default(),
         }
     }
 
-    pub fn clear(&mut self) {
+    pub fn clear(&mut self, ctx: &egui::Context) {
         self.content = Content::Loading;
-        self.displayed = None;
+        self.retire_display(ctx, false);
         self.wanted = None;
         self.prefetch.reset();
     }
 
     #[cfg(test)]
-    fn request(&mut self, path: PathBuf, now: Instant) {
-        self.request_window(0, path, Vec::new(), now);
+    fn request(&mut self, ctx: &egui::Context, path: PathBuf, now: Instant) {
+        self.request_window(ctx, 0, path, Vec::new(), now);
     }
 
     pub fn request_window(
         &mut self,
+        ctx: &egui::Context,
         order: u64,
         path: PathBuf,
         neighbors: Vec<PathBuf>,
@@ -255,39 +260,76 @@ impl Loader {
         self.content = Content::Waiting(DELAY);
         let same_order = self.prefetch.order == order;
         self.prefetch.move_window(order, &path, neighbors);
-        if let Some(previous) = self.displayed.take()
-            && same_order
-            && self.prefetch.neighbors.contains(&previous.path)
-            && let Some(image) = previous.image
-        {
-            let mut pixels = Pixels {
-                image,
-                reservation: previous.reservation,
-                decode_bytes: previous.decode_bytes,
-            };
-            pixels.keep_in_ram();
-            self.prefetch.cached.insert(previous.path, pixels);
-        }
+        self.retire_display(ctx, same_order);
+        self.release_retired(ctx);
+        let ready = self.prefetch.cached.remove(&path);
         self.request_id = self.request_id.wrapping_add(1);
         self.wanted = Some(Request {
             id: self.request_id,
             path,
             deadline: now + DELAY,
-            retried: false,
+            ready,
+            wait_for_release: false,
         });
         self.start_foreground();
     }
 
+    fn retire_display(&mut self, ctx: &egui::Context, same_order: bool) {
+        let Some(mut previous) = self.displayed.take() else {
+            return;
+        };
+        let frame = ctx.cumulative_frame_nr();
+        let texture = if previous.upload_frame != frame
+            && same_order
+            && self.prefetch.neighbors.contains(&previous.path)
+            && let Some(image) = previous.image
+        {
+            let texture = previous
+                .reservation
+                .split_off(image.pixels.len() as u64 * 4);
+            let pixels = Pixels {
+                image,
+                reservation: previous.reservation,
+                decode_bytes: previous.decode_bytes,
+            };
+            self.prefetch.cached.insert(previous.path, pixels);
+            texture
+        } else {
+            previous.reservation
+        };
+        // The backend applies this frame's texture frees after texture sets and painting.
+        self.retired.push((frame, texture));
+        ctx.request_repaint();
+    }
+
+    fn release_retired(&mut self, ctx: &egui::Context) {
+        let frame = ctx.cumulative_frame_nr();
+        self.retired
+            .retain(|(retired_frame, _)| *retired_frame == frame);
+    }
+
+    fn waiting_for_release(&self) -> bool {
+        !self.retired.is_empty()
+            || self
+                .prefetch
+                .active
+                .as_ref()
+                .is_some_and(PrefetchJob::cancelled)
+    }
+
     fn start_foreground(&mut self) {
-        let Some(wanted) = &self.wanted else {
+        let waiting_for_release = self.waiting_for_release();
+        let Some(wanted) = &mut self.wanted else {
             return;
         };
         if self.active.is_some()
-            || self.prefetch.cached.contains_key(&wanted.path)
-            || self.prefetch.active.as_ref().is_some_and(|job| {
-                job.matches(self.prefetch.order, &wanted.path)
-                    || (wanted.retried && job.cancelled())
-            })
+            || wanted.ready.is_some()
+            || (wanted.wait_for_release && waiting_for_release)
+            || self
+                .prefetch
+                .active
+                .as_ref()
+                .is_some_and(|job| job.matches(self.prefetch.order, &wanted.path))
         {
             return;
         }
@@ -296,56 +338,79 @@ impl Loader {
         self.active = Some((wanted.id, Job { path, result }));
     }
 
-    fn accept_foreground(&mut self, ctx: &egui::Context, result: Result<Pixels, LoadError>) {
-        let wanted = self.wanted.as_mut().expect("completion requires a request");
-        let result = result.and_then(|mut pixels| {
-            let max_side = ctx.input(|input| input.max_texture_side);
-            if pixels.image.size.iter().any(|&side| side > max_side) {
-                return Err(LoadError::new(&wanted.path, "Image too large"));
-            }
-            // Account for the CPU image (also used by the queued upload) and the texture.
-            pixels.reservation.remove_headroom();
-            let bytes = pixels.image.pixels.len() as u64 * 8;
-            while !pixels.reservation.resize(bytes) {
-                if !self.prefetch.evict_farthest() {
-                    return Err(LoadError::new(&wanted.path, loading::BUDGET_IN_USE));
+    fn foreground_failed(&mut self, error: LoadError) {
+        if error.reason == loading::BUDGET_IN_USE {
+            if self.waiting_for_release() {
+                if let Some(wanted) = &mut self.wanted {
+                    wanted.wait_for_release = true;
                 }
+                return;
             }
-            Ok(pixels)
-        });
-        if let Err(error) = &result
-            && error.reason == loading::BUDGET_IN_USE
-            && !wanted.retried
-            && (!self.prefetch.cached.is_empty() || self.prefetch.active.is_some())
-        {
-            self.prefetch.cached.clear();
+            if self.prefetch.evict_farthest() {
+                return;
+            }
             if let Some(active) = &self.prefetch.active {
                 active.cancel();
+                if let Some(wanted) = &mut self.wanted {
+                    wanted.wait_for_release = true;
+                }
+                return;
             }
-            wanted.retried = true;
-            return;
         }
-        self.content = match result {
-            Ok(pixels) => {
-                let texture = ctx.load_texture(
-                    "current image",
-                    pixels.image.clone(),
-                    egui::TextureOptions::LINEAR,
-                );
-                self.displayed = Some(Displayed {
-                    path: wanted.path.clone(),
-                    image: (!self.prefetch.neighbors.is_empty()).then_some(pixels.image),
-                    reservation: pixels.reservation,
-                    decode_bytes: pixels.decode_bytes,
-                });
-                Content::Image(texture)
-            }
-            Err(error) => Content::Error(error),
-        };
+        self.content = Content::Error(error);
         self.wanted = None;
     }
 
-    fn finish_prefetch(&mut self, ctx: &egui::Context) {
+    fn present_ready(&mut self, ctx: &egui::Context) {
+        let Some(wanted) = &mut self.wanted else {
+            return;
+        };
+        let Some(mut pixels) = wanted.ready.take() else {
+            return;
+        };
+        let max_side = ctx.input(|input| input.max_texture_side);
+        if pixels.image.size.iter().any(|&side| side > max_side) {
+            let error = LoadError::new(&wanted.path, "Image too large");
+            self.foreground_failed(error);
+            return;
+        }
+        pixels.reservation.remove_headroom();
+        let bytes = pixels.image.pixels.len() as u64 * 8;
+        while !pixels.reservation.resize(bytes) {
+            // Keep the ready image while a local reservation is about to be released.
+            if !self.retired.is_empty() || self.active.is_some() {
+                wanted.ready = Some(pixels);
+                return;
+            }
+            if self.prefetch.evict_farthest() {
+                continue;
+            }
+            if let Some(active) = &self.prefetch.active {
+                active.cancel();
+                wanted.ready = Some(pixels);
+                return;
+            }
+            let error = LoadError::new(&wanted.path, loading::BUDGET_IN_USE);
+            self.foreground_failed(error);
+            return;
+        }
+        let texture = ctx.load_texture(
+            "current image",
+            pixels.image.clone(),
+            egui::TextureOptions::LINEAR,
+        );
+        self.displayed = Some(Displayed {
+            upload_frame: ctx.cumulative_frame_nr(),
+            path: wanted.path.clone(),
+            image: (!self.prefetch.neighbors.is_empty()).then_some(pixels.image),
+            reservation: pixels.reservation,
+            decode_bytes: pixels.decode_bytes,
+        });
+        self.content = Content::Image(texture);
+        self.wanted = None;
+    }
+
+    fn finish_prefetch(&mut self) {
         let Some(result) = self.prefetch.active.as_ref().and_then(|job| job.job.poll()) else {
             return;
         };
@@ -353,14 +418,12 @@ impl Loader {
         if active.cancelled() || active.order != self.prefetch.order {
             return;
         }
-        if self
-            .wanted
-            .as_ref()
-            .is_some_and(|wanted| wanted.path == active.job.path)
+        if let Some(wanted) = &mut self.wanted
+            && wanted.path == active.job.path
         {
             // Speculative failure (including budget pressure) is retried on demand.
             if let Ok(pixels) = result {
-                self.accept_foreground(ctx, Ok(Pixels::new(pixels)));
+                wanted.ready = Some(Pixels::new(pixels));
             }
         } else if self.prefetch.neighbors.contains(&active.job.path) {
             match result {
@@ -379,11 +442,15 @@ impl Loader {
         }
     }
 
-    fn start_prefetch(&mut self) {
+    fn start_prefetch(&mut self, ctx: &egui::Context) {
         let Some(displayed) = &self.displayed else {
             return;
         };
         if self.active.is_some() || self.prefetch.active.is_some() {
+            return;
+        }
+        if !self.retired.is_empty() {
+            ctx.request_repaint();
             return;
         }
         let Some(path) = self.prefetch.neighbors.iter().find(|&path| {
@@ -408,23 +475,25 @@ impl Loader {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context, now: Instant) -> &Content {
-        if let Some(wanted) = &self.wanted
-            && let Some(pixels) = self.prefetch.cached.remove(&wanted.path)
-        {
-            self.accept_foreground(ctx, Ok(pixels));
-        }
+        self.release_retired(ctx);
         if let Some((id, job)) = &self.active
             && let Some(result) = job.poll()
         {
             let id = *id;
             self.active = None;
-            if self.wanted.as_ref().is_some_and(|wanted| wanted.id == id) {
-                self.accept_foreground(ctx, result.map(Pixels::new));
+            if let Some(wanted) = &mut self.wanted
+                && wanted.id == id
+            {
+                match result {
+                    Ok(pixels) => wanted.ready = Some(Pixels::new(pixels)),
+                    Err(error) => self.foreground_failed(error),
+                }
             }
         }
-        self.finish_prefetch(ctx);
+        self.finish_prefetch();
+        self.present_ready(ctx);
         self.start_foreground();
-        self.start_prefetch();
+        self.start_prefetch(ctx);
         if let Some(wanted) = &self.wanted {
             self.content = match wanted.deadline.checked_duration_since(now) {
                 Some(delay) if !delay.is_zero() => Content::Waiting(delay),
@@ -475,12 +544,143 @@ mod tests {
         paths.iter().map(PathBuf::from).collect()
     }
 
+    fn pool_pixels(budget: &Budget) -> Decoded {
+        Ok((
+            egui::ColorImage::filled([3, 2], egui::Color32::RED),
+            budget.reserve(96).unwrap(),
+        ))
+    }
+
+    #[test]
+    fn ready_hit_waits_for_obsolete_foreground_then_reuses_pixels() {
+        let ctx = egui::Context::default();
+        let now = Instant::now();
+        let (mut loader, jobs) = controlled_prefetch();
+        let budget = Budget::new(144);
+        loader.request_window(&ctx, 1, "a.png".into(), window(&["b.png"]), now);
+        jobs.try_recv()
+            .unwrap()
+            .2
+            .send(pool_pixels(&budget))
+            .unwrap();
+        loader.poll(&ctx, now);
+        jobs.try_recv()
+            .unwrap()
+            .2
+            .send(pool_pixels(&budget))
+            .unwrap();
+        loader.poll(&ctx, now);
+
+        loader.request_window(&ctx, 1, "skip.png".into(), window(&["b.png"]), now);
+        let (_, _, obsolete) = jobs.try_recv().unwrap();
+        let _ = ctx.run(Default::default(), |ctx| {
+            loader.poll(ctx, now);
+        });
+        let _ = ctx.run(Default::default(), |ctx| {
+            loader.poll(ctx, now);
+        });
+        let stale_pixels = pool_pixels(&budget);
+        let _other = budget.reserve(8).unwrap();
+
+        loader.request_window(&ctx, 1, "b.png".into(), vec![], now);
+        assert!(matches!(loader.poll(&ctx, now), Content::Waiting(_)));
+        assert!(jobs.try_recv().is_err());
+        obsolete.send(stale_pixels).unwrap();
+        assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
+        assert!(jobs.try_recv().is_err());
+    }
+
+    #[test]
+    fn foreground_budget_retry_reclaims_only_the_farthest_neighbor() {
+        let ctx = egui::Context::default();
+        let now = Instant::now();
+        let budget = Budget::new(136);
+        let (mut loader, jobs) = controlled_prefetch();
+        loader.request_window(
+            &ctx,
+            1,
+            "a.png".into(),
+            window(&["near.png", "far.png"]),
+            now,
+        );
+        jobs.try_recv()
+            .unwrap()
+            .2
+            .send(pool_pixels(&budget))
+            .unwrap();
+        loader.poll(&ctx, now);
+        let neighbor = |budget: &Budget| {
+            Ok((
+                egui::ColorImage::filled([3, 2], egui::Color32::RED),
+                budget.reserve(40).unwrap(),
+            ))
+        };
+        jobs.try_recv().unwrap().2.send(neighbor(&budget)).unwrap();
+        loader.poll(&ctx, now);
+        jobs.try_recv().unwrap().2.send(neighbor(&budget)).unwrap();
+        loader.poll(&ctx, now);
+        let _ = ctx.run(Default::default(), |_| {});
+
+        loader.request_window(
+            &ctx,
+            1,
+            "current.png".into(),
+            window(&["near.png", "far.png"]),
+            now,
+        );
+        let (path, _, tx) = jobs.try_recv().unwrap();
+        let _ = ctx.run(Default::default(), |_| {});
+        assert!(budget.reserve(96).is_none());
+        tx.send(Err(LoadError::new(&path, loading::BUDGET_IN_USE)))
+            .unwrap();
+        assert!(matches!(loader.poll(&ctx, now), Content::Waiting(_)));
+        let (_, _, retry) = jobs.try_recv().unwrap();
+        retry.send(pool_pixels(&budget)).unwrap();
+        assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
+        assert!(budget.reserve(65).is_none());
+        loader.request_window(&ctx, 1, "near.png".into(), vec![], now);
+        assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
+    }
+
+    #[test]
+    fn retired_texture_reservation_outlives_the_renderer_delta() {
+        let ctx = egui::Context::default();
+        let now = Instant::now();
+        let (mut loader, jobs) = controlled();
+        let budget = Budget::new(144);
+        let mut texture_id = None;
+        let _ = ctx.run(Default::default(), |ctx| {
+            loader.request(ctx, "previous.png".into(), now);
+            jobs.try_recv()
+                .unwrap()
+                .1
+                .send(pool_pixels(&budget))
+                .unwrap();
+            let Content::Image(texture) = loader.poll(ctx, now) else {
+                panic!()
+            };
+            texture_id = Some(texture.id());
+        });
+        let output = ctx.run(Default::default(), |ctx| {
+            loader.request(ctx, "next.png".into(), now);
+            assert!(budget.reserve(97).is_none());
+            loader.poll(ctx, now);
+            assert!(budget.reserve(97).is_none());
+        });
+        assert!(output.textures_delta.free.contains(&texture_id.unwrap()));
+        assert!(budget.reserve(97).is_none());
+        let _ = ctx.run(Default::default(), |ctx| {
+            loader.poll(ctx, now);
+            assert!(budget.reserve(144).is_some());
+        });
+    }
+
     #[test]
     fn prefetch_serves_a_ready_hit_and_retains_the_previous_image() {
         let ctx = egui::Context::default();
         let now = Instant::now();
         let (mut loader, jobs) = controlled_prefetch();
-        loader.request_window(1, "a.png".into(), window(&["b.png"]), now);
+        loader.request_window(&ctx, 1, "a.png".into(), window(&["b.png"]), now);
         let (a, task, tx) = jobs.try_recv().unwrap();
         assert_eq!(a, PathBuf::from("a.png"));
         assert!(task.is_none());
@@ -492,9 +692,11 @@ mod tests {
         assert!(task.is_some());
         tx.send(pixels()).unwrap();
         assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
-        loader.request_window(1, b, window(&["a.png"]), now);
+        let _ = ctx.run(Default::default(), |_| {});
+        loader.request_window(&ctx, 1, b, window(&["a.png"]), now);
         assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
-        loader.request_window(1, a, window(&["b.png"]), now);
+        let _ = ctx.run(Default::default(), |_| {});
+        loader.request_window(&ctx, 1, a, window(&["b.png"]), now);
         assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
         assert!(jobs.try_recv().is_err());
     }
@@ -505,7 +707,7 @@ mod tests {
         let now = Instant::now();
         let (mut loader, jobs) = controlled_prefetch();
         let far_budget = Budget::new(96);
-        loader.request_window(1, "a.png".into(), window(&["b.png", "far.png"]), now);
+        loader.request_window(&ctx, 1, "a.png".into(), window(&["b.png", "far.png"]), now);
         jobs.try_recv().unwrap().2.send(pixels()).unwrap();
         loader.poll(&ctx, now);
         jobs.try_recv().unwrap().2.send(pixels()).unwrap();
@@ -519,13 +721,17 @@ mod tests {
         .unwrap();
         loader.poll(&ctx, now);
         assert!(far_budget.reserve(96).is_none());
+        let _ = ctx.run(Default::default(), |_| {});
         loader.request_window(
+            &ctx,
             1,
             "b.png".into(),
             window(&["near.png", "a.png", "far.png"]),
             now,
         );
         assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
+        let _ = ctx.run(Default::default(), |_| {});
+        loader.poll(&ctx, now);
         let (near, task, tx) = jobs.try_recv().unwrap();
         assert!(task.is_some());
         assert_eq!(near, PathBuf::from("near.png"));
@@ -552,11 +758,11 @@ mod tests {
         let ctx = egui::Context::default();
         let now = Instant::now();
         let (mut loader, jobs) = controlled_prefetch();
-        loader.request_window(1, "a.png".into(), window(&["b.png"]), now);
+        loader.request_window(&ctx, 1, "a.png".into(), window(&["b.png"]), now);
         jobs.try_recv().unwrap().2.send(pixels()).unwrap();
         assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
         let (b, task, obsolete) = jobs.try_recv().unwrap();
-        loader.request_window(2, b.clone(), vec![], now);
+        loader.request_window(&ctx, 2, b.clone(), vec![], now);
         assert!(task.unwrap().cancelled.load(Ordering::Relaxed));
         let (current, task, wanted) = jobs.try_recv().unwrap();
         assert_eq!(current, b);
@@ -572,11 +778,11 @@ mod tests {
         let ctx = egui::Context::default();
         let now = Instant::now();
         let (mut loader, jobs) = controlled_prefetch();
-        loader.request_window(1, "a.png".into(), window(&["b.png"]), now);
+        loader.request_window(&ctx, 1, "a.png".into(), window(&["b.png"]), now);
         jobs.try_recv().unwrap().2.send(pixels()).unwrap();
         loader.poll(&ctx, now);
         let (b, _, tx) = jobs.try_recv().unwrap();
-        loader.request_window(1, b.clone(), window(&["a.png"]), now);
+        loader.request_window(&ctx, 1, b.clone(), window(&["a.png"]), now);
         assert!(jobs.try_recv().is_err());
         tx.send(Err(LoadError::new(&b, "Invalid or corrupt image")))
             .unwrap();
@@ -596,7 +802,7 @@ mod tests {
         let ctx = egui::Context::default();
         let now = Instant::now();
         let (mut loader, jobs) = controlled();
-        loader.request("slow.png".into(), now);
+        loader.request(&ctx, "slow.png".into(), now);
         let (_, _tx) = jobs.try_recv().unwrap();
         assert!(
             matches!(loader.poll(&ctx, now + Duration::from_millis(149)),
@@ -622,7 +828,7 @@ mod tests {
         let ctx = egui::Context::default();
         let now = Instant::now();
         let (mut loader, jobs) = controlled();
-        loader.request("fast.png".into(), now);
+        loader.request(&ctx, "fast.png".into(), now);
         let (_, tx) = jobs.try_recv().unwrap();
         tx.send(pixels()).unwrap();
         assert!(
@@ -639,7 +845,7 @@ mod tests {
         let ctx = egui::Context::default();
         let now = Instant::now();
         let (mut loader, jobs) = controlled();
-        loader.request("bad.png".into(), now);
+        loader.request(&ctx, "bad.png".into(), now);
         let (_, tx) = jobs.try_recv().unwrap();
         let later = now + Duration::from_secs(1);
         assert!(matches!(loader.poll(&ctx, later), Content::Loading));
@@ -656,11 +862,11 @@ mod tests {
         let ctx = egui::Context::default();
         let now = Instant::now();
         let (mut loader, jobs) = controlled();
-        loader.request("first.png".into(), now);
+        loader.request(&ctx, "first.png".into(), now);
         let (_, first_tx) = jobs.try_recv().unwrap();
         let later = now + Duration::from_secs(1);
-        loader.request("skipped.png".into(), later);
-        loader.request("latest.png".into(), later);
+        loader.request(&ctx, "skipped.png".into(), later);
+        loader.request(&ctx, "latest.png".into(), later);
         assert!(matches!(loader.poll(&ctx, later), Content::Waiting(_)));
         first_tx.send(pixels()).unwrap();
         assert!(jobs.try_recv().is_err());
@@ -676,7 +882,7 @@ mod tests {
         let ctx = egui::Context::default();
         let now = Instant::now();
         let (mut loader, jobs) = controlled();
-        loader.request("first.png".into(), now);
+        loader.request(&ctx, "first.png".into(), now);
         let (_, tx) = jobs.try_recv().unwrap();
         let budget = Budget::new(96);
         let reservation = budget.reserve(96).unwrap();
@@ -691,9 +897,14 @@ mod tests {
         let id = texture.id();
         assert!(budget.reserve(49).is_none());
         assert!(budget.reserve(48).is_some());
-        loader.request("next.png".into(), now);
+        loader.request(&ctx, "next.png".into(), now);
         assert!(ctx.tex_manager().read().meta(id).is_none());
-        assert!(budget.reserve(96).is_some());
+        assert!(budget.reserve(96).is_none());
+        let _ = ctx.run(Default::default(), |_| {});
+        let _ = ctx.run(Default::default(), |ctx| {
+            loader.poll(ctx, now);
+            assert!(budget.reserve(96).is_some());
+        });
     }
 
     #[test]
@@ -701,7 +912,7 @@ mod tests {
         let ctx = egui::Context::default();
         let now = Instant::now();
         let (mut loader, jobs) = controlled();
-        loader.request("fast.png".into(), now);
+        loader.request(&ctx, "fast.png".into(), now);
         let (_, tx) = jobs.try_recv().unwrap();
         tx.send(pixels()).unwrap();
         assert!(matches!(
@@ -715,7 +926,7 @@ mod tests {
         let ctx = egui::Context::default();
         let now = Instant::now();
         let (mut loader, jobs) = controlled();
-        loader.request("folder/wide.png".into(), now);
+        loader.request(&ctx, "folder/wide.png".into(), now);
         let (_, tx) = jobs.try_recv().unwrap();
         let width = ctx.input(|i| i.max_texture_side) + 1;
         tx.send(decoded(egui::ColorImage::filled(
@@ -733,14 +944,14 @@ mod tests {
         let ctx = egui::Context::default();
         let now = Instant::now();
         let (mut loader, jobs) = controlled();
-        loader.request("old.png".into(), now);
+        loader.request(&ctx, "old.png".into(), now);
         let (_, tx) = jobs.try_recv().unwrap();
-        loader.request("queued.png".into(), now);
-        loader.clear();
+        loader.request(&ctx, "queued.png".into(), now);
+        loader.clear(&ctx);
         tx.send(pixels()).unwrap();
         assert!(matches!(loader.poll(&ctx, now), Content::Loading));
         assert!(jobs.try_recv().is_err());
-        loader.request("new.png".into(), now);
+        loader.request(&ctx, "new.png".into(), now);
         assert_eq!(jobs.try_recv().unwrap().0, PathBuf::from("new.png"));
     }
 }

@@ -156,7 +156,7 @@ impl eframe::App for Viewer {
             self.menu = Default::default();
             self.picker = Default::default();
             if self.session.is_err() {
-                self.loader.clear();
+                self.loader.clear(ctx);
             }
             self.initial_load = true;
             self.requested_size = true;
@@ -217,6 +217,7 @@ impl eframe::App for Viewer {
         if changed {
             let [backward, forward] = self.prefetch;
             self.loader.request_window(
+                ctx,
                 session.order_id,
                 session.current().to_owned(),
                 session.neighbors(backward, forward),
