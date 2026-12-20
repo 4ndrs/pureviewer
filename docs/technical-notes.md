@@ -1,0 +1,92 @@
+# Image and platform limits
+
+## Image formats and orientation
+
+PureViewer decodes JPEG, PNG, WebP, BMP, TIFF, ICO, GIF, and HEIC/HEIF stills.
+Animated GIF, WebP, and APNG display a static image. GIF uses its first frame.
+Recognized headers take precedence over filename extensions. For example, a
+PNG named `photo.jpg` opens as a PNG. For formats that expose EXIF
+orientation through the decoder, PureViewer applies rotation and mirroring
+once. Missing or invalid orientation leaves the pixels unchanged.
+
+### HEIC and HEIF
+
+PureViewer decodes the primary HEVC still. Motion, depth, animation,
+video, and other HEIF codecs are outside the supported image formats.
+The reader accepts HEIC/HEIX still brands and MIF1 files that declare
+a compatible HEIC/HEIX brand. It expects ordinary 32-bit box sizes and
+accepts up to 8 MiB of `meta` payload.
+
+Container rotation and reflection take priority over EXIF. The custom
+EXIF reader handles a primary-linked, single-extent EXIF item up to
+256 KiB. Unusual metadata layouts may lose orientation.
+
+Output is 8-bit SDR with alpha. macOS draws into sRGB with Image I/O
+and Core Graphics. On Linux, libheif converts to RGBA without a separate
+ICC conversion, so wide-gamut colors can differ. The viewer does not apply
+HDR gain maps. On Linux, a missing HEVC decoder produces an error
+placeholder. See [build dependencies](install.md#build-from-source).
+
+## Preferences storage
+
+The preferences store also validates `remember_recent_images` (defaults
+to `true`) and `thumbnail_size` (defaults to 256 and accepts 128, 192, 256,
+320, 384, or 512 logical pixels). These keys are reserved for recent images
+and a thumbnail gallery. The viewer currently stores preferences only.
+Store API writes take a lock in the preferences directory, validate the
+current preferences, and atomically replace the TOML file. The API
+reads the file on each access. Invalid preferences block API writes and
+the history callback until the file is corrected.
+
+## Image memory and texture limits
+
+Before decoding pixels, PureViewer checks the device texture limit
+and reserves estimated image memory. The budget is shared within the
+process. Separate viewer processes have their own budgets. See
+[preferences](usage.md#preferences) to set it for the next launch.
+
+The estimate accounts for decoded samples, RGBA conversion, queued
+uploads, and the current texture. JPEG decoding also reserves an estimate
+for compressed input. The device limit is checked again before uploading
+the texture, and decoder limits still apply. Codec metadata, native decoder
+scratch space, allocator overhead, and driver memory can vary, so process
+memory may exceed the budget.
+
+For HEIC, the checks include uncropped dimensions and declared dimensions
+of ancillary images. A large auxiliary image can cause rejection. A 48 MP
+still exceeds the default budget.
+
+An image above a dimension or memory limit shows “Image too large”.
+An image that fits the budget on its own can show “Image memory budget in use”
+if other reservations leave insufficient space. You can navigate away or
+close the window.
+
+## Loading and window sizing
+
+The loader decodes the current image off the UI thread and shows
+“Loading…” only if a request is still pending after 150 ms. It keeps only
+the latest waiting request and discards stale results. PureViewer has
+no neighbor prefetch or disk image cache.
+
+When launched with a path, the viewer requests a size based on one
+physical display pixel per image pixel, capped at 90% of the monitor's
+width and height. On Wayland, an initial probe uses the first advertised
+output and waits up to 100 ms for image dimensions and orientation. If
+metadata or output information is unavailable in time, PureViewer starts
+with a 480 × 280 logical-pixel fallback. After the first successful
+decode, the viewer requests a size for the actual monitor when its size
+is known. The compositor controls the final size and may retain the
+initial one.
+
+On macOS, AppKit clips the full-size window content at the native rounded
+corners. The window hides the title and window buttons. macOS can report
+the unbundled executable as `pureviewer` through NSWorkspace while the
+app menu uses PureViewer. On Wayland, the app requests an undecorated
+window and uses the app ID `pureviewer`.
+
+## Window transparency
+
+The **Transparent** background asks the compositor to show what is behind
+the viewer. A framebuffer without alpha displays black and preserves the
+saved setting. Wayland compositor rules for blur and fullscreen can change
+what shows through. PureViewer leaves those rules to the compositor.

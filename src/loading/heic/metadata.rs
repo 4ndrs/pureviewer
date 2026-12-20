@@ -1,6 +1,6 @@
 // Image I/O exposes cropped dimensions and both decoders may omit EXIF-only
 // orientation. Inspect the bounded HEIF metadata box before decoding pixels.
-use super::{LoadError, Orientation, fits_budget};
+use super::{LoadError, Orientation, estimated_bytes};
 use std::{
     fs::File,
     io::{Read, Seek, SeekFrom},
@@ -30,7 +30,8 @@ pub(super) fn inspect(
     file: &mut File,
     path: &Path,
     max_side: usize,
-) -> Result<Option<Orientation>, LoadError> {
+    budget_limit: u64,
+) -> Result<(Option<Orientation>, u64), LoadError> {
     let invalid = || LoadError::new(path, "Invalid or corrupt image");
     let large = || LoadError::new(path, "Image too large");
     // Skip media payloads by seeking, even if they precede the metadata.
@@ -55,18 +56,19 @@ pub(super) fn inspect(
         let iprp = child(meta, b"iprp").ok_or_else(invalid)?;
         let properties = child(iprp, b"ipco").ok_or_else(invalid)?;
         let mut transforms = std::collections::BTreeSet::new();
-        let mut sized = false;
+        let mut estimate = None;
         for (i, (kind, value)) in boxes(properties).enumerate() {
             match kind {
                 b"ispe" => {
                     let width = u32_at(value, 4).ok_or_else(invalid)?;
                     let height = u32_at(value, 8).ok_or_else(invalid)?;
-                    if width.max(height) as usize > max_side
-                        || !fits_budget(width, height, image::ColorType::Rgba8)
-                    {
+                    if width.max(height) as usize > max_side {
                         return Err(large());
                     }
-                    sized = true;
+                    let bytes = estimated_bytes(width, height, image::ColorType::Rgba8)
+                        .filter(|&bytes| bytes <= budget_limit)
+                        .ok_or_else(large)?;
+                    estimate = estimate.max(Some(bytes));
                 }
                 b"irot" | b"imir" if i < 32767 => {
                     transforms.insert(i as u64 + 1);
@@ -74,19 +76,18 @@ pub(super) fn inspect(
                 _ => {}
             }
         }
-        if !sized {
-            return Err(invalid());
-        }
+        let estimate = estimate.ok_or_else(invalid)?;
         let primary = primary_id(meta).ok_or_else(invalid)?;
         let transformed = !transforms.is_empty()
             && boxes(iprp).any(|(kind, assoc)| {
                 kind == b"ipma" && has_transform(assoc, primary, &transforms).unwrap_or(true)
             });
-        return Ok(if transformed {
+        let orientation = if transformed {
             None
         } else {
             exif_orientation(meta, primary, file)
-        });
+        };
+        return Ok((orientation, estimate));
     }
     Err(invalid())
 }
