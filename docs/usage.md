@@ -33,8 +33,8 @@ several items together leaves the session as it was.
 By default, the viewer shrinks large images to fit and shows smaller ones at
 actual size. All zoom levels preserve aspect ratio. Fit follows window
 resizing. Manual zoom stays fixed, and the image recenters when it fits.
-Transparent areas appear black. Recognized photo orientation is applied
-before sizing and fitting.
+Transparent areas appear black by default. Recognized photo orientation is
+applied before sizing and fitting.
 
 | Input | Action |
 | --- | --- |
@@ -54,9 +54,10 @@ The window manager controls window movement, especially in tiled layouts.
 Escape in a window with no menu open leaves it in place.
 
 Right-click in the window while an image is displayed to open the context
-menu. Select **Fit to Window**, **Actual Size**, **Fullscreen**, or **Close**
-by clicking or using Up and Down followed by Enter. In a short window,
-scroll to see more items. Dismiss the menu with Escape or a click outside.
+menu. Actions include **Fit to Window**, **Actual Size**, **Fullscreen**, and
+**Close**. Select an action by clicking or using Up and Down followed by
+Enter. In a short window, scroll to see more items. Dismiss the menu with
+Escape or a click outside.
 
 ## Loading and errors
 
@@ -93,3 +94,29 @@ PureViewer reads preferences at launch. Invalid preferences cause a terminal
 error and restore the defaults for that launch. See [image memory and texture
 limits](technical-notes.md#image-memory-and-texture-limits) for what the
 budget covers.
+
+## Change the background
+
+Right-click the current image and choose **Background**. Select **Black**,
+**White**, **Checkerboard**, **Transparent**, or **Custom Color…**.
+For a custom color, use the color picker or enter a hex value such as
+`#2659BE` and choose **Apply**. Press Escape to cancel.
+
+The background fills the margins and shows through transparent pixels.
+Switching backgrounds preserves the image, zoom, and pan. The empty
+prompt, loading message, and error placeholder use black. Other viewer
+windows reload the saved background when they regain focus. See
+[transparency limits](technical-notes.md#window-transparency).
+
+### Background preferences
+
+The preferences file also accepts these defaults.
+
+```toml
+background = "black"
+background_color = "#000000"
+```
+
+Valid background names are `black`, `white`, `checkerboard`, `transparent`,
+and `custom`. Use a `#RRGGBB` value for `background_color`. The last custom
+color stays available when switching modes.

@@ -77,10 +77,26 @@ for release-candidate results.
    corner. Dismiss with Escape and an outside click. Check that the
    position, zoom, and fullscreen state stay as they were.
 6. In a short window, scroll the menu to **Close** and dismiss with Escape.
-   Enlarge the window and reopen. All four actions should appear together
+   Enlarge the window and reopen. All actions should appear together
    when there is room. Try each with both a pointer and the arrow keys
    plus Enter. Keep a second viewer process open to verify **Close**
    affects only the current window.
+
+## Backgrounds
+
+1. Place a contrasting window behind an image with transparent,
+   semitransparent, and opaque regions. Zoom and pan, then switch among
+   backgrounds. Verify that only margins and transparent areas change
+   and that the image stays in place. Check what shows through in
+   **Transparent** mode and record any compositor rules in effect.
+2. Open **Custom Color…** in a short window. Scroll to reach the controls,
+   use the picker, and apply a valid hex value. Check that an invalid value
+   prevents applying and that Escape cancels the edit. Launch a second
+   viewer, change the background in the first, then focus the second to
+   confirm it picks up the saved choice.
+3. In **Transparent** mode, check secondary click and dragging over
+   margins, edge and corner resizing, shadows, and fullscreen entry
+   and exit. Confirm that the window restores its bounds and clipping.
 
 ## Loading, errors, and photo orientation
 
