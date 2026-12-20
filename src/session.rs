@@ -1,6 +1,12 @@
 use crate::loading::LoadError;
 use eframe::egui::{self, Key};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::atomic::{AtomicU64, Ordering},
+};
+
+static NEXT_ORDER: AtomicU64 = AtomicU64::new(0);
 
 // Compare digit runs by significant length and digits without parsing an integer.
 fn parts(name: &[u8]) -> impl Iterator<Item = (u8, usize, &[u8])> {
@@ -18,6 +24,7 @@ fn parts(name: &[u8]) -> impl Iterator<Item = (u8, usize, &[u8])> {
 pub struct Session {
     images: Vec<PathBuf>,
     index: usize,
+    pub order_id: u64,
     pub view: crate::view::View,
 }
 
@@ -43,6 +50,7 @@ impl Session {
             return Ok(Self {
                 images: vec![path],
                 index: 0,
+                order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),
                 view: Default::default(),
             });
         }
@@ -72,12 +80,39 @@ impl Session {
         Ok(Self {
             images,
             index: 0,
+            order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),
             view: Default::default(),
         })
     }
     pub fn current(&self) -> &Path {
         &self.images[self.index]
     }
+    /// Return nearest neighbors first, with forward winning a distance tie.
+    pub fn neighbors(&self, backward: usize, forward: usize) -> Vec<PathBuf> {
+        let count = self.images.len();
+        if count == 1 || (backward == 0 && forward == 0) {
+            return Vec::new();
+        }
+        let mut remaining = [forward, backward];
+        let mut indices = [self.index; 2];
+        let mut seen = [self.current()].into_iter().collect::<HashSet<_>>();
+        let mut paths = Vec::new();
+        for _ in 1..count {
+            if remaining == [0, 0] {
+                break;
+            }
+            indices = [(indices[0] + 1) % count, (indices[1] + count - 1) % count];
+            for (index, available) in indices.into_iter().zip(&mut remaining) {
+                let path = self.images[index].as_path();
+                if *available > 0 && seen.insert(path) {
+                    paths.push(path.to_owned());
+                    *available -= 1;
+                }
+            }
+        }
+        paths
+    }
+
     pub fn handle_navigation(&mut self, ctx: &egui::Context) -> bool {
         if ctx.wants_keyboard_input()
             || egui::Popup::is_any_open(ctx)
@@ -120,6 +155,32 @@ impl Session {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn prefetch_neighbors_follow_both_directions_and_wrap_without_duplicates() {
+        let dir = Directory::new(&["img3.png", "img15.png", "img2.png", "img11.png"]);
+        let mut session = Session::open(dir.0.clone()).unwrap();
+        let paths = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| dir.0.join(name))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(session.neighbors(0, 0), paths(&[]));
+        assert_eq!(session.neighbors(2, 0), paths(&["img15.png", "img11.png"]));
+        assert_eq!(
+            session.neighbors(usize::MAX, usize::MAX),
+            paths(&["img3.png", "img15.png", "img11.png"])
+        );
+        assert!(session.navigate(Key::ArrowLeft));
+        assert_eq!(session.neighbors(0, 2), paths(&["img2.png", "img3.png"]));
+        let single = Session::open(dir.0.join("img2.png")).unwrap();
+        assert!(single.neighbors(5, 5).is_empty());
+        assert_ne!(
+            session.order_id,
+            Session::open(dir.0.clone()).unwrap().order_id
+        );
+    }
 
     #[test]
     fn only_plain_enter_without_keyboard_focus_advances() {

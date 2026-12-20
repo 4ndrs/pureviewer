@@ -33,8 +33,8 @@ several items together leaves the session as it was.
 By default, the viewer shrinks large images to fit and shows smaller ones at
 actual size. All zoom levels preserve aspect ratio. Fit follows window
 resizing. Manual zoom stays fixed, and the image recenters when it fits.
-Transparent areas appear black. Recognized photo orientation is applied
-before sizing and fitting.
+Transparent areas appear black by default. Recognized photo orientation is
+applied before sizing and fitting.
 
 | Input | Action |
 | --- | --- |
@@ -77,7 +77,7 @@ click outside the dialog to return to the image.
 
 ## Preferences
 
-To change the image memory budget, close PureViewer, create the parent
+To change image memory or prefetch settings, close PureViewer, create the parent
 directory if needed, and edit the UTF-8 `preferences.toml` file for your
 system.
 
@@ -88,10 +88,43 @@ system.
 
 ```toml
 memory_budget_mib = 512
+prefetch_backward = 0
+prefetch_forward = 0
 ```
 
-Use a positive integer in MiB. A missing file or key uses the 512 MiB
-default. PureViewer reads preferences at launch. If the file contains
-invalid preferences, PureViewer reports an error in the terminal and
-uses the default budget. See [image memory and texture limits](technical-notes.md#image-memory-and-texture-limits)
-for what the budget covers.
+Set the memory budget to a positive integer in MiB. The default is
+512 MiB. The prefetch counts are independently configurable nonnegative
+integers with a default of zero. Prefetch decodes nearby images in directory
+navigation order, including wraparound. PureViewer may keep fewer than
+requested under memory pressure. Single-image mode always loads on demand.
+
+PureViewer reads preferences at launch. Invalid preferences cause a terminal
+error and restore the defaults for that launch. See [image memory and texture
+limits](technical-notes.md#image-memory-and-texture-limits) for what the
+budget covers.
+
+## Change the background
+
+Right-click the current image and choose **Background**. Select **Black**,
+**White**, **Checkerboard**, **Transparent**, or **Custom Color…**.
+For a custom color, use the color picker or enter a hex value such as
+`#2659BE` and choose **Apply**. Press Escape to cancel.
+
+The background fills the margins and shows through transparent pixels.
+Switching backgrounds preserves the image, zoom, and pan. The empty
+prompt, loading message, and error placeholder use black. Other viewer
+windows reload the saved background when they regain focus. See
+[transparency limits](technical-notes.md#window-transparency).
+
+### Background preferences
+
+The preferences file also accepts these defaults.
+
+```toml
+background = "black"
+background_color = "#000000"
+```
+
+Valid background names are `black`, `white`, `checkerboard`, `transparent`,
+and `custom`. Use a `#RRGGBB` value for `background_color`. The last custom
+color stays available when switching modes.

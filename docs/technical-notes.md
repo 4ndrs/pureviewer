@@ -46,7 +46,8 @@ process. Separate viewer processes have their own budgets. See
 [preferences](usage.md#preferences) to set it for the next launch.
 
 The estimate accounts for decoded samples, RGBA conversion, queued
-uploads, and the current texture. JPEG decoding also reserves an estimate
+uploads, and the current texture. A dropped texture stays reserved through
+the frame that processes its removal. JPEG decoding also reserves an estimate
 for compressed input. The device limit is checked again before uploading
 the texture, and decoder limits still apply. Codec metadata, native decoder
 scratch space, allocator overhead, and driver memory can vary, so process
@@ -65,8 +66,19 @@ close the window.
 
 The loader decodes the current image off the UI thread and shows
 “Loading…” only if a request is still pending after 150 ms. It keeps only
-the latest waiting request and discards stale results. PureViewer has
-no neighbor prefetch or disk image cache.
+the latest waiting request and discards stale results. Optional directory
+prefetch uses one separate decode slot. It keeps canonical decoded pixels
+in RAM and uploads a texture when the image becomes current. The worker
+reuses existing decode reservations, leaving room for a foreground decode
+estimated from the last displayed image. Cached neighbors also use this
+shared budget. Moving through a directory retains overlapping entries,
+evicts outside the active window first, and favors closer neighbors when
+space is tight.
+
+Prefetch can stop ordinary file reads at read and seek boundaries. A blocking
+OS read or native codec call may finish later. In that case the job keeps
+its reservation until its resources are released, and obsolete results are
+discarded. The cache writes no image data to disk.
 
 When launched with a path, the viewer requests a size based on one
 physical display pixel per image pixel, capped at 90% of the monitor's
@@ -83,3 +95,10 @@ corners. The window hides the title and window buttons. macOS can report
 the unbundled executable as `pureviewer` through NSWorkspace while the
 app menu uses PureViewer. On Wayland, the app requests an undecorated
 window and uses the app ID `pureviewer`.
+
+## Window transparency
+
+The **Transparent** background asks the compositor to show what is behind
+the viewer. A framebuffer without alpha displays black and preserves the
+saved setting. Wayland compositor rules for blur and fullscreen can change
+what shows through. PureViewer leaves those rules to the compositor.

@@ -82,6 +82,22 @@ for release-candidate results.
    plus Enter. Keep a second viewer process open to verify **Close**
    affects only the current window.
 
+## Backgrounds
+
+1. Place a contrasting window behind an image with transparent,
+   semitransparent, and opaque regions. Zoom and pan, then switch among
+   backgrounds. Verify that only margins and transparent areas change
+   and that the image stays in place. Check what shows through in
+   **Transparent** mode and record any compositor rules in effect.
+2. Open **Custom Color…** in a short window. Scroll to reach the controls,
+   use the picker, and apply a valid hex value. Check that an invalid value
+   prevents applying and that Escape cancels the edit. Launch a second
+   viewer, change the background in the first, then focus the second to
+   confirm it picks up the saved choice.
+3. In **Transparent** mode, check secondary click and dragging over
+   margins, edge and corner resizing, shadows, and fullscreen entry
+   and exit. Confirm that the window restores its bounds and clipping.
+
 ## Loading, errors, and photo orientation
 
 1. Open a small image on fast storage. Check that the image appears
@@ -102,6 +118,29 @@ for release-candidate results.
    `tests/images/corners-untagged.png`. Check orientation and initial
    window dimensions, then press `0` and `1` and verify orientation
    stays correct.
+
+## Directory prefetch
+
+Use separate disposable preferences for the baseline (zero counts), forward
+only, backward only, and both counts enabled. See [preferences](usage.md#preferences)
+for the file and settings. Use a directory with naturally sorted, visibly
+distinct fixtures, including a corrupt image.
+
+1. With zero counts, check first display, adjacent navigation, and the 150 ms
+   cue on slow misses. Open an individual file and confirm navigation stays
+   on demand even with prefetch enabled.
+2. With prefetch enabled, wait for neighbors to decode, then navigate one
+   step, reverse, and wrap both ways. Check that ready neighbors appear
+   without a loading cue and the correct file remains current after rapid
+   skips. A corrupt neighbor should disturb the display only when made current.
+3. Drop a new directory during a slow decode, then repeat with the same
+   directory. Verify that only the new session's current image appears.
+4. Repeat with a tight budget and a raised budget without changing the
+   counts. Check that foreground navigation stays usable when fewer
+   neighbors fit. Record median and p95 input-to-display times, cache hits
+   and misses, loading cues, process memory, and I/O where observable.
+   Report local and mounted fixtures on each host and first and repeat
+   passes separately.
 
 ## HEIC and HEIF
 
