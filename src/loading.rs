@@ -1,5 +1,6 @@
 mod heic;
 
+use crate::memory::{Budget, Reservation};
 use image::{ImageDecoder, ImageError};
 use std::{io::ErrorKind, path::Path};
 
@@ -44,14 +45,19 @@ fn detect(path: &Path) -> std::io::Result<Option<Format>> {
     Ok(None)
 }
 
-const BUDGET: u64 = 512 * 1024 * 1024;
+#[cfg(test)]
+pub(crate) const BUDGET: u64 =
+    pureviewer::preferences::DEFAULT_MEMORY_BUDGET_MIB * pureviewer::preferences::MIB;
 
-pub fn fits_budget(width: u32, height: u32, color: image::ColorType) -> bool {
+#[cfg(test)]
+fn fits_budget(width: u32, height: u32, color: image::ColorType) -> bool {
+    estimated_bytes(width, height, color).is_some_and(|bytes| bytes <= BUDGET)
+}
+
+fn estimated_bytes(width: u32, height: u32, color: image::ColorType) -> Option<u64> {
     // Allow at least 8 bytes for decoded samples, plus RGBA and texture storage.
     let bytes_per_pixel = u64::from(color.bytes_per_pixel()).max(8) + 8;
-    (u64::from(width) * u64::from(height))
-        .checked_mul(bytes_per_pixel)
-        .is_some_and(|bytes| bytes <= BUDGET)
+    (u64::from(width) * u64::from(height)).checked_mul(bytes_per_pixel)
 }
 
 #[derive(Debug)]
@@ -77,37 +83,64 @@ fn open(
     path: &Path,
     format: Option<image::ImageFormat>,
     max_side: usize,
-) -> image::ImageResult<(impl ImageDecoder, image::metadata::Orientation)> {
-    image::ImageReader::open(path)
-        .map_err(ImageError::IoError)
-        .and_then(|mut reader| {
-            if let Some(format) = format {
-                reader.set_format(format);
-            }
-            let side = u32::try_from(max_side).unwrap_or(u32::MAX);
-            let mut limits = image::Limits::default();
-            limits.max_image_width = Some(side);
-            limits.max_image_height = Some(side);
-            limits.max_alloc = Some(BUDGET);
-            reader.limits(limits.clone());
-            let mut decoder = reader.into_decoder()?;
-            let (width, height) = decoder.dimensions();
-            if !fits_budget(width, height, decoder.color_type()) {
-                return Err(ImageError::Limits(image::error::LimitError::from_kind(
-                    image::error::LimitErrorKind::InsufficientMemory,
-                )));
-            }
-            limits.reserve(decoder.total_bytes())?;
-            decoder.set_limits(limits)?;
-            let orientation = decoder
-                .orientation()
-                .unwrap_or(image::metadata::Orientation::NoTransforms);
-            Ok((decoder, orientation))
-        })
+    budget: &Budget,
+) -> Result<
+    (
+        impl ImageDecoder,
+        image::metadata::Orientation,
+        u64,
+        Option<Reservation>,
+    ),
+    LoadError,
+> {
+    let file = std::fs::File::open(path).map_err(|error| decode_error(path, error.into()))?;
+    let format = format.or_else(|| image::ImageFormat::from_path(path).ok());
+    // The JPEG decoder buffers the compressed input during construction.
+    let input_reservation = if format == Some(image::ImageFormat::Jpeg) {
+        let len = file
+            .metadata()
+            .map_err(|error| decode_error(path, error.into()))?
+            .len();
+        let bytes = len
+            .checked_mul(2)
+            .and_then(|bytes| bytes.checked_add(8192))
+            .filter(|&bytes| bytes <= budget.limit())
+            .ok_or_else(|| LoadError::new(path, "Image too large"))?;
+        Some(reserve(path, budget, bytes)?)
+    } else {
+        None
+    };
+    let mut reader = image::ImageReader::new(std::io::BufReader::new(file));
+    if let Some(format) = format {
+        reader.set_format(format);
+    }
+    let side = u32::try_from(max_side).unwrap_or(u32::MAX);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(side);
+    limits.max_image_height = Some(side);
+    limits.max_alloc = Some(budget.limit());
+    reader.limits(limits.clone());
+    let mut decoder = reader
+        .into_decoder()
+        .map_err(|error| decode_error(path, error))?;
+    let (width, height) = decoder.dimensions();
+    let estimate = estimated_bytes(width, height, decoder.color_type())
+        .filter(|&bytes| bytes <= budget.limit())
+        .ok_or_else(|| LoadError::new(path, "Image too large"))?;
+    limits
+        .reserve(decoder.total_bytes())
+        .map_err(|error| decode_error(path, error))?;
+    decoder
+        .set_limits(limits)
+        .map_err(|error| decode_error(path, error))?;
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    Ok((decoder, orientation, estimate, input_reservation))
 }
 
 #[cfg(any(test, target_os = "linux"))]
-pub fn display_dimensions(path: &Path) -> Option<[f32; 2]> {
+pub fn display_dimensions(path: &Path, budget: &Budget) -> Option<[f32; 2]> {
     use image::metadata::Orientation::*;
     if !path.is_file() {
         return None;
@@ -116,10 +149,15 @@ pub fn display_dimensions(path: &Path) -> Option<[f32; 2]> {
         Some(Format::Image(format)) => Some(format),
         None => None,
         Some(Format::Heic) => {
-            return Some(heic::Source::open(path, usize::MAX).ok()?.dimensions());
+            return Some(
+                heic::Source::open(path, usize::MAX, budget)
+                    .ok()?
+                    .0
+                    .dimensions(),
+            );
         }
     };
-    let (decoder, orientation) = open(path, format, usize::MAX).ok()?;
+    let (decoder, orientation, _, _input) = open(path, format, usize::MAX, budget).ok()?;
     let (width, height) = decoder.dimensions();
     let dimensions = match orientation {
         Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH => [height, width],
@@ -128,34 +166,51 @@ pub fn display_dimensions(path: &Path) -> Option<[f32; 2]> {
     Some(dimensions.map(|side| side as f32))
 }
 
+#[cfg(test)]
 pub fn load(path: &Path, max_side: usize) -> Result<image::RgbaImage, LoadError> {
+    load_reserved(path, max_side, &Budget::new(BUDGET)).map(|(pixels, _)| pixels)
+}
+
+pub fn load_reserved(
+    path: &Path,
+    max_side: usize,
+    budget: &Budget,
+) -> Result<(image::RgbaImage, Reservation), LoadError> {
     let format = match format_for(path) {
         Some(Format::Image(format)) => Some(format),
         None => None,
         Some(Format::Heic) => {
-            return heic::Source::open(path, max_side)?.decode(path);
+            let (source, reservation) = heic::Source::open(path, max_side, budget)?;
+            return source.decode(path).map(|pixels| (pixels, reservation));
         }
     };
-    open(path, format, max_side)
-        .and_then(|(decoder, orientation)| {
-            let pixels = image::DynamicImage::from_decoder(decoder)?.into_rgba8();
-            let mut image = image::DynamicImage::ImageRgba8(pixels);
-            image.apply_orientation(orientation);
-            Ok(image.into_rgba8())
-        })
-        .map_err(|error| {
-            let reason = match error {
-                ImageError::IoError(e) if e.kind() == ErrorKind::NotFound => "File not found",
-                ImageError::IoError(e) if e.kind() == ErrorKind::PermissionDenied => {
-                    "Permission denied"
-                }
-                ImageError::Limits(_) => "Image too large",
-                ImageError::Unsupported(_) => "Unsupported image format",
-                ImageError::Decoding(_) => "Invalid or corrupt image",
-                _ => "Could not read image",
-            };
-            LoadError::new(path, reason)
-        })
+    let (decoder, orientation, estimate, input) = open(path, format, max_side, budget)?;
+    let reservation = reserve(path, budget, estimate)?;
+    let pixels = image::DynamicImage::from_decoder(decoder)
+        .map_err(|error| decode_error(path, error))?
+        .into_rgba8();
+    drop(input);
+    let mut image = image::DynamicImage::ImageRgba8(pixels);
+    image.apply_orientation(orientation);
+    Ok((image.into_rgba8(), reservation))
+}
+
+fn reserve(path: &Path, budget: &Budget, estimate: u64) -> Result<Reservation, LoadError> {
+    budget
+        .reserve(estimate)
+        .ok_or_else(|| LoadError::new(path, "Image memory budget in use"))
+}
+
+fn decode_error(path: &Path, error: ImageError) -> LoadError {
+    let reason = match error {
+        ImageError::IoError(e) if e.kind() == ErrorKind::NotFound => "File not found",
+        ImageError::IoError(e) if e.kind() == ErrorKind::PermissionDenied => "Permission denied",
+        ImageError::Limits(_) => "Image too large",
+        ImageError::Unsupported(_) => "Unsupported image format",
+        ImageError::Decoding(_) => "Invalid or corrupt image",
+        _ => "Could not read image",
+    };
+    LoadError::new(path, reason)
 }
 
 #[test]
@@ -270,7 +325,10 @@ fn decodes_primary_heic_still_at_its_display_size() {
     assert_eq!(image.dimensions(), (96, 64));
     assert!(image.get_pixel(8, 8)[0] > 220);
     assert!(image.get_pixel(80, 8)[2] > 220);
-    assert_eq!(display_dimensions(path), Some([96., 64.]));
+    assert_eq!(
+        display_dimensions(path, &Budget::new(BUDGET)),
+        Some([96., 64.])
+    );
 }
 
 #[test]
@@ -317,7 +375,10 @@ fn heic_orientation_is_applied_once_and_alpha_is_straight() {
         let path = Path::new("tests/heic").join(name);
         let image = load(&path, 8192).unwrap();
         assert_eq!(image.dimensions(), (64, 96), "{name}");
-        assert_eq!(display_dimensions(&path), Some([64., 96.]));
+        assert_eq!(
+            display_dimensions(&path, &Budget::new(BUDGET)),
+            Some([64., 96.])
+        );
         let top = image.get_pixel(8, 8);
         assert!(
             top[0] > 220 && (120..=135).contains(&top[3]),
@@ -337,4 +398,20 @@ fn heic_primary_can_follow_another_still() {
     let image = load(Path::new("tests/heic/primary.heic"), 8192).unwrap();
     assert!(image.get_pixel(8, 8)[0] > 220);
     assert!(image.get_pixel(80, 8)[2] > 220);
+}
+
+#[test]
+fn decoded_results_hold_shared_capacity_until_they_are_dropped() {
+    let path = Path::new("tests/images/red.png");
+    let budget = crate::memory::Budget::new(4 * 4 * 16);
+    let image = load_reserved(path, 8192, &budget).unwrap();
+    let error = std::thread::scope(|scope| {
+        scope
+            .spawn(|| load_reserved(path, 8192, &budget).err().unwrap())
+            .join()
+            .unwrap()
+    });
+    assert_eq!(error.reason, "Image memory budget in use");
+    drop(image);
+    assert!(load_reserved(path, 8192, &budget).is_ok());
 }

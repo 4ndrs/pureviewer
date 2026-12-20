@@ -1,5 +1,5 @@
 mod metadata;
-use super::{LoadError, fits_budget};
+use super::{Budget, LoadError, Reservation, estimated_bytes, reserve};
 use image::{DynamicImage, RgbaImage, metadata::Orientation};
 use std::{
     ffi::{CString, c_char, c_void},
@@ -70,10 +70,15 @@ pub(super) fn check_brand(path: &Path) -> Result<std::fs::File, LoadError> {
 }
 
 impl Source {
-    pub(super) fn open(path: &Path, max_side: usize) -> Result<Self, LoadError> {
+    pub(super) fn open(
+        path: &Path,
+        max_side: usize,
+        budget: &Budget,
+    ) -> Result<(Self, Reservation), LoadError> {
         let invalid = || LoadError::new(path, "Invalid or corrupt image");
         let mut file = check_brand(path)?;
-        let exif = metadata::inspect(&mut file, path, max_side)?;
+        let (exif, mut estimate) = metadata::inspect(&mut file, path, max_side, budget.limit())?;
+        let mut reservation = reserve(path, budget, estimate)?;
         let name = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| invalid())?;
         let mut info = Info::default();
         // SAFETY: name and info are valid for this call and neither pointer is retained.
@@ -92,13 +97,20 @@ impl Source {
             return Err(invalid());
         }
         let (cw, ch) = (source.info.coded_width, source.info.coded_height);
-        if w.max(h).max(cw).max(ch) as usize > max_side
-            || !fits_budget(w, h, image::ColorType::Rgba8)
-            || !fits_budget(cw, ch, image::ColorType::Rgba8)
-        {
-            return Err(LoadError::new(path, "Image too large"));
+        let large = || LoadError::new(path, "Image too large");
+        if w.max(h).max(cw).max(ch) as usize > max_side {
+            return Err(large());
         }
-        Ok(source)
+        for (width, height) in [(w, h), (cw, ch)] {
+            let bytes = estimated_bytes(width, height, image::ColorType::Rgba8)
+                .filter(|&bytes| bytes <= budget.limit())
+                .ok_or_else(large)?;
+            estimate = estimate.max(bytes);
+        }
+        if !reservation.resize(estimate) {
+            return Err(LoadError::new(path, "Image memory budget in use"));
+        }
+        Ok((source, reservation))
     }
 
     #[cfg(any(test, target_os = "linux"))]
