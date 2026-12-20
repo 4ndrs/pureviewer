@@ -11,9 +11,17 @@ use eframe::egui::{self, Color32, Rect, ViewportCommand};
 use loader::{Content, Loader};
 use std::time::Instant;
 
+const PRODUCT_NAME: &str = "PureViewer";
 const LOADING_SIZE: [f32; 2] = [480., 280.];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // winit builds About, Hide and Quit labels from the process name.
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSProcessInfo, NSString};
+        NSProcessInfo::processInfo().setProcessName(&NSString::from_str(PRODUCT_NAME));
+    }
+
     let mut args = std::env::args_os().skip(1);
     let Some(path) = args.next() else {
         println!("Usage: pureviewer <image-or-directory>");
@@ -22,16 +30,24 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if args.next().is_some() {
         return Err("Usage: pureviewer <image-or-directory>".into());
     }
+    if let Err(error) = pureviewer::preferences::Store::for_user().and_then(|store| store.read()) {
+        eprintln!("Cannot load PureViewer preferences: {error}");
+    }
     let session = session::Session::open(path.into());
     let viewport = egui::ViewportBuilder::default()
         .with_app_id("pureviewer")
-        .with_decorations(false)
+        .with_decorations(cfg!(target_os = "macos"))
         .with_resizable(true)
         .with_inner_size(LOADING_SIZE);
     #[cfg(target_os = "macos")]
-    let viewport = viewport.with_icon(eframe::icon_data::from_png_bytes(include_bytes!(
-        "../pureviewer.png"
-    ))?);
+    let viewport = viewport
+        .with_fullsize_content_view(true)
+        .with_title_shown(false)
+        .with_titlebar_shown(false)
+        .with_titlebar_buttons_shown(false)
+        .with_icon(eframe::icon_data::from_png_bytes(include_bytes!(
+            "../pureviewer.png"
+        ))?);
     #[cfg(target_os = "linux")]
     let event_loop = winit::event_loop::EventLoop::with_user_event().build()?;
     #[cfg(target_os = "linux")]
@@ -66,11 +82,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     #[cfg(target_os = "linux")]
     {
-        let mut app = eframe::create_native("PureViewer", options, create, &event_loop);
+        let mut app = eframe::create_native(PRODUCT_NAME, options, create, &event_loop);
         event_loop.run_app(&mut app)?;
     }
     #[cfg(not(target_os = "linux"))]
-    eframe::run_native("PureViewer", options, create)?;
+    eframe::run_native(PRODUCT_NAME, options, create)?;
     Ok(())
 }
 
@@ -125,20 +141,7 @@ impl eframe::App for Viewer {
             }
         };
         let mut changed = std::mem::take(&mut self.initial_load);
-        ctx.input(|input| {
-            for event in &input.events {
-                if let egui::Event::Key {
-                    key,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } = event
-                    && modifiers.is_none()
-                {
-                    changed |= session.navigate(*key);
-                }
-            }
-        });
+        changed |= session.handle_navigation(ctx);
         if changed {
             self.loader
                 .request(session.current().to_owned(), Instant::now());
