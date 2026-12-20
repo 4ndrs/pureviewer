@@ -207,7 +207,7 @@ You can still quit with `q`.
 
 Right-click an image (secondary click on macOS) to open the context menu.
 Click an action or use Up and Down followed by Enter. Choose Fit to Window,
-Actual Size, Fullscreen or Close. Escape or a click outside dismisses the
+Actual Size, Fullscreen, About PureViewer or Close. Escape or a click outside dismisses the
 menu without changing the view. Scroll in a short window to reach more items.
 
 ### Context menu checks
@@ -216,9 +216,21 @@ On macOS and Gentoo with Hyprland, zoom and pan an image, enter fullscreen,
 then open the menu near each corner. Dismiss with Escape and an outside
 click. Check that the image, position, zoom and fullscreen state stay put.
 In a short window, scroll to Close and dismiss with Escape. Enlarge the
-window and reopen the menu. All four actions should appear together.
+window and reopen the menu. All actions should appear together.
 Try each action with both mouse and keyboard,
 checking that Close leaves a separately launched viewer open.
+
+### About PureViewer
+
+Right-click the current image and choose **About PureViewer** to see
+the kitten icon, version, credits and contact details. Select the
+address or choose **Copy email** to copy just `me@4ndrs.dev`.
+The **GPL-3.0-or-later** link opens the license in the default browser.
+
+On macOS and Gentoo with Hyprland, open About after zooming and panning.
+Paste into a scratch document and verify that the address has no parentheses.
+Check the license link, then dismiss About with Close or Escape. Verify
+that the current image, zoom and pan are unchanged.
 
 ## Inspecting an image
 
