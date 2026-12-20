@@ -56,11 +56,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     use pureviewer::preferences::{DEFAULT_MEMORY_BUDGET_MIB, MIB, Store};
-    let budget_mib = match Store::for_user().and_then(|store| store.read()) {
-        Ok(preferences) => preferences.memory_budget_mib,
+    let (budget_mib, prefetch) = match Store::for_user().and_then(|store| store.read()) {
+        Ok(preferences) => (
+            preferences.memory_budget_mib,
+            [preferences.prefetch_backward, preferences.prefetch_forward],
+        ),
         Err(error) => {
             eprintln!("Cannot load PureViewer preferences: {error}");
-            DEFAULT_MEMORY_BUDGET_MIB
+            (DEFAULT_MEMORY_BUDGET_MIB, [0, 0])
         }
     };
     let budget = memory::Budget::new(budget_mib * MIB);
@@ -110,6 +113,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             menu: Default::default(),
             session,
             loader,
+            prefetch,
             picker: Default::default(),
             initial_load: true,
             requested_size: false,
@@ -132,6 +136,7 @@ struct Viewer {
     menu: menu::Menu,
     session: Result<Option<session::Session>, loading::LoadError>,
     loader: Loader,
+    prefetch: [usize; 2],
     picker: empty::Picker,
     initial_load: bool,
     requested_size: bool,
@@ -160,7 +165,7 @@ impl eframe::App for Viewer {
             self.background.dismiss();
             self.picker = Default::default();
             if self.session.is_err() {
-                self.loader.clear();
+                self.loader.clear(ctx);
             }
             self.initial_load = true;
             self.requested_size = true;
@@ -221,8 +226,14 @@ impl eframe::App for Viewer {
         let mut changed = std::mem::take(&mut self.initial_load);
         changed |= session.handle_navigation(ctx);
         if changed {
-            self.loader
-                .request(session.current().to_owned(), Instant::now());
+            let [backward, forward] = self.prefetch;
+            self.loader.request_window(
+                ctx,
+                session.order_id,
+                session.current().to_owned(),
+                session.neighbors(backward, forward),
+                Instant::now(),
+            );
         }
         let texture = match self.loader.poll(ctx, Instant::now()) {
             Content::Image(texture) => texture,

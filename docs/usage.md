@@ -69,7 +69,7 @@ available, and in directory mode you can navigate past a failed image.
 
 ## Preferences
 
-To change the image memory budget, close PureViewer, create the parent
+To change image memory or prefetch settings, close PureViewer, create the parent
 directory if needed, and edit the UTF-8 `preferences.toml` file for your
 system.
 
@@ -80,13 +80,20 @@ system.
 
 ```toml
 memory_budget_mib = 512
+prefetch_backward = 0
+prefetch_forward = 0
 ```
 
-Use a positive integer in MiB. A missing file or key uses the 512 MiB
-default. PureViewer reads preferences at launch. If the file contains
-invalid preferences, PureViewer reports an error in the terminal and
-uses the default budget. See [image memory and texture limits](technical-notes.md#image-memory-and-texture-limits)
-for what the budget covers.
+Set the memory budget to a positive integer in MiB. The default is
+512 MiB. The prefetch counts are independently configurable nonnegative
+integers with a default of zero. Prefetch decodes nearby images in directory
+navigation order, including wraparound. PureViewer may keep fewer than
+requested under memory pressure. Single-image mode always loads on demand.
+
+PureViewer reads preferences at launch. Invalid preferences cause a terminal
+error and restore the defaults for that launch. See [image memory and texture
+limits](technical-notes.md#image-memory-and-texture-limits) for what the
+budget covers.
 
 ## Change the background
 

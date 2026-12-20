@@ -119,6 +119,29 @@ for release-candidate results.
    window dimensions, then press `0` and `1` and verify orientation
    stays correct.
 
+## Directory prefetch
+
+Use separate disposable preferences for the baseline (zero counts), forward
+only, backward only, and both counts enabled. See [preferences](usage.md#preferences)
+for the file and settings. Use a directory with naturally sorted, visibly
+distinct fixtures, including a corrupt image.
+
+1. With zero counts, check first display, adjacent navigation, and the 150 ms
+   cue on slow misses. Open an individual file and confirm navigation stays
+   on demand even with prefetch enabled.
+2. With prefetch enabled, wait for neighbors to decode, then navigate one
+   step, reverse, and wrap both ways. Check that ready neighbors appear
+   without a loading cue and the correct file remains current after rapid
+   skips. A corrupt neighbor should disturb the display only when made current.
+3. Drop a new directory during a slow decode, then repeat with the same
+   directory. Verify that only the new session's current image appears.
+4. Repeat with a tight budget and a raised budget without changing the
+   counts. Check that foreground navigation stays usable when fewer
+   neighbors fit. Record median and p95 input-to-display times, cache hits
+   and misses, loading cues, process memory, and I/O where observable.
+   Report local and mounted fixtures on each host and first and repeat
+   passes separately.
+
 ## HEIC and HEIF
 
 1. Browse `tests/heic`. In the container and EXIF rotation fixtures,
