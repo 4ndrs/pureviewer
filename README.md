@@ -11,6 +11,7 @@ to inspect details, and switch between fit, actual size, and fullscreen.
 ```sh
 pview "path/to/my image.png"
 pview path/to/directory
+pview "path/to/my image.png" path/to/directory
 pview
 ```
 

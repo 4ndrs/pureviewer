@@ -22,6 +22,30 @@ fn parts(name: &[u8]) -> impl Iterator<Item = (u8, usize, &[u8])> {
         })
 }
 
+fn directory_images(path: &Path) -> Result<Vec<PathBuf>, LoadError> {
+    let unreadable = |_| LoadError::new(path, "Could not read directory");
+    let mut images = Vec::new();
+    for entry in std::fs::read_dir(path).map_err(unreadable)? {
+        let file = entry.map_err(unreadable)?.path();
+        if !file
+            .file_name()
+            .unwrap()
+            .as_encoded_bytes()
+            .starts_with(b".")
+            && file.is_file()
+            && crate::loading::is_candidate(&file)
+        {
+            images.push(file);
+        }
+    }
+    images.sort_unstable_by(|a, b| {
+        let left = a.file_name().unwrap().as_encoded_bytes();
+        let right = b.file_name().unwrap().as_encoded_bytes();
+        parts(left).cmp(parts(right)).then_with(|| left.cmp(right))
+    });
+    Ok(images)
+}
+
 pub struct Session {
     images: Vec<PathBuf>,
     index: usize,
@@ -34,52 +58,40 @@ pub fn replace_from_drop(
     session: &mut Result<Option<Session>, LoadError>,
     files: &[eframe::egui::DroppedFile],
 ) -> bool {
-    let [
-        eframe::egui::DroppedFile {
-            path: Some(path), ..
-        },
-    ] = files
-    else {
+    let mut paths = files.iter().map(|file| file.path.clone());
+    let Some(Some(first)) = paths.next() else {
         return false;
     };
-    *session = Session::open(path.clone()).map(Some);
+    let Some(remaining) = paths.collect() else {
+        return false;
+    };
+    *session = Session::open_paths(first, remaining).map(Some);
     true
 }
 
 impl Session {
     pub fn open(path: PathBuf) -> Result<Self, LoadError> {
-        if !path.is_dir() {
-            return Ok(Self {
-                images: vec![path],
-                index: 0,
-                order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),
-                view: Default::default(),
-                rotations: HashMap::new(),
-            });
-        }
-        let unreadable = |_| LoadError::new(&path, "Could not read directory");
+        Self::open_paths(path, Vec::new())
+    }
+
+    pub fn open_paths(first: PathBuf, remaining: Vec<PathBuf>) -> Result<Self, LoadError> {
+        let selection = !remaining.is_empty();
         let mut images = Vec::new();
-        for entry in std::fs::read_dir(&path).map_err(unreadable)? {
-            let file = entry.map_err(unreadable)?.path();
-            if !file
-                .file_name()
-                .unwrap()
-                .as_encoded_bytes()
-                .starts_with(b".")
-                && file.is_file()
-                && crate::loading::is_candidate(&file)
-            {
-                images.push(file);
+        for path in std::iter::once(first.clone()).chain(remaining) {
+            if path.is_dir() {
+                match directory_images(&path) {
+                    Ok(files) => images.extend(files),
+                    // Let the loader report the failure at this position in the selection.
+                    Err(_) if selection => images.push(path),
+                    Err(error) => return Err(error),
+                }
+            } else {
+                images.push(path);
             }
         }
         if images.is_empty() {
-            return Err(LoadError::new(&path, "No supported images in directory"));
+            return Err(LoadError::new(&first, "No supported images in directory"));
         }
-        images.sort_unstable_by(|a, b| {
-            let left = a.file_name().unwrap().as_encoded_bytes();
-            let right = b.file_name().unwrap().as_encoded_bytes();
-            parts(left).cmp(parts(right)).then_with(|| left.cmp(right))
-        });
         Ok(Self {
             images,
             index: 0,
@@ -474,16 +486,67 @@ mod tests {
     }
 
     #[test]
-    fn dropping_multiple_files_preserves_the_directory_and_current_image() {
-        let dir = Directory::new(&["a.png", "b.png"]);
-        let mut session = Session::open(dir.0.clone());
-        assert!(session.as_mut().unwrap().navigate(Key::Enter));
-        let mut session = session.map(Some);
-        let files = [dropped(dir.0.join("a.png")), dropped(dir.0.join("b.png"))];
-        assert!(!replace_from_drop(&mut session, &files));
-        let mut directory = session.unwrap().unwrap();
-        assert_eq!(directory.current(), dir.0.join("b.png"));
-        assert!(directory.navigate(Key::Enter));
+    fn dropping_a_mixed_selection_replaces_the_view_and_preserves_occurrences() {
+        use egui::{Event, Rect, pos2, vec2};
+
+        let dir = Directory::new(&["favorite image.png", "neighbor.png"]);
+        let favorite = dir.0.join("favorite image.png");
+        let cats = dir.0.join("cats");
+        let dogs = dir.0.join("dogs");
+        let empty = dir.0.join("empty");
+        fs::create_dir_all(cats.join("nested")).unwrap();
+        fs::create_dir(&dogs).unwrap();
+        fs::create_dir(&empty).unwrap();
+        for path in [
+            cats.join("cat10.png"),
+            cats.join("cat2.png"),
+            cats.join("nested/skip.png"),
+            dogs.join("dog.png"),
+        ] {
+            fs::write(path, b"bad").unwrap();
+        }
+
+        let mut original = Session::open(dir.0.clone()).unwrap();
+        let image = vec2(200., 200.);
+        let window = Rect::from_min_size(pos2(0., 0.), vec2(100., 100.));
+        assert_ne!(
+            original.view.update(image, window, 1., &[Event::Zoom(2.)]),
+            window
+        );
+        let old_order = original.order_id;
+        let mut session = Ok(Some(original));
+        let files = [
+            dropped(cats.clone()),
+            dropped(favorite.clone()),
+            dropped(empty),
+            dropped(dogs.clone()),
+            dropped(favorite.clone()),
+        ];
+        assert!(replace_from_drop(&mut session, &files));
+        let mut selected = session.unwrap().unwrap();
+        assert_ne!(selected.order_id, old_order);
+        assert_eq!(selected.view.update(image, window, 1., &[]), window);
+        assert_eq!(selected.current(), cats.join("cat2.png"));
+        assert_eq!(
+            selected.neighbors(10, 10),
+            [
+                cats.join("cat10.png"),
+                favorite.clone(),
+                dogs.join("dog.png")
+            ]
+        );
+        for (key, path) in [
+            (Key::ArrowLeft, favorite.clone()),
+            (Key::Enter, cats.join("cat2.png")),
+            (Key::ArrowRight, cats.join("cat10.png")),
+            (Key::ArrowRight, favorite.clone()),
+            (Key::ArrowRight, dogs.join("dog.png")),
+            (Key::ArrowRight, favorite),
+            (Key::ArrowRight, cats.join("cat2.png")),
+        ] {
+            assert!(selected.navigate(key));
+            assert_eq!(selected.current(), path);
+        }
     }
 
     #[test]

@@ -14,30 +14,36 @@ mod window;
 
 use eframe::egui::{self, Color32, ViewportCommand};
 use loader::{Content, Loader};
-use std::time::Instant;
+use std::{path::PathBuf, time::Instant};
 
 const PRODUCT_NAME: &str = "PureViewer";
 const LOADING_SIZE: [f32; 2] = [480., 280.];
 
-const USAGE: &str = "Usage: pureviewer [image-or-directory]";
+const USAGE: &str = "Usage: pureviewer [image-or-directory ...]";
 
 #[derive(Debug, PartialEq)]
 enum Launch {
     Empty,
     Help,
-    Open(std::path::PathBuf),
+    Open(PathBuf, Vec<PathBuf>),
 }
 
 fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, &'static str> {
     let mut args = args.into_iter();
-    match (args.next(), args.next()) {
-        (None, None) => Ok(Launch::Empty),
-        (Some(arg), None) if arg == "--help" => Ok(Launch::Help),
-        (Some(arg), None) if !arg.as_encoded_bytes().starts_with(b"-") => {
-            Ok(Launch::Open(arg.into()))
-        }
-        _ => Err(USAGE),
+    let Some(first) = args.next() else {
+        return Ok(Launch::Empty);
+    };
+    let remaining: Vec<PathBuf> = args.map(PathBuf::from).collect();
+    if first == "--help" && remaining.is_empty() {
+        return Ok(Launch::Help);
     }
+    if std::iter::once(first.as_os_str())
+        .chain(remaining.iter().map(|path| path.as_os_str()))
+        .any(|arg| arg.as_encoded_bytes().starts_with(b"-"))
+    {
+        return Err(USAGE);
+    }
+    Ok(Launch::Open(first.into(), remaining))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -46,7 +52,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{USAGE}");
             return Ok(());
         }
-        Launch::Open(path) => session::Session::open(path).map(Some),
+        Launch::Open(first, remaining) => session::Session::open_paths(first, remaining).map(Some),
         Launch::Empty => Ok(None),
     };
     // winit builds About, Hide and Quit labels from the process name.
@@ -329,6 +335,25 @@ fn launch_without_a_path_is_empty_and_dot_slash_escapes_help() {
     assert_eq!(launch([]), Ok(Launch::Empty));
     assert_eq!(
         launch(["./--help".into()]),
-        Ok(Launch::Open("./--help".into()))
+        Ok(Launch::Open("./--help".into(), vec![]))
     );
+}
+
+#[test]
+fn launch_preserves_the_order_and_repeated_occurrences_of_explicit_paths() {
+    let names = [
+        "photo 2.jpg",
+        "Vacation/",
+        "other/photo1.png",
+        "photo 2.jpg",
+    ];
+    let invocation = launch(names.map(Into::into));
+    assert_eq!(
+        invocation,
+        Ok(Launch::Open(
+            names[0].into(),
+            names[1..].iter().map(PathBuf::from).collect()
+        ))
+    );
+    assert!(launch(["photo 2.jpg".into(), "--help".into()]).is_err());
 }

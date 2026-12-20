@@ -1,8 +1,8 @@
 # Using PureViewer
 
-## Open an image or directory
+## Open files and directories
 
-Pass one local path to `pview` or `pureviewer`. Quote paths containing spaces.
+Pass local paths to `pview` or `pureviewer`. Quote paths containing spaces.
 Prefix a relative filename beginning with a dash with `./`, for example
 `pview ./--help`. Run `pview --help` for command usage.
 
@@ -18,15 +18,23 @@ runs numerically so `photo2` comes before `photo10`. A supported extension or
 recognized image header makes a file eligible. Corrupt files with supported
 extensions keep their place in the sequence.
 
-In directory mode, press unmodified Right or Enter to advance and Left to
+Passing several paths starts a **selection** in one window. For example,
+`pview cats/ "favorite image.jpg" dogs/` opens the eligible images in
+`cats/`, then the explicit file, then the eligible images in `dogs/`.
+Each directory is expanded in place in shallow natural order. Repeated paths
+keep each occurrence. Empty directories are skipped. Unavailable entries keep
+their place with an error placeholder. If every selected directory is empty,
+the viewer shows the empty-directory explanation.
+
+In directory or selection mode, press unmodified Right or Enter to advance and Left to
 go back. Navigation wraps at either end. Space and Backspace leave the
 current image in place. Changing images resets manual zoom and pan.
 Fit mode stays active as you browse until you zoom manually or select
 actual size.
 
-Drop one local file or directory onto the viewer to replace the session
-and reset zoom, pan, and fit mode. The window keeps its size. Dropping
-several items together leaves the session as it was.
+Drop local files or directories onto the viewer to replace the session
+and reset zoom, pan, and fit mode. The window keeps its size. A multi-item
+drop uses the order supplied by your file manager.
 
 ## Rotate the current image
 
@@ -79,7 +87,7 @@ Images decode in the background. A slow load displays “Loading…”.
 A missing, unreadable, unsupported, corrupt, or oversized image shows an
 error placeholder with a broken-image symbol, a reason, and the filename.
 Empty or unreadable directories also report a reason. Window controls stay
-available, and in directory mode you can navigate past a failed image.
+available, and you can navigate past failed entries in a directory or selection.
 
 ## About PureViewer
 
@@ -108,7 +116,7 @@ prefetch_forward = 0
 
 Set the memory budget to a positive integer in MiB. The default is
 512 MiB. The prefetch counts are independently configurable nonnegative
-integers with a default of zero. Prefetch decodes nearby images in directory
+integers with a default of zero. Prefetch decodes nearby images in directory or selection
 navigation order, including wraparound. PureViewer may keep fewer than
 requested under memory pressure. Single-image mode always loads on demand.
 
