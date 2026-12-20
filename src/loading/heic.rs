@@ -39,7 +39,7 @@ impl Drop for Source {
 }
 
 // HEIF also carries AV1 and video. Only accept still-image HEVC brands.
-fn check_brand(path: &Path) -> Result<std::fs::File, LoadError> {
+pub(super) fn check_brand(path: &Path) -> Result<std::fs::File, LoadError> {
     let mut file = std::fs::File::open(path).map_err(|error| {
         LoadError::new(
             path,

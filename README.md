@@ -42,12 +42,14 @@ run `cargo run -- path/to/image.png`.
 Opening a file, even a hidden one, keeps the viewer in single-image mode.
 Navigation keys have no effect. PureViewer supports HEIC/HEIF stills, JPEG, PNG,
 WebP, BMP, TIFF, ICO and the first frame of a GIF. Transparent areas
-appear black.
+appear black. PureViewer checks image headers before trusting filename extensions,
+so a PNG named `./--help` or `photo.jpg` opens as a PNG.
 
 Run `pview path/to/directory` to browse the visible images directly
 inside a directory. PureViewer sorts filenames by their bytes, comparing
 digit runs numerically so photo2 precedes photo10. It skips dotfiles,
-subdirectories and unsupported extensions. Corrupt files keep their place
+subdirectories and files with neither a supported extension nor a recognized
+image header. Corrupt files with supported extensions keep their place
 and show the error placeholder. Empty or unreadable directories show a reason.
 
 Press Right or Enter to advance and Left to go back, without modifiers.
@@ -203,6 +205,21 @@ You can still quit with `q`.
 | Escape | Leave fullscreen. Does nothing when windowed. |
 | Lowercase `q` or Command-Q (macOS) | Quit directly in either mode |
 
+Right-click an image (secondary click on macOS) to open the context menu.
+Click an action or use Up and Down followed by Enter. Choose Fit to Window,
+Actual Size, Fullscreen or Close. Escape or a click outside dismisses the
+menu without changing the view. Scroll in a short window to reach more items.
+
+### Context menu checks
+
+On macOS and Gentoo with Hyprland, zoom and pan an image, enter fullscreen,
+then open the menu near each corner. Dismiss with Escape and an outside
+click. Check that the image, position, zoom and fullscreen state stay put.
+In a short window, scroll to Close and dismiss with Escape. Enlarge the
+window and reopen the menu. All four actions should appear together.
+Try each action with both mouse and keyboard,
+checking that Close leaves a separately launched viewer open.
+
 ## Inspecting an image
 
 | Input | Action |
@@ -335,3 +352,14 @@ Put two visibly different images in one
 directory. Use **Open With** on a filename containing spaces. Check
 that the selected image opens without a terminal, Right and Enter leave
 it unchanged in single-image mode, and `q` closes the viewer.
+
+## License
+
+Copyright © 2026 Andres Eloy Rivera Garcia and PureViewer contributors.
+
+PureViewer is licensed under the [GNU General Public License version 3 or later](LICENSE)
+(`GPL-3.0-or-later`).
+
+“PureViewer contributors” includes everyone who contributes now or in the
+future. See the [contributor history](https://github.com/4ndrs/pureviewer/graphs/contributors)
+for individual credits.
