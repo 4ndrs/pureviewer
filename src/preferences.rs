@@ -1,8 +1,12 @@
 use std::{io, path::PathBuf};
 
+pub const DEFAULT_MEMORY_BUDGET_MIB: u64 = 512;
+pub const MIB: u64 = 1024 * 1024;
+
 pub struct Preferences {
     pub remember_recent_images: bool,
     pub thumbnail_size: u32,
+    pub memory_budget_mib: u64,
 }
 
 pub struct Store(PathBuf);
@@ -42,9 +46,18 @@ impl Store {
                 .filter(|n| [128, 192, 256, 320, 384, 512].contains(n))
                 .ok_or_else(|| io::Error::other("unsupported thumbnail_size"))?,
         };
+        let memory_budget_mib = match doc.get("memory_budget_mib") {
+            None => DEFAULT_MEMORY_BUDGET_MIB,
+            Some(item) => item
+                .as_integer()
+                .and_then(|n| u64::try_from(n).ok())
+                .filter(|&n| n > 0 && n.checked_mul(MIB).is_some())
+                .ok_or_else(|| io::Error::other("invalid memory_budget_mib"))?,
+        };
         Ok(Preferences {
             remember_recent_images,
             thumbnail_size,
+            memory_budget_mib,
         })
     }
 
@@ -54,6 +67,10 @@ impl Store {
 
     pub fn set_thumbnail_size(&self, size: u32) -> io::Result<()> {
         self.save("thumbnail_size", toml_edit::value(i64::from(size)))
+    }
+
+    pub fn set_memory_budget_mib(&self, size: i64) -> io::Result<()> {
+        self.save("memory_budget_mib", toml_edit::value(size))
     }
 
     /// Keep the preference lock through the history write so disabling waits for

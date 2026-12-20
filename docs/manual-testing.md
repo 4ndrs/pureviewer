@@ -1,0 +1,147 @@
+# Manual testing
+
+Run the sections affected by the change on macOS and Gentoo with native
+Wayland. Use a floating window for movement checks and also try tiled
+resizing on Wayland. Run `cargo fmt --check`,
+`cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked`
+from the repository root before desktop checks.
+
+Record the tested Git SHA, OS, compositor and version, display scale,
+input method (physical or simulated), and each pass, failure, or pending
+check in the relevant issue or pull request. Use the
+[v0.1.0 verification issue](https://github.com/4ndrs/pureviewer/issues/12)
+for release-candidate results.
+
+## Empty window and picker
+
+1. Run `cargo run` without a path. Resize the window and open the picker
+   with Command+O on macOS or Ctrl+O on Wayland.
+2. Leave the picker open for at least ten seconds. Check that the desktop
+   stays responsive, then cancel and confirm the prompt returns.
+3. Click the prompt and choose an image. Confirm it appears in the
+   original window.
+4. Launch fresh empty windows. Drop one file onto the first and one
+   directory onto the second. Confirm the file opens in single-image
+   mode and the directory enables navigation. Quit a fresh empty window
+   with lowercase `q`.
+
+## Directory navigation and drops
+
+1. Run `cargo run -- tests/images`. Browse with Right, Enter, and Left,
+   including past `corrupt.png`. Verify wraparound at both ends.
+   Space, Backspace, and Enter with Shift, Control, Alt/Option, or
+   Command held should leave the current image in place.
+2. Zoom and pan, then navigate and check that manual zoom and pan reset.
+   Press `0` and navigate again. Both images should fill as much of the
+   window as their aspect ratios allow.
+3. In a separate window, run `cargo run -- tests/images/red.png`. Check
+   that the navigation keys leave the image in place.
+4. Prepare a directory containing distinct `blue.png` and `green.png`
+   images and a separate yellow PNG named `one image.png`. On Wayland,
+   use Thunar if checking its file-manager integration.
+5. Drag the directory over the red image and release outside the window.
+   Then drop both the directory and the yellow PNG together. The red
+   image should remain visible after each attempt.
+6. Manually zoom and pan the red image. Drop the directory by itself,
+   then press Right. Blue should appear at the initial zoom and position
+   before Right advances to green. Press `0`, drop the yellow PNG alone,
+   and verify the new session returns to initial zoom. Right should leave
+   the yellow image in place. Check window size and verify the source
+   files are unchanged.
+7. Open `tests/images/corrupt.png` and drop the directory onto the error
+   placeholder. Confirm browsing works again.
+
+## Window, zoom, and context menu
+
+1. Open a bright, opaque image against a dark desktop. Compare initial
+   size to the image dimensions and display scale. Check that the window
+   has hidden title and buttons, and that on macOS the image reaches the
+   rounded corners. Check the shadow, edge and corner resize, and on
+   Wayland try floating and tiled launches. Once the image is still,
+   sample idle CPU in a system monitor and record the result.
+2. Check wheel zoom around the pointer and Up/`+` and Down/`-` around
+   the window center. On macOS also check pinch. Press `0` on a small
+   image and resize the window to verify proportional fit. Press `1`
+   and check centered actual size and sharpness, including on a
+   high-DPI display. Check that a manual zoom level survives resizing.
+3. Drag when the image fits to move a floating window. Zoom until the
+   image overflows and drag to pan. Check that panning stops before the
+   image leaves view. Command-drag on macOS or Alt-drag on Wayland
+   should move the window at that zoom.
+4. Toggle fullscreen with `f`, then use `f` again to leave it. Repeat
+   with Escape. Check restored bounds and, on macOS, corner clipping.
+   Press Escape again and confirm the window stays open. Check that
+   Shift+Q leaves it open and lowercase `q` closes it. On macOS also
+   try Command+Q. Test quitting from fullscreen and windowed mode.
+5. While zoomed, panned, and fullscreen, open the context menu near each
+   corner. Dismiss with Escape and an outside click. Check that the
+   position, zoom, and fullscreen state stay as they were.
+6. In a short window, scroll the menu to **Close** and dismiss with Escape.
+   Enlarge the window and reopen. All actions should appear together
+   when there is room. Try each with both a pointer and the arrow keys
+   plus Enter. Keep a second viewer process open to verify **Close**
+   affects only the current window.
+
+## Loading, errors, and photo orientation
+
+1. Open a small image on fast storage. Check that the image appears
+   without a loading message. Open a large image within the budget on
+   slow storage and check that “Loading…” appears during the wait and
+   disappears when the image arrives. Try moving and quitting the viewer
+   during a slow load. The loader's timing can also be exercised with
+   `cargo test --locked loader::tests`.
+2. Run `cargo run -- tests/images/corrupt.png`. Verify that the
+   broken-image symbol, reason, and filename appear. Check window
+   movement and quit. Repeat with a missing path and an unsupported file
+   and check the reason in each case.
+3. With the default budget, open `tests/heic/oversized.heic`. Confirm it
+   shows “Image too large”, names the file, and still accepts `q`. Then
+   open a small image on the same setup and confirm it displays.
+4. Open `tests/images/corners-rotate.png` and
+   `tests/images/corners-mirror.png`. Compare with
+   `tests/images/corners-untagged.png`. Check orientation and initial
+   window dimensions, then press `0` and `1` and verify orientation
+   stays correct.
+
+## HEIC and HEIF
+
+1. Browse `tests/heic`. In the container and EXIF rotation fixtures,
+   translucent red should appear above blue. In the two mirror fixtures,
+   blue should appear on the left. The primary fixture should show red
+   and blue even though the first still is green. Browse past invalid
+   and oversized entries. See the [fixture notes](../tests/heic/README.md)
+   for details.
+2. Open one HEIC file from the command line, then drop another onto it.
+   On Linux, also try a file-manager launch using the installed desktop
+   entry.
+3. Compare representative portrait, mirrored, wide-gamut, and HDR
+   photos with a platform viewer. Check orientation and record color
+   or tone differences against the [documented limits](technical-notes.md#heic-and-heif).
+4. On a Linux test setup with libheif installed but no HEVC decoder,
+   open `tests/heic/portrait.heic` and check for the decoder error.
+
+## About PureViewer
+
+1. Zoom and pan, then open **About PureViewer** from the image context
+   menu. Check the icon, version, license, and credits. Resize to a short,
+   narrow window and scroll to **Close**.
+2. Click the email address and paste it into a text editor. Verify that
+   the project, contributors, issue form, and license links open in
+   the default browser.
+3. Try **Close**, Escape, and an outside click on separate openings.
+   In each case, verify that the current image, zoom, and pan are preserved.
+
+## Installed command and desktop integration
+
+1. Follow [installation](install.md) and run `pview --help` and
+   `pureviewer --help`. Compare the output, then open a file with
+   spaces and another with non-ASCII characters in its name using
+   both commands.
+2. On Gentoo, look for the kitten beside **PureViewer** in **Open With**.
+   Avoid choosing a default during the test. Launch a filename containing
+   spaces from a directory with several images. Check that the selected
+   image opens without a terminal, Right and Enter keep it in place,
+   and `q` closes it. On Hyprland, `hyprctl clients` should report title
+   `PureViewer`, class `pureviewer`, and native Wayland.
+3. On macOS, run `cargo run -- pureviewer.png`. Check the Dock icon and
+   the **PureViewer** name in the active app menu.
