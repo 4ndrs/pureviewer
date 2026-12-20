@@ -28,6 +28,19 @@ Drop one local file or directory onto the viewer to replace the session
 and reset zoom, pan, and fit mode. The window keeps its size. Dropping
 several items together leaves the session as it was.
 
+## Rotate the current image
+
+Press `r` to turn the image clockwise or Shift+R to turn it
+counterclockwise. The image context menu also offers **Rotate Left** and
+**Rotate Right**. Turns apply after EXIF orientation and leave the
+source file and its metadata intact. The session remembers turns by
+image path while you browse. Dropping a replacement or closing the window
+clears them.
+
+The window keeps its size. Fit mode adapts to the rotated image, actual
+size remains one physical display pixel per image pixel, and manual zoom
+keeps the same image point centered where the pan limits allow.
+
 ## Inspect an image
 
 By default, the viewer shrinks large images to fit and shows smaller ones at
@@ -46,6 +59,7 @@ applied before sizing and fitting.
 | Command+left drag on macOS or Alt+left drag on Linux | Move the window at any zoom |
 | `0` | Fit the whole image to the window, enlarging or shrinking as needed |
 | `1` | Center at actual size, one physical display pixel per image pixel |
+| `r` or Shift+R | Rotate 90° clockwise or counterclockwise, respectively |
 | `f` | Toggle fullscreen |
 | Escape | Leave fullscreen or dismiss an open context menu |
 | Lowercase `q` or Command+Q on macOS | Quit in either window mode |

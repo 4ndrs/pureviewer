@@ -194,7 +194,7 @@ mod tests {
     #[test]
     fn small_submenu_keeps_choices_and_dismissal_out_of_the_viewer() {
         use Key::*;
-        assert_eq!(select(&[ArrowUp, Enter, Escape]), Decision::Dismiss);
+        assert_eq!(select(&[R, ArrowUp, Enter, R, Escape]), Decision::Dismiss);
         assert_eq!(
             select(&[ArrowUp, Enter, Enter]),
             Decision::Choose(Background::Custom([1, 2, 3]))

@@ -119,6 +119,20 @@ for release-candidate results.
    window dimensions, then press `0` and `1` and verify orientation
    stays correct.
 
+## Rotate the current image
+
+1. Open a photo with EXIF orientation. Try `r`, Shift+R, and both
+   context menu actions. Verify the turn directions, that opposite turns
+   cancel, and that four turns return to the starting orientation. Check
+   that the window bounds and source file stay the same.
+2. Repeat in fit mode, at actual size, and after zooming and panning.
+   Check that fit adapts, actual size stays at one display pixel per
+   image pixel, and the same image point stays centered where the pan
+   limits allow.
+3. Rotate an image in a directory, move away and back, and check that
+   the turn is remembered. Drop the same directory into the viewer
+   and check that the image returns to its EXIF orientation.
+
 ## Directory prefetch
 
 Use separate disposable preferences for the baseline (zero counts), forward

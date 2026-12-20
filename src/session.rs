@@ -1,7 +1,8 @@
 use crate::loading::LoadError;
+use crate::rotation::{Rotation, Turn};
 use eframe::egui::{self, Key};
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
@@ -26,6 +27,7 @@ pub struct Session {
     index: usize,
     pub order_id: u64,
     pub view: crate::view::View,
+    rotations: HashMap<PathBuf, Rotation>,
 }
 
 pub fn replace_from_drop(
@@ -52,6 +54,7 @@ impl Session {
                 index: 0,
                 order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),
                 view: Default::default(),
+                rotations: HashMap::new(),
             });
         }
         let unreadable = |_| LoadError::new(&path, "Could not read directory");
@@ -82,11 +85,54 @@ impl Session {
             index: 0,
             order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),
             view: Default::default(),
+            rotations: HashMap::new(),
         })
     }
     pub fn current(&self) -> &Path {
         &self.images[self.index]
     }
+    pub fn rotation(&self) -> Rotation {
+        self.rotations
+            .get(self.current())
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub fn turn(&mut self, turn: Turn) {
+        self.view.turn(turn);
+        self.rotations
+            .entry(self.current().to_owned())
+            .or_default()
+            .turn(turn);
+    }
+
+    pub fn handle_turns(&mut self, ctx: &egui::Context) {
+        if ctx.wants_keyboard_input()
+            || egui::Popup::is_any_open(ctx)
+            || ctx.memory(|m| m.top_modal_layer().is_some())
+        {
+            return;
+        }
+        ctx.input(|i| {
+            for event in &i.events {
+                if let egui::Event::Key {
+                    key: Key::R,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                    ..
+                } = event
+                {
+                    match *modifiers {
+                        egui::Modifiers::NONE => self.turn(Turn::Right),
+                        egui::Modifiers::SHIFT => self.turn(Turn::Left),
+                        _ => {}
+                    }
+                }
+            }
+        });
+    }
+
     /// Return nearest neighbors first, with forward winning a distance tie.
     pub fn neighbors(&self, backward: usize, forward: usize) -> Vec<PathBuf> {
         let count = self.images.len();
@@ -438,5 +484,99 @@ mod tests {
         let mut directory = session.unwrap().unwrap();
         assert_eq!(directory.current(), dir.0.join("b.png"));
         assert!(directory.navigate(Key::Enter));
+    }
+
+    #[test]
+    fn returning_restores_a_turn_only_in_the_original_session() {
+        let dir = Directory::new(&["a.png", "b.png"]);
+        let mut session = Session::open(dir.0.clone()).unwrap();
+        session.turn(Turn::Right);
+        let turned = session.rotation();
+        assert_ne!(turned, Rotation::default());
+        assert!(session.navigate(Key::Enter));
+        assert_eq!(session.rotation(), Rotation::default());
+        session.turn(Turn::Left);
+        assert!(session.navigate(Key::ArrowLeft));
+        assert_eq!(session.rotation(), turned);
+        assert_eq!(
+            Session::open(dir.0.clone()).unwrap().rotation(),
+            Rotation::default()
+        );
+        let mut session = Ok(Some(session));
+        assert!(replace_from_drop(&mut session, &[dropped(dir.0.clone())]));
+        assert_eq!(session.unwrap().unwrap().rotation(), Rotation::default());
+    }
+    #[test]
+    fn turning_refits_or_preserves_actual_size_and_manual_pan_at_the_center() {
+        use egui::{Event, Rect, pos2, vec2};
+        let window = Rect::from_min_size(pos2(0., 0.), vec2(400., 300.));
+        let mut session = Session::open("image.png".into()).unwrap();
+        let display = |s: &mut Session, events: &[Event]| {
+            s.view
+                .update(s.rotation().size(vec2(800., 400.)), window, 1., events)
+        };
+        session.view.fit_to_window();
+        session.turn(Turn::Right);
+        assert_eq!(display(&mut session, &[]).size(), vec2(150., 300.));
+        session.view.actual_size();
+        session.turn(Turn::Left);
+        assert_eq!(display(&mut session, &[]).size(), vec2(800., 400.));
+        let before = display(
+            &mut session,
+            &[
+                Event::Zoom(2.),
+                Event::PointerButton {
+                    pos: window.center(),
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+                Event::PointerMoved(pos2(220., 120.)),
+            ],
+        );
+        assert_eq!(before.center(), pos2(220., 120.));
+        session.turn(Turn::Right);
+        let after = display(&mut session, &[]);
+        assert_eq!(after.size(), vec2(800., 1600.));
+        assert_eq!(after.center(), pos2(230., 170.));
+        session.turn(Turn::Left);
+        assert_eq!(display(&mut session, &[]), before);
+    }
+    #[test]
+    fn rotation_shortcuts_respect_modifiers_and_accumulate_within_a_frame() {
+        use egui::{Event, Modifiers, RawInput};
+        let key = |pressed, modifiers| Event::Key {
+            key: Key::R,
+            pressed,
+            modifiers,
+            repeat: false,
+            physical_key: None,
+        };
+        let mut right = Rotation::default();
+        right.turn(Turn::Right);
+        let mut left = Rotation::default();
+        left.turn(Turn::Left);
+        for (keys, expected) in [
+            (vec![Modifiers::NONE], right),
+            (vec![Modifiers::SHIFT], left),
+            (vec![Modifiers::NONE, Modifiers::SHIFT], Rotation::default()),
+            (vec![Modifiers::ALT], Rotation::default()),
+            (vec![Modifiers::COMMAND], Rotation::default()),
+        ] {
+            let mut session = Session::open("image.png".into()).unwrap();
+            let ctx = egui::Context::default();
+            let events = keys
+                .into_iter()
+                .flat_map(|m| [key(true, m), key(false, m)])
+                .collect();
+            let _ = ctx.run(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| session.handle_turns(ctx),
+            );
+            assert_eq!(session.rotation(), expected);
+        }
     }
 }
