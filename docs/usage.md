@@ -1,0 +1,88 @@
+# Using PureViewer
+
+## Open an image or directory
+
+Pass one local path to `pview` or `pureviewer`. Quote paths containing spaces.
+Prefix a relative filename beginning with a dash with `./`, for example
+`pview ./--help`. Run `pview --help` for command usage.
+
+With no path, click the prompt or press Command+O on macOS or Ctrl+O on
+Wayland. The picker opens one file in the same window. Cancel to return
+to the prompt.
+
+Opening a file directly starts **single-image mode**, even for a hidden
+file. Navigation keys leave that image in place. Opening a directory starts
+**directory mode** and displays the first eligible image. PureViewer skips
+dotfiles and subdirectories. It sorts names by their bytes, comparing digit
+runs numerically so `photo2` comes before `photo10`. A supported extension or
+recognized image header makes a file eligible. Corrupt files with supported
+extensions keep their place in the sequence.
+
+In directory mode, press unmodified Right or Enter to advance and Left to
+go back. Navigation wraps at either end. Space and Backspace leave the
+current image in place. Changing images resets manual zoom and pan.
+Fit mode stays active as you browse until you zoom manually or select
+actual size.
+
+Drop one local file or directory onto the viewer to replace the session
+and reset zoom, pan, and fit mode. The window keeps its size. Dropping
+several items together leaves the session as it was.
+
+## Inspect an image
+
+By default, the viewer shrinks large images to fit and shows smaller ones at
+actual size. All zoom levels preserve aspect ratio. Fit follows window
+resizing. Manual zoom stays fixed, and the image recenters when it fits.
+Transparent areas appear black. Recognized photo orientation is applied
+before sizing and fitting.
+
+| Input | Action |
+| --- | --- |
+| Mouse wheel or macOS pinch | Zoom around the pointer |
+| Up or `+` | Zoom in around the window center |
+| Down or `-` | Zoom out around the window center |
+| Left drag with the entire image visible | Move the window |
+| Left drag with the image extending beyond the window | Pan the image |
+| Command+left drag on macOS or Alt+left drag on Linux | Move the window at any zoom |
+| `0` | Fit the whole image to the window, enlarging or shrinking as needed |
+| `1` | Center at actual size, one physical display pixel per image pixel |
+| `f` | Toggle fullscreen |
+| Escape | Leave fullscreen or dismiss an open context menu |
+| Lowercase `q` or Command+Q on macOS | Quit in either window mode |
+
+The window manager controls window movement, especially in tiled layouts.
+Escape in a window with no menu open leaves it in place.
+
+Right-click in the window while an image is displayed to open the context
+menu. Select **Fit to Window**, **Actual Size**, **Fullscreen**, or **Close**
+by clicking or using Up and Down followed by Enter. In a short window,
+scroll to see more items. Dismiss the menu with Escape or a click outside.
+
+## Loading and errors
+
+Images decode in the background. A slow load displays “Loading…”.
+A missing, unreadable, unsupported, corrupt, or oversized image shows an
+error placeholder with a broken-image symbol, a reason, and the filename.
+Empty or unreadable directories also report a reason. Window controls stay
+available, and in directory mode you can navigate past a failed image.
+
+## Preferences
+
+To change the image memory budget, close PureViewer, create the parent
+directory if needed, and edit the UTF-8 `preferences.toml` file for your
+system.
+
+| Platform | Path |
+| --- | --- |
+| Linux | `$XDG_CONFIG_HOME/pureviewer/preferences.toml` if `XDG_CONFIG_HOME` is absolute, otherwise `~/.config/pureviewer/preferences.toml` |
+| macOS | `~/Library/Application Support/PureViewer/preferences.toml` |
+
+```toml
+memory_budget_mib = 512
+```
+
+Use a positive integer in MiB. A missing file or key uses the 512 MiB
+default. PureViewer reads preferences at launch. If the file contains
+invalid preferences, PureViewer reports an error in the terminal and
+uses the default budget. See [image memory and texture limits](technical-notes.md#image-memory-and-texture-limits)
+for what the budget covers.
