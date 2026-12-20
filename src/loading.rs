@@ -3,9 +3,45 @@ mod heic;
 use image::{ImageDecoder, ImageError};
 use std::{io::ErrorKind, path::Path};
 
-pub fn is_heic(path: &Path) -> bool {
+fn heic_extension(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("heic") || ext.eq_ignore_ascii_case("heif"))
+}
+
+// Keep files with known extensions navigable even if corrupt or unreadable.
+pub fn is_candidate(path: &Path) -> bool {
+    heic_extension(path)
+        || image::ImageFormat::from_path(path).is_ok_and(|format| format.reading_enabled())
+        || matches!(detect(path), Ok(Some(_)))
+}
+
+enum Format {
+    Image(image::ImageFormat),
+    Heic,
+}
+
+fn format_for(path: &Path) -> Option<Format> {
+    detect(path)
+        .ok()
+        .flatten()
+        .or_else(|| heic_extension(path).then_some(Format::Heic))
+}
+
+fn detect(path: &Path) -> std::io::Result<Option<Format>> {
+    use std::io::Read;
+    let mut bytes = Vec::with_capacity(32);
+    std::fs::File::open(path)?
+        .take(32)
+        .read_to_end(&mut bytes)?;
+    if let Ok(format) = image::guess_format(&bytes)
+        && format.reading_enabled()
+    {
+        return Ok(Some(Format::Image(format)));
+    }
+    if bytes.get(4..8) == Some(b"ftyp") && heic::check_brand(path).is_ok() {
+        return Ok(Some(Format::Heic));
+    }
+    Ok(None)
 }
 
 const BUDGET: u64 = 512 * 1024 * 1024;
@@ -39,11 +75,15 @@ impl LoadError {
 
 fn open(
     path: &Path,
+    format: Option<image::ImageFormat>,
     max_side: usize,
 ) -> image::ImageResult<(impl ImageDecoder, image::metadata::Orientation)> {
     image::ImageReader::open(path)
         .map_err(ImageError::IoError)
         .and_then(|mut reader| {
+            if let Some(format) = format {
+                reader.set_format(format);
+            }
             let side = u32::try_from(max_side).unwrap_or(u32::MAX);
             let mut limits = image::Limits::default();
             limits.max_image_width = Some(side);
@@ -72,10 +112,14 @@ pub fn display_dimensions(path: &Path) -> Option<[f32; 2]> {
     if !path.is_file() {
         return None;
     }
-    if is_heic(path) {
-        return Some(heic::Source::open(path, usize::MAX).ok()?.dimensions());
-    }
-    let (decoder, orientation) = open(path, usize::MAX).ok()?;
+    let format = match format_for(path) {
+        Some(Format::Image(format)) => Some(format),
+        None => None,
+        Some(Format::Heic) => {
+            return Some(heic::Source::open(path, usize::MAX).ok()?.dimensions());
+        }
+    };
+    let (decoder, orientation) = open(path, format, usize::MAX).ok()?;
     let (width, height) = decoder.dimensions();
     let dimensions = match orientation {
         Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH => [height, width],
@@ -85,10 +129,14 @@ pub fn display_dimensions(path: &Path) -> Option<[f32; 2]> {
 }
 
 pub fn load(path: &Path, max_side: usize) -> Result<image::RgbaImage, LoadError> {
-    if is_heic(path) {
-        return heic::Source::open(path, max_side)?.decode(path);
-    }
-    open(path, max_side)
+    let format = match format_for(path) {
+        Some(Format::Image(format)) => Some(format),
+        None => None,
+        Some(Format::Heic) => {
+            return heic::Source::open(path, max_side)?.decode(path);
+        }
+    };
+    open(path, format, max_side)
         .and_then(|(decoder, orientation)| {
             let pixels = image::DynamicImage::from_decoder(decoder)?.into_rgba8();
             let mut image = image::DynamicImage::ImageRgba8(pixels);

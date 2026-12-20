@@ -55,10 +55,8 @@ impl Session {
                 .unwrap()
                 .as_encoded_bytes()
                 .starts_with(b".")
-                && (crate::loading::is_heic(&file)
-                    || image::ImageFormat::from_path(&file)
-                        .is_ok_and(|format| format.reading_enabled()))
                 && file.is_file()
+                && crate::loading::is_candidate(&file)
             {
                 images.push(file);
             }
@@ -175,6 +173,47 @@ mod tests {
         fn drop(&mut self) {
             fs::remove_dir_all(&self.0).unwrap();
         }
+    }
+
+    #[test]
+    fn opens_by_content_even_when_the_filename_is_misleading() {
+        let dir = Directory::new(&[]);
+        for name in ["--help", "photo.jpg", "photo.heic"] {
+            let path = dir.0.join(name);
+            fs::copy("tests/images/red.png", &path).unwrap();
+            let session = Session::open(path).unwrap();
+            assert_eq!(
+                crate::loading::load(session.current(), 8192)
+                    .unwrap()
+                    .dimensions(),
+                (4, 4)
+            );
+            assert_eq!(
+                crate::loading::display_dimensions(session.current()),
+                Some([4., 4.])
+            );
+        }
+    }
+
+    #[test]
+    fn discovers_images_by_content_and_skips_hidden_files() {
+        let dir = Directory::new(&["a.txt"]);
+        for name in [".hidden", "--help"] {
+            fs::copy("tests/images/red.png", dir.0.join(name)).unwrap();
+        }
+        fs::copy("tests/heic/split.heic", dir.0.join("b.data")).unwrap();
+        let mut session = Session::open(dir.0.clone()).unwrap();
+        assert_eq!(session.current(), dir.0.join("--help"));
+        assert!(session.navigate(Key::ArrowRight));
+        assert_eq!(session.current(), dir.0.join("b.data"));
+        assert_eq!(
+            crate::loading::load(session.current(), 8192)
+                .unwrap()
+                .dimensions(),
+            (96, 64)
+        );
+        assert!(session.navigate(Key::ArrowRight));
+        assert_eq!(session.current(), dir.0.join("--help"));
     }
 
     #[test]
