@@ -1733,6 +1733,7 @@ dependencies = [
  "calloop-wayland-source 0.4.2",
  "eframe",
  "image",
+ "objc2-foundation 0.3.2",
  "tempfile",
  "toml_edit",
  "url",

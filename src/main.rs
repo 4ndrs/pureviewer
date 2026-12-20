@@ -11,9 +11,17 @@ use eframe::egui::{self, Color32, Rect, ViewportCommand};
 use loader::{Content, Loader};
 use std::time::Instant;
 
+const PRODUCT_NAME: &str = "PureViewer";
 const LOADING_SIZE: [f32; 2] = [480., 280.];
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // winit builds About, Hide and Quit labels from the process name.
+    #[cfg(target_os = "macos")]
+    {
+        use objc2_foundation::{NSProcessInfo, NSString};
+        NSProcessInfo::processInfo().setProcessName(&NSString::from_str(PRODUCT_NAME));
+    }
+
     let mut args = std::env::args_os().skip(1);
     let Some(path) = args.next() else {
         println!("Usage: pureviewer <image-or-directory>");
@@ -74,11 +82,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     });
     #[cfg(target_os = "linux")]
     {
-        let mut app = eframe::create_native("PureViewer", options, create, &event_loop);
+        let mut app = eframe::create_native(PRODUCT_NAME, options, create, &event_loop);
         event_loop.run_app(&mut app)?;
     }
     #[cfg(not(target_os = "linux"))]
-    eframe::run_native("PureViewer", options, create)?;
+    eframe::run_native(PRODUCT_NAME, options, create)?;
     Ok(())
 }
 
