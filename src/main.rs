@@ -1,6 +1,7 @@
 mod empty;
 mod loader;
 mod loading;
+mod memory;
 mod menu;
 mod placeholder;
 mod session;
@@ -53,9 +54,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         NSProcessInfo::processInfo().setProcessName(&NSString::from_str(PRODUCT_NAME));
     }
 
-    if let Err(error) = pureviewer::preferences::Store::for_user().and_then(|store| store.read()) {
-        eprintln!("Cannot load PureViewer preferences: {error}");
-    }
+    use pureviewer::preferences::{DEFAULT_MEMORY_BUDGET_MIB, MIB, Store};
+    let budget_mib = match Store::for_user().and_then(|store| store.read()) {
+        Ok(preferences) => preferences.memory_budget_mib,
+        Err(error) => {
+            eprintln!("Cannot load PureViewer preferences: {error}");
+            DEFAULT_MEMORY_BUDGET_MIB
+        }
+    };
+    let budget = memory::Budget::new(budget_mib * MIB);
     let viewport = egui::ViewportBuilder::default()
         .with_app_id("pureviewer")
         .with_decorations(cfg!(target_os = "macos"))
@@ -80,6 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             session.current(),
             output.display,
             output.scale,
+            budget.clone(),
         )),
         _ => viewport,
     };
@@ -90,7 +98,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let create: eframe::AppCreator<'_> = Box::new(move |cc| {
         cc.egui_ctx
             .options_mut(|options| options.zoom_with_keyboard = false);
-        let loader = Loader::new(cc.egui_ctx.clone());
+        let loader = Loader::new(cc.egui_ctx.clone(), budget);
         #[cfg(target_os = "linux")]
         let drops = drops.map(|listener| listener.attach(cc.egui_ctx.clone()));
         Ok(Box::new(Viewer {
@@ -241,12 +249,17 @@ impl eframe::App for Viewer {
 }
 
 #[cfg(any(test, target_os = "linux"))]
-fn startup_size(path: &std::path::Path, display: [f32; 2], scale: f32) -> [f32; 2] {
+fn startup_size(
+    path: &std::path::Path,
+    display: [f32; 2],
+    scale: f32,
+    budget: memory::Budget,
+) -> [f32; 2] {
     // Slow storage must not hold up the first frame indefinitely.
     let path = path.to_owned();
     let (sender, pending) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
-        if let Some(size) = loading::display_dimensions(&path) {
+        if let Some(size) = loading::display_dimensions(&path, &budget) {
             let _ = sender.send(size);
         }
     });
@@ -268,7 +281,15 @@ fn size_from_probe(
 #[test]
 fn first_window_uses_oriented_pixels_before_the_first_frame() {
     let path = std::path::Path::new("tests/images/corners-rotate.png");
-    assert_eq!(startup_size(path, [2560., 1440.], 1.), [2., 3.]);
+    assert_eq!(
+        startup_size(
+            path,
+            [2560., 1440.],
+            1.,
+            memory::Budget::new(loading::BUDGET)
+        ),
+        [2., 3.]
+    );
 }
 
 #[test]

@@ -171,6 +171,7 @@ Missing files and omitted settings use these defaults.
 ```toml
 remember_recent_images = true
 thumbnail_size = 256
+memory_budget_mib = 512
 ```
 
 Set `remember_recent_images` to `false` to disable recording. Thumbnail sizes
@@ -185,17 +186,22 @@ immediately and other windows read the latest values on their next access.
 
 ### Image limits
 
-Before decoding pixels, PureViewer checks both dimensions against the
-device texture limit and estimates peak image storage. The 512 MiB budget
-allows up to 8192 × 4096 pixels at 16 bytes per pixel, subject to the
-device limit. The estimate reserves at least 8 bytes per pixel for decoded
-samples (more for floating-point formats), 4 for RGBA conversion and 4 for
-the texture. Decoder allocation limits also apply. Codec scratch space and
-driver overhead can vary, so total process memory may exceed this estimate.
+Before decoding pixels, PureViewer checks the device texture limit and
+reserves estimated image memory from a budget shared by viewer windows
+in the same process. Set `memory_budget_mib` to a positive integer in
+preferences to change the 512 MiB default on the next launch. Separate
+PureViewer processes each have their own budget.
 
-PureViewer checks the device limit again before upload. If an image exceeds
-a limit, the error placeholder shows “Image too large” and the filename.
-You can still quit with `q`.
+The estimate includes decoded samples, conversion, queued uploads and the
+current texture. JPEG decoding also reserves an estimate for compressed
+input. The available capacity depends on other images already in use.
+Decoder limits still apply, and PureViewer checks the device limit again
+before upload. Codec metadata, scratch space, allocator overhead and driver
+memory can vary. Process memory may exceed the budget.
+
+An image that exceeds a limit shows “Image too large”. When another image
+holds capacity, the placeholder can show “Image memory budget in use”.
+You can navigate away or quit with `q`.
 
 ## Window controls
 
