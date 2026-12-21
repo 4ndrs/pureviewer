@@ -82,6 +82,7 @@ fn estimated_bytes(width: u32, height: u32, color: image::ColorType) -> Option<u
 
 #[derive(Debug)]
 pub struct LoadError {
+    pub absolute_path: Option<PathBuf>,
     pub filename: String,
     pub reason: &'static str,
     pub budget_shortfall: Option<u64>,
@@ -91,6 +92,7 @@ pub struct LoadError {
 impl LoadError {
     pub fn new(path: &Path, reason: &'static str) -> Self {
         LoadError {
+            absolute_path: std::path::absolute(path).ok(),
             filename: path
                 .file_name()
                 .unwrap_or(path.as_os_str())

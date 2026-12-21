@@ -2,7 +2,18 @@ use crate::loading::LoadError;
 use eframe::egui::{self, Color32, FontId, Rect, Stroke, vec2};
 
 pub fn drag_window(ctx: &egui::Context) {
-    if ctx.input(|i| i.pointer.primary_pressed()) {
+    if ctx.input(|i| {
+        i.events.iter().any(|e| {
+            matches!(
+                e,
+                egui::Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    ..
+                }
+            )
+        })
+    }) {
         ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
     }
 }
