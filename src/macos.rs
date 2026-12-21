@@ -95,7 +95,8 @@ mod tests {
     fn app(ctx: &egui::Context, session: Option<Session>) -> Windows {
         ctx.set_embed_viewports(false);
         let config = ViewerConfig {
-            budget: memory::Budget::new(1024 * 1024),
+            // PNG decoder scratch alone requires over 1 MiB.
+            budget: memory::Budget::new(2 << 20),
             prefetch: [0; 2],
             alpha: false,
         };

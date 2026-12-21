@@ -30,6 +30,7 @@ fn start_decode(
     ctx: egui::Context,
     budget: Budget,
     task: Option<PrefetchTask>,
+    cancelled: Arc<AtomicBool>,
 ) -> Receiver<Decoded> {
     let (tx, rx) = std::sync::mpsc::channel();
     let max_side = ctx.input(|input| input.max_texture_side);
@@ -43,15 +44,24 @@ fn start_decode(
                     &budget.with_headroom(task.headroom),
                     &task.cancelled,
                 ),
-                None => loading::load_reserved(&path, max_side, &budget),
+                None => loading::load_foreground(&path, max_side, &budget, &cancelled),
             };
-            result.map(|(pixels, reservation, metadata)| {
+            result.and_then(|(pixels, reservation, metadata)| {
                 let size = [pixels.width() as usize, pixels.height() as usize];
-                (
-                    egui::ColorImage::from_rgba_unmultiplied(size, &pixels),
-                    reservation,
-                    metadata,
-                )
+                let image = if metadata.reduced_from.is_some() {
+                    let mut colors = Vec::new();
+                    colors
+                        .try_reserve_exact(pixels.as_raw().len() / 4)
+                        .map_err(|_| LoadError::new(&path, "Could not allocate reduced image"))?;
+                    for pixel in pixels.pixels() {
+                        let [r, g, b, a] = pixel.0;
+                        colors.push(egui::Color32::from_rgba_unmultiplied(r, g, b, a));
+                    }
+                    egui::ColorImage::new(size, colors)
+                } else {
+                    egui::ColorImage::from_rgba_unmultiplied(size, &pixels)
+                };
+                Ok((image, reservation, metadata))
             })
         })
         .unwrap_or_else(|_| Err(LoadError::new(&path, "Could not decode image")));
@@ -120,6 +130,7 @@ impl Job {
 }
 
 struct ForegroundJob {
+    cancelled: Arc<AtomicBool>,
     request_id: u64,
     overlaps_retirement: bool,
     job: Job,
@@ -220,8 +231,11 @@ impl Prefetch {
     }
 }
 
+type StartDecode =
+    dyn Fn(PathBuf, Option<PrefetchTask>, Arc<AtomicBool>) -> Receiver<Decoded> + Send;
+
 pub struct Loader {
-    start: Box<dyn Fn(PathBuf, Option<PrefetchTask>) -> Receiver<Decoded> + Send>,
+    start: Box<StartDecode>,
     request_id: u64,
     wanted: Option<Request>,
     active: Option<ForegroundJob>,
@@ -245,11 +259,15 @@ impl Loader {
     }
 
     pub fn new(ctx: egui::Context, budget: Budget) -> Self {
-        Self::with_workers(move |path, task| start_decode(path, ctx.clone(), budget.clone(), task))
+        Self::with_workers(move |path, task, cancelled| {
+            start_decode(path, ctx.clone(), budget.clone(), task, cancelled)
+        })
     }
 
     fn with_workers(
-        start: impl Fn(PathBuf, Option<PrefetchTask>) -> Receiver<Decoded> + Send + 'static,
+        start: impl Fn(PathBuf, Option<PrefetchTask>, Arc<AtomicBool>) -> Receiver<Decoded>
+        + Send
+        + 'static,
     ) -> Self {
         Self {
             start: Box::new(start),
@@ -263,7 +281,14 @@ impl Loader {
         }
     }
 
+    fn cancel_foreground(&self) {
+        if let Some(active) = &self.active {
+            active.cancelled.store(true, Ordering::Relaxed);
+        }
+    }
+
     pub fn clear(&mut self, ctx: &egui::Context) {
+        self.cancel_foreground();
         self.content = Content::Loading;
         self.retire_display(ctx, false);
         self.wanted = None;
@@ -283,6 +308,7 @@ impl Loader {
         neighbors: Vec<PathBuf>,
         now: Instant,
     ) {
+        self.cancel_foreground();
         self.content = Content::Waiting(DELAY);
         let same_order = self.prefetch.order == order;
         self.prefetch.move_window(order, &path, neighbors);
@@ -358,8 +384,10 @@ impl Loader {
         }
         wanted.wait_for_release = None;
         let path = wanted.path.clone();
-        let result = (self.start)(path.clone(), None);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let result = (self.start)(path.clone(), None, cancelled.clone());
         self.active = Some(ForegroundJob {
+            cancelled,
             request_id: wanted.id,
             overlaps_retirement,
             job: Job { path, result },
@@ -432,12 +460,14 @@ impl Loader {
             pixels.image.clone(),
             egui::TextureOptions::LINEAR,
         );
+        let keep_pixels =
+            pixels.metadata.reduced_from.is_none() && !self.prefetch.neighbors.is_empty();
         self.displayed = Some(Displayed {
             metadata: pixels.metadata,
             dimensions: pixels.image.size,
             upload_frame: ctx.cumulative_frame_nr(),
             path: wanted.path.clone(),
-            image: (!self.prefetch.neighbors.is_empty()).then_some(pixels.image),
+            image: keep_pixels.then_some(pixels.image),
             reservation: pixels.reservation,
             decode_bytes: pixels.decode_bytes,
         });
@@ -501,7 +531,7 @@ impl Loader {
             cancelled: Arc::new(AtomicBool::new(false)),
             headroom: displayed.decode_bytes,
         };
-        let result = (self.start)(path.clone(), Some(task.clone()));
+        let result = (self.start)(path.clone(), Some(task.clone()), task.cancelled.clone());
         self.prefetch.active = Some(PrefetchJob {
             order: self.prefetch.order,
             task,
@@ -542,6 +572,7 @@ impl Loader {
 
 impl Drop for Loader {
     fn drop(&mut self) {
+        self.cancel_foreground();
         if let Some(active) = &self.prefetch.active {
             active.cancel();
         }
@@ -555,7 +586,7 @@ mod tests {
 
     fn controlled() -> (Loader, Receiver<(PathBuf, mpsc::Sender<Decoded>)>) {
         let (jobs, requests) = mpsc::channel();
-        let loader = Loader::with_workers(move |path, task| {
+        let loader = Loader::with_workers(move |path, task, _| {
             assert!(task.is_none());
             let (tx, rx) = mpsc::channel();
             jobs.send((path, tx)).unwrap();
@@ -568,12 +599,45 @@ mod tests {
 
     fn controlled_prefetch() -> (Loader, Receiver<PrefetchJob>) {
         let (jobs, requests) = mpsc::channel();
-        let loader = Loader::with_workers(move |path, task| {
+        let loader = Loader::with_workers(move |path, task, _| {
             let (tx, rx) = mpsc::channel();
             jobs.send((path, task, tx)).unwrap();
             rx
         });
         (loader, requests)
+    }
+
+    #[test]
+    fn obsolete_foreground_workers_are_cancelled_on_navigation_clear_and_drop() {
+        let ctx = egui::Context::default();
+        let now = Instant::now();
+        let (jobs, requests) = mpsc::channel();
+        let mut loader = Loader::with_workers(move |path, _, cancelled| {
+            let (tx, rx) = mpsc::channel();
+            jobs.send((path, cancelled, tx)).unwrap();
+            rx
+        });
+
+        loader.request(&ctx, "one.png".into(), now);
+        let (_, first, one) = requests.try_recv().unwrap();
+        assert!(!first.load(Ordering::Relaxed));
+        loader.request(&ctx, "two.png".into(), now);
+        assert!(first.load(Ordering::Relaxed));
+        // Even a late successful result must never replace the requested image.
+        one.send(pixels()).unwrap();
+        assert!(matches!(loader.poll(&ctx, now), Content::Waiting(_)));
+        let (path, second, two) = requests.try_recv().unwrap();
+        assert_eq!(path, PathBuf::from("two.png"));
+        assert!(!second.load(Ordering::Relaxed));
+        loader.clear(&ctx);
+        assert!(second.load(Ordering::Relaxed));
+        drop(two);
+        loader.poll(&ctx, now);
+        loader.request(&ctx, "three.png".into(), now);
+        let (_, third, _three) = requests.try_recv().unwrap();
+        assert!(!third.load(Ordering::Relaxed));
+        drop(loader);
+        assert!(third.load(Ordering::Relaxed));
     }
 
     fn window(paths: &[&str]) -> Vec<PathBuf> {
