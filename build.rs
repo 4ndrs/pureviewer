@@ -11,7 +11,9 @@ fn main() {
     let mut build = cc::Build::new();
     let source = match std::env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
         "macos" => {
-            for framework in ["ImageIO", "CoreGraphics", "CoreFoundation"] {
+            println!("cargo:rerun-if-changed=src/finder.m");
+            cc::Build::new().file("src/finder.m").compile("finder");
+            for framework in ["AppKit", "ImageIO", "CoreGraphics", "CoreFoundation"] {
                 println!("cargo:rustc-link-lib=framework={framework}");
             }
             "src/loading/image_io.c"

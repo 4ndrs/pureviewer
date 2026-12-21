@@ -31,6 +31,29 @@ repeat the build and executable install commands. The existing `pview` link
 points to the replacement. For development, run from the repository root
 with `cargo run -- path/to/image.png`.
 
+## Build the macOS app bundle
+
+From the repository root on macOS, run:
+
+```sh
+./scripts/package-macos.sh target/bundle
+```
+
+This builds the locked release executable for the Rust toolchain's host
+architecture and assembles `target/bundle/PureViewer.app`. Choose a new
+output directory for subsequent builds if it already contains that bundle.
+The source installation above remains available for terminal use.
+
+For a local installation, drag the built app to `~/Applications` in Finder.
+Open it once, then use **Open With → PureViewer** on an image or drag
+a folder onto the app icon. The bundle registers as an alternate viewer
+and leaves existing defaults in place. See [usage](usage.md) for selections
+and window controls.
+
+This is a local development build. The packaging script does not sign the
+bundle with a Developer ID or notarize it. To check a build without
+installing it, run `./scripts/check-macos-bundle.sh` on macOS.
+
 ## Register with a Linux file manager
 
 Install the command line viewer above and install `desktop-file-utils`.

@@ -10,6 +10,14 @@ With no path, click the prompt or press Command+O on macOS or Ctrl+O on
 Wayland. The picker opens one file in the same window. Cancel to return
 to the prompt.
 
+On macOS, use **Open With → PureViewer** after
+[building the app](install.md#build-the-macos-app-bundle). Each Finder
+request opens a new window, including while another image loads or is
+fullscreen. One request containing several files or folders opens a
+single selection in the order Finder supplies. Each window keeps its
+own current image, zoom and pan. Separate terminal launches still run
+as independent processes.
+
 Opening a file directly starts **single-image mode**, even for a hidden
 file. Navigation keys leave that image in place. Opening a directory starts
 **directory mode** and displays the first eligible image. PureViewer skips
@@ -70,7 +78,8 @@ applied before sizing and fitting.
 | `r` or Shift+R | Rotate 90° clockwise or counterclockwise, respectively |
 | `f` | Toggle fullscreen |
 | Escape | Leave fullscreen or dismiss an open context menu |
-| Lowercase `q` or Command+Q on macOS | Quit in either window mode |
+| Lowercase `q` or Command+W on macOS | Close the focused window, including in fullscreen. Closing the last window quits the app |
+| Command+Q on macOS | Quit the app and close all its windows |
 
 The window manager controls window movement, especially in tiled layouts.
 Escape in a window with no menu open leaves it in place.
