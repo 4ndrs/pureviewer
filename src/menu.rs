@@ -1,5 +1,5 @@
 mod about;
-use crate::{file_info::FileInfo, rotation::Turn};
+use crate::rotation::Turn;
 use eframe::egui::{self, Context, Key};
 
 #[derive(Default)]
@@ -17,8 +17,7 @@ pub enum Action {
     Actual,
     Fullscreen,
     Background,
-    CopyFilePath,
-    TogglePath,
+    ToggleFileInfo,
     About,
     Close,
 }
@@ -35,12 +34,7 @@ impl Menu {
         self.about = Some(about::About::new(ctx));
         ctx.request_repaint();
     }
-    pub fn show(
-        &mut self,
-        ctx: &Context,
-        file_info: Option<&FileInfo<'_>>,
-        show_file_path: bool,
-    ) -> Option<Action> {
+    pub fn show(&mut self, ctx: &Context, show_file_info: bool) -> Option<Action> {
         if let Some(about) = &self.about {
             if !about.show(ctx) {
                 self.about = None;
@@ -50,7 +44,6 @@ impl Menu {
             return None;
         }
         let items = [
-            (Some(Action::CopyFilePath), "Copy File Path", "", false),
             (
                 Some(Action::Rotate(Turn::Left)),
                 "Rotate Left",
@@ -80,11 +73,6 @@ impl Menu {
                 true,
             ),
         ];
-        let items = if file_info.is_some_and(|info| info.clipboard_path().is_none()) {
-            &items[1..]
-        } else {
-            &items[..]
-        };
         if let Some(pos) = ctx.input(|i| {
             i.events.iter().find_map(|e| match e {
                 egui::Event::PointerButton {
@@ -107,11 +95,11 @@ impl Menu {
                 && ctx.input(|i| {
                     i.events.iter().any(|e| {
                         matches!(e, egui::Event::Key {
-                        key: Key::P, pressed: true, repeat: false, modifiers, ..
+                        key: Key::I, pressed: true, repeat: false, modifiers, ..
                     } if modifiers.is_none())
                     })
                 }))
-            .then_some(Action::TogglePath);
+            .then_some(Action::ToggleFileInfo);
         };
         let mut action = None;
         let mut moved = false;
@@ -128,7 +116,7 @@ impl Menu {
                     if self.options_open {
                         match key {
                             Key::Escape | Key::ArrowLeft => self.options_open = false,
-                            Key::Enter => action = Some(Action::TogglePath),
+                            Key::Enter => action = Some(Action::ToggleFileInfo),
                             _ => continue,
                         }
                         break;
@@ -168,9 +156,6 @@ impl Menu {
                     egui::ScrollArea::vertical()
                         .min_scrolled_height(1.)
                         .show(ui, |ui| {
-                            if let Some(info) = file_info {
-                                info.show_header(ui);
-                            }
                             for (n, (item, label, shortcut, separator)) in
                                 items.iter().copied().enumerate()
                             {
@@ -225,18 +210,18 @@ impl Menu {
                 .fixed_pos(egui::pos2(popup_left, anchor.top()))
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        let mut checked = show_file_path;
+                        let mut checked = show_file_info;
                         ui.visuals_mut().widgets.inactive.weak_bg_fill =
                             ui.visuals().selection.bg_fill;
                         if ui
                             .add_sized(
                                 [width, 22.],
-                                egui::Checkbox::new(&mut checked, "Show File Path"),
+                                egui::Checkbox::new(&mut checked, "Show File Info"),
                             )
-                            .on_hover_text("P")
+                            .on_hover_text("I")
                             .changed()
                         {
-                            action = Some(Action::TogglePath);
+                            action = Some(Action::ToggleFileInfo);
                         }
                     });
                 });
@@ -277,7 +262,7 @@ mod tests {
                 ..Default::default()
             },
             |ctx| {
-                action = menu.show(ctx, None, false);
+                action = menu.show(ctx, false);
                 assert!(ctx.input(|i| i.events.is_empty()));
             },
         );
@@ -314,7 +299,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    menu.show(ctx, None, false);
+                    menu.show(ctx, false);
                 },
             );
             output
@@ -359,7 +344,6 @@ mod tests {
         assert_eq!(
             visible,
             [
-                "Copy File Path",
                 "Rotate Left",
                 "Rotate Right",
                 "Fit to Window",
@@ -374,7 +358,7 @@ mod tests {
     }
 
     #[test]
-    fn plain_p_toggles_the_path_and_menu_keeps_the_shortcut_to_itself() {
+    fn plain_i_toggles_file_info_and_menu_keeps_the_shortcut_to_itself() {
         let ctx = Context::default();
         let mut menu = Menu::default();
         let shortcut = |menu: &mut Menu, event: Event| {
@@ -384,32 +368,34 @@ mod tests {
                     events: vec![event],
                     ..Default::default()
                 },
-                |ctx| action = menu.show(ctx, None, false),
+                |ctx| action = menu.show(ctx, false),
             );
             action
         };
-        assert_eq!(shortcut(&mut menu, press(Key::P)), Some(Action::TogglePath));
-        let mut repeated = press(Key::P);
+        assert_eq!(
+            shortcut(&mut menu, press(Key::I)),
+            Some(Action::ToggleFileInfo)
+        );
+        let mut repeated = press(Key::I);
         if let Event::Key { repeat, .. } = &mut repeated {
             *repeat = true;
         }
         assert_eq!(shortcut(&mut menu, repeated), None);
         frame(&ctx, &mut menu, open());
-        assert_eq!(shortcut(&mut menu, press(Key::P)), None);
+        assert_eq!(shortcut(&mut menu, press(Key::I)), None);
     }
 
     #[test]
     fn arrows_and_enter_choose_viewer_actions_without_passing_keys_to_image() {
         for (index, action) in [
-            (0, Action::CopyFilePath),
-            (1, Action::Rotate(Turn::Left)),
-            (2, Action::Rotate(Turn::Right)),
-            (3, Action::Fit),
-            (4, Action::Actual),
-            (5, Action::Fullscreen),
-            (6, Action::Background),
-            (8, Action::About),
-            (9, Action::Close),
+            (0, Action::Rotate(Turn::Left)),
+            (1, Action::Rotate(Turn::Right)),
+            (2, Action::Fit),
+            (3, Action::Actual),
+            (4, Action::Fullscreen),
+            (5, Action::Background),
+            (7, Action::About),
+            (8, Action::Close),
         ] {
             let ctx = Context::default();
             let mut menu = Menu::default();
@@ -426,7 +412,7 @@ mod tests {
             let ctx = Context::default();
             let mut menu = Menu::default();
             assert_eq!(frame(&ctx, &mut menu, open()), None);
-            for _ in 0..7 {
+            for _ in 0..6 {
                 assert_eq!(frame(&ctx, &mut menu, press(Key::ArrowDown)), None);
             }
             assert_eq!(frame(&ctx, &mut menu, press(open_key)), None);
@@ -434,7 +420,7 @@ mod tests {
             assert_eq!(frame(&ctx, &mut menu, press(open_key)), None);
             assert_eq!(
                 frame(&ctx, &mut menu, press(Key::Enter)),
-                Some(Action::TogglePath)
+                Some(Action::ToggleFileInfo)
             );
         }
     }
@@ -454,7 +440,7 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ctx| action = menu.show(ctx, None, true),
+                |ctx| action = menu.show(ctx, true),
             );
             (output, action)
         };
@@ -475,14 +461,17 @@ mod tests {
         draw(vec![open()]);
         draw(vec![]);
         let output = draw(vec![]).0;
-        assert!(label_center(draw(vec![]).0, "Show File Path").is_none());
+        assert!(label_center(draw(vec![]).0, "Show File Info").is_none());
         let options = label_center(output, "Options").unwrap();
         draw(vec![Event::PointerMoved(options), button(options, true)]);
         assert_eq!(draw(vec![button(options, false)]).1, None);
         draw(vec![]);
-        let path = label_center(draw(vec![]).0, "Show File Path").unwrap();
+        let path = label_center(draw(vec![]).0, "Show File Info").unwrap();
         draw(vec![Event::PointerMoved(path), button(path, true)]);
-        assert_eq!(draw(vec![button(path, false)]).1, Some(Action::TogglePath));
+        assert_eq!(
+            draw(vec![button(path, false)]).1,
+            Some(Action::ToggleFileInfo)
+        );
     }
 
     #[test]
@@ -506,7 +495,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    assert_eq!(menu.show(ctx, None, false), None);
+                    assert_eq!(menu.show(ctx, false), None);
                     assert!(ctx.input(|i| i.key_pressed(Key::ArrowRight)));
                 },
             );
@@ -543,11 +532,11 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    action = menu.show(ctx, None, false);
+                    action = menu.show(ctx, false);
                 },
             );
         }
-        assert_eq!(action, Some(Action::CopyFilePath));
+        assert_eq!(action, Some(Action::Rotate(Turn::Left)));
     }
 
     #[test]
@@ -568,7 +557,7 @@ mod tests {
                         ..Default::default()
                     },
                     |ctx| {
-                        assert_eq!(menu.show(ctx, None, false), None);
+                        assert_eq!(menu.show(ctx, false), None);
                         target =
                             ctx.input(|i| view.update(vec2(800., 600.), window, 1., &i.events));
                     },
@@ -620,7 +609,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    assert_eq!(menu.show(ctx, None, false), None);
+                    assert_eq!(menu.show(ctx, false), None);
                     assert!(
                         ctx.input(|i| i.events.iter().all(|e| matches!(e, Event::PointerMoved(_))))
                     );
@@ -694,7 +683,7 @@ mod tests {
                 ..Default::default()
             },
             |ctx| {
-                menu.show(ctx, None, false);
+                menu.show(ctx, false);
                 assert!(ctx.input(|i| i.key_pressed(Key::ArrowRight)));
             },
         );

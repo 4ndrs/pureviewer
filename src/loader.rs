@@ -238,10 +238,6 @@ impl Loader {
     pub fn file_info(&self) -> Option<FileInfo<'_>> {
         let displayed = self.displayed.as_ref()?;
         Some(FileInfo {
-            filename: displayed
-                .path
-                .file_name()
-                .unwrap_or(displayed.path.as_os_str()),
             dimensions: displayed.dimensions,
             source: &displayed.metadata,
         })
