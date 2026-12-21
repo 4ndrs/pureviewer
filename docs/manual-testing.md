@@ -56,6 +56,13 @@ for release-candidate results.
    yellow comes before or after the two images from the directory.
    Repeat the drop onto a fresh empty window.
 
+9. Open a directory with `pview -r path/to/directory` containing `2/photo.png`
+   and `10.png`. Confirm that `2/photo.png` is first and that a plain launch of
+   the same directory opens only its directly contained images. On a slow
+   mounted share, drop a local file or close the viewer while recursive
+   discovery is pending. Late discovery results should leave the replacement
+   image alone.
+
 ## Window, zoom, and context menu
 
 1. Open a bright, opaque image against a dark desktop. Compare initial
