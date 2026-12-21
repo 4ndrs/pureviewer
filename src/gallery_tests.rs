@@ -1361,6 +1361,17 @@ fn gallery_drag_respects_scrolled_partial_rows_gaps_and_menu_dismissal() {
     let empty = egui::pos2(700., 200.);
     let gap = egui::pos2(272., 50.);
     let tile = egui::pos2(275., 50.);
+    let page = |y| Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Page,
+        delta: egui::vec2(0., y),
+        modifiers: Default::default(),
+    };
+    assert!(!frame(
+        &mut v,
+        vec![primary(empty, true), page(1.), primary(empty, false)]
+    ));
+    assert!(v.gallery.visible);
+    frame(&mut v, vec![page(-1.)]);
     for (start, end) in [(empty, empty), (gap, tile)] {
         assert!(frame(&mut v, vec![primary(start, true)]));
         assert!(!frame(&mut v, vec![primary(end, false)]));

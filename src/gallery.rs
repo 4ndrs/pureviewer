@@ -213,7 +213,20 @@ impl Gallery {
         let limits = ctx.options(|o| o.input_options);
         let mut start_drag = false;
         let click = ctx.input(|input| {
-            for event in &input.events {
+            // The grid already reflects all wheel events in this frame.
+            // Earlier presses cannot safely target that layout.
+            let events = match input
+                .events
+                .iter()
+                .rposition(|e| matches!(e, Event::MouseWheel { .. }))
+            {
+                Some(wheel) => {
+                    self.pressed_cell = None;
+                    &input.events[wheel + 1..]
+                }
+                None => &input.events[..],
+            };
+            for event in events {
                 match *event {
                     Event::PointerButton {
                         button: egui::PointerButton::Primary,
