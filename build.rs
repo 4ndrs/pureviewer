@@ -1,4 +1,13 @@
 fn main() {
+    let mut jpeg = cc::Build::new();
+    let include = std::env::var_os("DEP_JPEG_INCLUDE").expect("bundled JPEG headers");
+    for path in std::env::split_paths(&include) {
+        jpeg.include(path);
+    }
+    println!("cargo:rerun-if-changed=src/loading/reduced_jpeg.c");
+    jpeg.file("src/loading/reduced_jpeg.c")
+        .compile("pureviewer_reduced_jpeg");
+
     let mut build = cc::Build::new();
     let source = match std::env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
         "macos" => {

@@ -1,3 +1,8 @@
+#[cfg(unix)]
+mod jpeg;
+#[cfg(unix)]
+pub(super) use jpeg::jpeg;
+
 use super::{ImageMetadata, LoadError, check_cancelled, reserve};
 use crate::memory::{Budget, Reservation};
 use image::{DynamicImage, RgbaImage, metadata::Orientation};

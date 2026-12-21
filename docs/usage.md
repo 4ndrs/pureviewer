@@ -89,6 +89,11 @@ error placeholder with a broken-image symbol, a reason, and the filename.
 Empty or unreadable directories also report a reason. Window controls stay
 available, and you can navigate past failed entries in a directory or selection.
 
+When a supported JPEG or PNG exceeds the memory budget or texture size limit,
+PureViewer can display a reduced image. File Info labels the result and shows
+its displayed and original dimensions. The reduced image is the final result
+for that open.
+
 ## About PureViewer
 
 Open **About PureViewer** from the image context menu to see the version,
@@ -165,5 +170,3 @@ background_color = "#000000"
 Valid background names are `black`, `white`, `checkerboard`, `transparent`,
 and `custom`. Use a `#RRGGBB` value for `background_color`. The last custom
 color stays available when switching modes.
-
-If a PNG exceeds the memory budget or texture size limit, PureViewer can display a reduced image. File Info labels the result and shows its displayed and original dimensions. Interlaced and animated PNGs do not use this fallback.

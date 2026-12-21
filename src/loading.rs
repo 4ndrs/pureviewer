@@ -179,8 +179,13 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
         .into_decoder()
         .map_err(|error| decode_error(path, error))?;
     let (width, height) = decoder.dimensions();
+    let compressed = input_reservation.as_ref().map_or(0, Reservation::bytes);
     let estimate = estimated_bytes(width, height, decoder.color_type())
-        .filter(|&bytes| bytes <= budget.limit())
+        .filter(|&bytes| {
+            bytes
+                .checked_add(compressed)
+                .is_some_and(|total| total <= budget.limit())
+        })
         .ok_or_else(|| LoadError::new(path, "Image too large"))?;
     limits
         .reserve(decoder.total_bytes())
@@ -259,6 +264,7 @@ pub fn load_reserved(
         max_side,
         budget,
         &Default::default(),
+        true,
         std::convert::identity,
     )
 }
@@ -269,9 +275,8 @@ pub fn load_cancelable(
     budget: &Budget,
     cancelled: &AtomicBool,
 ) -> Result<(image::RgbaImage, Reservation, ImageMetadata), LoadError> {
-    load_with_reader(path, max_side, budget, cancelled, |file| CancelableFile {
-        file,
-        cancelled,
+    load_with_reader(path, max_side, budget, cancelled, false, |file| {
+        CancelableFile { file, cancelled }
     })
 }
 
@@ -280,6 +285,7 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
     max_side: usize,
     budget: &Budget,
     cancelled: &AtomicBool,
+    allow_reduced: bool,
     read_file: impl Fn(std::fs::File) -> R,
 ) -> Result<(image::RgbaImage, Reservation, ImageMetadata), LoadError> {
     let check = || check_cancelled(cancelled).map_err(|_| LoadError::new(path, "Decode cancelled"));
@@ -309,8 +315,19 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
     };
     let source = match open(path, format, max_side, budget, &read_file) {
         Ok(source) => source,
+        #[cfg(unix)]
         Err(error)
-            if error.reason == "Image too large" && format == Some(image::ImageFormat::Png) =>
+            if allow_reduced
+                && error.reason == "Image too large"
+                && format == Some(image::ImageFormat::Jpeg) =>
+        {
+            check()?;
+            return reduced::jpeg(path, max_side, budget, cancelled);
+        }
+        Err(error)
+            if allow_reduced
+                && error.reason == "Image too large"
+                && format == Some(image::ImageFormat::Png) =>
         {
             check()?;
             let file =
@@ -368,6 +385,85 @@ fn an_oversized_png_loads_within_the_texture_limit() {
     assert_eq!(pixels.dimensions(), (2, 2));
     assert_eq!(metadata.reduced_from, Some([4, 4]));
     assert_eq!(pixels.get_pixel(1, 1).0, [255, 0, 0, 255]);
+}
+
+#[test]
+fn reduced_png_keeps_exif_orientation_and_oriented_source_dimensions() {
+    let path = Path::new("tests/images/corners-rotate.png");
+    let (pixels, _, metadata) = load_reserved(path, 2, &Budget::new(BUDGET)).unwrap();
+    assert_eq!(pixels.dimensions(), (1, 2));
+    assert_eq!(metadata.reduced_from, Some([2, 3]));
+    assert_eq!(pixels.get_pixel(0, 0)[0], 40);
+    assert_eq!(pixels.get_pixel(0, 1)[0], 60);
+}
+
+#[test]
+fn reduced_decode_respects_a_budget_too_small_for_codec_buffers() {
+    let budget = Budget::new(1 << 20);
+    for filename in ["tests/images/red.jpg", "tests/images/red.png"] {
+        let path = Path::new(filename);
+        let error = load_reserved(path, 2, &budget).err().unwrap();
+        assert!(error.budget_shortfall.is_some(), "{filename}: {error:?}");
+        assert!(budget.try_reserve(budget.limit()).is_ok());
+    }
+}
+
+#[test]
+fn an_oversized_jpeg_decodes_scaled_to_the_texture_limit() {
+    let path = Path::new("tests/images/red.jpg");
+    let (pixels, _, metadata) = load_reserved(path, 2, &Budget::new(BUDGET)).unwrap();
+    assert_eq!(pixels.dimensions(), (2, 2));
+    assert_eq!(metadata.reduced_from, Some([4, 4]));
+    let [red, green, blue, alpha] = pixels.get_pixel(1, 1).0;
+    assert!(red > 240 && green < 15 && blue < 15 && alpha == 255);
+}
+
+#[test]
+fn jpeg_reduces_when_the_file_and_full_pixels_exceed_the_budget_together() {
+    let fixture = tempfile::Builder::new().suffix(".jpg").tempfile().unwrap();
+    let path = fixture.path();
+    image::RgbImage::from_pixel(640, 320, image::Rgb([200, 30, 50]))
+        .save(path)
+        .unwrap();
+    // Trailing bytes are legal after JPEG's EOI but the full decoder keeps them.
+    fixture.as_file().set_len(600_000).unwrap();
+    let budget = Budget::new(4 << 20);
+    assert!(estimated_bytes(640, 320, image::ColorType::Rgb8).unwrap() < budget.limit());
+    assert!(fixture.as_file().metadata().unwrap().len() * 2 < budget.limit());
+    let (pixels, _, metadata) = load_reserved(path, 8192, &budget).unwrap();
+    assert_eq!(pixels.dimensions(), (320, 160));
+    assert_eq!(metadata.reduced_from, Some([640, 320]));
+}
+
+#[test]
+fn speculative_capacity_does_not_create_a_reduced_image() {
+    let path = Path::new("tests/images/red.jpg");
+    let budget = Budget::new(BUDGET);
+    let error = load_cancelable(path, 2, &budget, &AtomicBool::new(false))
+        .err()
+        .unwrap();
+    assert_eq!(error.reason, "Image too large");
+    let (_, _, metadata) = load_reserved(path, 2, &budget).unwrap();
+    assert_eq!(metadata.reduced_from, Some([4, 4]));
+}
+
+#[test]
+fn reduced_jpeg_and_png_reject_truncated_pixels() {
+    for (name, data) in [
+        (
+            "red.jpg",
+            include_bytes!("../tests/images/red.jpg").as_slice(),
+        ),
+        (
+            "red.png",
+            include_bytes!("../tests/images/red.png").as_slice(),
+        ),
+    ] {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join(name);
+        std::fs::write(&path, &data[..data.len() - 13]).unwrap();
+        assert!(load(&path, 2).is_err(), "{name}");
+    }
 }
 
 #[test]

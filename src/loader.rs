@@ -431,12 +431,14 @@ impl Loader {
             pixels.image.clone(),
             egui::TextureOptions::LINEAR,
         );
+        let keep_pixels =
+            pixels.metadata.reduced_from.is_none() && !self.prefetch.neighbors.is_empty();
         self.displayed = Some(Displayed {
             metadata: pixels.metadata,
             dimensions: pixels.image.size,
             upload_frame: ctx.cumulative_frame_nr(),
             path: wanted.path.clone(),
-            image: (!self.prefetch.neighbors.is_empty()).then_some(pixels.image),
+            image: keep_pixels.then_some(pixels.image),
             reservation: pixels.reservation,
             decode_bytes: pixels.decode_bytes,
         });
