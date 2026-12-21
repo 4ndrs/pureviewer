@@ -61,6 +61,7 @@ PureViewer name in the app menu. The Dock shows the kitten icon while it runs.
 
 The File Info panel can load a Japanese font from macOS or Fontconfig on
 Linux when a path uses characters absent from the default fonts. On Gentoo,
-install a Japanese-capable font and make it visible to Fontconfig if those
-characters appear as missing glyphs. The system font's coverage determines
-which characters the panel can display.
+the fallback uses the `fc-match` command to find an installed Japanese
+outline font. If those characters appear as missing glyphs, verify that
+Fontconfig can find such a font. Its coverage determines which characters
+the panel can display.

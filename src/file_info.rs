@@ -37,10 +37,13 @@ impl FileInfo<'_> {
 pub struct Hud {
     fonts: fonts::Fallback,
     capture_primary: bool,
+    dismissing_with_pointer: bool,
 }
 
 impl Hud {
-    pub fn show(&mut self, ctx: &Context, info: &FileInfo<'_>) {
+    pub fn show(&mut self, ctx: &Context, info: &FileInfo<'_>, menu_active: bool) {
+        let interactive = !menu_active && !self.dismissing_with_pointer;
+        self.dismissing_with_pointer = !interactive && ctx.input(|i| i.pointer.primary_down());
         let max_width = (ctx.content_rect().width() - 34.).clamp(1., 540.);
         let area = egui::Area::new("file info hud".into())
             .order(egui::Order::Middle)
@@ -78,25 +81,52 @@ impl Hud {
                             egui::Layout::top_down(egui::Align::Min)
                         };
                         ui.with_layout(row, |ui| {
-                            if let Some(path) = path {
-                                let mut job = egui::text::LayoutJob::simple(
-                                    path.into_owned(),
-                                    font,
-                                    Color32::WHITE,
-                                    ui.available_width(),
-                                );
-                                job.wrap.max_rows = 2;
-                                let label = egui::Label::new(job).selectable(false);
-                                if let Some(path) = info.clipboard_path() {
-                                    let response = ui
-                                        .add(label.sense(Sense::click()))
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if let Some(path) = &info.source.absolute_path {
+                                let full = path.to_string_lossy();
+                                let job_for = |text| {
+                                    let mut job = egui::text::LayoutJob::simple(
+                                        text,
+                                        font.clone(),
+                                        Color32::WHITE,
+                                        ui.available_width(),
+                                    );
+                                    job.wrap.max_rows = 2;
+                                    job
+                                };
+                                let mut galley = ui.painter().layout_job(job_for(full.to_string()));
+                                let shortened = galley.elided;
+                                if shortened && let Some(filename) = path.file_name() {
+                                    galley = ui.painter().layout_job(job_for(format!(
+                                        "…/{}",
+                                        filename.to_string_lossy()
+                                    )));
+                                }
+
+                                let clipboard = info.clipboard_path().filter(|_| interactive);
+                                let label = egui::Label::new(galley)
+                                    .selectable(false)
+                                    .show_tooltip_when_elided(false);
+                                let response = if clipboard.is_some() {
+                                    ui.add(label.sense(Sense::click()))
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                } else {
+                                    ui.add(label)
+                                };
+                                if shortened && interactive {
+                                    response.clone().on_hover_ui(|ui| {
+                                        ui.set_max_width(360.);
+                                        ui.add(
+                                            egui::Label::new(full.as_ref())
+                                                .wrap()
+                                                .selectable(false),
+                                        );
+                                    });
+                                }
+                                if let Some(path) = clipboard {
                                     if response.clicked() {
                                         ctx.copy_text(path.to_owned());
                                     }
                                     response.surrender_focus();
-                                } else {
-                                    ui.add(label);
                                 }
                             }
                             ui.add(
@@ -113,10 +143,6 @@ impl Hud {
 
         // The image view consumes raw pointer events after the HUD handles its widgets.
         ctx.input_mut(|input| {
-            let hovered = input
-                .pointer
-                .hover_pos()
-                .is_some_and(|p| area.response.rect.contains(p));
             input.events.retain(|event| match event {
                 Event::PointerButton {
                     pos,
@@ -132,7 +158,6 @@ impl Hud {
                     };
                     !captured
                 }
-                Event::MouseWheel { .. } | Event::Zoom(_) => !hovered,
                 _ => true,
             });
         });
@@ -146,7 +171,7 @@ mod tests {
 
     #[test]
     fn hud_wraps_at_window_corner_and_copies_without_changing_view() {
-        let path = "/Volumes/Pictures/album of summer images/very long names/été avec des amis.png";
+        let path = "/Volumes/Pictures/album of summer images/a holiday with long directory names/another even longer nested folder/été avec des amis.png";
         let info = ImageMetadata {
             absolute_path: Some(path.into()),
             format: Some("PNG"),
@@ -156,9 +181,10 @@ mod tests {
             dimensions: [32, 24],
             source: &info,
         };
-        let window = Rect::from_min_size(Pos2::ZERO, vec2(200., 140.));
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(200., 370.));
         let ctx = Context::default();
         let mut hud = Hud::default();
+        let mut menu = crate::menu::Menu::default();
         let mut view = crate::view::View::default();
         let mut draw = |events| {
             let mut view_rect = Rect::NOTHING;
@@ -169,7 +195,9 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    hud.show(ctx, &info);
+                    let menu_was_open = menu.is_open();
+                    menu.show(ctx, true);
+                    hud.show(ctx, &info, menu_was_open || menu.is_open());
                     view_rect = ctx.input(|i| view.update(vec2(800., 600.), window, 1., &i.events));
                     assert!(!view.take_window_drag());
                 },
@@ -183,14 +211,20 @@ mod tests {
             .shapes
             .into_iter()
             .find_map(|s| match s.shape {
-                Shape::Text(text) if text.galley.text() == path => Some(text),
+                Shape::Text(text) if text.galley.text().starts_with('…') => Some(text),
                 _ => None,
             })
             .unwrap();
         let bounds = overlay.visual_bounding_rect();
-        assert!(overlay.galley.rows.len() > 1);
+        let visible = overlay
+            .galley
+            .rows
+            .iter()
+            .flat_map(|row| row.glyphs.iter().map(|glyph| glyph.chr))
+            .collect::<String>();
+        assert!(visible.contains("été avec des amis.png"), "{visible}");
         assert!(window.contains_rect(bounds));
-        assert!(bounds.left() < 24. && bounds.bottom() > 95.);
+        assert!(bounds.left() < 24. && bounds.bottom() > window.bottom() - 45.);
         let pointer = bounds.left_top() + vec2(12., 3.);
         let click = |pressed| Event::PointerButton {
             pos: pointer,
@@ -198,16 +232,21 @@ mod tests {
             pressed,
             modifiers: Modifiers::NONE,
         };
+        let menu_button = |pressed| Event::PointerButton {
+            pos: egui::pos2(100., 12.),
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        draw(vec![menu_button(true)]);
+        draw(vec![menu_button(false)]);
+        draw(vec![Event::PointerMoved(pointer), click(true)]);
+        let (dismissed, _) = draw(vec![click(false)]);
+        assert!(dismissed.platform_output.commands.is_empty());
+        draw(vec![]);
         let (_, after_press) = draw(vec![Event::PointerMoved(pointer), click(true)]);
         assert_eq!(before, after_press);
-        let (output, after_release) = draw(vec![
-            click(false),
-            Event::MouseWheel {
-                unit: MouseWheelUnit::Line,
-                delta: vec2(0., 1.),
-                modifiers: Modifiers::NONE,
-            },
-        ]);
+        let (output, after_release) = draw(vec![click(false)]);
         assert_eq!(before, after_release);
         assert!(
             output
@@ -215,6 +254,12 @@ mod tests {
                 .commands
                 .contains(&OutputCommand::CopyText(path.into()))
         );
+        let (_, zoomed) = draw(vec![Event::MouseWheel {
+            unit: MouseWheelUnit::Line,
+            delta: vec2(0., 1.),
+            modifiers: Modifiers::NONE,
+        }]);
+        assert!(zoomed.width() > before.width());
         assert!(!ctx.wants_keyboard_input());
     }
 

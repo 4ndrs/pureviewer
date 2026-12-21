@@ -196,6 +196,7 @@ impl eframe::App for Viewer {
         }
 
         self.background.interact(ctx);
+        let menu_was_open = self.menu.is_open();
         if !self.initial_load
             && self.loader.showing_image()
             && let Ok(Some(session)) = &mut self.session
@@ -315,7 +316,8 @@ impl eframe::App for Viewer {
         if self.show_file_info
             && let Some(info) = self.loader.file_info()
         {
-            self.file_info_hud.show(ctx, &info);
+            self.file_info_hud
+                .show(ctx, &info, menu_was_open || self.menu.is_open());
         }
         let rotation = session.rotation();
         let target = ctx.input(|input| {

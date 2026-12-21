@@ -30,6 +30,10 @@ fn pointer_tracking(event: &egui::Event) -> bool {
 }
 
 impl Menu {
+    pub fn is_open(&self) -> bool {
+        self.position.is_some() || self.about.is_some()
+    }
+
     pub fn open_about(&mut self, ctx: &Context) {
         self.about = Some(about::About::new(ctx));
         ctx.request_repaint();

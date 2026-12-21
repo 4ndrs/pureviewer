@@ -67,7 +67,7 @@ fn system_font() -> Option<(PathBuf, u32)> {
         .args([
             "-f",
             "%{file}\\n%{index}\\n%{lang}\\n",
-            "sans-serif:lang=ja:charset=732b",
+            "sans-serif:lang=ja:charset=732b:outline=true",
         ])
         .output()
         .ok()?;
