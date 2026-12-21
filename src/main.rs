@@ -241,6 +241,7 @@ impl ViewerConfig {
             picker: Default::default(),
             recent: recent::Recent::new(ctx, viewport, self.budget.clone(), self.store.clone()),
             initial_load: true,
+            retry_after_gallery: false,
             requested_size: false,
             background: background::Canvas::new(self.alpha, background, custom),
         }
@@ -263,6 +264,7 @@ struct Viewer {
     picker: empty::Picker,
     recent: recent::Recent,
     initial_load: bool,
+    retry_after_gallery: bool,
     requested_size: bool,
     background: background::Canvas,
 }
@@ -435,6 +437,7 @@ impl Viewer {
             }
         };
         if !self.gallery.visible && !menu_was_open && !self.menu.is_open() && gallery::toggle(ctx) {
+            let retiring = self.loader.showing_image();
             self.loader.clear(ctx);
             self.recent.no_current_image();
             session.view.cancel_pan();
@@ -442,12 +445,17 @@ impl Viewer {
             self.requested_size = true;
             self.gallery.visible = true;
             self.gallery.reveal();
+            if retiring {
+                ctx.request_repaint();
+                return;
+            }
         } else if self.gallery.visible && gallery::toggle(ctx) {
             self.gallery.close(ctx);
+            return;
         }
         if self.gallery.visible {
             self.loader.poll(ctx, Instant::now());
-            self.gallery.draw(ctx, session);
+            self.gallery.draw(ctx, session, self.loader.draining());
             return;
         }
         let mut changed = std::mem::take(&mut self.initial_load);
@@ -464,6 +472,7 @@ impl Viewer {
         }
         if changed {
             let [backward, forward] = self.prefetch;
+            self.retry_after_gallery = self.gallery.draining();
             self.loader.request_window(
                 ctx,
                 session.order_id,
@@ -481,6 +490,15 @@ impl Viewer {
         }
         let texture = match self.loader.poll(ctx, Instant::now()) {
             Content::Image(texture) => texture,
+            Content::Error(error)
+                if error.budget_shortfall.is_some()
+                    && self.retry_after_gallery
+                    && !self.gallery.draining() =>
+            {
+                self.initial_load = true;
+                ctx.request_repaint();
+                return;
+            }
             Content::Error(error) => return placeholder::show(ctx, error),
             Content::Waiting(delay) => {
                 ctx.request_repaint_after(*delay);
@@ -674,122 +692,4 @@ fn gallery_accepts_recursive_and_streamed_sources() {
 }
 
 #[cfg(test)]
-mod gallery_tests {
-    use super::*;
-    use egui::{Event, Key};
-    fn viewer(ctx: &egui::Context, store: Option<pureviewer::preferences::Store>) -> Viewer {
-        let config = ViewerConfig {
-            store,
-            budget: memory::Budget::new(32 << 20),
-            prefetch: [0; 2],
-            alpha: false,
-        };
-        let mut viewer = config.viewer(ctx, egui::ViewportId::ROOT);
-        viewer.session = OpenPaths::new(
-            "one".into(),
-            vec!["two".into(), "three".into(), "one".into()],
-            Depth::Shallow,
-        )
-        .open(&Default::default())
-        .map(Some);
-        viewer
-    }
-    fn draw(ctx: &egui::Context, viewer: &mut Viewer, keys: &[Key]) {
-        let mut input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(512., 256.),
-            )),
-            ..Default::default()
-        };
-        for &key in keys {
-            for pressed in [true, false] {
-                input.events.push(Event::Key {
-                    key,
-                    pressed,
-                    physical_key: None,
-                    repeat: false,
-                    modifiers: Default::default(),
-                })
-            }
-        }
-        let _ = ctx.run(input, |ctx| viewer.draw(ctx, None));
-    }
-    #[test]
-    fn gallery_enter_opens_selected_row_and_return_tracks_current_image() {
-        let ctx = egui::Context::default();
-        let mut v = viewer(&ctx, None);
-        draw(&ctx, &mut v, &[Key::G]);
-        draw(&ctx, &mut v, &[Key::ArrowDown, Key::Enter]);
-        assert_eq!(
-            v.session.as_ref().unwrap().as_ref().unwrap().current(),
-            std::path::Path::new("three")
-        );
-        draw(&ctx, &mut v, &[Key::ArrowRight]);
-        draw(&ctx, &mut v, &[Key::G]);
-        draw(&ctx, &mut v, &[Key::ArrowUp, Key::Enter]);
-        assert_eq!(
-            v.session.as_ref().unwrap().as_ref().unwrap().current(),
-            std::path::Path::new("two")
-        );
-    }
-
-    #[test]
-    fn gallery_saves_size_within_bounds() {
-        let dir = tempfile::tempdir().unwrap();
-        let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
-        let ctx = egui::Context::default();
-        let mut v = viewer(&ctx, Some(store.clone()));
-        draw(&ctx, &mut v, &[Key::G, Key::Plus]);
-        assert_eq!(store.read().unwrap().thumbnail_size, 320);
-        draw(&ctx, &mut v, &[Key::Minus; 6]);
-        assert_eq!(store.read().unwrap().thumbnail_size, 128);
-        draw(&ctx, &mut v, &[Key::Plus; 8]);
-        assert_eq!(store.read().unwrap().thumbnail_size, 512);
-    }
-
-    #[test]
-    fn gallery_only_uploads_visible_cells_and_releases_textures_on_exit() {
-        let ctx = egui::Context::default();
-        let mut v = viewer(&ctx, None);
-        let file = PathBuf::from("tests/images/corners-rotate.png");
-        v.session = OpenPaths::new(file.clone(), vec!["missing".into(), file], Depth::Shallow)
-            .open(&Default::default())
-            .map(Some);
-        draw(&ctx, &mut v, &[Key::G]);
-        let mut uploads = vec![];
-        for _ in 0..100 {
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(512., 256.),
-                )),
-                ..Default::default()
-            };
-            let out = ctx.run(input, |ctx| v.draw(ctx, None));
-            uploads.extend(
-                out.textures_delta
-                    .set
-                    .into_iter()
-                    .filter(|(_, d)| d.image.size() == [2, 2])
-                    .map(|(id, _)| id),
-            );
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        assert_eq!(uploads.len(), 1);
-        let out = ctx.run(
-            egui::RawInput {
-                events: vec![Event::Key {
-                    key: Key::G,
-                    pressed: true,
-                    physical_key: None,
-                    repeat: false,
-                    modifiers: Default::default(),
-                }],
-                ..Default::default()
-            },
-            |ctx| v.draw(ctx, None),
-        );
-        assert!(out.textures_delta.free.contains(&uploads[0]));
-    }
-}
+mod gallery_tests;

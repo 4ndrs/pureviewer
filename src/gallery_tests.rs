@@ -1,0 +1,353 @@
+use super::*;
+use egui::{Event, Key};
+fn viewer(ctx: &egui::Context, store: Option<pureviewer::preferences::Store>) -> Viewer {
+    let config = ViewerConfig {
+        store,
+        budget: memory::Budget::new(32 << 20),
+        prefetch: [0; 2],
+        alpha: false,
+    };
+    let mut viewer = config.viewer(ctx, egui::ViewportId::ROOT);
+    viewer.session = OpenPaths::new(
+        "one".into(),
+        vec!["two".into(), "three".into(), "one".into()],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
+    viewer
+}
+fn draw(ctx: &egui::Context, viewer: &mut Viewer, keys: &[Key]) {
+    let mut input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(512., 256.),
+        )),
+        ..Default::default()
+    };
+    for &key in keys {
+        for pressed in [true, false] {
+            input.events.push(Event::Key {
+                key,
+                pressed,
+                physical_key: None,
+                repeat: false,
+                modifiers: Default::default(),
+            })
+        }
+    }
+    let _ = ctx.run(input, |ctx| viewer.draw(ctx, None));
+}
+#[test]
+fn gallery_enter_opens_selected_row_and_return_tracks_current_image() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::ArrowDown, Key::Enter]);
+    assert_eq!(
+        v.session.as_ref().unwrap().as_ref().unwrap().current(),
+        std::path::Path::new("three")
+    );
+    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::ArrowUp, Key::Enter]);
+    assert_eq!(
+        v.session.as_ref().unwrap().as_ref().unwrap().current(),
+        std::path::Path::new("two")
+    );
+}
+
+#[test]
+fn gallery_saves_size_within_bounds() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    draw(&ctx, &mut v, &[Key::G, Key::Plus]);
+    drop(v);
+    assert_eq!(store.read().unwrap().thumbnail_size, 320);
+    let mut v = viewer(&ctx, Some(store.clone()));
+    draw(&ctx, &mut v, &[Key::G, Key::Minus]);
+    drop(v);
+    assert_eq!(store.read().unwrap().thumbnail_size, 256);
+    for (key, size) in [(Key::Minus, 128), (Key::Plus, 512)] {
+        let mut v = viewer(&ctx, Some(store.clone()));
+        draw(&ctx, &mut v, &[Key::G]);
+        draw(&ctx, &mut v, &[key; 8]);
+        drop(v);
+        assert_eq!(store.read().unwrap().thumbnail_size, size);
+    }
+}
+
+#[test]
+fn gallery_only_uploads_visible_cells_and_releases_textures_on_exit() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let file = PathBuf::from("tests/images/corners-rotate.png");
+    v.session = OpenPaths::new(file.clone(), vec!["missing".into(), file], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    draw(&ctx, &mut v, &[Key::G]);
+    let mut uploads = vec![];
+    for _ in 0..100 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(512., 256.),
+            )),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| v.draw(ctx, None));
+        uploads.extend(
+            out.textures_delta
+                .set
+                .into_iter()
+                .filter(|(_, d)| d.image.size() == [2, 2])
+                .map(|(id, _)| id),
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert_eq!(uploads.len(), 1);
+    let out = ctx.run(
+        egui::RawInput {
+            events: vec![Event::Key {
+                key: Key::G,
+                pressed: true,
+                physical_key: None,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        },
+        |ctx| v.draw(ctx, None),
+    );
+    assert!(out.textures_delta.free.contains(&uploads[0]));
+}
+
+#[test]
+fn gallery_keeps_position_while_stdin_appends_and_opens_clicked_occurrence() {
+    use std::{
+        io::{BufReader, Write},
+        os::unix::net::UnixStream,
+    };
+    let (read, mut send) = UnixStream::pair().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(None);
+    v.stdin = Some(path_stream::PathStream::start(&ctx, 0, move || {
+        BufReader::new(read)
+    }));
+    let wait_for = |v: &mut Viewer, n| {
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            draw(&ctx, v, &[]);
+            if let Ok(Some(s)) = &v.session
+                && s.images().len() == n
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    };
+    send.write_all(b"first\0second\0first\0fourth\0").unwrap();
+    wait_for(&mut v, 4);
+    draw(&ctx, &mut v, &[Key::ArrowDown]);
+    send.write_all(b"fifth\0").unwrap();
+    wait_for(&mut v, 5);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 2);
+    let pos = egui::pos2(350., 120.);
+    let mut events = vec![Event::PointerMoved(pos)];
+    for pressed in [true, false] {
+        events.push(Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        });
+    }
+    let _ = ctx.run(
+        egui::RawInput {
+            events,
+            ..Default::default()
+        },
+        |ctx| v.draw(ctx, None),
+    );
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 3);
+    assert!(!v.gallery.visible);
+}
+
+#[test]
+fn gallery_reveals_selection_after_fast_scroll_and_narrow_resize() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    let mut events = vec![Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0., -50.),
+        modifiers: Default::default(),
+    }];
+    for width in [512., 100.] {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(width, 100.),
+            )),
+            events: std::mem::take(&mut events),
+            ..Default::default()
+        };
+        let _ = ctx.run(input, |ctx| v.draw(ctx, None));
+    }
+    let pos = egui::pos2(50., 50.);
+    let events = [true, false]
+        .map(|pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        })
+        .to_vec();
+    let _ = ctx.run(
+        egui::RawInput {
+            events,
+            ..Default::default()
+        },
+        |ctx| v.draw(ctx, None),
+    );
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
+    assert!(!v.gallery.visible);
+}
+
+#[test]
+fn gallery_and_viewer_can_reuse_a_tight_budget_after_texture_retirement() {
+    let dir = tempfile::tempdir().unwrap();
+    let large = dir.path().join("large.bmp");
+    let small = dir.path().join("small.bmp");
+    image::RgbaImage::new(512, 512).save(&large).unwrap();
+    image::RgbaImage::new(256, 256).save(&small).unwrap();
+    let ctx = egui::Context::default();
+    let config = ViewerConfig {
+        store: None,
+        budget: memory::Budget::new(5 << 20),
+        prefetch: [0; 2],
+        alpha: false,
+    };
+    let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+    v.session = OpenPaths::new(large, vec![small.clone(), small], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    let mut frame = |toggle| {
+        let mut input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(768., 256.),
+            )),
+            ..Default::default()
+        };
+        if toggle {
+            for pressed in [true, false] {
+                input.events.push(Event::Key {
+                    key: Key::G,
+                    pressed,
+                    physical_key: None,
+                    repeat: false,
+                    modifiers: Default::default(),
+                });
+            }
+        }
+        let out = ctx.run(input, |ctx| v.draw(ctx, None));
+        out.textures_delta
+            .set
+            .into_iter()
+            .map(|(_, d)| d.image.size())
+            .collect::<Vec<_>>()
+    };
+    for (toggle, edge, count) in [(false, 512, 1), (true, 256, 3), (true, 512, 1)] {
+        let mut uploads: Vec<_> = frame(toggle)
+            .into_iter()
+            .filter(|size| *size == [edge; 2])
+            .collect();
+        let deadline = Instant::now() + std::time::Duration::from_secs(2);
+        while uploads.len() < count && Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            uploads.extend(frame(false).into_iter().filter(|size| *size == [edge; 2]));
+        }
+        assert_eq!(uploads, vec![[edge; 2]; count]);
+    }
+}
+
+#[test]
+fn gallery_return_preserves_a_row_covering_the_window() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    let input = |events| egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(512., 180.),
+        )),
+        events,
+        ..Default::default()
+    };
+    let out = ctx.run(
+        input(vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0., -48.),
+            modifiers: Default::default(),
+        }]),
+        |ctx| v.draw(ctx, None),
+    );
+    let selection_top = |out: egui::FullOutput| {
+        out.shapes
+            .into_iter()
+            .find_map(|s| match s.shape {
+                egui::Shape::Rect(rect) if rect.stroke.width > 0. => Some(rect.rect.top()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let top = selection_top(out);
+    assert!(top < 0.);
+    let _ = ctx.run(
+        input(vec![Event::Key {
+            key: Key::Enter,
+            pressed: true,
+            repeat: false,
+            physical_key: None,
+            modifiers: Default::default(),
+        }]),
+        |ctx| v.draw(ctx, None),
+    );
+    let events = vec![Event::Key {
+        key: Key::G,
+        pressed: true,
+        repeat: false,
+        physical_key: None,
+        modifiers: Default::default(),
+    }];
+    let out = ctx.run(input(events), |ctx| v.draw(ctx, None));
+    assert_eq!(selection_top(out), top);
+}
+
+#[test]
+fn gallery_resizing_can_finish_before_preferences_lock_is_released() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let lock = std::fs::File::create(dir.path().join(".preferences.lock")).unwrap();
+    lock.lock().unwrap();
+    let (done, wait) = std::sync::mpsc::channel();
+    let release = std::thread::spawn(move || {
+        let finished = wait.recv_timeout(std::time::Duration::from_secs(2)).is_ok();
+        drop(lock);
+        finished
+    });
+    draw(&ctx, &mut v, &[Key::G, Key::Plus]);
+    draw(&ctx, &mut v, &[Key::Plus]);
+    let _ = done.send(());
+    assert!(release.join().unwrap());
+    drop(v);
+    assert_eq!(store.read().unwrap().thumbnail_size, 384);
+}

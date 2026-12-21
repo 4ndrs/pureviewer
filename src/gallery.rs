@@ -9,7 +9,7 @@ use std::{
     ops::Range,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc,
     },
 };
@@ -23,13 +23,62 @@ pub fn toggle(ctx: &egui::Context) -> bool {
     {
         return false;
     }
-    ctx.input(|input|input.events.iter().any(|event| matches!(event,Event::Key{key:Key::G, pressed:true, repeat:false, modifiers,..} if modifiers.is_none())))
+    ctx.input(|input| {
+        input.events.iter().any(|event| {
+            matches!(event, Event::Key {
+            key: Key::G,
+            pressed: true,
+            repeat: false,
+            modifiers,
+            ..
+        } if modifiers.is_none())
+        })
+    })
+}
+
+// Keep at most one pending save while another process holds the preferences lock.
+struct SizeWriter {
+    store: Option<Store>,
+    size: Arc<AtomicU32>,
+    notify: Option<mpsc::SyncSender<()>>,
+    worker: Option<std::thread::JoinHandle<()>>,
+}
+
+impl SizeWriter {
+    fn save(&mut self, value: u32) {
+        self.size.store(value, Ordering::SeqCst);
+        if let Some(store) = self.store.take() {
+            let (notify, requests) = mpsc::sync_channel(1);
+            let size = self.size.clone();
+            self.notify = Some(notify);
+            self.worker = Some(std::thread::spawn(move || {
+                while requests.recv().is_ok() {
+                    let value = size.load(Ordering::SeqCst);
+                    if let Err(error) = store.set_thumbnail_size(value) {
+                        eprintln!("Cannot save gallery thumbnail size: {error}");
+                    }
+                }
+            }));
+        }
+        if let Some(notify) = &self.notify {
+            let _ = notify.try_send(());
+        }
+    }
+}
+
+impl Drop for SizeWriter {
+    fn drop(&mut self) {
+        self.notify.take();
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
 }
 
 pub struct Gallery {
     pub visible: bool,
     tiles: Tiles,
-    store: Option<Store>,
+    writer: SizeWriter,
     size: u32,
     wheel: f32,
     offset: f32,
@@ -51,7 +100,12 @@ impl Gallery {
                 loaded: Default::default(),
                 retired: Vec::new(),
             },
-            store,
+            writer: SizeWriter {
+                store,
+                size: Default::default(),
+                notify: None,
+                worker: None,
+            },
             size,
             wheel: 0.,
             offset: 0.,
@@ -66,6 +120,10 @@ impl Gallery {
         if !self.visible {
             self.tiles.poll(ctx);
         }
+    }
+
+    pub fn draining(&self) -> bool {
+        self.tiles.active.is_some() || !self.tiles.retired.is_empty()
     }
 
     pub fn close(&mut self, ctx: &egui::Context) {
@@ -113,29 +171,37 @@ impl Gallery {
         });
         if previous != self.size {
             self.reveal();
-            if let Some(store) = &self.store
-                && let Err(error) = store.set_thumbnail_size(self.size)
-            {
-                eprintln!("Cannot save gallery thumbnail size: {error}");
-            }
+            self.writer.save(self.size);
         }
     }
 
     pub fn reveal(&mut self) {
         self.viewport = Vec2::ZERO;
     }
-    pub fn draw(&mut self, ctx: &egui::Context, session: &mut Session) {
-        self.resize(ctx);
+    fn navigate(&mut self, ctx: &egui::Context, session: &mut Session, columns: usize) -> bool {
         let window = ctx.content_rect();
-        let edge = window.width().clamp(1., self.size as f32);
-        let columns = (window.width() / edge).floor().max(1.) as usize;
         let count = session.images().len();
-        let rows = count.div_ceil(columns);
-        let left = window.center().x - columns as f32 * edge * 0.5;
         let mut reveal = self.viewport != window.size();
         self.viewport = window.size();
         ctx.input(|i| {
             for event in &i.events {
+                // Applying egui's smoothed remainder on later frames would move
+                // a selection just revealed by keyboard navigation or resize.
+                if let Event::MouseWheel {
+                    unit,
+                    delta,
+                    modifiers,
+                } = event
+                    && !modifiers.command
+                {
+                    self.offset -= delta.y
+                        * match unit {
+                            egui::MouseWheelUnit::Point => 1.,
+                            egui::MouseWheelUnit::Line => 48.,
+                            egui::MouseWheelUnit::Page => window.height(),
+                        };
+                    reveal = false;
+                }
                 if let Event::Key {
                     key,
                     modifiers,
@@ -160,76 +226,143 @@ impl Gallery {
                     reveal = true;
                 }
             }
-            self.offset -= i.smooth_scroll_delta.y;
         });
-        if reveal {
-            let top = (session.index() / columns) as f32 * edge;
-            self.offset = self
-                .offset
-                .clamp(top - (window.height() - edge).max(0.), top);
+        reveal
+    }
+
+    pub fn draw(&mut self, ctx: &egui::Context, session: &mut Session, draining: bool) {
+        self.resize(ctx);
+        let window = ctx.content_rect();
+        let grid = Grid::new(window, self.size);
+        let reveal = self.navigate(ctx, session, grid.columns);
+        if !self.visible {
+            self.close(ctx);
+            return;
         }
-        self.offset = self
-            .offset
-            .clamp(0., (rows as f32 * edge - window.height()).max(0.));
-        let start = (self.offset / edge).floor() as usize * columns;
-        let end = (((self.offset + window.height()) / edge).ceil() as usize * columns).min(count);
-        let pixels = (edge * ctx.pixels_per_point()).ceil().clamp(1., 1024.) as u32;
-        self.tiles.update(ctx, session, start..end, pixels);
-        let painter = ctx.layer_painter(egui::LayerId::background());
+        let visible = grid.rows(session, &mut self.offset, reveal);
         let click = ctx.input(|i| {
             i.pointer
                 .primary_clicked()
                 .then(|| i.pointer.interact_pos())
                 .flatten()
         });
-        for n in start..end {
-            let pos = egui::pos2(
-                left + (n % columns) as f32 * edge,
-                window.top() + (n / columns) as f32 * edge - self.offset,
-            );
-            let cell = Rect::from_min_size(pos, Vec2::splat(edge));
-            if click.is_some_and(|p| cell.contains(p)) {
-                session.select(n);
-                self.visible = false;
-            }
-            let rect = cell.shrink(2.);
-            match self.tiles.loaded.get(&n) {
-                Some(Some((texture, _))) => {
-                    painter.image(
-                        texture.id(),
-                        rect,
-                        Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-                        Color32::WHITE,
-                    );
-                }
-                Some(None) => {
-                    let r = Rect::from_center_size(rect.center(), Vec2::splat(18.));
-                    painter.line_segment([r.left_top(), r.right_bottom()], (2., Color32::GRAY));
-                    painter.line_segment([r.left_bottom(), r.right_top()], (2., Color32::GRAY));
-                }
-                None => {
-                    painter.rect_filled(rect, 0., Color32::from_gray(22));
-                }
-            }
-            if session.index() == n {
-                painter.rect_stroke(
-                    cell.shrink(1.),
-                    0.,
-                    (2., Color32::LIGHT_GRAY),
-                    egui::StrokeKind::Inside,
-                );
-            }
-        }
-        if !self.visible {
+        if let Some(pos) = click
+            && let Some(n) = visible
+                .clone()
+                .find(|&n| grid.cell(n, self.offset).contains(pos))
+        {
+            session.select(n);
             self.close(ctx);
+            return;
+        }
+        let pixels = (grid.edge * ctx.pixels_per_point()).ceil().clamp(1., 1024.) as u32;
+
+        self.tiles
+            .update(ctx, session, visible.clone(), pixels, draining);
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        for n in visible {
+            self.tiles
+                .paint(&painter, grid.cell(n, self.offset), n, session.index() == n);
         }
     }
 }
 
+struct Grid {
+    window: Rect,
+    columns: usize,
+    edge: f32,
+    left: f32,
+}
+impl Grid {
+    fn new(window: Rect, size: u32) -> Self {
+        let edge = window.width().clamp(1., size as f32);
+        let columns = (window.width() / edge).floor().max(1.) as usize;
+        let left = window.center().x - columns as f32 * edge * 0.5;
+        Self {
+            window,
+            columns,
+            edge,
+            left,
+        }
+    }
+    fn rows(&self, session: &Session, scroll: &mut f32, reveal: bool) -> Range<usize> {
+        let Self {
+            window,
+            columns,
+            edge,
+            ..
+        } = *self;
+        let mut offset = *scroll;
+        let count = session.images().len();
+        let rows = count.div_ceil(columns);
+        if reveal {
+            let top = (session.index() / columns) as f32 * edge;
+            let bottom_aligned = top + edge - window.height();
+            offset = offset.clamp(top.min(bottom_aligned), top.max(bottom_aligned));
+        }
+        offset = offset.clamp(0., (rows as f32 * edge - window.height()).max(0.));
+        let start = (offset / edge).floor() as usize * columns;
+        let end = (((offset + window.height()) / edge).ceil() as usize * columns).min(count);
+        *scroll = offset;
+        start..end
+    }
+    fn cell(&self, n: usize, offset: f32) -> Rect {
+        let Self {
+            window,
+            columns,
+            edge,
+            left,
+        } = *self;
+        let pos = egui::pos2(
+            left + (n % columns) as f32 * edge,
+            window.top() + (n / columns) as f32 * edge - offset,
+        );
+        Rect::from_min_size(pos, Vec2::splat(edge))
+    }
+}
+impl Tiles {
+    fn paint(&self, painter: &egui::Painter, cell: Rect, n: usize, selected: bool) {
+        let rect = cell.shrink(2.);
+        match self.loaded.get(&n) {
+            Some(Tile::Image(texture, _)) => {
+                painter.image(
+                    texture.id(),
+                    rect,
+                    Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+            }
+            Some(Tile::Failed | Tile::Retry) => {
+                let r = Rect::from_center_size(rect.center(), Vec2::splat(18.));
+                painter.line_segment([r.left_top(), r.right_bottom()], (2., Color32::GRAY));
+                painter.line_segment([r.left_bottom(), r.right_top()], (2., Color32::GRAY));
+            }
+            None => {
+                painter.rect_filled(rect, 0., Color32::from_gray(22));
+            }
+        }
+        if selected {
+            painter.rect_stroke(
+                cell.shrink(1.),
+                0.,
+                (2., Color32::LIGHT_GRAY),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+}
+
+enum Tile {
+    Image(egui::TextureHandle, Reservation),
+    Failed,
+    Retry,
+}
+
 struct Active {
+    draining: bool,
     index: usize,
     cancelled: Arc<AtomicBool>,
-    result: mpsc::Receiver<Option<(egui::ColorImage, Reservation)>>,
+    result: mpsc::Receiver<Result<(egui::ColorImage, Reservation), crate::loading::LoadError>>,
 }
 
 impl Drop for Active {
@@ -242,7 +375,7 @@ struct Tiles {
     budget: Budget,
     edge: u32,
     active: Option<Active>,
-    loaded: HashMap<usize, Option<(egui::TextureHandle, Reservation)>>,
+    loaded: HashMap<usize, Tile>,
     retired: Vec<(u64, Reservation)>,
 }
 
@@ -258,7 +391,7 @@ impl Tiles {
                 return true;
             }
             // The renderer applies frees after painting the current frame.
-            if let Some((_, hold)) = entry.take() {
+            if let Tile::Image(_, hold) = std::mem::replace(entry, Tile::Failed) {
                 self.retired.push((ctx.cumulative_frame_nr(), hold));
                 ctx.request_repaint();
             }
@@ -270,22 +403,35 @@ impl Tiles {
         let Some(job) = &self.active else { return };
         let result = match job.result.try_recv() {
             Ok(result) => result,
-            Err(mpsc::TryRecvError::Disconnected) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.loaded.insert(job.index, Tile::Failed);
+                self.active = None;
+                return;
+            }
             Err(mpsc::TryRecvError::Empty) => return,
         };
         if !job.cancelled.load(Ordering::Relaxed) {
-            let tile = result.map(|(pixels, hold)| {
-                (
+            let tile = match result {
+                Ok((pixels, hold)) => Tile::Image(
                     ctx.load_texture("gallery", pixels, egui::TextureOptions::LINEAR),
                     hold,
-                )
-            });
+                ),
+                Err(error) if job.draining && error.budget_shortfall.is_some() => Tile::Retry,
+                Err(_) => Tile::Failed,
+            };
             self.loaded.insert(job.index, tile);
         }
         self.active = None;
     }
 
-    fn update(&mut self, ctx: &egui::Context, session: &Session, visible: Range<usize>, edge: u32) {
+    fn update(
+        &mut self,
+        ctx: &egui::Context,
+        session: &Session,
+        mut visible: Range<usize>,
+        edge: u32,
+        draining: bool,
+    ) {
         let max_side = ctx.input(|i| i.max_texture_side);
         let edge = edge.min(max_side as u32);
         if edge != self.edge {
@@ -298,7 +444,11 @@ impl Tiles {
         if self.active.is_some() || !self.retired.is_empty() {
             return;
         }
-        let Some(index) = visible.clone().find(|i| !self.loaded.contains_key(i)) else {
+        let Some(index) = visible.find(|i| match self.loaded.get(i) {
+            None => true,
+            Some(Tile::Retry) => !draining,
+            _ => false,
+        }) else {
             return;
         };
         let path = session.images()[index].clone();
@@ -307,6 +457,7 @@ impl Tiles {
         let (send, result) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         self.active = Some(Active {
+            draining,
             index,
             cancelled: cancelled.clone(),
             result,
@@ -314,7 +465,12 @@ impl Tiles {
         std::thread::spawn(move || {
             let tile =
                 std::panic::catch_unwind(|| thumbnail(&path, edge, max_side, &budget, &cancelled))
-                    .unwrap_or_default();
+                    .unwrap_or_else(|_| {
+                        Err(crate::loading::LoadError::new(
+                            &path,
+                            "Could not decode thumbnail",
+                        ))
+                    });
             let _ = send.send(tile);
             wake.request();
         });
@@ -325,12 +481,13 @@ fn thumbnail(
     path: &std::path::Path,
     edge: u32,
     max_side: usize,
-    budget: &crate::memory::Budget,
-    cancelled: &std::sync::atomic::AtomicBool,
-) -> Option<(egui::ColorImage, crate::memory::Reservation)> {
-    let mut hold = budget.try_reserve(12 * u64::from(edge).pow(2)).ok()?;
-    let (source, _memory, _) =
-        crate::loading::load_cancelable(path, max_side, budget, cancelled).ok()?;
+    budget: &Budget,
+    cancelled: &AtomicBool,
+) -> Result<(egui::ColorImage, Reservation), crate::loading::LoadError> {
+    let mut hold = budget
+        .try_reserve(12 * u64::from(edge).pow(2))
+        .map_err(|shortfall| crate::loading::LoadError::budget(path, shortfall))?;
+    let (source, _memory, _) = crate::loading::load_cancelable(path, max_side, budget, cancelled)?;
     let (w, h) = source.dimensions();
     let side = w.min(h);
     let crop = image::imageops::crop_imm(&source, (w - side) / 2, (h - side) / 2, side, side);
@@ -339,7 +496,7 @@ fn thumbnail(
     let image = egui::ColorImage::from_rgba_unmultiplied([edge as usize; 2], &pixels);
     drop(pixels);
     hold.resize(8 * u64::from(edge).pow(2));
-    Some((image, hold))
+    Ok((image, hold))
 }
 
 #[test]
@@ -363,6 +520,6 @@ fn gallery_center_crops_both_aspects_and_releases_budget() {
         assert!(budget.reserve(8 << 20).is_none());
         drop((pixels, hold));
         assert!(budget.reserve(8 << 20).is_some());
-        assert!(thumbnail(&path, 4, 4096, &budget, &true.into()).is_none());
+        assert!(thumbnail(&path, 4, 4096, &budget, &true.into()).is_err());
     }
 }
