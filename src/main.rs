@@ -264,24 +264,15 @@ impl eframe::App for Viewer {
             if stdin.finished() {
                 self.stdin = None;
             } else if matches!(self.session, Ok(None)) {
-                let delay = stdin.remaining_delay();
-                if delay.is_zero() {
-                    return placeholder::loading(ctx);
-                }
-                ctx.request_repaint_after(delay);
-                return placeholder::drag_window(ctx);
+                return placeholder::waiting(ctx, stdin.started_at());
             }
         }
         if let Some(result) = self.opening.poll(ctx) {
             self.session = result.map(Some);
         }
-        if let Some(delay) = self.opening.remaining_delay() {
+        if let Some(started_at) = self.opening.started_at() {
             self.loader.poll(ctx, Instant::now());
-            if delay.is_zero() {
-                return placeholder::loading(ctx);
-            }
-            ctx.request_repaint_after(delay);
-            return placeholder::drag_window(ctx);
+            return placeholder::waiting(ctx, started_at);
         }
 
         // The backend supplies its texture limit with the first frame.

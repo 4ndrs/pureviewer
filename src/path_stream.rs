@@ -13,7 +13,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, TryRecvError},
     },
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 const MAX_PENDING_BATCHES: usize = 128;
@@ -121,10 +121,6 @@ impl PathStream {
 
     pub fn started_at(&self) -> Instant {
         self.started_at
-    }
-
-    pub fn remaining_delay(&self) -> Duration {
-        Duration::from_millis(150).saturating_sub(self.started_at.elapsed())
     }
 }
 
