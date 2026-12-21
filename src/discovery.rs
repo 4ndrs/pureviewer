@@ -143,4 +143,36 @@ mod tests {
             .map(|file| root.path().join(file));
         assert_eq!(actual, expected);
     }
+
+    #[test]
+    fn cancellation_during_discovery_discards_partial_images() {
+        let root = tempfile::tempdir().unwrap();
+        fs::write(root.path().join("first.png"), []).unwrap();
+        let cancelled = AtomicBool::new(false);
+        let error = directory_images(root.path(), Depth::Recursive, &cancelled, |_| {
+            cancelled.store(true, Ordering::Relaxed);
+            true
+        })
+        .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+    }
+
+    #[test]
+    fn missing_root_errors_but_a_removed_descendant_is_skipped() {
+        let root = tempfile::tempdir().unwrap();
+        let child = root.path().join("child");
+        fs::create_dir(&child).unwrap();
+        fs::write(child.join("nested.png"), []).unwrap();
+        let image = root.path().join("sibling.png");
+        fs::write(&image, []).unwrap();
+        let cancelled = AtomicBool::new(false);
+        let paths = directory_images(root.path(), Depth::Recursive, &cancelled, |_| {
+            fs::remove_dir_all(&child).unwrap();
+            true
+        })
+        .unwrap();
+        assert_eq!(paths, [image]);
+        let error = directory_images(&child, Depth::Recursive, &cancelled, |_| true).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
 }
