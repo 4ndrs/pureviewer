@@ -102,6 +102,14 @@ impl Store {
         self.save("directory_sort", toml_edit::value(sort.name()))
     }
 
+    pub fn try_set_directory_sort(&self, sort: Sort) -> io::Result<()> {
+        self.try_save("directory_sort", toml_edit::value(sort.name()))
+    }
+
+    pub fn try_set_thumbnail_size(&self, size: u32) -> io::Result<()> {
+        self.try_save("thumbnail_size", toml_edit::value(i64::from(size)))
+    }
+
     pub fn set_show_file_info(&self, enabled: bool) -> io::Result<()> {
         self.save("show_file_info", toml_edit::value(enabled))
     }
@@ -157,17 +165,21 @@ impl Store {
             .ok_or_else(|| io::Error::other("no configuration directory"))
     }
 
-    fn lock(&self) -> io::Result<std::fs::File> {
+    fn lock_file(&self) -> io::Result<std::fs::File> {
         use std::fs;
         let dir = self
             .0
             .parent()
             .ok_or_else(|| io::Error::other("missing configuration directory"))?;
         fs::create_dir_all(dir)?;
-        let lock = fs::File::options()
+        fs::File::options()
             .create(true)
             .append(true)
-            .open(dir.join(".preferences.lock"))?;
+            .open(dir.join(".preferences.lock"))
+    }
+
+    fn lock(&self) -> io::Result<std::fs::File> {
+        let lock = self.lock_file()?;
         lock.lock()?;
         Ok(lock)
     }
@@ -176,8 +188,18 @@ impl Store {
         self.update(|doc| doc[key] = value)
     }
 
+    fn try_save(&self, key: &str, value: toml_edit::Item) -> io::Result<()> {
+        let lock = self.lock_file()?;
+        lock.try_lock().map_err(io::Error::from)?;
+        self.update_locked(|doc| doc[key] = value)
+    }
+
     fn update(&self, apply: impl FnOnce(&mut toml_edit::DocumentMut)) -> io::Result<()> {
         let _lock = self.lock()?;
+        self.update_locked(apply)
+    }
+
+    fn update_locked(&self, apply: impl FnOnce(&mut toml_edit::DocumentMut)) -> io::Result<()> {
         let mut doc = self.document()?;
         Self::parse(&doc)?;
         apply(&mut doc);

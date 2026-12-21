@@ -196,6 +196,13 @@ Closing the first viewer releases its session. If other windows remain,
 the root viewport stays hidden to keep the event loop running until
 the final window closes.
 
+### Directory order and thumbnail preferences
+
+Menu changes to directory order and gallery size take effect immediately.
+Each window queues the latest value of each preference while the file is
+locked. On close the viewer waits up to 150 ms per writer. A preference
+may remain unsaved if the lock or filesystem is still unavailable.
+
 ### Selection discovery
 
 Finder requests, CLI paths and drops resolve

@@ -13,6 +13,7 @@ mod menu;
 mod opening;
 mod path_stream;
 mod placeholder;
+mod preference_writer;
 mod recent;
 mod rotation;
 mod session;
@@ -243,6 +244,10 @@ impl ViewerConfig {
             loader: Loader::new(ctx.clone(), self.budget.clone()),
             prefetch: self.prefetch,
             store: self.store.clone(),
+            directory_sort: preference_writer::PreferenceWriter::new(
+                self.store.clone(),
+                pureviewer::preferences::Store::try_set_directory_sort,
+            ),
             show_file_info,
             file_info_hud: Default::default(),
             picker: Default::default(),
@@ -267,6 +272,7 @@ struct Viewer {
     loader: Loader,
     prefetch: [usize; 2],
     store: Option<pureviewer::preferences::Store>,
+    directory_sort: preference_writer::PreferenceWriter<Sort>,
     show_file_info: bool,
     file_info_hud: file_info::Hud,
     picker: empty::Picker,
@@ -374,7 +380,9 @@ impl Viewer {
                 }
                 Some(menu::Action::SetBackground(choice)) => self.background.apply(ctx, choice),
                 Some(menu::Action::CustomColor) => self.background.open(ctx),
-                Some(menu::Action::Sort(sort)) => session.choose_sort(sort),
+                Some(menu::Action::Sort(sort)) => {
+                    session.choose_sort(sort, &mut self.directory_sort)
+                }
                 Some(menu::Action::Reshuffle) => session.request_sort(Sort::Shuffle),
                 Some(menu::Action::Fit) => session.view.fit_to_window(),
                 Some(menu::Action::Actual) => session.view.actual_size(),
@@ -400,7 +408,9 @@ impl Viewer {
                 menu::Mode::Collection(session.sort()),
                 self.background.settings(),
             ) {
-                Some(menu::Action::Sort(sort)) => session.choose_sort(sort),
+                Some(menu::Action::Sort(sort)) => {
+                    session.choose_sort(sort, &mut self.directory_sort)
+                }
                 Some(menu::Action::Reshuffle) => session.request_sort(Sort::Shuffle),
                 _ => {}
             }

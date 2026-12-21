@@ -24,7 +24,7 @@ fn check_discovery(path: &Path, cancelled: &AtomicBool) -> Result<(), LoadError>
 pub struct Session {
     images: Arc<Vec<PathBuf>>,
     order: Order,
-    directory_store: Option<Store>,
+    directory: bool,
     pending: Option<order::Pending>,
     index: usize,
     pub session_id: u64,
@@ -38,7 +38,7 @@ pub struct Session {
 #[derive(Default)]
 pub struct SelectionEntries {
     items: Vec<(PathBuf, Option<LoadError>)>,
-    directory_store: Option<Store>,
+    directory: bool,
 }
 
 impl SelectionEntries {
@@ -102,7 +102,7 @@ impl SelectionEntries {
         })
     }
 
-    pub fn into_session(mut self) -> Option<Session> {
+    pub fn into_session(self) -> Option<Session> {
         if self.items.is_empty() {
             return None;
         }
@@ -110,7 +110,7 @@ impl SelectionEntries {
         let mut session = Session {
             images: Arc::new(Vec::with_capacity(self.items.len())),
             order: Order::default(),
-            directory_store: self.directory_store.take(),
+            directory: self.directory,
             pending: None,
             index: 0,
             session_id,
@@ -188,7 +188,7 @@ impl OpenPaths {
             check_discovery(&path, cancelled)?;
             let directory = path.is_dir();
             if directory && !selection {
-                entries.directory_store = store.cloned();
+                entries.directory = true;
                 if self.sort.is_none()
                     && let Some(prefs) = store.and_then(|store| store.read().ok())
                 {
@@ -284,7 +284,7 @@ impl Session {
         Self {
             images: Arc::new(vec![path]),
             order: Order::default(),
-            directory_store: None,
+            directory: false,
             pending: None,
             index: 0,
             session_id,
@@ -1088,9 +1088,9 @@ mod sort_tests {
             .unwrap();
         let original = session.order_id;
         for discovering in [true, false] {
-            session.choose_sort(Sort::Name);
+            session.request_sort(Sort::Name);
             assert!(!session.update_sort(&ctx, discovering));
-            session.choose_sort(Sort::Original);
+            session.request_sort(Sort::Original);
             assert!(!session.update_sort(&ctx, discovering));
             assert_eq!(session.order_id, original);
             assert!(session.pending_since().is_none());

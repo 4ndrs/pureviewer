@@ -1,5 +1,6 @@
 use crate::{
     memory::{Budget, Reservation},
+    preference_writer::PreferenceWriter,
     session::Session,
     window::Repaint,
 };
@@ -9,7 +10,7 @@ use std::{
     ops::Range,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc,
     },
 };
@@ -36,49 +37,10 @@ pub fn toggle(ctx: &egui::Context) -> bool {
     })
 }
 
-// Keep at most one pending save while another process holds the preferences lock.
-struct SizeWriter {
-    store: Option<Store>,
-    size: Arc<AtomicU32>,
-    notify: Option<mpsc::SyncSender<()>>,
-    worker: Option<std::thread::JoinHandle<()>>,
-}
-
-impl SizeWriter {
-    fn save(&mut self, value: u32) {
-        self.size.store(value, Ordering::SeqCst);
-        if let Some(store) = self.store.take() {
-            let (notify, requests) = mpsc::sync_channel(1);
-            let size = self.size.clone();
-            self.notify = Some(notify);
-            self.worker = Some(std::thread::spawn(move || {
-                while requests.recv().is_ok() {
-                    let value = size.load(Ordering::SeqCst);
-                    if let Err(error) = store.set_thumbnail_size(value) {
-                        eprintln!("Cannot save gallery thumbnail size: {error}");
-                    }
-                }
-            }));
-        }
-        if let Some(notify) = &self.notify {
-            let _ = notify.try_send(());
-        }
-    }
-}
-
-impl Drop for SizeWriter {
-    fn drop(&mut self) {
-        self.notify.take();
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
-    }
-}
-
 pub struct Gallery {
     pub visible: bool,
     tiles: Tiles,
-    writer: SizeWriter,
+    writer: PreferenceWriter<u32>,
     size: u32,
     wheel: f32,
     offset: f32,
@@ -105,12 +67,7 @@ impl Gallery {
                 loaded: Default::default(),
                 retired: Vec::new(),
             },
-            writer: SizeWriter {
-                store,
-                size: Default::default(),
-                notify: None,
-                worker: None,
-            },
+            writer: PreferenceWriter::new(store, Store::try_set_thumbnail_size),
             size,
             wheel: 0.,
             offset: 0.,

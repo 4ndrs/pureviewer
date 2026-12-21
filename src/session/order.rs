@@ -79,12 +79,14 @@ impl Session {
         self.pending.as_ref().map(|p| p.started)
     }
 
-    pub fn choose_sort(&mut self, sort: Sort) {
+    pub fn choose_sort(
+        &mut self,
+        sort: Sort,
+        writer: &mut crate::preference_writer::PreferenceWriter<Sort>,
+    ) {
         // An explicit choice also saves a launch-only override, even when it is already checked.
-        if let Some(store) = &self.directory_store
-            && let Err(error) = store.set_directory_sort(sort)
-        {
-            eprintln!("Cannot save directory order: {error}");
+        if self.directory {
+            writer.save(sort);
         }
         if self.sort() != sort {
             self.request_sort(sort);

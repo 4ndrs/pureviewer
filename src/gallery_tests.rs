@@ -1236,3 +1236,84 @@ fn sorting_the_current_image_leaves_cleared_history_empty() {
         assert!(Instant::now() < deadline);
     }
 }
+
+#[test]
+fn changing_and_replacing_directory_order_never_waits_for_the_preferences_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    std::fs::write(dir.path().join("1.png"), []).unwrap();
+    std::fs::write(dir.path().join("2.png"), []).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    v.session = Ok(None);
+    v.startup = Some(OpenPaths::new(
+        dir.path().to_owned(),
+        vec![],
+        Depth::Shallow,
+    ));
+    v.gallery.visible = true;
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while matches!(v.session, Ok(None)) || v.opening.started_at().is_some() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+    }
+    let lock = std::fs::File::create(dir.path().join(".preferences.lock")).unwrap();
+    lock.lock().unwrap();
+    let (done, wait) = std::sync::mpsc::channel();
+    let release = std::thread::spawn(move || {
+        let finished = wait.recv_timeout(std::time::Duration::from_secs(2)).is_ok();
+        drop(lock);
+        finished
+    });
+    for row in [1, 4, 0, 2] {
+        gallery_sort(&ctx, &mut v, row);
+    }
+    assert_eq!(
+        v.session.as_ref().unwrap().as_ref().unwrap().sort(),
+        Sort::Newest
+    );
+    v.session = Ok(None);
+    let _ = done.send(());
+    assert!(
+        release.join().unwrap(),
+        "menu or replacement waited for preferences"
+    );
+    drop(v);
+    assert_eq!(store.read().unwrap().directory_sort, Sort::Newest);
+}
+
+#[test]
+fn closing_a_directory_viewer_does_not_wait_indefinitely_for_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    std::fs::write(dir.path().join("1.png"), []).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store));
+    v.session = Ok(None);
+    v.startup = Some(OpenPaths::new(
+        dir.path().to_owned(),
+        vec![],
+        Depth::Shallow,
+    ));
+    v.gallery.visible = true;
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while matches!(v.session, Ok(None)) || v.opening.started_at().is_some() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+    }
+    let lock = std::fs::File::create(dir.path().join(".preferences.lock")).unwrap();
+    lock.lock().unwrap();
+    let (done, wait) = std::sync::mpsc::channel();
+    let release = std::thread::spawn(move || {
+        let finished = wait.recv_timeout(std::time::Duration::from_secs(2)).is_ok();
+        drop(lock);
+        finished
+    });
+    gallery_sort(&ctx, &mut v, 1);
+    drop(v);
+    let _ = done.send(());
+    assert!(
+        release.join().unwrap(),
+        "window close waited for preferences"
+    );
+}
