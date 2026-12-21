@@ -21,6 +21,12 @@ struct Discovery {
     result: mpsc::Receiver<Result<Session, LoadError>>,
 }
 
+impl Drop for Discovery {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
 #[derive(Default)]
 pub struct Opening {
     active: Vec<Discovery>,
@@ -49,11 +55,11 @@ impl Opening {
         let first = paths.first.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
-        let ctx = ctx.clone();
+        let repaint = crate::window::Repaint::current(ctx);
         std::thread::spawn(move || {
             let opened = paths.open(&worker_cancelled);
             if sender.send(opened).is_ok() {
-                ctx.request_repaint();
+                repaint.request();
             }
         });
         self.active.push(Discovery {
@@ -98,6 +104,22 @@ impl Opening {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_a_window_cancels_outstanding_directory_discovery() {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (_worker, result) = mpsc::channel();
+        let opening = Opening {
+            active: vec![Discovery {
+                first: "offline mount".into(),
+                cancelled: cancelled.clone(),
+                result,
+            }],
+            ..Opening::default()
+        };
+        drop(opening);
+        assert!(cancelled.load(Ordering::Relaxed));
+    }
 
     #[test]
     fn a_local_drop_can_replace_a_stalled_discovery() {

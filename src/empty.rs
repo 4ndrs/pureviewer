@@ -3,32 +3,24 @@ use std::{
     path::PathBuf,
     pin::Pin,
     sync::Arc,
-    task::{Poll, Wake, Waker},
+    task::{Poll, Waker},
 };
 
 #[derive(Default)]
 pub struct Picker {
-    pending: Option<Pin<Box<dyn Future<Output = Option<PathBuf>>>>>,
-}
-
-struct Repaint(Context);
-
-impl Wake for Repaint {
-    fn wake(self: Arc<Self>) {
-        self.0.request_repaint();
-    }
+    pending: Option<Pin<Box<dyn Future<Output = Option<PathBuf>> + Send>>>,
 }
 
 impl Picker {
     pub fn show<F>(&mut self, ctx: &Context, pick: impl FnOnce() -> F) -> Option<PathBuf>
     where
-        F: Future<Output = Option<PathBuf>> + 'static,
+        F: Future<Output = Option<PathBuf>> + Send + 'static,
     {
         if prompt(ctx) && self.pending.is_none() {
             self.pending = Some(Box::pin(pick()));
         }
         let pending = self.pending.as_mut()?;
-        let waker = Waker::from(Arc::new(Repaint(ctx.clone())));
+        let waker = Waker::from(Arc::new(crate::window::Repaint::current(ctx)));
         match pending
             .as_mut()
             .poll(&mut std::task::Context::from_waker(&waker))

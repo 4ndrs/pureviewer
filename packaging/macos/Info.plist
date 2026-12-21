@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleName</key>
+    <string>PureViewer</string>
+    <key>CFBundleDisplayName</key>
+    <string>PureViewer</string>
+    <key>CFBundleIdentifier</key>
+    <string>dev.4ndrs.pureviewer</string>
+    <key>CFBundleExecutable</key>
+    <string>pureviewer</string>
+    <key>CFBundleIconFile</key>
+    <string>PureViewer.icns</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleDocumentTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeName</key>
+            <string>Images and folders</string>
+            <key>CFBundleTypeRole</key>
+            <string>Viewer</string>
+            <key>LSHandlerRank</key>
+            <string>Alternate</string>
+            <key>LSItemContentTypes</key>
+            <array>
+                <string>public.jpeg</string>
+                <string>public.png</string>
+                <string>org.webmproject.webp</string>
+                <string>com.microsoft.bmp</string>
+                <string>public.tiff</string>
+                <string>com.microsoft.ico</string>
+                <string>com.compuserve.gif</string>
+                <string>public.heic</string>
+                <string>public.heif</string>
+                <string>public.folder</string>
+            </array>
+        </dict>
+    </array>
+</dict>
+</plist>

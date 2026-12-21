@@ -38,6 +38,7 @@ pub struct Session {
     unreadable_directories: HashMap<PathBuf, LoadError>,
 }
 
+#[derive(Debug, PartialEq)]
 pub struct OpenPaths {
     pub first: PathBuf,
     remaining: Vec<PathBuf>,
