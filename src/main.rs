@@ -1,3 +1,4 @@
+mod animation;
 mod background;
 mod empty;
 mod file_info;
@@ -372,7 +373,10 @@ impl Viewer {
                 ctx,
                 self.show_file_info,
                 self.recent.enabled(),
-                menu::Mode::Image(session.sort()),
+                match self.loader.playing() {
+                    Some(playing) => menu::Mode::Animated(session.sort(), playing),
+                    None => menu::Mode::Image(session.sort()),
+                },
                 self.background.settings(),
             ) {
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
@@ -395,6 +399,7 @@ impl Viewer {
                 }
                 Some(menu::Action::About) => self.menu.open_about(ctx),
                 Some(menu::Action::Close) => self.recent.close_window(ctx),
+                Some(menu::Action::Animation(command)) => self.loader.command(command),
                 Some(menu::Action::Rotate(turn)) => session.turn(turn),
                 None => session.handle_turns(ctx),
             }
@@ -806,4 +811,3 @@ fn sort_accepts_gallery_pipelines_and_recursive_selections() {
     );
     assert!(launch(["--sort", "size", "."].map(Into::into)).is_err());
 }
-mod animation;

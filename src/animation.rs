@@ -27,19 +27,19 @@ struct Frame {
 }
 const CODEC: u64 = 256 << 10;
 pub fn workspace(pixels: usize) -> u64 {
-    CODEC + 12 * pixels as u64
+    CODEC + 16 * pixels as u64
 }
 impl<R: Read> Frames<R> {
     fn open(reader: R, max_side: usize, budget: &Budget) -> Result<Self, Failure> {
         // Cap each metadata block independently. Pixel indices go into our own buffer.
-
         let mut hold = budget.try_reserve(CODEC).map_err(Failure::Busy)?;
         let mut options = gif::DecodeOptions::new();
         options.check_frame_consistency(true);
         options.set_memory_limit(gif::MemoryLimit::Bytes((64u64 << 10).try_into().unwrap()));
         let mut decoder = options.read_info(reader)?;
         let (w, h) = (u32::from(decoder.width()), u32::from(decoder.height()));
-        // Saved canvas, output, indices or converted pixels.
+        // Keep the standard four-buffer admission limit for the canvas,
+        // output, conversion and decoder scratch.
         let bytes = workspace((w * h) as usize);
         if w.min(h) == 0 || w.max(h) as usize > max_side || bytes > budget.limit() {
             return Err(Failure::Large);
@@ -471,4 +471,23 @@ impl Playback {
         }
         Ok(())
     }
+}
+
+pub fn mark(painter: &egui::Painter, rect: egui::Rect) {
+    let painter = painter.with_clip_rect(rect);
+    let center = rect.left_top() + egui::vec2(12., 12.);
+    painter.rect_filled(
+        egui::Rect::from_center_size(center, egui::Vec2::splat(18.)),
+        4.,
+        egui::Color32::from_black_alpha(140),
+    );
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            center + egui::vec2(-3., -5.),
+            center + egui::vec2(5., 0.),
+            center + egui::vec2(-3., 5.),
+        ],
+        egui::Color32::WHITE,
+        egui::Stroke::NONE,
+    ));
 }

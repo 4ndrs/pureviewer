@@ -1,3 +1,4 @@
+use crate::animation::Command;
 mod about;
 use pureviewer::{discovery::Sort, preferences::Background};
 
@@ -20,6 +21,7 @@ use eframe::egui::{self, Context, Key};
 pub enum Mode {
     Empty,
     Image(Sort),
+    Animated(Sort, bool),
     Collection(Sort),
 }
 
@@ -34,6 +36,7 @@ pub struct Menu {
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Action {
+    Animation(Command),
     Sort(Sort),
     Reshuffle,
     Rotate(Turn),
@@ -105,12 +108,28 @@ impl Menu {
             ctx.input_mut(|i| i.events.retain(pointer_tracking));
             return None;
         }
-        let empty = !matches!(mode, Mode::Image(_));
+        let empty = matches!(mode, Mode::Empty | Mode::Collection(_));
         let sort = match mode {
             Mode::Empty => Sort::Original,
-            Mode::Image(sort) | Mode::Collection(sort) => sort,
+            Mode::Animated(sort, _) | Mode::Image(sort) | Mode::Collection(sort) => sort,
         };
         let items = [
+            (
+                Entry::Run(Action::Animation(Command::Toggle)),
+                if matches!(mode, Mode::Animated(_, true)) {
+                    "Pause"
+                } else {
+                    "Resume"
+                },
+                "Space",
+                true,
+            ),
+            (
+                Entry::Run(Action::Animation(Command::Restart)),
+                "Restart",
+                "Home",
+                false,
+            ),
             (
                 Entry::Run(Action::Rotate(Turn::Left)),
                 "Rotate Left",
@@ -142,9 +161,10 @@ impl Menu {
             ),
         ];
         let items = match mode {
-            Mode::Image(_) => &items[..],
-            Mode::Collection(_) => &items[6..7],
-            Mode::Empty => &items[7..],
+            Mode::Animated(..) => &items[..],
+            Mode::Image(_) => &items[2..],
+            Mode::Collection(_) => &items[8..9],
+            Mode::Empty => &items[9..],
         };
         let options = [
             (
@@ -227,6 +247,37 @@ impl Menu {
             self.option_selected = 0;
         }
         let Some(pos) = self.position else {
+            if matches!(mode, Mode::Animated(..))
+                && !ctx.wants_keyboard_input()
+                && !egui::Popup::is_any_open(ctx)
+                && ctx.memory(|m| m.top_modal_layer().is_none())
+                && let Some(command) = ctx.input(|i| {
+                    i.events.iter().find_map(|e| {
+                        let egui::Event::Key {
+                            key,
+                            pressed: true,
+                            repeat: false,
+                            modifiers,
+                            ..
+                        } = e
+                        else {
+                            return None;
+                        };
+                        if !modifiers.is_none() {
+                            return None;
+                        }
+                        Some(match key {
+                            Key::Space => Command::Toggle,
+                            Key::Home => Command::Restart,
+                            Key::Comma => Command::Back,
+                            Key::Period => Command::Forward,
+                            _ => return None,
+                        })
+                    })
+                })
+            {
+                return Some(Action::Animation(command));
+            }
             return (!empty && file_info_shortcut(ctx)).then_some(Action::ToggleFileInfo);
         };
         self.selected = self.selected.min(items.len() - 1);
@@ -1117,6 +1168,46 @@ mod tests {
                 menu.show(ctx, false);
                 assert!(ctx.input(|i| i.key_pressed(Key::ArrowRight)));
             },
+        );
+    }
+    #[test]
+    fn animation_shortcuts_and_context_menu_leave_navigation_alone() {
+        use crate::animation::Command;
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        let mut draw = |event| {
+            let mut action = None;
+            let _ = ctx.run(
+                egui::RawInput {
+                    events: vec![event],
+                    ..Default::default()
+                },
+                |ctx| {
+                    action = menu.show_with_history(
+                        ctx,
+                        false,
+                        true,
+                        Mode::Animated(Sort::Original, true),
+                        (Background::Black, [0; 3]),
+                    );
+                },
+            );
+            action
+        };
+        for (key, cmd) in [
+            (Key::Home, Command::Restart),
+            (Key::Space, Command::Toggle),
+            (Key::Comma, Command::Back),
+            (Key::Period, Command::Forward),
+        ] {
+            assert_eq!(draw(press(key)), Some(Action::Animation(cmd)));
+        }
+        assert_eq!(draw(press(Key::ArrowRight)), None);
+        assert_eq!(draw(press(Key::Enter)), None);
+        assert_eq!(draw(open()), None);
+        assert_eq!(
+            draw(press(Key::Enter)),
+            Some(Action::Animation(Command::Toggle))
         );
     }
 }

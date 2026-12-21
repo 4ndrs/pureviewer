@@ -234,7 +234,7 @@ impl Recent {
                         for entry in &self.thumbnails.entries {
                             let name = entry.path.file_name().unwrap_or(entry.path.as_os_str());
                             let button = match &entry.image {
-                                Some((texture, _)) => {
+                                Some((texture, _, _)) => {
                                     let size = texture.size_vec2();
                                     let size = size * (edge / size.x.max(size.y));
                                     egui::Button::image(egui::Image::new((texture.id(), size)))
@@ -247,6 +247,9 @@ impl Recent {
                             let response = ui
                                 .add_enabled(!menu_active, button)
                                 .on_hover_text(name.to_string_lossy());
+                            if matches!(&entry.image, Some((_, _, true))) {
+                                crate::animation::mark(ui.painter(), response.rect);
+                            }
                             if response.clicked() {
                                 open = Some(entry.path.clone());
                             }
@@ -326,12 +329,12 @@ struct Pending {
 
 struct Thumbnail {
     path: PathBuf,
-    image: Option<(egui::ColorImage, Reservation)>,
+    image: Option<(egui::ColorImage, Reservation, bool)>,
 }
 
 struct Entry {
     path: PathBuf,
-    image: Option<(egui::TextureHandle, Reservation)>,
+    image: Option<(egui::TextureHandle, Reservation, bool)>,
 }
 
 struct Thumbnails {
@@ -364,7 +367,7 @@ impl Thumbnails {
         // Keep uploaded pixels in the budget for the frame that frees them.
         self.retired
             .extend(self.entries.drain(..).filter_map(|entry| {
-                let (texture, reservation) = entry.image?;
+                let (texture, reservation, _) = entry.image?;
                 drop(texture);
                 Some((frame, reservation))
             }));
@@ -375,10 +378,11 @@ impl Thumbnails {
             loop {
                 match pending.updates.try_recv() {
                     Ok(thumbnail) if !pending.cancelled.load(Ordering::Relaxed) => {
-                        let image = thumbnail.image.map(|(pixels, reservation)| {
+                        let image = thumbnail.image.map(|(pixels, reservation, animated)| {
                             (
                                 ctx.load_texture("recent image", pixels, Default::default()),
                                 reservation,
+                                animated,
                             )
                         });
                         self.entries.push(Entry {
@@ -462,12 +466,12 @@ fn thumbnail(
     max_side: usize,
     budget: &Budget,
     cancelled: &AtomicBool,
-) -> Option<(egui::ColorImage, Reservation)> {
+) -> Option<(egui::ColorImage, Reservation, bool)> {
     let edge = THUMBNAIL_EDGE.min(max_side.try_into().unwrap_or(u32::MAX));
     let bytes = u64::from(edge).pow(2) * 4;
     // Hold room for resize pixels, egui conversion and the uploaded texture.
     let mut thumbnail = budget.try_reserve(3 * bytes).ok()?;
-    let (source, source_memory, _) =
+    let (source, source_memory, metadata) =
         loading::load_cancelable(path, max_side, budget, cancelled).ok()?;
     let resized = image::DynamicImage::ImageRgba8(source)
         .thumbnail(edge, edge)
@@ -477,7 +481,7 @@ fn thumbnail(
     let pixels = egui::ColorImage::from_rgba_unmultiplied(dimensions, &resized);
     drop(resized);
     thumbnail.resize(dimensions.iter().product::<usize>() as u64 * 8);
-    Some((pixels, thumbnail))
+    Some((pixels, thumbnail, metadata.animation.is_some()))
 }
 
 #[cfg(test)]
@@ -697,7 +701,7 @@ mod tests {
             );
             recent.thumbnails.entries.push(Entry {
                 path: "/thumbnail.png".into(),
-                image: Some((texture, reservation)),
+                image: Some((texture, reservation, false)),
             });
             recent.update(ctx, false);
             recent.update(ctx, false);
@@ -725,6 +729,7 @@ mod tests {
                 image: Some((
                     egui::ColorImage::filled([1, 1], egui::Color32::WHITE),
                     budget.try_reserve(4).unwrap(),
+                    false,
                 )),
             })
         };

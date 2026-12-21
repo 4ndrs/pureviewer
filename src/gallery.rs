@@ -327,13 +327,16 @@ impl Tiles {
     fn paint(&self, painter: &egui::Painter, cell: Rect, n: usize, selected: bool) {
         let rect = cell.shrink(2.);
         match self.loaded.get(&n) {
-            Some(Tile::Image(texture, _)) => {
+            Some(Tile::Image(texture, _, animated)) => {
                 painter.image(
                     texture.id(),
                     rect,
                     Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
                     Color32::WHITE,
                 );
+                if *animated {
+                    crate::animation::mark(painter, rect);
+                }
             }
             Some(Tile::Failed) => {
                 let r = Rect::from_center_size(rect.center(), Vec2::splat(18.));
@@ -356,7 +359,7 @@ impl Tiles {
 }
 
 enum Tile {
-    Image(egui::TextureHandle, Reservation),
+    Image(egui::TextureHandle, Reservation, bool),
     Failed,
     Retry(Option<u64>),
 }
@@ -368,7 +371,8 @@ struct Active {
     retry_at: Option<u64>,
     index: usize,
     cancelled: Arc<AtomicBool>,
-    result: mpsc::Receiver<Result<(egui::ColorImage, Reservation), crate::loading::LoadError>>,
+    result:
+        mpsc::Receiver<Result<(egui::ColorImage, Reservation, bool), crate::loading::LoadError>>,
 }
 
 impl Drop for Active {
@@ -420,7 +424,7 @@ impl Tiles {
             .collect();
         hidden.sort_unstable_by_key(|n| (n.abs_diff(middle), *n));
         for (rank, index) in hidden.into_iter().enumerate() {
-            if let Tile::Image(_, hold) = &self.loaded[&index]
+            if let Tile::Image(_, hold, _) = &self.loaded[&index]
                 && rank < 256
                 && hold.bytes() <= allowance
             {
@@ -428,7 +432,7 @@ impl Tiles {
                 continue;
             }
             // Texture frees take effect after painting this frame.
-            if let Some(Tile::Image(_, hold)) = self.loaded.remove(&index) {
+            if let Some(Tile::Image(_, hold, _)) = self.loaded.remove(&index) {
                 self.retired.push((ctx.cumulative_frame_nr(), hold));
                 ctx.request_repaint();
             }
@@ -446,9 +450,10 @@ impl Tiles {
                 self.releases += 1;
             } else {
                 let tile = match result {
-                    Some(Ok((pixels, hold))) => Tile::Image(
+                    Some(Ok((pixels, hold, animated))) => Tile::Image(
                         ctx.load_texture("gallery", pixels, egui::TextureOptions::LINEAR),
                         hold,
+                        animated,
                     ),
                     Some(Err(error)) if error.budget_shortfall.is_some() => {
                         Tile::Retry(job.retry_at)
@@ -571,8 +576,8 @@ fn thumbnail(
     max_side: usize,
     budget: &Budget,
     cancelled: &AtomicBool,
-) -> Result<(egui::ColorImage, Reservation), crate::loading::LoadError> {
-    let (source, mut hold, _) =
+) -> Result<(egui::ColorImage, Reservation, bool), crate::loading::LoadError> {
+    let (source, mut hold, metadata) =
         crate::loading::load_thumbnail(path, edge, max_side, budget, cancelled)?;
     let (w, h) = source.dimensions();
     let side = w.min(h);
@@ -588,7 +593,7 @@ fn thumbnail(
     drop(pixels);
     drop(source);
     hold.resize(bytes);
-    Ok((image, hold))
+    Ok((image, hold, metadata.animation.is_some()))
 }
 
 #[test]
@@ -606,7 +611,7 @@ fn gallery_center_crops_both_aspects_and_releases_budget() {
         })
         .save(&path)
         .unwrap();
-        let (pixels, hold) = thumbnail(&path, 4, 4096, &budget, &Default::default()).unwrap();
+        let (pixels, hold, _) = thumbnail(&path, 4, 4096, &budget, &Default::default()).unwrap();
         assert_eq!(pixels.size, [4, 4]);
         assert!(pixels.pixels.iter().all(|p| *p == Color32::RED));
         assert!(budget.reserve(8 << 20).is_none());

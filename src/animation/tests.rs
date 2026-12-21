@@ -208,3 +208,42 @@ fn full_size_pixels_are_independent_of_metadata_limits() {
         );
     }
 }
+
+#[test]
+fn viewer_uploads_two_passes_then_stops_and_restart_reuses_the_same_texture() {
+    use crate::loader::{Content, Loader};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("two.gif");
+    std::fs::write(&path, sample(gif::Repeat::Finite(1))).unwrap();
+    let ctx = egui::Context::default();
+    let mut loader = Loader::new(ctx.clone(), Budget::new(1 << 20));
+    let mut now = Instant::now();
+    loader.request_window(&ctx, 0, path, vec![], now);
+    let deadline = now + Duration::from_secs(3);
+    let mut uploads = Vec::new();
+    let mut restarted = false;
+    while uploads.len() < 9 {
+        assert!(
+            Instant::now() < deadline,
+            "received {} uploads",
+            uploads.len()
+        );
+        let out = ctx.run(Default::default(), |ctx| {
+            assert!(!matches!(loader.poll(ctx, now), Content::Error(_)));
+        });
+        for (id, delta) in out.textures_delta.set {
+            if delta.image.size() == [2, 1] {
+                uploads.push(id);
+            }
+        }
+        if uploads.len() == 8 && !restarted {
+            assert_eq!(loader.playing(), Some(false));
+            restarted = true;
+            loader.command(Command::Restart);
+        }
+        now += Duration::from_millis(50);
+        std::thread::yield_now();
+    }
+    assert!(uploads.iter().all(|id| *id == uploads[0]));
+    assert_eq!(loader.playing(), Some(true));
+}
