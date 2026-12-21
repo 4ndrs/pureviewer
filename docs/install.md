@@ -41,8 +41,15 @@ architecture and assembles `target/bundle/PureViewer.app`. Choose a new
 output directory for subsequent builds if it already contains that bundle.
 The source installation above remains available for terminal use.
 
-This development bundle has the app name, icon and document registration.
-Finder document delivery and independent Finder windows are still pending.
+For a local installation, drag the built app to `~/Applications` in Finder.
+Open it once, then use **Open With → PureViewer** on an image or drag
+a folder onto the app icon. The bundle registers as an alternate viewer
+and leaves existing defaults in place. See [usage](usage.md) for selections
+and window controls.
+
+This is a local development build. The packaging script does not sign the
+bundle with a Developer ID or notarize it. To check a build without
+installing it, run `./scripts/check-macos-bundle.sh` on macOS.
 
 ## Register with a Linux file manager
 

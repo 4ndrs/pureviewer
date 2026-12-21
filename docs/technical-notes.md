@@ -96,9 +96,22 @@ the unbundled executable as `pureviewer` through NSWorkspace while the
 app menu uses PureViewer. On Wayland, the app requests an undecorated
 window and uses the app ID `pureviewer`.
 
+### Finder windows on macOS
+
+The app handles Open Documents Apple events while winit retains its
+AppKit delegate and native Quit menu. A launch-time request uses the
+first window when there are no command-line paths. Later requests each
+create a separate egui viewport. Windows share the process image budget
+and have their own discovery, loader, navigation and view state. Worker
+completions request a repaint of the originating window.
+
+Closing the first viewer releases its session. If other windows remain,
+the root viewport stays hidden to keep the event loop running until
+the final window closes.
+
 ### Selection discovery
 
-Multiple CLI paths and drops resolve off the UI thread, with up to two
+Finder requests, multiple CLI paths and drops resolve off the UI thread, with up to two
 discovery workers per window. A replacement can start while one older scan
 waits on the filesystem. If both workers are busy, only the newest selection
 queues. A superseded scan stops at its next filesystem boundary and its

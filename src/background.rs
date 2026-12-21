@@ -10,17 +10,13 @@ pub struct Canvas {
 }
 
 impl Canvas {
-    pub fn new(cc: &eframe::CreationContext<'_>) -> Self {
-        let (current, custom) = Store::for_user()
-            .and_then(|store| store.read())
-            .map(|p| (p.background, p.background_color))
-            .unwrap_or_default();
+    pub fn new(alpha: bool, current: Background, custom: [u8; 3]) -> Self {
         Self {
             current,
             custom,
             menu: None,
             checker: None,
-            alpha: cc.gl.as_deref().is_some_and(has_alpha),
+            alpha,
         }
     }
 
@@ -67,7 +63,7 @@ impl Canvas {
     }
 }
 
-fn has_alpha(gl: &eframe::glow::Context) -> bool {
+pub fn has_alpha(gl: &eframe::glow::Context) -> bool {
     use eframe::glow::{self, HasContext};
     // SAFETY: eframe calls the creator with the window's GL context current.
     // Core desktop GL reports the default color buffer via BACK_LEFT.
