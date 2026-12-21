@@ -135,15 +135,19 @@ when switching views. Each window starts up to four visible thumbnail
 decodes at a time. All windows share the same process-wide image budget.
 Workers take a square center crop after EXIF orientation, up to 1024 physical
 pixels per side. Scrolling cancels obsolete loads. A read or codec call that
-cannot stop immediately occupies its slot until it returns. Other slots can
-keep loading images while the grid stays interactive.
+cannot stop immediately occupies its slot until it returns. Each window
+allows only one outstanding thumbnail read per path, even across a resize
+or session replacement. Repeated paths keep separate cells. Other paths
+can still use the remaining slots.
 
 Scrolling back can reuse up to 256 nearby offscreen thumbnails per window.
 Their reservations total at most one eighth of the shared budget or 64 MiB,
 whichever is smaller. On a budget miss the window releases its offscreen
-textures and retries the visible image once after competing work in that
-window finishes. Other windows may still hold memory. Leaving the gallery,
-replacing the session or changing the thumbnail pixel size clears the cache.
+textures and retries the visible image after those textures retire, even
+if an unrelated read is blocked. Further attempts wait for an event that
+can free memory, such as a competing decode finishing. Other windows may
+still hold memory. Leaving the gallery, replacing the session or changing
+the thumbnail pixel size clears the cache.
 A failed thumbnail keeps its position. Returning to the gallery retries it.
 
 Gallery cells use the requested physical edge and the shorter source dimension

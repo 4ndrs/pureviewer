@@ -643,3 +643,142 @@ fn gallery_shows_a_thumbnail_when_the_full_png_exceeds_the_budget() {
     v.gallery.visible = true;
     wait_for_gallery_texture(&ctx, &mut v, 256);
 }
+
+fn blocked_path(dir: &std::path::Path) -> (PathBuf, std::sync::mpsc::Receiver<std::fs::File>) {
+    let slow = dir.join("slow.bmp");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&slow)
+            .status()
+            .unwrap()
+            .success()
+    );
+    // Opening the write end completes only once a thumbnail reader has opened the pipe.
+    let (writer, reader) = std::sync::mpsc::channel();
+    let path = slow.clone();
+    std::thread::spawn(move || {
+        let file = std::fs::OpenOptions::new().write(true).open(path).unwrap();
+        let _ = writer.send(file);
+    });
+    (slow, reader)
+}
+
+#[test]
+fn gallery_retries_a_budget_miss_while_canceled_read_stays_blocked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (slow, opened) = blocked_path(dir.path());
+    let small = dir.path().join("small.bmp");
+    let large = dir.path().join("large.bmp");
+    image::RgbaImage::new(256, 256).save(&small).unwrap();
+    image::RgbaImage::new(512, 512).save(&large).unwrap();
+    let ctx = egui::Context::default();
+    let config = ViewerConfig {
+        store: None,
+        budget: memory::Budget::new(4 << 20),
+        prefetch: [0; 2],
+        alpha: false,
+    };
+    let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+    v.session = OpenPaths::new(small, vec![slow, large], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    v.gallery.visible = true;
+    wait_for_gallery_texture(&ctx, &mut v, 256);
+    gallery_page(&ctx, &mut v, -1.);
+    let writer = opened
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    gallery_page(&ctx, &mut v, -1.);
+    wait_for_gallery_texture(&ctx, &mut v, 256);
+    drop(writer);
+}
+
+#[test]
+fn gallery_repeated_blocked_path_cannot_fill_all_slots_across_replacement() {
+    let dir = tempfile::tempdir().unwrap();
+    let (slow, opened) = blocked_path(dir.path());
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::single_file(slow.clone())));
+    v.gallery.visible = true;
+    gallery_page(&ctx, &mut v, 0.);
+    let writer = opened
+        .recv_timeout(std::time::Duration::from_secs(2))
+        .unwrap();
+    let fast = PathBuf::from("tests/images/corners-rotate.png");
+    v.session = OpenPaths::new(
+        slow.clone(),
+        vec![slow.clone(), slow.clone(), slow, fast],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280., 256.),
+            )),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| v.draw(ctx, None));
+        if out
+            .textures_delta
+            .set
+            .iter()
+            .any(|(_, delta)| delta.image.size() == [2, 2])
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the repeated path occupied all workers"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    draw(&ctx, &mut v, &[Key::ArrowRight; 4]);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 4);
+    drop(v);
+    drop(writer);
+}
+
+#[test]
+fn gallery_budget_misses_settle_without_retrying_one_another() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.bmp");
+    let b = dir.path().join("b.bmp");
+    for path in [&a, &b] {
+        image::RgbaImage::new(256, 256).save(path).unwrap();
+    }
+    let ctx = egui::Context::default();
+    let budget = memory::Budget::new(1 << 20);
+    let _other_window = budget.reserve(1).unwrap();
+    let config = ViewerConfig {
+        store: None,
+        budget,
+        prefetch: [0; 2],
+        alpha: false,
+    };
+    let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+    v.session = OpenPaths::new(a, vec![b], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    draw(&ctx, &mut v, &[Key::G]);
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let out = ctx.run(Default::default(), |ctx| v.draw(ctx, None));
+        let marks = out
+            .shapes
+            .iter()
+            .filter(|s| matches!(s.shape, egui::Shape::LineSegment { .. }))
+            .count();
+        if marks == 4 && !v.gallery.draining() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "failed thumbnails kept retrying");
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    draw(&ctx, &mut v, &[Key::ArrowRight, Key::Enter]);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
+}

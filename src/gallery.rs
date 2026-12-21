@@ -99,6 +99,8 @@ impl Gallery {
                 edge: 0,
                 order: None,
                 visible: 0..0,
+                releases: 0,
+                draining: false,
                 active: Vec::new(),
                 loaded: Default::default(),
                 retired: Vec::new(),
@@ -118,9 +120,13 @@ impl Gallery {
     }
 
     pub fn begin_frame(&mut self, ctx: &egui::Context) {
+        let before = self.tiles.retired.len();
         self.tiles
             .retired
             .retain(|(frame, _)| *frame == ctx.cumulative_frame_nr());
+        if self.tiles.retired.len() != before {
+            self.tiles.releases += 1;
+        }
         if !self.visible {
             self.tiles.poll(ctx);
         }
@@ -368,7 +374,7 @@ impl Tiles {
                 painter.line_segment([r.left_top(), r.right_bottom()], (2., Color32::GRAY));
                 painter.line_segment([r.left_bottom(), r.right_top()], (2., Color32::GRAY));
             }
-            None | Some(Tile::Retry) => {
+            None | Some(Tile::Retry(_)) => {
                 painter.rect_filled(rect, 0., Color32::from_gray(22));
             }
         }
@@ -386,13 +392,14 @@ impl Tiles {
 enum Tile {
     Image(egui::TextureHandle, Reservation),
     Failed,
-    Retry,
+    Retry(Option<u64>),
 }
 
 const MAX_THUMBNAIL_JOBS: usize = 4;
 
 struct Active {
-    retry: bool,
+    path: std::path::PathBuf,
+    retry_at: Option<u64>,
     index: usize,
     cancelled: Arc<AtomicBool>,
     result: mpsc::Receiver<Result<(egui::ColorImage, Reservation), crate::loading::LoadError>>,
@@ -409,6 +416,8 @@ struct Tiles {
     edge: u32,
     order: Option<u64>,
     visible: Range<usize>,
+    releases: u64,
+    draining: bool,
     active: Vec<Active>,
     loaded: HashMap<usize, Tile>,
     retired: Vec<(u64, Reservation)>,
@@ -467,17 +476,23 @@ impl Tiles {
                 Err(mpsc::TryRecvError::Disconnected) => None,
                 Err(mpsc::TryRecvError::Empty) => return true,
             };
-            if !job.cancelled.load(Ordering::Relaxed) {
+            if job.cancelled.load(Ordering::Relaxed) {
+                self.releases += 1;
+            } else {
                 let tile = match result {
                     Some(Ok((pixels, hold))) => Tile::Image(
                         ctx.load_texture("gallery", pixels, egui::TextureOptions::LINEAR),
                         hold,
                     ),
-                    Some(Err(error)) if !job.retry && error.budget_shortfall.is_some() => {
-                        Tile::Retry
+                    Some(Err(error)) if error.budget_shortfall.is_some() => {
+                        Tile::Retry(job.retry_at)
                     }
                     _ => Tile::Failed,
                 };
+                // Failed retries cannot wake one another in a busy loop.
+                if !matches!(tile, Tile::Retry(Some(_))) {
+                    self.releases += 1;
+                }
                 self.loaded.insert(job.index, tile);
             }
             false
@@ -501,41 +516,49 @@ impl Tiles {
         }
         self.keep(ctx, visible.clone());
         self.poll(ctx);
-        // A canceled read can stay in the kernel. Count it until the worker exits.
-        if self.active.len() >= MAX_THUMBNAIL_JOBS
-            || !self.retired.is_empty()
-            || self
-                .active
-                .iter()
-                .any(|j| j.retry && !j.cancelled.load(Ordering::Relaxed))
-        {
-            return;
+        if self.draining && !draining {
+            self.releases += 1;
         }
-        // Retry each budget miss once without competition from sibling decodes.
-        if self.active.is_empty()
-            && !draining
-            && let Some(index) = visible
-                .clone()
-                .find(|i| matches!(self.loaded.get(i), Some(Tile::Retry)))
+        self.draining = draining;
+        // A blocked read may hold a slot without holding any image memory.
+        // Evict hidden textures immediately and retry once after retirement.
+        if visible
+            .clone()
+            .any(|i| matches!(self.loaded.get(&i), Some(Tile::Retry(_))))
         {
             self.trim(ctx, 0);
-            if self.retired.is_empty() {
-                self.start(ctx, session, index, max_side, true);
-            }
+        }
+        if self.active.len() >= MAX_THUMBNAIL_JOBS || !self.retired.is_empty() {
             return;
         }
+        let mut started_retry = false;
         for index in visible {
-            if self.loaded.contains_key(&index)
-                || self
-                    .active
-                    .iter()
-                    .any(|job| job.index == index && !job.cancelled.load(Ordering::Relaxed))
+            // The previous read may still be blocked even after cancellation,
+            // resize or session replacement. Keep every occurrence in the grid.
+            if self
+                .active
+                .iter()
+                .any(|job| job.path == session.images()[index])
             {
                 continue;
             }
-            self.start(ctx, session, index, max_side, false);
+            let retry = match self.loaded.get(&index) {
+                None => false,
+                Some(Tile::Retry(at)) if !started_retry && *at != Some(self.releases) => true,
+                _ => continue,
+            };
+            self.start(ctx, session, index, max_side, retry);
+            started_retry |= retry;
             if self.active.len() >= MAX_THUMBNAIL_JOBS {
                 break;
+            }
+        }
+        // Permanent budget pressure must stay navigable and idle.
+        if self.active.is_empty() && !draining {
+            for tile in self.loaded.values_mut() {
+                if matches!(tile, Tile::Retry(Some(at)) if *at == self.releases) {
+                    *tile = Tile::Failed;
+                }
             }
         }
     }
@@ -555,7 +578,8 @@ impl Tiles {
         let (send, result) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         self.active.push(Active {
-            retry,
+            path: path.clone(),
+            retry_at: retry.then_some(self.releases),
             index,
             cancelled: cancelled.clone(),
             result,
