@@ -806,3 +806,4 @@ fn sort_accepts_gallery_pipelines_and_recursive_selections() {
     );
     assert!(launch(["--sort", "size", "."].map(Into::into)).is_err());
 }
+mod animation;

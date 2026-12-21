@@ -1,4 +1,5 @@
 use crate::{
+    animation::{self, Playback},
     file_info::FileInfo,
     loading::{self, ImageMetadata, LoadError},
     memory::{Budget, Reservation},
@@ -242,13 +243,27 @@ pub struct Loader {
     content: Content,
     displayed: Option<Displayed>,
     retired: Vec<(u64, Reservation)>,
+    playback: Option<Playback>,
+    stopping: Vec<std::sync::Weak<AtomicBool>>,
     prefetch: Prefetch,
 }
 
 impl Loader {
+    pub fn playing(&self) -> Option<bool> {
+        self.playback.as_ref().map(Playback::playing)
+    }
+    pub fn command(&mut self, command: animation::Command) {
+        if let Some(playback) = &mut self.playback {
+            playback.command(command, Instant::now())
+        }
+    }
+    fn retiring(&self) -> bool {
+        !self.retired.is_empty() || self.stopping.iter().any(|worker| worker.strong_count() > 0)
+    }
+
     /// After clear, canceled work and the last texture may still hold memory.
     pub fn draining(&self) -> bool {
-        self.active.is_some() || self.prefetch.active.is_some() || !self.retired.is_empty()
+        self.active.is_some() || self.prefetch.active.is_some() || self.retiring()
     }
 
     pub fn showing_image(&self) -> bool {
@@ -286,6 +301,8 @@ impl Loader {
             content: Content::Loading,
             displayed: None,
             retired: Vec::new(),
+            playback: None,
+            stopping: Vec::new(),
             prefetch: Prefetch::default(),
         }
     }
@@ -342,6 +359,9 @@ impl Loader {
     }
 
     fn retire_display(&mut self, ctx: &egui::Context, same_order: bool) {
+        if let Some(playback) = self.playback.take() {
+            self.stopping.push(playback.worker());
+        }
         let Some(mut previous) = self.displayed.take() else {
             return;
         };
@@ -372,12 +392,13 @@ impl Loader {
 
     fn release_retired(&mut self, ctx: &egui::Context) {
         let frame = ctx.cumulative_frame_nr();
+        self.stopping.retain(|worker| worker.strong_count() > 0);
         self.retired
             .retain(|(retired_frame, _)| *retired_frame == frame);
     }
 
     fn start_foreground(&mut self) {
-        let overlaps_retirement = !self.retired.is_empty();
+        let overlaps_retirement = self.retiring();
         let Some(wanted) = &mut self.wanted else {
             return;
         };
@@ -437,7 +458,8 @@ impl Loader {
         self.wanted = None;
     }
 
-    fn present_ready(&mut self, ctx: &egui::Context) {
+    fn present_ready(&mut self, ctx: &egui::Context, now: Instant) {
+        let retiring = self.retiring();
         let Some(wanted) = &mut self.wanted else {
             return;
         };
@@ -451,10 +473,14 @@ impl Loader {
             return;
         }
         pixels.reservation.remove_headroom();
-        let bytes = pixels.image.pixels.len() as u64 * 8;
+        let playback_bytes = pixels
+            .metadata
+            .animation
+            .map_or(0, |_| animation::workspace(pixels.image.pixels.len()));
+        let bytes = pixels.image.pixels.len() as u64 * 8 + playback_bytes;
         while let Err(shortfall) = pixels.reservation.try_resize(bytes) {
             // Keep the ready image while a local reservation is about to be released.
-            if !self.retired.is_empty() || self.active.is_some() {
+            if retiring || self.active.is_some() {
                 wanted.ready = Some(pixels);
                 return;
             }
@@ -470,13 +496,31 @@ impl Loader {
             self.foreground_failed(error, false);
             return;
         }
+        if let Some(animation) = pixels.metadata.animation {
+            let cache = pixels.metadata.bytes.unwrap_or(0).min(16 << 20);
+            let extra = if pixels.reservation.resize(bytes + cache) {
+                cache
+            } else {
+                0
+            };
+            let hold = pixels.reservation.split_off(playback_bytes + extra);
+            self.playback = Some(Playback::start(
+                ctx,
+                wanted.path.clone(),
+                pixels.image.size,
+                animation,
+                hold,
+                now,
+            ));
+        }
         let texture = ctx.load_texture(
             "current image",
             pixels.image.clone(),
             egui::TextureOptions::LINEAR,
         );
-        let keep_pixels =
-            pixels.metadata.reduced_from.is_none() && !self.prefetch.neighbors.is_empty();
+        let keep_pixels = self.playback.is_none()
+            && pixels.metadata.reduced_from.is_none()
+            && !self.prefetch.neighbors.is_empty();
         self.displayed = Some(Displayed {
             metadata: pixels.metadata,
             dimensions: pixels.image.size,
@@ -572,7 +616,18 @@ impl Loader {
             }
         }
         self.finish_prefetch();
-        self.present_ready(ctx);
+        self.present_ready(ctx, now);
+        if let Some(playback) = &mut self.playback
+            && let Content::Image(texture) = &mut self.content
+            && playback.update(ctx, now, texture).is_err()
+        {
+            let error = LoadError::new(
+                &self.displayed.as_ref().unwrap().path,
+                "Could not play animation",
+            );
+            self.retire_display(ctx, false);
+            self.content = Content::Error(error);
+        }
         self.start_foreground();
         self.start_prefetch(ctx);
         if let Some(wanted) = &self.wanted {

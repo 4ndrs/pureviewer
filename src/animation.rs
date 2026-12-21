@@ -1,0 +1,474 @@
+use crate::memory::{Budget, Reservation};
+use image::RgbaImage;
+use std::{io::Read, time::Duration};
+
+#[derive(Debug)]
+pub enum Failure {
+    Invalid,
+    Large,
+    Busy(u64),
+}
+
+impl From<gif::DecodingError> for Failure {
+    fn from(_: gif::DecodingError) -> Self {
+        Self::Invalid
+    }
+}
+struct Frames<R: Read> {
+    decoder: gif::Decoder<R>,
+    canvas: RgbaImage,
+    hold: Reservation,
+}
+
+struct Frame {
+    pixels: RgbaImage,
+    delay: Duration,
+    last: bool,
+}
+const CODEC: u64 = 256 << 10;
+pub fn workspace(pixels: usize) -> u64 {
+    CODEC + 12 * pixels as u64
+}
+impl<R: Read> Frames<R> {
+    fn open(reader: R, max_side: usize, budget: &Budget) -> Result<Self, Failure> {
+        // Cap each metadata block independently. Pixel indices go into our own buffer.
+
+        let mut hold = budget.try_reserve(CODEC).map_err(Failure::Busy)?;
+        let mut options = gif::DecodeOptions::new();
+        options.check_frame_consistency(true);
+        options.set_memory_limit(gif::MemoryLimit::Bytes((64u64 << 10).try_into().unwrap()));
+        let mut decoder = options.read_info(reader)?;
+        let (w, h) = (u32::from(decoder.width()), u32::from(decoder.height()));
+        // Saved canvas, output, indices or converted pixels.
+        let bytes = workspace((w * h) as usize);
+        if w.min(h) == 0 || w.max(h) as usize > max_side || bytes > budget.limit() {
+            return Err(Failure::Large);
+        }
+        hold.try_resize(bytes).map_err(Failure::Busy)?;
+        decoder.next_frame_info()?.ok_or(Failure::Invalid)?;
+        Ok(Self {
+            decoder,
+            canvas: RgbaImage::new(w, h),
+            hold,
+        })
+    }
+    fn repeat(&self) -> gif::Repeat {
+        self.decoder.repeat()
+    }
+    fn next(&mut self) -> Result<Frame, Failure> {
+        let info = self.decoder.current_frame_info().ok_or(Failure::Invalid)?;
+        let (x, y, w, h) = (
+            u32::from(info.left),
+            u32::from(info.top),
+            u32::from(info.width),
+            u32::from(info.height),
+        );
+        if w.min(h) == 0 || x + w > self.canvas.width() || y + h > self.canvas.height() {
+            return Err(Failure::Invalid);
+        }
+        let (dispose, transparent) = (info.dispose, info.transparent);
+        let delay = Duration::from_millis(u64::from(info.delay.max(1)) * 10);
+        let mut indices = vec![0; (w * h) as usize];
+        self.decoder.read_into_buffer(&mut indices)?;
+        let palette = self.decoder.palette()?;
+        let mut pixels = self.canvas.clone();
+        for (row, line) in indices.chunks_exact(w as usize).enumerate() {
+            for (col, &index) in line.iter().enumerate() {
+                let (i, j) = (x + col as u32, y + row as u32);
+                if Some(index) != transparent {
+                    let offset = usize::from(index) * 3;
+                    let rgb = palette.get(offset..offset + 3).ok_or(Failure::Invalid)?;
+                    pixels[(i, j)] = image::Rgba([rgb[0], rgb[1], rgb[2], 255]);
+                }
+                match dispose {
+                    gif::DisposalMethod::Previous => {}
+                    gif::DisposalMethod::Background => self.canvas[(i, j)] = image::Rgba([0; 4]),
+                    _ => self.canvas[(i, j)] = pixels[(i, j)],
+                }
+            }
+        }
+        let last = self.decoder.next_frame_info()?.is_none();
+        Ok(Frame {
+            pixels,
+            delay,
+            last,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, Copy)]
+pub struct Animation {
+    delay: Duration,
+    repeat: gif::Repeat,
+}
+pub fn first(
+    reader: impl Read,
+    max_side: usize,
+    budget: &Budget,
+) -> Result<(RgbaImage, Reservation, Option<Animation>), Failure> {
+    let mut frames = Frames::open(reader, max_side, budget)?;
+    let frame = frames.next()?;
+    let animation = (!frame.last).then_some(Animation {
+        delay: frame.delay,
+        repeat: frames.repeat(),
+    });
+    Ok((frame.pixels, frames.hold, animation))
+}
+
+use std::time::Instant;
+
+struct Clock {
+    animation: Animation,
+    index: usize,
+    last: bool,
+    playing: bool,
+    repeats: gif::Repeat,
+    remaining: Duration,
+    since: Option<Instant>,
+}
+
+impl Clock {
+    fn new(animation: Animation, now: Instant) -> Self {
+        Self {
+            animation,
+            index: 0,
+            last: false,
+            playing: true,
+            repeats: animation.repeat,
+            remaining: animation.delay,
+            since: Some(now),
+        }
+    }
+    fn wait(&mut self, now: Instant, minimized: bool) -> Option<Duration> {
+        if let Some(start) = self.since.take() {
+            self.remaining = self
+                .remaining
+                .saturating_sub(now.saturating_duration_since(start));
+        }
+        if minimized || !self.playing {
+            return None;
+        }
+        self.since = Some(now);
+        Some(self.remaining)
+    }
+    fn present(&mut self, index: usize, last: bool, delay: Duration, now: Instant) {
+        if self.playing
+            && self.last
+            && index == 0
+            && let gif::Repeat::Finite(n) = &mut self.repeats
+        {
+            *n = n.saturating_sub(1);
+        }
+        self.index = index;
+        self.last = last;
+        self.remaining = delay;
+        self.playing &= !(last && self.repeats == gif::Repeat::Finite(0));
+        self.since = self.playing.then_some(now);
+    }
+}
+
+use eframe::egui;
+use std::{
+    fs::File,
+    io::{self, Seek},
+    path::Path,
+    sync::atomic::{AtomicBool, Ordering},
+};
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Target {
+    Index(usize),
+    Last,
+}
+
+struct Ready {
+    index: usize,
+    last: bool,
+    delay: Duration,
+    image: egui::ColorImage,
+}
+
+// Cache only a charged prefix as the decoder asks for it. A small GIF
+// can loop without another read, a long one still starts progressively.
+struct Source<'a> {
+    file: File,
+    cancelled: &'a AtomicBool,
+    prefix: Vec<u8>,
+    _charge: Option<Reservation>,
+    offset: usize,
+}
+impl Read for Source<'_> {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(io::Error::other("Cancelled"));
+        }
+        if self.offset < self.prefix.len() {
+            let n = (&self.prefix[self.offset..]).read(buffer)?;
+            self.offset += n;
+            return Ok(n);
+        }
+        let n = self.file.read(buffer)?;
+        let keep = n.min(self.prefix.capacity() - self.prefix.len());
+        self.prefix.extend_from_slice(&buffer[..keep]);
+        self.offset += n;
+        Ok(n)
+    }
+}
+
+struct Stream<'a> {
+    frames: Option<Frames<Source<'a>>>,
+    size: [usize; 2],
+    next: usize,
+    budget: &'a Budget,
+    cancelled: &'a AtomicBool,
+}
+impl<'a> Stream<'a> {
+    fn new(
+        path: &Path,
+        size: [usize; 2],
+        budget: &'a Budget,
+        cancelled: &'a AtomicBool,
+    ) -> Result<Self, Failure> {
+        let file = File::open(path).map_err(|_| Failure::Invalid)?;
+        let length = file
+            .metadata()
+            .map_or(0, |m| m.len())
+            .min(16 << 20)
+            .min(budget.limit().saturating_sub(workspace(size[0] * size[1])));
+        let mut prefix = Vec::new();
+        let charge = budget
+            .try_reserve(length)
+            .ok()
+            .filter(|_| prefix.try_reserve_exact(length as usize).is_ok());
+        let source = Source {
+            file,
+            cancelled,
+            prefix,
+            _charge: charge,
+            offset: 0,
+        };
+        let frames = Frames::open(source, *size.iter().max().unwrap(), budget)?;
+        Ok(Self {
+            frames: Some(frames),
+            size,
+            next: 0,
+            budget,
+            cancelled,
+        })
+    }
+    fn seek(&mut self, target: Target) -> Result<Ready, Failure> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(Failure::Invalid);
+        }
+        if matches!(target,Target::Index(i) if i<self.next)
+            || self
+                .frames
+                .as_ref()
+                .is_some_and(|frames| frames.decoder.current_frame_info().is_none())
+        {
+            return self.replay(target);
+        }
+        loop {
+            let frames = self.frames.as_mut().ok_or(Failure::Invalid)?;
+            if self.cancelled.load(Ordering::Relaxed)
+                || frames.canvas.dimensions() != (self.size[0] as u32, self.size[1] as u32)
+            {
+                return Err(Failure::Invalid);
+            }
+            let index = self.next;
+            let frame = frames.next()?;
+            self.next += 1;
+            if target == Target::Index(index) || (frame.last && target == Target::Last) {
+                return Ok(Ready {
+                    index,
+                    last: frame.last,
+                    delay: frame.delay,
+                    image: egui::ColorImage::from_rgba_unmultiplied(self.size, &frame.pixels),
+                });
+            }
+            if frame.last {
+                return Err(Failure::Invalid);
+            }
+        }
+    }
+    fn replay(&mut self, target: Target) -> Result<Ready, Failure> {
+        let mut source = self
+            .frames
+            .take()
+            .ok_or(Failure::Invalid)?
+            .decoder
+            .into_inner()
+            .into_inner();
+        if source.offset > source.prefix.len() {
+            source
+                .file
+                .seek(io::SeekFrom::Start(source.prefix.len() as u64))
+                .map_err(|_| Failure::Invalid)?;
+        }
+        source.offset = 0;
+        self.frames = Some(Frames::open(
+            source,
+            *self.size.iter().max().unwrap(),
+            self.budget,
+        )?);
+        self.next = 0;
+        self.seek(target)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Command {
+    Back,
+    Forward,
+    Toggle,
+    Restart,
+}
+
+impl Clock {
+    fn forward(&self) -> Target {
+        Target::Index(if self.last { 0 } else { self.index + 1 })
+    }
+    fn command(&mut self, command: Command, now: Instant) -> Option<Target> {
+        match command {
+            Command::Toggle if !(self.last && self.repeats == gif::Repeat::Finite(0)) => {
+                self.wait(now, false);
+                self.playing = !self.playing;
+                self.since = self.playing.then_some(now);
+                None
+            }
+            Command::Restart | Command::Toggle => {
+                *self = Self::new(self.animation, now);
+                Some(Target::Index(0))
+            }
+            Command::Back | Command::Forward => {
+                self.playing = false;
+                self.since = None;
+                Some(if command == Command::Forward {
+                    self.forward()
+                } else {
+                    self.index
+                        .checked_sub(1)
+                        .map_or(Target::Last, Target::Index)
+                })
+            }
+        }
+    }
+}
+
+use std::sync::{Arc, mpsc};
+pub struct Playback {
+    clock: Clock,
+    forced: Option<Target>,
+    pending: Option<Target>,
+    requests: mpsc::Sender<Target>,
+    results: mpsc::Receiver<Ready>,
+    cancelled: Arc<AtomicBool>,
+}
+impl Drop for Playback {
+    fn drop(&mut self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+impl Playback {
+    pub fn start(
+        ctx: &egui::Context,
+        path: std::path::PathBuf,
+        size: [usize; 2],
+        animation: Animation,
+        hold: Reservation,
+        now: Instant,
+    ) -> Self {
+        let (requests, rx) = mpsc::channel();
+        let (tx, results) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let stop = cancelled.clone();
+        let repaint = crate::window::Repaint::current(ctx);
+        std::thread::spawn(move || {
+            let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let budget = Budget::new(hold.bytes());
+                let Ok(mut stream) = Stream::new(&path, size, &budget, &stop) else {
+                    return;
+                };
+                while let Ok(target) = rx.recv() {
+                    let Ok(frame) = stream.seek(target) else {
+                        break;
+                    };
+                    if tx.send(frame).is_err() {
+                        break;
+                    }
+                    repaint.request();
+                }
+            }));
+            drop(tx);
+            drop(hold);
+            drop(stop);
+            repaint.request();
+        });
+        Self {
+            clock: Clock::new(animation, now),
+            forced: None,
+            pending: None,
+            requests,
+            results,
+            cancelled,
+        }
+    }
+    pub fn worker(&self) -> std::sync::Weak<AtomicBool> {
+        Arc::downgrade(&self.cancelled)
+    }
+    pub fn playing(&self) -> bool {
+        self.clock.playing
+    }
+    pub fn command(&mut self, command: Command, now: Instant) {
+        if let Some(target) = self.clock.command(command, now) {
+            self.forced = Some(target);
+        }
+    }
+    // There is at most one outstanding request. Keep the decoded frame on
+    // the channel until its deadline, even when other input wakes the GUI.
+    pub fn update(
+        &mut self,
+        ctx: &egui::Context,
+        now: Instant,
+        texture: &mut egui::TextureHandle,
+    ) -> Result<(), Failure> {
+        let minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        let wait = self.clock.wait(now, minimized);
+        if minimized {
+            return Ok(());
+        }
+        let target = self.forced.unwrap_or_else(|| self.clock.forward());
+        if let Some(pending) = self.pending {
+            if target == pending && self.forced.is_none() {
+                let Some(wait) = wait else { return Ok(()) };
+                if !wait.is_zero() {
+                    ctx.request_repaint_after(wait);
+                    return Ok(());
+                }
+            }
+            let ready = match self.results.try_recv() {
+                Err(mpsc::TryRecvError::Disconnected) => return Err(Failure::Invalid),
+                Err(mpsc::TryRecvError::Empty) => return Ok(()),
+                Ok(ready) => ready,
+            };
+            self.pending = None;
+            if pending == target {
+                self.forced = None;
+                self.clock
+                    .present(ready.index, ready.last, ready.delay, now);
+                texture.set(ready.image, egui::TextureOptions::LINEAR);
+            }
+        }
+        if self.forced.is_some() || self.clock.playing {
+            let target = self.forced.unwrap_or_else(|| self.clock.forward());
+            self.requests.send(target).map_err(|_| Failure::Invalid)?;
+            self.pending = Some(target);
+            if self.forced.is_none() {
+                ctx.request_repaint_after(self.clock.remaining);
+            }
+        }
+        Ok(())
+    }
+}

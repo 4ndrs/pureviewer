@@ -201,6 +201,7 @@ fn jpeg_input_charge(len: u64) -> Option<u64> {
 
 #[derive(Default)]
 pub struct ImageMetadata {
+    pub animation: Option<crate::animation::Animation>,
     pub absolute_path: Option<PathBuf>,
     pub format: Option<&'static str>,
     pub bytes: Option<u64>,
@@ -330,6 +331,7 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
             absolute_path: std::path::absolute(path).ok(),
             format,
             bytes,
+            animation: None,
             reduced_from: None,
         },
     })
@@ -470,6 +472,32 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
             }
             Some(image::ImageFormat::Png)
         }
+        Some(Format::Image(image::ImageFormat::Gif)) => {
+            use crate::animation::{Failure, first};
+            let file = std::fs::File::open(path)
+                .map_err(|_| LoadError::new(path, "Could not open image"))?;
+            let bytes = file.metadata().ok().map(|m| m.len());
+            let (pixels, hold, animation) =
+                first(CancelableFile { file, cancelled }, max_side, budget).map_err(|error| {
+                    match error {
+                        Failure::Large => LoadError::too_large(path),
+                        Failure::Busy(bytes) => LoadError::budget(path, bytes),
+                        Failure::Invalid => LoadError::new(path, "Invalid GIF data"),
+                    }
+                })?;
+            check()?;
+            return Ok((
+                pixels,
+                hold,
+                ImageMetadata {
+                    animation,
+                    absolute_path: std::path::absolute(path).ok(),
+                    format: Some("GIF"),
+                    bytes,
+                    reduced_from: None,
+                },
+            ));
+        }
         Some(Format::Image(format)) => Some(format),
         None => None,
         Some(Format::Heic) => {
@@ -485,6 +513,7 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
                     absolute_path: std::path::absolute(path).ok(),
                     format: Some("HEIC"),
                     bytes,
+                    animation: None,
                     reduced_from: None,
                 },
             ));
