@@ -117,6 +117,10 @@ impl Menu {
                 _ => None,
             })
         }) {
+            // A secondary click can arrive before the window receives focus.
+            if !ctx.input(|i| i.focused) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
             self.position = Some(pos);
             self.selected = 0;
             self.options_open = false;
@@ -141,8 +145,10 @@ impl Menu {
         let mut action = None;
         let mut moved = false;
         let was_in_options = self.options_open;
-        let mut dismiss =
-            ctx.input(|i| !i.focused || (!was_in_options && i.key_pressed(Key::Escape)));
+        let mut dismiss = ctx.input(|i| {
+            i.events.contains(&egui::Event::WindowFocused(false))
+                || (!was_in_options && i.key_pressed(Key::Escape))
+        });
         // The viewer reads raw events after this, including on the dismissal frame.
         ctx.input_mut(|i| {
             for event in &i.events {
@@ -513,12 +519,34 @@ mod tests {
 
     #[test]
     fn pointer_opens_options_and_clicks_its_checkbox() {
+        assert_eq!(
+            click_option("Show File Info", false, true),
+            Some(Action::ToggleFileInfo)
+        );
+    }
+
+    #[test]
+    fn right_click_on_an_inactive_window_keeps_history_options_clickable() {
+        for empty in [true, false] {
+            assert_eq!(
+                click_option("Clear Recent Images", empty, false),
+                Some(Action::ClearHistory)
+            );
+            assert_eq!(
+                click_option("Remember Recent Images", empty, false),
+                Some(Action::ToggleHistory)
+            );
+        }
+    }
+
+    fn click_option(label: &str, empty: bool, focused: bool) -> Option<Action> {
         let ctx = Context::default();
         let mut menu = Menu::default();
         let mut draw = |events| {
             let mut action = None;
             let output = ctx.run(
                 RawInput {
+                    focused,
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
                         egui::vec2(540., 430.),
@@ -526,7 +554,7 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ctx| action = menu.show(ctx, true),
+                |ctx| action = menu.show_with_history(ctx, true, true, empty),
             );
             (output, action)
         };
@@ -544,25 +572,30 @@ mod tests {
             button: PointerButton::Primary,
             modifiers: Modifiers::NONE,
         };
-        draw(vec![open()]);
+        let opened = draw(vec![open()]).0;
+        if !focused {
+            assert!(
+                opened.viewport_output[&egui::ViewportId::ROOT]
+                    .commands
+                    .contains(&egui::ViewportCommand::Focus)
+            );
+        }
         draw(vec![]);
         let output = draw(vec![]).0;
-        assert!(label_center(draw(vec![]).0, "Show File Info").is_none());
+        assert!(label_center(draw(vec![]).0, label).is_none());
         let options = label_center(output, "Options").unwrap();
         draw(vec![Event::PointerMoved(options), button(options, true)]);
         assert_eq!(draw(vec![button(options, false)]).1, None);
         draw(vec![]);
-        let path = label_center(draw(vec![]).0, "Show File Info").unwrap();
-        draw(vec![Event::PointerMoved(path), button(path, true)]);
-        assert_eq!(
-            draw(vec![button(path, false)]).1,
-            Some(Action::ToggleFileInfo)
-        );
+        let target = label_center(draw(vec![]).0, label).unwrap();
+        draw(vec![Event::PointerMoved(target), button(target, true)]);
+        draw(vec![button(target, false)]).1
     }
 
     #[test]
-    fn dismissal_absorbs_escape_or_outside_press_and_returns_input_to_image() {
+    fn dismissal_returns_input_to_the_image() {
         for event in [
+            Event::WindowFocused(false),
             press(Key::Escape),
             Event::PointerButton {
                 pos: pos2(5., 5.),

@@ -31,7 +31,9 @@ for release-candidate results.
    valid images and visit the broken one. Open an empty window and check
    that only the viewed images appear, newest first. Click an entry and
    verify that Right leaves the same file displayed.
-2. Open two empty windows. In one, choose **Options → Clear Recent Images**.
+2. Open two empty windows. Right-click the inactive window without first
+   clicking to focus it. Verify the menu opens and closes when you switch
+   windows. Right-click again and choose **Options → Clear Recent Images**.
    Both rows should disappear. View an image, then turn off **Remember
    Recent Images** in Options. Check both windows clear. Open more images
    while disabled and verify that turning the option back on starts empty.
