@@ -114,8 +114,8 @@ mod tests {
         ctx.set_embed_viewports(false);
         let config = ViewerConfig {
             store: None,
-            // PNG decoder scratch alone requires over 1 MiB.
-            budget: memory::Budget::new(2 << 20),
+            // Root and Finder windows can each need over 1 MiB of PNG scratch at once.
+            budget: memory::Budget::new(4 << 20),
             prefetch: [0; 2],
             alpha: false,
         };
