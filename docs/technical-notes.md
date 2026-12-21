@@ -31,12 +31,19 @@ placeholder. See [build dependencies](install.md#build-from-source).
 
 The preferences store also validates `remember_recent_images` (defaults
 to `true`) and `thumbnail_size` (defaults to 256 and accepts 128, 192, 256,
-320, 384, or 512 logical pixels). These keys are reserved for recent images
-and a thumbnail gallery. The viewer currently stores preferences only.
+320, 384, or 512 logical pixels). The latter is reserved for the gallery.
 Store API writes take a lock in the preferences directory, validate the
-current preferences, and atomically replace the TOML file. The API
-reads the file on each access. Invalid preferences block API writes and
-the history callback until the file is corrected.
+current preferences, and atomically replace the TOML file. Invalid preferences
+block API writes and history recording until corrected.
+
+The recent-image list is a separate local file. It stores absolute native
+path bytes and a generation used to reject records queued before clear or
+disable. Preference changes and history updates share the same lock across
+processes. Running windows check for history changes approximately once per
+second. File availability and thumbnail decoding run on a worker; a stalled
+filesystem call can delay other thumbnails while the picker and drop target
+remain usable. Existing files that cannot safely produce a thumbnail get
+a filename tile. Image pixels are never written to the history file.
 
 ## Image memory and texture limits
 

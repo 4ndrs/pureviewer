@@ -5,6 +5,7 @@ use std::{
     io::{self, Read, Write},
     os::unix::ffi::{OsStrExt, OsStringExt},
     path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 const LIMIT: usize = 20;
@@ -13,7 +14,7 @@ const MAX_FILE_BYTES: u64 = 256 * 1024;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct History {
     pub enabled: bool,
-    pub generation: u64,
+    pub generation: u128,
     pub paths: Vec<PathBuf>,
 }
 
@@ -33,16 +34,23 @@ impl Store {
     }
 
     pub(super) fn clear_history_locked(&self) -> io::Result<()> {
-        let mut history = self.read_history(true)?;
-        history.generation = history
-            .generation
-            .checked_add(1)
-            .ok_or_else(|| io::Error::other("recent image generation exhausted"))?;
-        history.paths.clear();
-        self.write_history(&history)
+        let observed = self.read_history(true).ok();
+        // Recover even when this file was damaged or replaced. A time-based
+        // generation cannot revert to the initial generation of an old window.
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_err(io::Error::other)?
+            .as_nanos();
+        let generation = observed
+            .and_then(|history| history.generation.checked_add(1))
+            .map_or(now, |next| next.max(now));
+        self.write_history(&History {
+            generation,
+            ..History::default()
+        })
     }
 
-    pub fn record_recent(&self, generation: u64, path: &Path) -> io::Result<()> {
+    pub fn record_recent(&self, generation: u128, path: &Path) -> io::Result<()> {
         let _lock = self.lock()?;
         if !self.read()?.remember_recent_images {
             return Ok(());

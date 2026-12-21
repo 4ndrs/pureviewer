@@ -45,3 +45,18 @@ fn disabling_then_enabling_clears_history_and_ignores_an_old_record() {
         .unwrap();
     assert_eq!(other_window.history().unwrap().paths, [path]);
 }
+
+#[test]
+fn clearing_a_damaged_history_rejects_delayed_records() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let file = dir.path().join("old.png");
+    let original = store.history().unwrap().generation;
+    store.record_recent(original, &file).unwrap();
+    let old = store.history().unwrap().generation;
+    std::fs::write(dir.path().join("recent-images"), "damaged").unwrap();
+
+    store.clear_history().unwrap();
+    store.record_recent(old, &file).unwrap();
+    assert!(store.history().unwrap().paths.is_empty());
+}

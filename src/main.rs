@@ -7,6 +7,7 @@ mod memory;
 mod menu;
 mod opening;
 mod placeholder;
+mod recent;
 mod rotation;
 mod session;
 mod view;
@@ -119,6 +120,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let create: eframe::AppCreator<'_> = Box::new(move |cc| {
         cc.egui_ctx
             .options_mut(|options| options.zoom_with_keyboard = false);
+        let recent = recent::Recent::new(&cc.egui_ctx, budget.clone(), Store::for_user());
         let loader = Loader::new(cc.egui_ctx.clone(), budget);
         #[cfg(target_os = "linux")]
         let drops = drops.map(|listener| listener.attach(cc.egui_ctx.clone()));
@@ -137,6 +139,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             show_file_info,
             file_info_hud: Default::default(),
             picker: Default::default(),
+            recent,
             initial_load: true,
             requested_size: false,
             background: background::Canvas::new(cc),
@@ -163,6 +166,7 @@ struct Viewer {
     show_file_info: bool,
     file_info_hud: file_info::Hud,
     picker: empty::Picker,
+    recent: recent::Recent,
     initial_load: bool,
     requested_size: bool,
     background: background::Canvas,
@@ -197,14 +201,34 @@ impl eframe::App for Viewer {
 
         self.background.interact(ctx);
         let menu_was_open = self.menu.is_open();
-        if !self.initial_load
+        let empty = matches!(self.session, Ok(None)) && self.opening.started_at().is_none();
+        self.recent.update(empty);
+        if empty {
+            match self
+                .menu
+                .show_with_history(ctx, self.show_file_info, self.recent.enabled(), true)
+            {
+                Some(menu::Action::ToggleHistory) => self.recent.toggle(),
+                Some(menu::Action::ClearHistory) => self.recent.clear(),
+                Some(menu::Action::About) => self.menu.open_about(ctx),
+                Some(menu::Action::Close) => ctx.send_viewport_cmd(ViewportCommand::Close),
+                _ => {}
+            }
+        } else if !self.initial_load
             && self.loader.showing_image()
             && let Ok(Some(session)) = &mut self.session
         {
             if ctx.input(|i| i.pointer.secondary_pressed()) {
                 session.view.cancel_pan();
             }
-            match self.menu.show(ctx, self.show_file_info) {
+            match self.menu.show_with_history(
+                ctx,
+                self.show_file_info,
+                self.recent.enabled(),
+                false,
+            ) {
+                Some(menu::Action::ToggleHistory) => self.recent.toggle(),
+                Some(menu::Action::ClearHistory) => self.recent.clear(),
                 Some(menu::Action::ToggleFileInfo) => {
                     self.show_file_info = !self.show_file_info;
                     if let Err(error) = pureviewer::preferences::Store::for_user()
@@ -254,7 +278,12 @@ impl eframe::App for Viewer {
         let session = match &mut self.session {
             Ok(Some(session)) => session,
             Ok(None) => {
-                if let Some(path) = self.picker.show(ctx, || {
+                if let Some(path) = self.recent.show(ctx, menu_was_open || self.menu.is_open()) {
+                    self.session = Ok(Some(session::Session::single_file(path)));
+                    self.initial_load = true;
+                    self.requested_size = true;
+                    ctx.request_repaint();
+                } else if let Some(path) = self.picker.show(ctx, || {
                     let selection = rfd::AsyncFileDialog::new().set_parent(frame).pick_file();
                     async move { selection.await.map(|file| file.path().to_owned()) }
                 }) {
@@ -273,6 +302,9 @@ impl eframe::App for Viewer {
         };
         let mut changed = std::mem::take(&mut self.initial_load);
         changed |= session.handle_navigation(ctx);
+        if changed {
+            self.recent.no_current_image();
+        }
         if let Some(error) = session.current_open_error() {
             if changed {
                 self.loader.clear(ctx);
@@ -330,6 +362,13 @@ impl eframe::App for Viewer {
         }
         ctx.layer_painter(egui::LayerId::background())
             .add(rotation.mesh(texture_id, target));
+        if target.is_positive()
+            && window.intersects(target)
+            && let Some(info) = self.loader.file_info()
+            && let Some(path) = &info.source.absolute_path
+        {
+            self.recent.present(session.order_id, path);
+        }
     }
 }
 

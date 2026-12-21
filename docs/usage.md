@@ -10,6 +10,19 @@ With no path, click the prompt or press Command+O on macOS or Ctrl+O on
 Wayland. The picker opens one file in the same window. Cancel to return
 to the prompt.
 
+The empty window shows recent images below the prompt. Scroll the row for
+more entries. Click an entry to open that file in single-image mode. The
+list keeps up to 20 distinct file paths, newest viewed first. A file on an
+unavailable share is hidden until PureViewer can read it on a later empty
+launch. A file that disappears after the list loads shows an error when
+opened.
+
+Right-click in a viewing or empty window and open **Options**. Choose
+**Clear Recent Images** to erase the list, or turn off **Remember Recent
+Images** to erase it and stop recording. Turning it on again starts an empty
+list. PureViewer stores paths locally in `recent-images` next to
+`preferences.toml` and keeps thumbnail pixels in memory.
+
 Opening a file directly starts **single-image mode**, even for a hidden
 file. Navigation keys leave that image in place. Opening a directory starts
 **directory mode** and displays the first eligible image. PureViewer skips
