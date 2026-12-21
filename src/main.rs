@@ -6,6 +6,7 @@ mod loading;
 mod memory;
 mod menu;
 mod opening;
+mod path_stream;
 mod placeholder;
 mod rotation;
 mod session;
@@ -22,12 +23,17 @@ use std::{path::PathBuf, time::Instant};
 const PRODUCT_NAME: &str = "PureViewer";
 const LOADING_SIZE: [f32; 2] = [480., 280.];
 
-const USAGE: &str = "Usage: pureviewer [image-or-directory ...]";
+const USAGE: &str = "Usage: pureviewer [image-or-directory ...]
+       pureviewer [-0] -
+
+Use - to read paths from standard input, one per line. Use -0 with - for NUL separators.
+Use ./- for a file named -.";
 
 #[derive(Debug, PartialEq)]
 enum Launch {
     Empty,
     Help,
+    Stdin(u8),
     Open(PathBuf, Vec<PathBuf>),
 }
 
@@ -40,6 +46,12 @@ fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, 
     if first == "--help" && remaining.is_empty() {
         return Ok(Launch::Help);
     }
+    if first == "-" && remaining.is_empty() {
+        return Ok(Launch::Stdin(b'\n'));
+    }
+    if first == "-0" && remaining == [PathBuf::from("-")] {
+        return Ok(Launch::Stdin(0));
+    }
     if std::iter::once(first.as_os_str())
         .chain(remaining.iter().map(|path| path.as_os_str()))
         .any(|arg| arg.as_encoded_bytes().starts_with(b"-"))
@@ -50,16 +62,17 @@ fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, 
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (session, initial_selection) = match launch(std::env::args_os().skip(1))? {
+    let (session, initial_selection, stdin_separator) = match launch(std::env::args_os().skip(1))? {
         Launch::Help => {
             println!("{USAGE}");
             return Ok(());
         }
         Launch::Open(first, remaining) if remaining.is_empty() => {
-            (session::Session::open(first).map(Some), None)
+            (session::Session::open(first).map(Some), None, None)
         }
-        Launch::Open(first, remaining) => (Ok(None), Some(OpenPaths { first, remaining })),
-        Launch::Empty => (Ok(None), None),
+        Launch::Open(first, remaining) => (Ok(None), Some(OpenPaths { first, remaining }), None),
+        Launch::Empty => (Ok(None), None, None),
+        Launch::Stdin(separator) => (Ok(None), None, Some(separator)),
     };
     // winit builds About, Hide and Quit labels from the process name.
     #[cfg(target_os = "macos")]
@@ -132,6 +145,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             menu: Default::default(),
             session,
             opening,
+            stdin: stdin_separator
+                .map(|separator| path_stream::PathStream::from_stdin(&cc.egui_ctx, separator)),
             loader,
             prefetch,
             show_file_info,
@@ -158,6 +173,7 @@ struct Viewer {
     menu: menu::Menu,
     session: Result<Option<session::Session>, loading::LoadError>,
     opening: opening::Opening,
+    stdin: Option<path_stream::PathStream>,
     loader: Loader,
     prefetch: [usize; 2],
     show_file_info: bool,
@@ -186,6 +202,7 @@ impl eframe::App for Viewer {
         let base = painter.rect_filled(ctx.content_rect(), 0., Color32::BLACK);
         let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
         if let Some(paths) = OpenPaths::from_drop(&files) {
+            self.stdin = None;
             self.opening.submit(paths, ctx);
             self.menu = Default::default();
             self.background.dismiss();
@@ -237,7 +254,24 @@ impl eframe::App for Viewer {
             ctx.send_viewport_cmd(command);
         }
 
-        let requested_at = self.opening.started_at();
+        let mut requested_at = self.opening.started_at();
+        let mut appended = false;
+        if let Some(stdin) = &mut self.stdin {
+            if self.initial_load {
+                requested_at = Some(stdin.started_at());
+            }
+            appended = stdin.update(ctx, &mut self.session);
+            if stdin.finished() {
+                self.stdin = None;
+            } else if matches!(self.session, Ok(None)) {
+                let delay = stdin.remaining_delay();
+                if delay.is_zero() {
+                    return placeholder::loading(ctx);
+                }
+                ctx.request_repaint_after(delay);
+                return placeholder::drag_window(ctx);
+            }
+        }
         if let Some(result) = self.opening.poll(ctx) {
             self.session = result.map(Some);
         }
@@ -288,6 +322,13 @@ impl eframe::App for Viewer {
                 session.current().to_owned(),
                 session.neighbors(backward, forward),
                 requested_at.unwrap_or_else(Instant::now),
+            );
+        } else if appended {
+            let [backward, forward] = self.prefetch;
+            self.loader.update_neighbors(
+                session.order_id,
+                session.current(),
+                session.neighbors(backward, forward),
             );
         }
         let texture = match self.loader.poll(ctx, Instant::now()) {
@@ -409,4 +450,23 @@ fn launch_preserves_the_order_and_repeated_occurrences_of_explicit_paths() {
         ))
     );
     assert!(launch(["photo 2.jpg".into(), "--help".into()]).is_err());
+}
+
+#[test]
+fn stdin_is_an_explicit_and_exclusive_path_source() {
+    assert_eq!(launch(["-".into()]), Ok(Launch::Stdin(b'\n')));
+    assert_eq!(launch(["-0".into(), "-".into()]), Ok(Launch::Stdin(0)));
+    assert_eq!(
+        launch(["./-".into()]),
+        Ok(Launch::Open("./-".into(), vec![]))
+    );
+    for args in [
+        vec!["-0"],
+        vec!["-", "photo.png"],
+        vec!["photo.png", "-"],
+        vec!["-", "-"],
+        vec!["-0", "-0", "-"],
+    ] {
+        assert!(launch(args.into_iter().map(Into::into)).is_err());
+    }
 }

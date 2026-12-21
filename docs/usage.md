@@ -36,6 +36,28 @@ Drop local files or directories onto the viewer to replace the session
 and reset zoom, pan, and fit mode. The window keeps its size. A multi-item
 drop uses the order supplied by your file manager.
 
+## Browse paths from a pipeline
+
+Use `-` as the sole path source to open paths from standard input. Each
+newline separates a path. Use `-0 -` with a NUL-delimited producer when a
+filename may contain a newline.
+
+```sh
+find ~/Pictures -type f -iname '*.jpg' | pview -
+find ~/Pictures -type f -iname '*.jpg' -print0 | pview -0 -
+```
+
+PureViewer keeps the input order, including repeated paths, and expands each
+folder in shallow natural order at its position. The viewer can display the
+first image while the pipe stays open. New paths extend the selection without
+resetting the current image, zoom, or pan. Navigation wraps through the paths
+received so far. Empty records are skipped and a final nonempty record can
+end at EOF without a separator. A drop replaces the stream's session. You
+can close the viewer while the producer is still paused.
+
+Use `./-` to open a file named `-` directly. Paths read from the pipe are
+literal, including paths starting with a dash.
+
 ## Rotate the current image
 
 Press `r` to turn the image clockwise or Shift+R to turn it

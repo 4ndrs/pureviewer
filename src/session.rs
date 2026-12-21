@@ -66,7 +66,51 @@ pub struct Session {
     pub order_id: u64,
     pub view: crate::view::View,
     rotations: HashMap<PathBuf, Rotation>,
-    unreadable_directories: HashMap<PathBuf, LoadError>,
+    unreadable_directories: HashMap<usize, LoadError>,
+}
+
+/// A group of paths expanded in place, with errors tied to individual occurrences.
+#[derive(Default)]
+pub struct SelectionEntries(Vec<(PathBuf, Option<LoadError>)>);
+
+impl SelectionEntries {
+    pub fn expand(
+        path: PathBuf,
+        keep_directory_errors: bool,
+        cancelled: &AtomicBool,
+    ) -> Result<Self, LoadError> {
+        check_discovery(&path, cancelled)?;
+        if !path.is_dir() {
+            return Ok(Self(vec![(path, None)]));
+        }
+        let images = directory_images(&path, cancelled);
+        check_discovery(&path, cancelled)?;
+        match images {
+            Ok(images) => Ok(Self(images.into_iter().map(|path| (path, None)).collect())),
+            Err(error) if keep_directory_errors => Ok(Self(vec![(path, Some(error))])),
+            Err(error) => Err(error),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn into_session(self) -> Option<Session> {
+        if self.is_empty() {
+            return None;
+        }
+        let mut session = Session {
+            images: Vec::with_capacity(self.0.len()),
+            index: 0,
+            order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),
+            view: Default::default(),
+            rotations: HashMap::new(),
+            unreadable_directories: HashMap::new(),
+        };
+        session.append(self);
+        Some(session)
+    }
 }
 
 pub struct OpenPaths {
@@ -110,42 +154,32 @@ impl Session {
         cancelled: &AtomicBool,
     ) -> Result<Self, LoadError> {
         let selection = !remaining.is_empty();
-        let mut images = Vec::new();
-        let mut unreadable_directories = HashMap::new();
+        let mut entries = SelectionEntries::default();
         for path in std::iter::once(first.clone()).chain(remaining) {
-            check_discovery(&path, cancelled)?;
-            if path.is_dir() {
-                let files = directory_images(&path, cancelled);
-                check_discovery(&path, cancelled)?;
-                match files {
-                    Ok(files) => images.extend(files),
-                    Err(error) if selection => {
-                        unreadable_directories.insert(path.clone(), error);
-                        images.push(path);
-                    }
-                    Err(error) => return Err(error),
-                }
-            } else {
-                images.push(path);
-            }
+            entries
+                .0
+                .extend(SelectionEntries::expand(path, selection, cancelled)?.0);
         }
-        if images.is_empty() {
-            return Err(LoadError::new(&first, "No supported images in directory"));
-        }
-        Ok(Self {
-            images,
-            index: 0,
-            order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),
-            view: Default::default(),
-            rotations: HashMap::new(),
-            unreadable_directories,
-        })
+        entries
+            .into_session()
+            .ok_or_else(|| LoadError::new(&first, "No supported images in directory"))
     }
+
+    pub fn append(&mut self, entries: SelectionEntries) {
+        self.images.reserve(entries.0.len());
+        for (path, error) in entries.0 {
+            if let Some(error) = error {
+                self.unreadable_directories.insert(self.images.len(), error);
+            }
+            self.images.push(path);
+        }
+    }
+
     pub fn current(&self) -> &Path {
         &self.images[self.index]
     }
     pub fn current_open_error(&self) -> Option<&LoadError> {
-        self.unreadable_directories.get(self.current())
+        self.unreadable_directories.get(&self.index)
     }
 
     pub fn rotation(&self) -> Rotation {
@@ -208,7 +242,7 @@ impl Session {
             for (index, available) in indices.into_iter().zip(&mut remaining) {
                 let path = self.images[index].as_path();
                 if *available > 0
-                    && !self.unreadable_directories.contains_key(path)
+                    && !self.unreadable_directories.contains_key(&index)
                     && seen.insert(path)
                 {
                     paths.push(path.to_owned());
