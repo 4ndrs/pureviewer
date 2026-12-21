@@ -61,7 +61,12 @@ pub(in crate::loading) fn jpeg(
     // including the first permanent and image pools (1,600 and 16,000 slop
     // bytes). The C adapter also charges for later allocations before asking
     // the codec for them. The 4× multiplier leaves space beyond those charges.
-    let header = reserve(path, budget, 4 * (HEADER_ALLOWANCE as u64) + 128 * 1024)?;
+    let header_bytes = 4 * (HEADER_ALLOWANCE as u64) + 128 * 1024;
+    let thumbnail = matches!(target, JpegTarget::Thumbnail(_));
+    if thumbnail && header_bytes > budget.limit() {
+        return Err(unsupported(path));
+    }
+    let header = reserve(path, budget, header_bytes)?;
     let c_path = CString::new(path.as_os_str().as_bytes()).map_err(|_| unsupported(path))?;
     let mut original = [0; 2];
     // SAFETY: c_path is NUL-terminated and original has space for both dimensions.
@@ -69,13 +74,12 @@ pub(in crate::loading) fn jpeg(
     let jpeg = Source(NonNull::new(jpeg).ok_or_else(|| unsupported(path))?);
     let [original_width, original_height] = original;
     let bytes = std::fs::metadata(path).ok().map(|metadata| metadata.len());
-    if matches!(target, JpegTarget::CheckFull)
-        && original_width.max(original_height) as usize <= max_side
+    let full_fits = original_width.max(original_height) as usize <= max_side
         && bytes
             .and_then(crate::loading::jpeg_input_charge)
             .and_then(|input| input.checked_add(pixels_bytes(original_width, original_height)))
-            .is_some_and(|total| total <= budget.limit())
-    {
+            .is_some_and(|total| total <= budget.limit());
+    if matches!(target, JpegTarget::CheckFull) && full_fits {
         return Err(unsupported(path));
     }
     let mut exif_len = 0;
@@ -109,14 +113,17 @@ pub(in crate::loading) fn jpeg(
         let allowance = (256 * 1024 + u64::from(width) * 128) as usize;
         let pixels_size = pixels_bytes(width, height);
         let needed = 4 * allowance as u64 + pixels_size;
+        // A small JPEG can cost less to decode normally than the streaming
+        // decoder's fixed buffers. Fall back before sacrificing crop detail.
+        if thumbnail && header_bytes + needed > budget.limit() {
+            if full_fits {
+                return Err(unsupported(path));
+            }
+            continue;
+        }
         let mut scratch = match reserve(path, budget, needed) {
             Ok(reservation) => reservation,
-            Err(error)
-                if matches!(target, JpegTarget::Thumbnail(_))
-                    && header.bytes() + needed <= budget.limit() =>
-            {
-                return Err(error);
-            }
+            Err(error) if thumbnail => return Err(error),
             Err(error) => {
                 last_error = error;
                 continue;

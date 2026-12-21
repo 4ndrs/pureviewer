@@ -979,3 +979,30 @@ fn gallery_jpeg_retries_temporary_pressure_instead_of_losing_crop_detail() {
     assert_eq!(decode().unwrap().0.dimensions(), (300, 200));
     assert!(budget.try_reserve(budget.limit()).is_ok());
 }
+
+#[test]
+fn gallery_keeps_small_jpegs_available_below_scaled_decoder_overhead() {
+    let path = Path::new("tests/images/red.jpg");
+    for mib in [1, 2] {
+        let budget = Budget::new(mib << 20);
+        let (pixels, _, _) =
+            load_thumbnail(path, 256, 8192, &budget, &AtomicBool::new(false)).unwrap();
+        assert_eq!(pixels.dimensions(), (4, 4));
+    }
+}
+
+#[test]
+fn gallery_keeps_full_jpeg_detail_when_only_the_standard_decoder_fits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("square.jpg");
+    image::RgbImage::new(512, 512).save(&path).unwrap();
+    let (pixels, _, _) = load_thumbnail(
+        &path,
+        512,
+        8192,
+        &Budget::new(5 << 20),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(pixels.dimensions(), (512, 512));
+}
