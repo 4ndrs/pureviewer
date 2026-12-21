@@ -81,7 +81,10 @@ images show the first frame with a white play symbol for animations.
 | Comma | Pause and step back one frame |
 | Period | Pause and step forward one frame |
 
-Stepping wraps in both directions. The context menu also offers Pause or
+With system key repeat enabled, hold Comma or Period to keep stepping
+at the rate set in your keyboard settings.
+Stepping wraps at both ends and playback stays paused on release. Slow
+seeks can limit the stepping rate. The context menu also offers Pause or
 Resume and Restart. Playback follows the file’s loop count and stops on
 the last frame. Space starts a finished animation again.
 See [playback limits](technical-notes.md#gif-playback) for large files and

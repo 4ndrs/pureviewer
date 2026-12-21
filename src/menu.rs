@@ -1,4 +1,4 @@
-use crate::animation::Command;
+use crate::animation::{Command, Direction};
 mod about;
 use pureviewer::{discovery::Sort, preferences::Background};
 
@@ -59,32 +59,48 @@ fn pointer_tracking(event: &egui::Event) -> bool {
     )
 }
 
-pub fn animation_shortcuts(ctx: &Context, mut apply: impl FnMut(Command)) {
-    if ctx.wants_keyboard_input()
+pub fn animation_shortcuts(ctx: &Context, blocked: bool, mut apply: impl FnMut(Command)) {
+    if blocked
+        || ctx.wants_keyboard_input()
         || egui::Popup::is_any_open(ctx)
         || ctx.memory(|m| m.top_modal_layer().is_some())
+        || ctx.input(|i| !i.focused || i.events.contains(&egui::Event::WindowFocused(false)))
     {
+        apply(Command::EndHold);
         return;
     }
     ctx.input(|i| {
         for event in &i.events {
-            if let egui::Event::Key {
+            let egui::Event::Key {
                 key,
-                pressed: true,
-                repeat: false,
+                pressed,
+                repeat,
                 modifiers,
                 ..
             } = event
-                && modifiers.is_none()
-            {
-                apply(match key {
-                    Key::Space => Command::Toggle,
-                    Key::Home => Command::Restart,
-                    Key::Comma => Command::Back,
-                    Key::Period => Command::Forward,
-                    _ => continue,
-                });
-            }
+            else {
+                continue;
+            };
+            let direction = match key {
+                Key::Comma => Direction::Back,
+                Key::Period => Direction::Forward,
+                Key::Space if *pressed && !repeat && modifiers.is_none() => {
+                    apply(Command::Toggle);
+                    continue;
+                }
+                Key::Home if *pressed && !repeat && modifiers.is_none() => {
+                    apply(Command::Restart);
+                    continue;
+                }
+                _ => continue,
+            };
+            apply(if !pressed || !modifiers.is_none() {
+                Command::Release(direction)
+            } else if *repeat {
+                Command::Repeat(direction)
+            } else {
+                Command::Step(direction)
+            });
         }
     })
 }
@@ -1190,7 +1206,7 @@ mod tests {
                         (Background::Black, [0; 3]),
                     );
                     if action.is_none() && !menu.is_open() {
-                        animation_shortcuts(ctx, |command| {
+                        animation_shortcuts(ctx, false, |command| {
                             action = Some(Action::Animation(command))
                         });
                     }
@@ -1201,10 +1217,13 @@ mod tests {
         for (key, cmd) in [
             (Key::Home, Command::Restart),
             (Key::Space, Command::Toggle),
-            (Key::Comma, Command::Back),
-            (Key::Period, Command::Forward),
+            (Key::Comma, Command::Step(Direction::Back)),
+            (Key::Period, Command::Step(Direction::Forward)),
         ] {
             assert_eq!(draw(press(key)), Some(Action::Animation(cmd)));
+            if matches!(key, Key::Home | Key::Space) {
+                assert_eq!(draw(press(key)), None);
+            }
         }
         assert_eq!(draw(press(Key::ArrowRight)), None);
         assert_eq!(draw(press(Key::Enter)), None);

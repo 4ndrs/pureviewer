@@ -124,6 +124,8 @@ struct Clock {
     // Relative to the last presented frame. Resolve wraps one result at a
     // time because a progressive decoder may not know the frame count yet.
     steps: i64,
+    held: Option<Direction>,
+    repeated: Option<Target>,
     restarting: bool,
     animation: Animation,
     index: usize,
@@ -139,6 +141,8 @@ impl Clock {
         Self {
             animation,
             steps: 0,
+            held: None,
+            repeated: None,
             restarting: false,
             index: 0,
             last: false,
@@ -168,6 +172,7 @@ impl Clock {
         {
             *n = n.saturating_sub(1);
         }
+        self.repeated = None;
         if self.restarting {
             self.restarting = false;
         } else {
@@ -330,9 +335,17 @@ impl<'a> Stream<'a> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Command {
+pub enum Direction {
     Back,
     Forward,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Command {
+    Step(Direction),
+    Repeat(Direction),
+    Release(Direction),
+    EndHold,
     Toggle,
     Restart,
 }
@@ -341,23 +354,45 @@ impl Clock {
     fn forward(&self) -> Target {
         Target::Index(if self.last { 0 } else { self.index + 1 })
     }
+    fn backward(&self) -> Target {
+        self.index
+            .checked_sub(1)
+            .map_or(Target::Last, Target::Index)
+    }
     fn forced(&self) -> Option<Target> {
         if self.restarting {
             return Some(Target::Index(0));
         }
         match self.steps.signum() {
             1 => Some(self.forward()),
-            -1 => Some(
-                self.index
-                    .checked_sub(1)
-                    .map_or(Target::Last, Target::Index),
-            ),
-            _ => None,
+            -1 => Some(self.backward()),
+            _ => self.repeated,
         }
+    }
+    fn end_hold(&mut self) {
+        self.held = None;
+        self.repeated = None;
     }
     fn command(&mut self, command: Command, now: Instant) {
         match command {
+            // Native repeats can outpace a backward seek. Only accept one while
+            // idle and let release cancel it without dropping discrete taps.
+            Command::Repeat(direction) => {
+                if self.held == Some(direction) && self.forced().is_none() {
+                    self.repeated = Some(match direction {
+                        Direction::Back => self.backward(),
+                        Direction::Forward => self.forward(),
+                    });
+                }
+            }
+            Command::Release(direction) => {
+                if self.held == Some(direction) {
+                    self.end_hold();
+                }
+            }
+            Command::EndHold => self.end_hold(),
             Command::Toggle if !(self.last && self.repeats == gif::Repeat::Finite(0)) => {
+                self.end_hold();
                 self.wait(now, false);
                 self.playing = !self.playing;
                 self.since = self.playing.then_some(now);
@@ -366,12 +401,18 @@ impl Clock {
                 *self = Self::new(self.animation, now);
                 self.restarting = true;
             }
-            Command::Back | Command::Forward => {
+            Command::Step(direction) => {
+                self.repeated = None;
+                self.held = Some(direction);
                 self.playing = false;
                 self.since = None;
-                self.steps =
-                    self.steps
-                        .saturating_add(if command == Command::Forward { 1 } else { -1 });
+                self.steps = self
+                    .steps
+                    .saturating_add(if direction == Direction::Forward {
+                        1
+                    } else {
+                        -1
+                    });
             }
         }
     }

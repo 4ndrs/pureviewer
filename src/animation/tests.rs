@@ -123,24 +123,27 @@ fn commands_pause_step_wrap_resume_and_restart() {
         },
         now,
     );
-    clock.command(Command::Back, now);
+    clock.command(Command::Step(Direction::Back), now);
     assert_eq!(clock.forced(), Some(Target::Last));
     // The last frame hasn't arrived when the opposite step is requested.
-    clock.command(Command::Forward, now + Duration::from_millis(5));
+    clock.command(
+        Command::Step(Direction::Forward),
+        now + Duration::from_millis(5),
+    );
     assert_eq!(clock.forced(), None);
     assert!(!clock.playing);
-    clock.command(Command::Back, now);
+    clock.command(Command::Step(Direction::Back), now);
     assert_eq!(clock.forced(), Some(Target::Last));
     assert!(!clock.playing);
     clock.present(3, true, Duration::from_secs(1), now);
-    clock.command(Command::Forward, now);
+    clock.command(Command::Step(Direction::Forward), now);
     assert_eq!(clock.forced(), Some(Target::Index(0)));
     assert!(!clock.playing);
     clock.present(0, false, Duration::from_secs(1), now);
     clock.command(Command::Toggle, now);
     assert_eq!(clock.forced(), None);
     assert!(clock.playing);
-    clock.command(Command::Forward, now);
+    clock.command(Command::Step(Direction::Forward), now);
     assert_eq!(clock.forced(), Some(Target::Index(1)));
     assert!(!clock.playing);
     clock.command(Command::Restart, now);
@@ -389,4 +392,124 @@ fn impossible_playback_is_a_hard_limit_even_on_prefetch_hits() {
             ));
         }
     }
+}
+
+#[test]
+fn held_step_keys_wrap_without_queueing_repeats_behind_a_slow_seek() {
+    use egui::{Event, Key, RawInput};
+    for (key, first, second) in [(Key::Comma, 3, 2), (Key::Period, 1, 2)] {
+        let ctx = egui::Context::default();
+        let now = Instant::now();
+        let delay = Duration::from_secs(1);
+        let mut clock = Clock::new(
+            Animation {
+                delay,
+                repeat: gif::Repeat::Infinite,
+            },
+            now,
+        );
+        let input = |clock: &mut Clock, pressed| {
+            let raw = RawInput {
+                events: vec![Event::Key {
+                    key,
+                    pressed,
+                    physical_key: None,
+                    repeat: false,
+                    modifiers: Default::default(),
+                }],
+                ..Default::default()
+            };
+            let _ = ctx.run(raw, |ctx| {
+                crate::menu::animation_shortcuts(ctx, false, |cmd| clock.command(cmd, now))
+            });
+        };
+        input(&mut clock, true);
+        assert_eq!(
+            clock.forced(),
+            Some(if first == 3 {
+                Target::Last
+            } else {
+                Target::Index(first)
+            })
+        );
+        clock.present(first, first == 3, delay, now);
+        for _ in 0..50 {
+            input(&mut clock, true);
+        }
+        assert_eq!(clock.forced(), Some(Target::Index(second)));
+        clock.present(second, false, delay, now);
+        assert_eq!(clock.forced(), None);
+        input(&mut clock, true);
+        assert!(clock.forced().is_some());
+        input(&mut clock, false);
+        assert_eq!(clock.forced(), None);
+        assert!(!clock.playing);
+    }
+}
+
+#[test]
+fn menu_or_focus_loss_ends_held_steps_and_repeats_cannot_start_a_new_hold() {
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    let delay = Duration::from_secs(1);
+    let animation = Animation {
+        delay,
+        repeat: gif::Repeat::Infinite,
+    };
+    let mut clock = Clock::new(animation, now);
+    for menu in [true, false] {
+        clock.command(Command::Step(Direction::Back), now);
+        clock.present(3, true, delay, now);
+        clock.command(Command::Repeat(Direction::Back), now);
+        assert!(clock.forced().is_some());
+        let raw = egui::RawInput {
+            focused: menu,
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            crate::menu::animation_shortcuts(ctx, menu, |cmd| clock.command(cmd, now))
+        });
+        clock.command(Command::Repeat(Direction::Back), now);
+        assert_eq!(clock.forced(), None);
+        assert!(!clock.playing);
+    }
+    let mut next = Clock::new(animation, now);
+    next.command(Command::Repeat(Direction::Back), now);
+    assert!(next.playing);
+    assert_eq!(next.forced(), None);
+}
+
+#[test]
+fn releasing_the_previous_direction_keeps_the_new_hold() {
+    use egui::{Event, Key, RawInput};
+    let ctx = egui::Context::default();
+    let now = Instant::now();
+    let mut clock = Clock::new(
+        Animation {
+            delay: Duration::from_secs(1),
+            repeat: gif::Repeat::Infinite,
+        },
+        now,
+    );
+    for (key, pressed) in [
+        (Key::Comma, true),
+        (Key::Period, true),
+        (Key::Comma, false),
+        (Key::Period, true),
+    ] {
+        let raw = RawInput {
+            events: vec![Event::Key {
+                key,
+                pressed,
+                physical_key: None,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        };
+        let _ = ctx.run(raw, |ctx| {
+            crate::menu::animation_shortcuts(ctx, false, |cmd| clock.command(cmd, now))
+        });
+    }
+    assert_eq!(clock.forced(), Some(Target::Index(1)));
 }

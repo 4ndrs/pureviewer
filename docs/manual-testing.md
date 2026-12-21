@@ -400,7 +400,10 @@ damaged after the first frame.
    the final frame after the encoded number of plays. Zoom, pan and rotate
    while playing. Check that the view stays in place.
 3. Exercise the [animation keys](usage.md#animated-gifs) and context menu.
-   Step past both ends and confirm playback stays paused. The still GIF
+   Hold Comma and Period separately through a wrap. Release each key and
+   confirm the frame stays paused, even after slow backward seeks. Check
+   that opening and dismissing the menu, changing focus or navigating
+   ends the hold. Hold Space and Home to verify each acts only once. The still GIF
    should have no playback menu items.
 4. Open two windows, pause one and minimize the other. Check independent
    playback and suspension where reported. Navigate with arrows and Enter,
