@@ -42,10 +42,17 @@ expect CFBundleShortVersionString "$version"
 expect CFBundleVersion "$version"
 test -x "$executable"
 lipo -verify_arch "$(uname -m)" "$executable"
-"$executable" --help | grep -q '^Usage: pureviewer'
+"$executable" --help > "$scratch/help.txt"
+grep -q '^Usage: pureviewer' "$scratch/help.txt"
 iconutil -c iconset "$bundle/Contents/Resources/PureViewer.icns" -o "$scratch/check.iconset"
 test -s "$scratch/check.iconset/icon_512x512.png"
 cmp "$repo/LICENSE" "$bundle/Contents/Resources/LICENSE"
+
+notices="$bundle/Contents/Resources/THIRD-PARTY-NOTICES.txt"
+grep -Fq "mozjpeg-sys 2.2.3" "$notices"
+grep -Fq "This software is based in part on the work of the Independent JPEG Group." "$notices"
+grep -Fq "Neither the name of the libjpeg-turbo Project" "$notices"
+codesign --verify --deep --strict --verbose=2 "$bundle"
 
 if "$repo/scripts/package-macos.sh" "$output" > "$scratch/overwrite.log" 2>&1; then
     printf 'Packaging unexpectedly replaced an existing bundle\n' >&2

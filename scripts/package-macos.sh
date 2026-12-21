@@ -44,6 +44,10 @@ for size in 16 32 128 256 512; do
 done
 iconutil -c icns "$iconset" -o "$contents/Resources/PureViewer.icns"
 
+python3 scripts/macos-notices.py "$host" "$contents/Resources/THIRD-PARTY-NOTICES.txt"
+codesign --force --sign - --timestamp=none "$bundle"
+codesign --verify --deep --strict --verbose=2 "$bundle"
+
 # Publish the complete bundle without replacing an earlier build.
 mv -n -- "$bundle" "$output/"
 if [[ -e "$bundle" ]]; then
