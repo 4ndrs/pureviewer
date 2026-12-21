@@ -357,17 +357,28 @@ pub fn load(path: &Path, max_side: usize) -> Result<image::RgbaImage, LoadError>
     load_reserved(path, max_side, &Budget::new(BUDGET)).map(|(pixels, _, _)| pixels)
 }
 
-pub fn load_reserved(
+#[cfg(test)]
+fn load_reserved(
     path: &Path,
     max_side: usize,
     budget: &Budget,
 ) -> Result<(image::RgbaImage, Reservation, ImageMetadata), LoadError> {
-    // Keep File's specialized read_to_end for decoders that buffer the input.
+    load_foreground(path, max_side, budget, &AtomicBool::new(false))
+}
+
+pub fn load_foreground(
+    path: &Path,
+    max_side: usize,
+    budget: &Budget,
+    cancelled: &AtomicBool,
+) -> Result<(image::RgbaImage, Reservation, ImageMetadata), LoadError> {
+    // The full decoder uses the plain File fast path. Reduced decoding
+    // observes the cancellation flag while reading PNG and producing rows.
     load_with_reader(
         path,
         max_side,
         budget,
-        &Default::default(),
+        cancelled,
         true,
         std::convert::identity,
     )
@@ -445,7 +456,7 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
             let bytes = file.metadata().ok().map(|metadata| metadata.len());
             return reduced::png(
                 path,
-                std::io::BufReader::new(read_file(file)),
+                std::io::BufReader::new(CancelableFile { file, cancelled }),
                 max_side,
                 budget,
                 cancelled,
