@@ -50,9 +50,41 @@ a folder onto the app icon. The bundle registers as an alternate viewer
 and leaves existing defaults in place. See [usage](usage.md) for selections
 and window controls.
 
-This is a local development build. The packaging script does not sign the
-bundle with a Developer ID or notarize it. To check a build without
-installing it, run `./scripts/check-macos-bundle.sh` on macOS.
+The script uses Python 3 to collect third-party notices from the locked
+Cargo graph, then ad-hoc signs the complete bundle. Check the bundle and
+its signature without installing it with `./scripts/check-macos-bundle.sh`.
+
+## Build a macOS disk image
+
+On a Mac with the prerequisites above, run these commands from the repository
+root. Use a fresh output directory for each build.
+
+```sh
+./scripts/package-macos-dmg.sh target/packages
+(cd target/packages && shasum -a 256 -c *.dmg.sha256)
+```
+
+The script verifies the compressed image, mounts it read-only, checks the
+Applications shortcut and bundled app, then ejects it. The output includes
+`PureViewer-<version>-<arch>.dmg` and its SHA-256 file. Use `arm64` for Apple
+Silicon and `x86_64` for Intel. For a temporary build and an overwrite check,
+run `./scripts/check-macos-dmg.sh`.
+
+After Linux and macOS checks pass, **Rust CI** builds both architectures
+on owner-authored same-repository pull requests, owner manual runs
+(**Actions → Rust CI → Run workflow**) and owner pushes of version tags
+matching `v` plus the exact Cargo version. Each run keeps the two architecture
+artifacts for 14 days. It creates no tag or release. Extract the matching
+artifact and run `shasum -a 256 -c *.dmg.sha256` in the extracted directory
+before opening the image. Drag PureViewer.app to Applications and eject
+the image before launching the installed app.
+
+Ad-hoc signatures seal app resources, including `LICENSE` and
+`THIRD-PARTY-NOTICES.txt` under `Contents/Resources`. They provide no
+Developer ID identity or notarization. macOS may block downloaded builds.
+The checksum detects corruption but cannot authenticate the publisher.
+These artifacts are for testing. Review licenses and corresponding source
+before any redistribution.
 
 ## Register with a Linux file manager
 

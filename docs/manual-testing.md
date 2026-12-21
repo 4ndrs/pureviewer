@@ -303,6 +303,17 @@ distinct fixtures, including a corrupt image.
 3. On macOS, run `cargo run -- pureviewer.png`. Check the Dock icon and
    the **PureViewer** name in the active app menu.
 
+## macOS disk image
+
+1. On each matching Mac, [verify the checksum](install.md#build-a-macos-disk-image)
+   and open the DMG. Check the kitten icon and the Applications shortcut.
+2. On a test system without an existing copy, drag PureViewer.app to
+   Applications and eject the DMG. Double-click the installed app in Finder.
+   Record any Gatekeeper message. If blocked, stop and report it.
+3. Expect the empty prompt. Open an image with Command+O and check that
+   the image appears. Quit and continue with the Finder checks using the
+   installed app. Record the commit, architecture and macOS version.
+
 ## macOS Finder windows
 
 1. Note the default apps for an image and a folder. Follow the

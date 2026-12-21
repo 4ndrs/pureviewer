@@ -1,14 +1,17 @@
 name: Rust CI
 on:
+  workflow_dispatch:
   pull_request:
   push:
     branches: [main]
+    tags: ['v*']
 permissions:
   contents: read
 jobs:
   checks:
     if: >-
-      github.event_name == 'push' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      (github.event_name != 'pull_request' && github.actor == github.repository_owner) ||
       (github.event.pull_request.user.login == github.repository_owner &&
        github.event.pull_request.head.repo.full_name == github.repository)
     strategy:
@@ -24,3 +27,41 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+
+  dmg:
+    needs: checks
+    if: github.event_name != 'push' || github.ref_type == 'tag'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check builder architecture and version tag
+        run: |
+          test "$(uname -m)" = "${{ matrix.arch }}"
+          version=$(cargo pkgid --locked | sed 's/.*[#@]//')
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$GITHUB_REF_NAME" = "v$version"
+          fi
+      - name: Build and verify mounted disk image
+        run: |
+          scripts/package-macos-dmg.sh target/packages
+          cd target/packages
+          shasum -a 256 -c *.dmg.sha256
+      - uses: actions/upload-artifact@v7
+        with:
+          name: PureViewer-${{ matrix.arch }}
+          path: |
+            target/packages/*.dmg
+            target/packages/*.dmg.sha256
+          if-no-files-found: error
+          retention-days: 14
