@@ -8,8 +8,12 @@ fn explicit_help_prints_usage_and_exits() {
         .unwrap();
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
-    assert!(help.starts_with("Usage: pureviewer [-r|--recursive] [image-or-directory ...]"));
-    assert!(help.contains("pureviewer [-0] -"));
+    assert!(
+        help.starts_with(
+            "Usage: pureviewer [-g|--gallery] [-r|--recursive] [image-or-directory ...]"
+        )
+    );
+    assert!(help.contains("pureviewer [-g|--gallery] [-0] -"));
     assert!(help.contains("NUL separators"));
 }
 
