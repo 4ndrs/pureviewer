@@ -1,8 +1,12 @@
 mod background;
 mod empty;
 mod file_info;
+#[cfg(target_os = "macos")]
+mod finder;
 mod loader;
 mod loading;
+#[cfg(target_os = "macos")]
+mod macos;
 mod memory;
 mod menu;
 mod opening;
@@ -65,22 +69,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "macos")]
     {
         use objc2_foundation::{NSProcessInfo, NSString};
+        finder::install();
         NSProcessInfo::processInfo().setProcessName(&NSString::from_str(PRODUCT_NAME));
     }
 
     use pureviewer::preferences::{DEFAULT_MEMORY_BUDGET_MIB, MIB, Store};
-    let (budget_mib, prefetch, show_file_info) =
-        match Store::for_user().and_then(|store| store.read()) {
-            Ok(preferences) => (
-                preferences.memory_budget_mib,
-                [preferences.prefetch_backward, preferences.prefetch_forward],
-                preferences.show_file_info,
-            ),
-            Err(error) => {
-                eprintln!("Cannot load PureViewer preferences: {error}");
-                (DEFAULT_MEMORY_BUDGET_MIB, [0, 0], false)
-            }
-        };
+    let (budget_mib, prefetch) = match Store::for_user().and_then(|store| store.read()) {
+        Ok(preferences) => (
+            preferences.memory_budget_mib,
+            [preferences.prefetch_backward, preferences.prefetch_forward],
+        ),
+        Err(error) => {
+            eprintln!("Cannot load PureViewer preferences: {error}");
+            (DEFAULT_MEMORY_BUDGET_MIB, [0, 0])
+        }
+    };
     let budget = memory::Budget::new(budget_mib * MIB);
     let viewport = egui::ViewportBuilder::default()
         .with_app_id("pureviewer")
@@ -112,6 +115,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         )),
         _ => viewport,
     };
+    #[cfg(target_os = "macos")]
+    let child_viewport = viewport.clone().with_title(PRODUCT_NAME);
     let options = eframe::NativeOptions {
         viewport,
         ..Default::default()
@@ -119,28 +124,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let create: eframe::AppCreator<'_> = Box::new(move |cc| {
         cc.egui_ctx
             .options_mut(|options| options.zoom_with_keyboard = false);
-        let loader = Loader::new(cc.egui_ctx.clone(), budget);
-        #[cfg(target_os = "linux")]
-        let drops = drops.map(|listener| listener.attach(cc.egui_ctx.clone()));
-        let mut opening = opening::Opening::default();
-        if let Some(paths) = initial_selection {
-            opening.submit(paths, &cc.egui_ctx);
-        }
-        Ok(Box::new(Viewer {
-            #[cfg(target_os = "linux")]
-            drops,
-            menu: Default::default(),
-            session,
-            opening,
-            loader,
+        let config = ViewerConfig {
+            budget,
             prefetch,
-            show_file_info,
-            file_info_hud: Default::default(),
-            picker: Default::default(),
-            initial_load: true,
-            requested_size: false,
-            background: background::Canvas::new(cc),
-        }))
+            alpha: cc.gl.as_deref().is_some_and(background::has_alpha),
+        };
+        let mut viewer = config.viewer(&cc.egui_ctx);
+        viewer.session = session;
+        viewer.startup = initial_selection;
+        #[cfg(target_os = "linux")]
+        {
+            viewer.drops = drops.map(|listener| listener.attach(cc.egui_ctx.clone()));
+        }
+        #[cfg(target_os = "macos")]
+        {
+            finder::attach(&cc.egui_ctx);
+            Ok(Box::new(macos::Windows::new(
+                viewer,
+                config,
+                child_viewport,
+            )))
+        }
+        #[cfg(not(target_os = "macos"))]
+        Ok(Box::new(viewer))
     });
     #[cfg(target_os = "linux")]
     {
@@ -152,7 +158,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+struct ViewerConfig {
+    budget: memory::Budget,
+    prefetch: [usize; 2],
+    alpha: bool,
+}
+
+impl ViewerConfig {
+    fn viewer(&self, ctx: &egui::Context) -> Viewer {
+        let (show_file_info, background, custom) = pureviewer::preferences::Store::for_user()
+            .and_then(|store| store.read())
+            .map(|p| (p.show_file_info, p.background, p.background_color))
+            .unwrap_or_default();
+        Viewer {
+            #[cfg(target_os = "linux")]
+            drops: None,
+            menu: Default::default(),
+            session: Ok(None),
+            startup: None,
+            opening: Default::default(),
+            loader: Loader::new(ctx.clone(), self.budget.clone()),
+            prefetch: self.prefetch,
+            show_file_info,
+            file_info_hud: Default::default(),
+            picker: Default::default(),
+            initial_load: true,
+            requested_size: false,
+            background: background::Canvas::new(self.alpha, background, custom),
+        }
+    }
+}
+
 struct Viewer {
+    startup: Option<OpenPaths>,
     #[cfg(target_os = "linux")]
     drops: Option<wayland::Listener>,
     menu: menu::Menu,
@@ -181,6 +219,15 @@ impl eframe::App for Viewer {
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.draw(ctx, Some(frame));
+    }
+}
+
+impl Viewer {
+    fn draw(&mut self, ctx: &egui::Context, frame: Option<&mut eframe::Frame>) {
+        if let Some(paths) = self.startup.take() {
+            self.opening.submit(paths, ctx);
+        }
         // Keep prompts and status text on black until an image is available.
         let painter = ctx.layer_painter(egui::LayerId::background());
         let base = painter.rect_filled(ctx.content_rect(), 0., Color32::BLACK);
@@ -195,6 +242,12 @@ impl eframe::App for Viewer {
             self.requested_size = true;
         }
 
+        // Command-W belongs to the window even when a popover consumes keys.
+        #[cfg(target_os = "macos")]
+        if ctx.input(|i| i.events.iter().any(window::command_w)) {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+            return;
+        }
         self.background.interact(ctx);
         let menu_was_open = self.menu.is_open();
         if !self.initial_load
@@ -254,6 +307,8 @@ impl eframe::App for Viewer {
         let session = match &mut self.session {
             Ok(Some(session)) => session,
             Ok(None) => {
+                // Only a bare launch can be empty, and its picker belongs to the root frame.
+                let Some(frame) = frame else { return };
                 if let Some(path) = self.picker.show(ctx, || {
                     let selection = rfd::AsyncFileDialog::new().set_parent(frame).pick_file();
                     async move { selection.await.map(|file| file.path().to_owned()) }

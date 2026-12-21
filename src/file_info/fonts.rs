@@ -22,10 +22,11 @@ impl Fallback {
                         .fonts_mut(|fonts| fonts.has_glyphs(&FontId::proportional(11.), text)) =>
             {
                 let (sender, receiver) = mpsc::channel();
-                let ctx = ctx.clone();
+                let repaint = crate::window::Repaint::current(ctx);
                 std::thread::spawn(move || {
-                    let _ = sender.send(load());
-                    ctx.request_repaint();
+                    if sender.send(load()).is_ok() {
+                        repaint.request();
+                    }
                 });
                 *self = Self::Loading(receiver);
             }
