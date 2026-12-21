@@ -595,11 +595,23 @@ impl Drop for Loader {
 }
 
 #[cfg(test)]
+pub(crate) use tests::{controlled, immediate};
+
+#[cfg(test)]
 mod tests {
+    pub(crate) fn immediate(result: Decoded) -> Loader {
+        let result = std::sync::Mutex::new(Some(result));
+        Loader::with_workers(move |_, _, _| {
+            let (send, receive) = std::sync::mpsc::channel();
+            send.send(result.lock().unwrap().take().unwrap()).unwrap();
+            receive
+        })
+    }
+
     use super::*;
     use std::sync::mpsc;
 
-    fn controlled() -> (Loader, Receiver<(PathBuf, mpsc::Sender<Decoded>)>) {
+    pub(crate) fn controlled() -> (Loader, Receiver<(PathBuf, mpsc::Sender<Decoded>)>) {
         let (jobs, requests) = mpsc::channel();
         let loader = Loader::with_workers(move |path, task, _| {
             assert!(task.is_none());

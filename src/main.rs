@@ -558,8 +558,7 @@ impl Viewer {
         }
         if changed {
             let [backward, forward] = self.prefetch;
-            self.retry_after_gallery =
-                self.gallery.draining() || self.gallery.preview(session).is_some();
+            self.retry_after_gallery = self.gallery.draining();
             self.loader.request_window(
                 ctx,
                 session.order_id,
@@ -576,7 +575,18 @@ impl Viewer {
             );
         }
         let content = self.loader.poll(ctx, Instant::now());
-        let gallery_draining = self.gallery.draining();
+        let preview = self.gallery.preview(session);
+        if let Content::Image(texture) = content
+            && let Some((_, original)) = preview
+            && original != texture.size_vec2()
+        {
+            let rotation = session.rotation();
+            session.view.replace_preview(
+                rotation.size(original),
+                rotation.size(texture.size_vec2()),
+                ctx.content_rect().size() * ctx.pixels_per_point(),
+            );
+        }
         if matches!(content, Content::Image(_) | Content::Error(_)) {
             self.gallery.clear_preview(ctx);
         }
@@ -584,8 +594,8 @@ impl Viewer {
             Content::Image(texture) => (texture.id(), texture.size_vec2()),
             Content::Error(error)
                 if error.budget_shortfall.is_some()
-                    && self.retry_after_gallery
-                    && !gallery_draining =>
+                    && (preview.is_some()
+                        || (self.retry_after_gallery && !self.gallery.draining())) =>
             {
                 self.initial_load = true;
                 ctx.request_repaint();
@@ -594,13 +604,13 @@ impl Viewer {
             Content::Error(error) => return show_error(error),
             Content::Waiting(delay) => {
                 ctx.request_repaint_after(*delay);
-                let Some(preview) = self.gallery.preview(session) else {
+                let Some(preview) = preview else {
                     return placeholder::drag_window(ctx);
                 };
                 preview
             }
             Content::Loading => {
-                let Some(preview) = self.gallery.preview(session) else {
+                let Some(preview) = preview else {
                     return placeholder::loading(ctx);
                 };
                 preview

@@ -99,6 +99,7 @@ impl Gallery {
         self.tiles.poll(ctx);
         let index = session.index();
         if self.tiles.order == Some(session.order_id)
+            && matches!(self.tiles.loaded.get(&index), Some(Tile::Image(tile)) if tile.original.is_some())
             && let Some(Tile::Image(preview)) = self.tiles.loaded.remove(&index)
         {
             self.preview = Some((session.order_id, index, preview));
@@ -109,7 +110,7 @@ impl Gallery {
     pub fn preview(&self, session: &Session) -> Option<(egui::TextureId, Vec2)> {
         let (order, index, preview) = self.preview.as_ref()?;
         (*order == session.order_id && *index == session.index())
-            .then(|| (preview.texture.id(), preview.size))
+            .then_some((preview.texture.id(), preview.original?))
     }
 
     pub fn clear_preview(&mut self, ctx: &egui::Context) {
@@ -360,7 +361,7 @@ impl Tiles {
                 painter.image(
                     texture.id(),
                     rect,
-                    center_crop(preview.size),
+                    center_crop(preview.original.unwrap_or(Vec2::splat(1.))),
                     Color32::WHITE,
                 );
             }
@@ -392,8 +393,10 @@ fn center_crop(size: Vec2) -> Rect {
 struct Preview {
     texture: egui::TextureHandle,
     hold: Reservation,
-    size: Vec2,
+    original: Option<Vec2>,
 }
+
+type Thumbnail = (egui::ColorImage, Reservation, Option<Vec2>);
 
 enum Tile {
     Image(Preview),
@@ -408,7 +411,7 @@ struct Active {
     retry_at: Option<u64>,
     index: usize,
     cancelled: Arc<AtomicBool>,
-    result: mpsc::Receiver<Result<(egui::ColorImage, Reservation), crate::loading::LoadError>>,
+    result: mpsc::Receiver<Result<Thumbnail, crate::loading::LoadError>>,
 }
 
 impl Drop for Active {
@@ -486,8 +489,8 @@ impl Tiles {
                 self.releases += 1;
             } else {
                 let tile = match result {
-                    Some(Ok((pixels, hold))) => Tile::Image(Preview {
-                        size: pixels.source_size,
+                    Some(Ok((pixels, hold, original))) => Tile::Image(Preview {
+                        original,
                         texture: ctx.load_texture("gallery", pixels, egui::TextureOptions::LINEAR),
                         hold,
                     }),
@@ -612,32 +615,41 @@ fn thumbnail(
     max_side: usize,
     budget: &Budget,
     cancelled: &AtomicBool,
-) -> Result<(egui::ColorImage, Reservation), crate::loading::LoadError> {
+) -> Result<Thumbnail, crate::loading::LoadError> {
     let (source, mut hold, metadata) =
         crate::loading::load_thumbnail(path, edge, max_side, budget, cancelled)?;
     let (w, h) = source.dimensions();
-    // Keep detail for the square cell, but cap the long edge for panoramas.
-    let long = w.max(h);
     let short = w.min(h);
-    let side = (u64::from(long) * u64::from(edge))
-        .div_ceil(u64::from(short))
-        .min(u64::from(long))
-        .min(u64::from(edge) * 4)
-        .min(max_side as u64);
-    let scale = |n| ((side * u64::from(n) + u64::from(long) / 2) / u64::from(long)).max(1) as u32;
+    let edge = edge.min(short);
+    let scale = |n| (u64::from(n) * u64::from(edge)).div_ceil(u64::from(short)) as u32;
     let (width, height) = (scale(w), scale(h));
     let bytes = 8 * u64::from(width) * u64::from(height);
-    hold.try_resize(source.as_raw().len() as u64 + bytes)
-        .map_err(|shortfall| crate::loading::LoadError::budget(path, shortfall))?;
-    let pixels = image::imageops::thumbnail(&source, width, height);
-    let mut image =
-        egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &pixels);
-    let [original_w, original_h] = metadata.reduced_from.unwrap_or([w, h]);
-    image.source_size = egui::vec2(original_w as f32, original_h as f32);
+    let source_bytes = source.as_raw().len() as u64;
+    let [ow, oh] = metadata.reduced_from.unwrap_or([w, h]);
+    // Prefer a sharp square to an oversized or unaffordable panorama.
+    let (pixels, original) = if width.max(height) <= (edge * 4).min(max_side as u32)
+        && hold.try_resize(source_bytes + bytes).is_ok()
+    {
+        (
+            image::imageops::thumbnail(&source, width, height),
+            Some(egui::vec2(ow as f32, oh as f32)),
+        )
+    } else {
+        hold.try_resize(source_bytes + 8 * u64::from(edge).pow(2))
+            .map_err(|shortfall| crate::loading::LoadError::budget(path, shortfall))?;
+        let crop =
+            image::imageops::crop_imm(&source, (w - short) / 2, (h - short) / 2, short, short);
+        (image::imageops::thumbnail(&*crop, edge, edge), None)
+    };
+    let bytes = pixels.as_raw().len() as u64 * 2;
+    let image = egui::ColorImage::from_rgba_unmultiplied(
+        [pixels.width() as usize, pixels.height() as usize],
+        &pixels,
+    );
     drop(pixels);
     drop(source);
     hold.resize(bytes);
-    Ok((image, hold))
+    Ok((image, hold, original))
 }
 
 #[test]
@@ -655,15 +667,40 @@ fn gallery_center_crops_both_aspects_and_releases_budget() {
         })
         .save(&path)
         .unwrap();
-        let (pixels, hold) = thumbnail(&path, 4, 4096, &budget, &Default::default()).unwrap();
+        let (pixels, hold, original) =
+            thumbnail(&path, 4, 4096, &budget, &Default::default()).unwrap();
         assert_eq!(pixels.size, [w as usize, h as usize]);
         assert_eq!(pixels.pixels[0], Color32::BLUE);
-        let crop = center_crop(pixels.source_size);
+        let crop = center_crop(original.unwrap());
         assert!((crop.size() * pixels.source_size - Vec2::splat(4.)).length() < 0.001);
         assert_eq!(crop.center(), egui::pos2(0.5, 0.5));
         assert!(budget.reserve(8 << 20).is_none());
         drop((pixels, hold));
         assert!(budget.reserve(8 << 20).is_some());
         assert!(thumbnail(&path, 4, 4096, &budget, &true.into()).is_err());
+    }
+}
+
+#[test]
+fn panorama_keeps_full_cell_detail_without_a_large_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("panorama.bmp");
+    let budget = Budget::new(1 << 20);
+    for (w, h) in [(4096, 8), (8, 4096)] {
+        image::RgbaImage::from_fn(w, h, |x, y| {
+            if x.max(y) == 2048 {
+                image::Rgba([255, 0, 0, 255])
+            } else {
+                image::Rgba([0, 0, 255, 255])
+            }
+        })
+        .save(&path)
+        .unwrap();
+        let (image, hold, original) =
+            thumbnail(&path, 8, 4096, &budget, &Default::default()).unwrap();
+        assert!(original.is_none());
+        assert_eq!(image.size, [8, 8]);
+        assert_eq!(image[(4, 4)], Color32::RED);
+        assert_eq!(hold.bytes(), 512);
     }
 }

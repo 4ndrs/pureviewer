@@ -66,6 +66,18 @@ impl View {
         self.offset = Vec2::ZERO;
     }
 
+    /// A reduced final raster has fewer pixels at the same magnification.
+    pub fn replace_preview(&mut self, original: Vec2, reduced: Vec2, viewport: Vec2) {
+        let scale = original.max_elem() / reduced.max_elem();
+        match &mut self.zoom {
+            Zoom::Manual(zoom) => *zoom *= scale,
+            Zoom::Initial if fit_scale(reduced, viewport) > 1. => {
+                self.zoom = Zoom::Manual(fit_scale(original, viewport).min(1.) * scale);
+            }
+            Zoom::Initial | Zoom::Fit => {}
+        }
+    }
+
     pub fn reset_for_image_change(&mut self) {
         let fit = matches!(self.zoom, Zoom::Fit);
         *self = Self::default();
