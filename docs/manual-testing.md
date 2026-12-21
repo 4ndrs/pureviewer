@@ -89,8 +89,9 @@ for release-candidate results.
    the filename and available image metadata. Choose **Copy File Path** and
    paste into a text editor. Expect the full absolute path with the filename.
 2. Zoom and pan, then toggle **Options → Show File Path**. Expect small
-   white text on a translucent black background at the lower left, with the
-   image and view unchanged. Press `p` to toggle it off and on. Repeat in
+   white text on a translucent black background at the lower left of the
+   visible image, including a centered image with margins. The image and
+   view stay in place. Press `p` to toggle it off and on. Repeat in
    fullscreen and on a bright image, including with a long path in a narrow
    window.
 3. Navigate in both directions, including after enabling prefetch. Verify

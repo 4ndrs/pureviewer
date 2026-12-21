@@ -293,7 +293,7 @@ impl eframe::App for Viewer {
         if self.show_file_path
             && let Some(info) = self.loader.file_info()
         {
-            info.paint_path(ctx);
+            info.paint_path(ctx, target);
         }
     }
 }

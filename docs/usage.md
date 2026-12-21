@@ -95,12 +95,13 @@ Right-click the current image for **File Info**, which shows the filename,
 pixel dimensions, and available format and file size. Select **Copy File
 Path** to copy its full absolute path. Under **Options**, choose **Show File
 Path**, or press `p`, to toggle the path overlay at the lower left of the
-image view. The overlay follows the current image, including in fullscreen,
-and stays fixed while you zoom or pan.
+visible image. The overlay follows the current image, including in fullscreen,
+and stays legible at a fixed text size while you zoom or pan.
 
 The overlay is off by default. PureViewer saves the setting as
 `show_file_path` in the preferences file. Long paths wrap within the window.
 Use **Copy File Path** to get the complete path when space is limited.
+The clipboard action is available for UTF-8 paths.
 
 ## Preferences
 
