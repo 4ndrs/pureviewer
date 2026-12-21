@@ -14,10 +14,10 @@ fn heic_extension(path: &Path) -> bool {
 }
 
 // Keep files with known extensions navigable even if corrupt or unreadable.
-pub fn is_candidate(path: &Path) -> bool {
+pub fn is_candidate(path: &Path, cancelled: &AtomicBool) -> bool {
     heic_extension(path)
         || image::ImageFormat::from_path(path).is_ok_and(|format| format.reading_enabled())
-        || matches!(detect(path, &AtomicBool::new(false)), Ok(Some(_)))
+        || matches!(detect(path, cancelled), Ok(Some(_)))
 }
 
 enum Format {

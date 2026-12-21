@@ -25,7 +25,7 @@ for release-candidate results.
    mode and the directory enables navigation. Quit a fresh empty window
    with lowercase `q`.
 
-## Directory navigation and drops
+## Directory and selection navigation and drops
 
 1. Run `cargo run -- tests/images`. Browse with Right, Enter, and Left,
    including past `corrupt.png`. Verify wraparound at both ends.
@@ -40,8 +40,7 @@ for release-candidate results.
    images and a separate yellow PNG named `one image.png`. On Wayland,
    use Thunar if checking its file-manager integration.
 5. Drag the directory over the red image and release outside the window.
-   Then drop both the directory and the yellow PNG together. The red
-   image should remain visible after each attempt.
+   The red image should remain visible.
 6. Manually zoom and pan the red image. Drop the directory by itself,
    then press Right. Blue should appear at the initial zoom and position
    before Right advances to green. Press `0`, drop the yellow PNG alone,
@@ -50,6 +49,12 @@ for release-candidate results.
    files are unchanged.
 7. Open `tests/images/corrupt.png` and drop the directory onto the error
    placeholder. Confirm browsing works again.
+8. In the file manager, select the directory and the yellow PNG and drop
+   them together onto the viewer. Check that the old session is replaced,
+   the window size stays fixed, zoom and pan reset, and navigation wraps
+   through only blue, green and yellow. The file manager decides whether
+   yellow comes before or after the two images from the directory.
+   Repeat the drop onto a fresh empty window.
 
 ## Window, zoom, and context menu
 

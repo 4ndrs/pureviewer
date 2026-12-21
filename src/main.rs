@@ -5,6 +5,7 @@ mod loader;
 mod loading;
 mod memory;
 mod menu;
+mod opening;
 mod placeholder;
 mod rotation;
 mod session;
@@ -15,40 +16,50 @@ mod window;
 
 use eframe::egui::{self, Color32, ViewportCommand};
 use loader::{Content, Loader};
-use std::time::Instant;
+use session::OpenPaths;
+use std::{path::PathBuf, time::Instant};
 
 const PRODUCT_NAME: &str = "PureViewer";
 const LOADING_SIZE: [f32; 2] = [480., 280.];
 
-const USAGE: &str = "Usage: pureviewer [image-or-directory]";
+const USAGE: &str = "Usage: pureviewer [image-or-directory ...]";
 
 #[derive(Debug, PartialEq)]
 enum Launch {
     Empty,
     Help,
-    Open(std::path::PathBuf),
+    Open(PathBuf, Vec<PathBuf>),
 }
 
 fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, &'static str> {
     let mut args = args.into_iter();
-    match (args.next(), args.next()) {
-        (None, None) => Ok(Launch::Empty),
-        (Some(arg), None) if arg == "--help" => Ok(Launch::Help),
-        (Some(arg), None) if !arg.as_encoded_bytes().starts_with(b"-") => {
-            Ok(Launch::Open(arg.into()))
-        }
-        _ => Err(USAGE),
+    let Some(first) = args.next() else {
+        return Ok(Launch::Empty);
+    };
+    let remaining: Vec<PathBuf> = args.map(PathBuf::from).collect();
+    if first == "--help" && remaining.is_empty() {
+        return Ok(Launch::Help);
     }
+    if std::iter::once(first.as_os_str())
+        .chain(remaining.iter().map(|path| path.as_os_str()))
+        .any(|arg| arg.as_encoded_bytes().starts_with(b"-"))
+    {
+        return Err(USAGE);
+    }
+    Ok(Launch::Open(first.into(), remaining))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let session = match launch(std::env::args_os().skip(1))? {
+    let (session, initial_selection) = match launch(std::env::args_os().skip(1))? {
         Launch::Help => {
             println!("{USAGE}");
             return Ok(());
         }
-        Launch::Open(path) => session::Session::open(path).map(Some),
-        Launch::Empty => Ok(None),
+        Launch::Open(first, remaining) if remaining.is_empty() => {
+            (session::Session::open(first).map(Some), None)
+        }
+        Launch::Open(first, remaining) => (Ok(None), Some(OpenPaths { first, remaining })),
+        Launch::Empty => (Ok(None), None),
     };
     // winit builds About, Hide and Quit labels from the process name.
     #[cfg(target_os = "macos")]
@@ -111,11 +122,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let loader = Loader::new(cc.egui_ctx.clone(), budget);
         #[cfg(target_os = "linux")]
         let drops = drops.map(|listener| listener.attach(cc.egui_ctx.clone()));
+        let mut opening = opening::Opening::default();
+        if let Some(paths) = initial_selection {
+            opening.submit(paths, &cc.egui_ctx);
+        }
         Ok(Box::new(Viewer {
             #[cfg(target_os = "linux")]
             drops,
             menu: Default::default(),
             session,
+            opening,
             loader,
             prefetch,
             show_file_info,
@@ -141,6 +157,7 @@ struct Viewer {
     drops: Option<wayland::Listener>,
     menu: menu::Menu,
     session: Result<Option<session::Session>, loading::LoadError>,
+    opening: opening::Opening,
     loader: Loader,
     prefetch: [usize; 2],
     show_file_info: bool,
@@ -168,13 +185,12 @@ impl eframe::App for Viewer {
         let painter = ctx.layer_painter(egui::LayerId::background());
         let base = painter.rect_filled(ctx.content_rect(), 0., Color32::BLACK);
         let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
-        if session::replace_from_drop(&mut self.session, &files) {
+        if let Some(paths) = OpenPaths::from_drop(&files) {
+            self.opening.submit(paths, ctx);
             self.menu = Default::default();
             self.background.dismiss();
             self.picker = Default::default();
-            if self.session.is_err() {
-                self.loader.clear(ctx);
-            }
+            self.loader.clear(ctx);
             self.initial_load = true;
             self.requested_size = true;
         }
@@ -220,6 +236,19 @@ impl eframe::App for Viewer {
             ctx.send_viewport_cmd(command);
         }
 
+        let requested_at = self.opening.started_at();
+        if let Some(result) = self.opening.poll(ctx) {
+            self.session = result.map(Some);
+        }
+        if let Some(delay) = self.opening.remaining_delay() {
+            self.loader.poll(ctx, Instant::now());
+            if delay.is_zero() {
+                return placeholder::loading(ctx);
+            }
+            ctx.request_repaint_after(delay);
+            return placeholder::drag_window(ctx);
+        }
+
         // The backend supplies its texture limit with the first frame.
         let session = match &mut self.session {
             Ok(Some(session)) => session,
@@ -243,6 +272,13 @@ impl eframe::App for Viewer {
         };
         let mut changed = std::mem::take(&mut self.initial_load);
         changed |= session.handle_navigation(ctx);
+        if let Some(error) = session.current_open_error() {
+            if changed {
+                self.loader.clear(ctx);
+            }
+            self.loader.poll(ctx, Instant::now());
+            return placeholder::show(ctx, error);
+        }
         if changed {
             let [backward, forward] = self.prefetch;
             self.loader.request_window(
@@ -250,7 +286,7 @@ impl eframe::App for Viewer {
                 session.order_id,
                 session.current().to_owned(),
                 session.neighbors(backward, forward),
-                Instant::now(),
+                requested_at.unwrap_or_else(Instant::now),
             );
         }
         let texture = match self.loader.poll(ctx, Instant::now()) {
@@ -350,6 +386,25 @@ fn launch_without_a_path_is_empty_and_dot_slash_escapes_help() {
     assert_eq!(launch([]), Ok(Launch::Empty));
     assert_eq!(
         launch(["./--help".into()]),
-        Ok(Launch::Open("./--help".into()))
+        Ok(Launch::Open("./--help".into(), vec![]))
     );
+}
+
+#[test]
+fn launch_preserves_the_order_and_repeated_occurrences_of_explicit_paths() {
+    let names = [
+        "photo 2.jpg",
+        "Vacation/",
+        "other/photo1.png",
+        "photo 2.jpg",
+    ];
+    let invocation = launch(names.map(Into::into));
+    assert_eq!(
+        invocation,
+        Ok(Launch::Open(
+            names[0].into(),
+            names[1..].iter().map(PathBuf::from).collect()
+        ))
+    );
+    assert!(launch(["photo 2.jpg".into(), "--help".into()]).is_err());
 }
