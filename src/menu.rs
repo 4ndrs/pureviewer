@@ -46,6 +46,19 @@ fn pointer_tracking(event: &egui::Event) -> bool {
     )
 }
 
+pub fn file_info_shortcut(ctx: &Context) -> bool {
+    !ctx.wants_keyboard_input()
+        && !egui::Popup::is_any_open(ctx)
+        && ctx.memory(|m| m.top_modal_layer().is_none())
+        && ctx.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(e, egui::Event::Key {
+                        key: Key::I, pressed: true, repeat: false, modifiers, ..
+                    } if modifiers.is_none())
+            })
+        })
+}
+
 impl Menu {
     pub fn is_open(&self) -> bool {
         self.position.is_some() || self.about.is_some()
@@ -179,18 +192,7 @@ impl Menu {
             self.option_selected = 0;
         }
         let Some(pos) = self.position else {
-            return (!empty
-                && !ctx.wants_keyboard_input()
-                && !egui::Popup::is_any_open(ctx)
-                && ctx.memory(|m| m.top_modal_layer().is_none())
-                && ctx.input(|i| {
-                    i.events.iter().any(|e| {
-                        matches!(e, egui::Event::Key {
-                        key: Key::I, pressed: true, repeat: false, modifiers, ..
-                    } if modifiers.is_none())
-                    })
-                }))
-            .then_some(Action::ToggleFileInfo);
+            return (!empty && file_info_shortcut(ctx)).then_some(Action::ToggleFileInfo);
         };
         self.selected = self.selected.min(items.len() - 1);
 

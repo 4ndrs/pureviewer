@@ -168,6 +168,12 @@ for release-candidate results.
 3. Navigate in both directions. Drop another image or selection. The
    panel should follow the displayed image. An error placeholder carries
    no file information from the previous image.
+   On macOS and Wayland, open a corrupt gallery cell and a missing file
+   by relative path. Check the symbol, reason and filename remain visible
+   with just the requested absolute path in the panel. Repeat the narrow
+   window copy check with a long mixed-script path. Drag outside the panel,
+   toggle fullscreen, navigate back to a valid image and verify its details.
+   Press `i` on an error, quit and relaunch to verify the saved choice.
 4. Toggle **Options → Show File Info** and check its saved state after
    restarting. The context menu has a single File Info control.
 
