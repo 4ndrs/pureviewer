@@ -3,6 +3,8 @@ use std::{io, path::PathBuf};
 pub const DEFAULT_MEMORY_BUDGET_MIB: u64 = 512;
 pub const MIB: u64 = 1024 * 1024;
 
+pub const THUMBNAIL_SIZES: [u32; 6] = [128, 192, 256, 320, 384, 512];
+
 pub struct Preferences {
     pub show_file_info: bool,
     pub background: Background,
@@ -50,7 +52,7 @@ impl Store {
             Some(item) => item
                 .as_integer()
                 .and_then(|n| u32::try_from(n).ok())
-                .filter(|n| [128, 192, 256, 320, 384, 512].contains(n))
+                .filter(|n| THUMBNAIL_SIZES.contains(n))
                 .ok_or_else(|| io::Error::other("unsupported thumbnail_size"))?,
         };
         let memory_budget_mib = match doc.get("memory_budget_mib") {

@@ -228,7 +228,7 @@ impl ViewerConfig {
         Viewer {
             #[cfg(target_os = "linux")]
             drops: None,
-            gallery: Default::default(),
+            gallery: gallery::Gallery::new(self.store.clone(), self.budget.clone()),
             menu: Default::default(),
             session: Ok(None),
             startup: None,
@@ -290,6 +290,7 @@ impl eframe::App for Viewer {
 
 impl Viewer {
     fn draw(&mut self, ctx: &egui::Context, frame: Option<&mut eframe::Frame>) {
+        self.gallery.begin_frame(ctx);
         if let Some(paths) = self.startup.take() {
             self.opening.submit(paths, ctx);
         }
@@ -298,7 +299,7 @@ impl Viewer {
         let base = painter.rect_filled(ctx.content_rect(), 0., Color32::BLACK);
         let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
         if let Some(paths) = OpenPaths::from_drop(&files) {
-            self.gallery.visible = false;
+            self.gallery.close(ctx);
             self.stdin = None;
             self.opening.submit(paths, ctx);
             self.menu = Default::default();
@@ -442,7 +443,7 @@ impl Viewer {
             self.gallery.visible = true;
             self.gallery.reveal();
         } else if self.gallery.visible && gallery::toggle(ctx) {
-            self.gallery.visible = false;
+            self.gallery.close(ctx);
         }
         if self.gallery.visible {
             self.loader.poll(ctx, Instant::now());
@@ -731,5 +732,64 @@ mod gallery_tests {
             v.session.as_ref().unwrap().as_ref().unwrap().current(),
             std::path::Path::new("two")
         );
+    }
+
+    #[test]
+    fn gallery_saves_size_within_bounds() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(store.clone()));
+        draw(&ctx, &mut v, &[Key::G, Key::Plus]);
+        assert_eq!(store.read().unwrap().thumbnail_size, 320);
+        draw(&ctx, &mut v, &[Key::Minus; 6]);
+        assert_eq!(store.read().unwrap().thumbnail_size, 128);
+        draw(&ctx, &mut v, &[Key::Plus; 8]);
+        assert_eq!(store.read().unwrap().thumbnail_size, 512);
+    }
+
+    #[test]
+    fn gallery_only_uploads_visible_cells_and_releases_textures_on_exit() {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        let file = PathBuf::from("tests/images/corners-rotate.png");
+        v.session = OpenPaths::new(file.clone(), vec!["missing".into(), file], Depth::Shallow)
+            .open(&Default::default())
+            .map(Some);
+        draw(&ctx, &mut v, &[Key::G]);
+        let mut uploads = vec![];
+        for _ in 0..100 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(512., 256.),
+                )),
+                ..Default::default()
+            };
+            let out = ctx.run(input, |ctx| v.draw(ctx, None));
+            uploads.extend(
+                out.textures_delta
+                    .set
+                    .into_iter()
+                    .filter(|(_, d)| d.image.size() == [2, 2])
+                    .map(|(id, _)| id),
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(uploads.len(), 1);
+        let out = ctx.run(
+            egui::RawInput {
+                events: vec![Event::Key {
+                    key: Key::G,
+                    pressed: true,
+                    physical_key: None,
+                    repeat: false,
+                    modifiers: Default::default(),
+                }],
+                ..Default::default()
+            },
+            |ctx| v.draw(ctx, None),
+        );
+        assert!(out.textures_delta.free.contains(&uploads[0]));
     }
 }
