@@ -1,4 +1,17 @@
 mod about;
+use pureviewer::preferences::Background;
+
+#[derive(Clone, Copy, PartialEq, Hash)]
+enum Submenu {
+    Background,
+    Options,
+}
+
+#[derive(Clone, Copy)]
+enum Entry {
+    Run(Action),
+    Open(Submenu),
+}
 use crate::rotation::Turn;
 use eframe::egui::{self, Context, Key};
 
@@ -6,7 +19,7 @@ use eframe::egui::{self, Context, Key};
 pub struct Menu {
     position: Option<egui::Pos2>,
     selected: usize,
-    options_open: bool,
+    submenu: Option<Submenu>,
     option_selected: usize,
     about: Option<about::About>,
 }
@@ -17,7 +30,8 @@ pub enum Action {
     Fit,
     Actual,
     Fullscreen,
-    Background,
+    SetBackground(Background),
+    CustomColor,
     ToggleFileInfo,
     ToggleHistory,
     ClearHistory,
@@ -43,7 +57,13 @@ impl Menu {
     }
     #[cfg(test)]
     pub fn show(&mut self, ctx: &Context, show_file_info: bool) -> Option<Action> {
-        self.show_with_history(ctx, show_file_info, true, false)
+        self.show_with_history(
+            ctx,
+            show_file_info,
+            true,
+            false,
+            (Background::Black, [0; 3]),
+        )
     }
 
     pub fn show_with_history(
@@ -52,6 +72,7 @@ impl Menu {
         show_file_info: bool,
         history_enabled: bool,
         empty: bool,
+        (current, custom): (Background, [u8; 3]),
     ) -> Option<Action> {
         if let Some(about) = &self.about {
             if !about.show(ctx) {
@@ -63,25 +84,25 @@ impl Menu {
         }
         let items = [
             (
-                Some(Action::Rotate(Turn::Left)),
+                Entry::Run(Action::Rotate(Turn::Left)),
                 "Rotate Left",
                 "Shift+R",
                 true,
             ),
             (
-                Some(Action::Rotate(Turn::Right)),
+                Entry::Run(Action::Rotate(Turn::Right)),
                 "Rotate Right",
                 "R",
                 false,
             ),
-            (Some(Action::Fit), "Fit to Window", "0", true),
-            (Some(Action::Actual), "Actual Size", "1", false),
-            (Some(Action::Fullscreen), "Fullscreen", "F", false),
-            (Some(Action::Background), "Background", "▶", true),
-            (None, "Options", "▶", false),
-            (Some(Action::About), "About PureViewer", "", true),
+            (Entry::Run(Action::Fit), "Fit to Window", "0", true),
+            (Entry::Run(Action::Actual), "Actual Size", "1", false),
+            (Entry::Run(Action::Fullscreen), "Fullscreen", "F", false),
+            (Entry::Open(Submenu::Background), "Background", "▶", true),
+            (Entry::Open(Submenu::Options), "Options", "▶", false),
+            (Entry::Run(Action::About), "About PureViewer", "", true),
             (
-                Some(Action::Close),
+                Entry::Run(Action::Close),
                 "Close",
                 if cfg!(target_os = "macos") {
                     "Q / ⌘W"
@@ -106,6 +127,37 @@ impl Menu {
             (Action::ClearHistory, "Clear Recent Images", None),
         ];
         let options = if empty { &options[1..] } else { &options[..] };
+        let backgrounds = [
+            (
+                Action::SetBackground(Background::Black),
+                "Black",
+                Some(current == Background::Black),
+            ),
+            (
+                Action::SetBackground(Background::White),
+                "White",
+                Some(current == Background::White),
+            ),
+            (
+                Action::SetBackground(Background::Checkerboard),
+                "Checkerboard",
+                Some(current == Background::Checkerboard),
+            ),
+            (
+                Action::SetBackground(Background::Transparent),
+                "Transparent",
+                Some(current == Background::Transparent),
+            ),
+            (
+                Action::CustomColor,
+                "Custom Color…",
+                Some(matches!(current, Background::Custom(_))),
+            ),
+        ];
+        let choices = |submenu| match submenu {
+            Submenu::Background => &backgrounds[..],
+            Submenu::Options => options,
+        };
         if let Some(pos) = ctx.input(|i| {
             i.events.iter().find_map(|e| match e {
                 egui::Event::PointerButton {
@@ -123,7 +175,7 @@ impl Menu {
             }
             self.position = Some(pos);
             self.selected = 0;
-            self.options_open = false;
+            self.submenu = None;
             self.option_selected = 0;
         }
         let Some(pos) = self.position else {
@@ -141,13 +193,13 @@ impl Menu {
             .then_some(Action::ToggleFileInfo);
         };
         self.selected = self.selected.min(items.len() - 1);
-        self.option_selected = self.option_selected.min(options.len() - 1);
+
         let mut action = None;
         let mut moved = false;
-        let was_in_options = self.options_open;
+        let previous_submenu = self.submenu;
         let mut dismiss = ctx.input(|i| {
             i.events.contains(&egui::Event::WindowFocused(false))
-                || (!was_in_options && i.key_pressed(Key::Escape))
+                || (previous_submenu.is_none() && i.key_pressed(Key::Escape))
         });
         // The viewer reads raw events after this, including on the dismissal frame.
         ctx.input_mut(|i| {
@@ -156,9 +208,11 @@ impl Menu {
                     key, pressed: true, ..
                 } = event
                 {
-                    if self.options_open {
+                    if let Some(submenu) = self.submenu {
+                        let options = choices(submenu);
+                        self.option_selected = self.option_selected.min(options.len() - 1);
                         match key {
-                            Key::Escape | Key::ArrowLeft => self.options_open = false,
+                            Key::Escape | Key::ArrowLeft => self.submenu = None,
                             Key::ArrowUp => {
                                 self.option_selected =
                                     (self.option_selected + options.len() - 1) % options.len();
@@ -177,13 +231,15 @@ impl Menu {
                             self.selected = (self.selected + items.len() - 1) % items.len()
                         }
                         Key::ArrowDown => self.selected = (self.selected + 1) % items.len(),
-                        Key::Enter | Key::ArrowRight if items[self.selected].0.is_none() => {
-                            self.options_open = true;
-                            self.option_selected = 0;
-                            break;
-                        }
-                        Key::Enter => {
-                            action = items[self.selected].0;
+                        Key::Enter | Key::ArrowRight => {
+                            match items[self.selected].0 {
+                                Entry::Open(submenu) => {
+                                    self.submenu = Some(submenu);
+                                    self.option_selected = 0;
+                                }
+                                Entry::Run(command) if *key == Key::Enter => action = Some(command),
+                                _ => continue,
+                            }
                             break;
                         }
                         _ => continue,
@@ -224,10 +280,8 @@ impl Menu {
                                     egui::Button::new(label).shortcut_text(shortcut)
                                 };
                                 let response = ui.add(button.selected(selected).min_size(size));
-                                if item.is_none() {
-                                    anchor = Some(response.rect);
-                                }
                                 if response.hovered()
+                                    && self.submenu.is_none()
                                     && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO)
                                 {
                                     self.selected = n;
@@ -236,29 +290,41 @@ impl Menu {
                                     response.scroll_to_me(None);
                                 }
                                 if response.clicked() {
-                                    if item.is_none() {
-                                        self.selected = n;
-                                        self.options_open = !self.options_open;
-                                        self.option_selected = 0;
-                                    } else {
-                                        action = item;
+                                    match item {
+                                        Entry::Open(submenu) => {
+                                            self.selected = n;
+                                            self.submenu =
+                                                (self.submenu != Some(submenu)).then_some(submenu);
+                                            self.option_selected = 0;
+                                        }
+                                        Entry::Run(command) => action = Some(command),
                                     }
+                                }
+                                if let Entry::Open(submenu) = item
+                                    && self.submenu == Some(submenu)
+                                {
+                                    anchor = Some(response.rect);
                                 }
                             }
                         });
                 });
             });
-        let mut options_rect = None;
-        if self.options_open
+        let mut submenu_rect = None;
+        if let Some(kind) = self.submenu
             && let Some(anchor) = anchor
         {
-            let width = size.x.min(172.);
-            let popup_left = if anchor.right() + width + 16. <= ctx.content_rect().right() {
-                area.response.rect.right()
+            let options = choices(kind);
+            let parent = area.response.rect;
+            let right = ctx.content_rect().right() - parent.right();
+            let left = parent.left() - ctx.content_rect().left();
+            // Wrap on the roomier side before allowing overlap in tiny windows.
+            let width = size.x.min((right.max(left) - 16.).clamp(130., 172.));
+            let popup_left = if right >= width + 16. || right >= left {
+                parent.right()
             } else {
-                area.response.rect.left() - width - 16.
+                parent.left() - width - 16.
             };
-            let submenu = egui::Area::new("viewer options submenu".into())
+            let submenu = egui::Area::new(egui::Id::new(("viewer submenu", kind)))
                 .order(egui::Order::Foreground)
                 .fixed_pos(egui::pos2(popup_left, anchor.top()))
                 .show(ctx, |ui| {
@@ -271,52 +337,10 @@ impl Menu {
                                 for (index, (choice, label, check)) in
                                     options.iter().copied().enumerate()
                                 {
-                                    let row = [ui.available_width(), 22.];
                                     let selected = self.option_selected == index;
-                                    let (response, clicked) = match check {
-                                        Some(mut checked) => {
-                                            let response = ui
-                                                .scope(|ui| {
-                                                    if selected {
-                                                        ui.visuals_mut()
-                                                            .widgets
-                                                            .inactive
-                                                            .weak_bg_fill =
-                                                            ui.visuals().selection.bg_fill;
-                                                    }
-                                                    ui.add_sized(
-                                                        row,
-                                                        egui::Checkbox::new(
-                                                            &mut checked,
-                                                            (label, egui::Atom::grow()),
-                                                        ),
-                                                    )
-                                                })
-                                                .inner;
-                                            let changed = response.changed();
-                                            (response, changed)
-                                        }
-                                        None => {
-                                            // Reserve the same leading column as a checkbox.
-                                            let spacer = egui::Atom::custom(
-                                                ui.id().with("blank icon"),
-                                                egui::Vec2::splat(ui.spacing().icon_width),
-                                            );
-                                            ui.spacing_mut().button_padding.x = 0.;
-                                            let response = ui.add_sized(
-                                                row,
-                                                egui::Button::new((
-                                                    spacer,
-                                                    label,
-                                                    egui::Atom::grow(),
-                                                ))
-                                                .wrap()
-                                                .selected(selected),
-                                            );
-                                            let clicked = response.clicked();
-                                            (response, clicked)
-                                        }
-                                    };
+                                    let response = choice_row(
+                                        ui, kind, choice, label, check, selected, custom,
+                                    );
                                     if response.hovered()
                                         && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO)
                                     {
@@ -325,23 +349,23 @@ impl Menu {
                                     if moved && selected {
                                         response.scroll_to_me(None);
                                     }
-                                    if clicked {
+                                    if response.clicked() {
                                         action = Some(choice);
                                     }
                                 }
                             });
                     });
                 });
-            options_rect = Some(submenu.response.rect);
+            submenu_rect = Some(submenu.response.rect);
         }
-        if was_in_options != self.options_open {
+        if previous_submenu != self.submenu {
             ctx.request_repaint();
         }
         dismiss |= ctx.input(|i| {
             i.pointer.primary_pressed()
                 && i.pointer.interact_pos().is_some_and(|p| {
                     !area.response.rect.contains(p)
-                        && options_rect.is_none_or(|rect| !rect.contains(p))
+                        && submenu_rect.is_none_or(|rect| !rect.contains(p))
                 })
         });
         if dismiss {
@@ -349,11 +373,67 @@ impl Menu {
         }
         if dismiss || action.is_some() {
             self.position = None;
-            self.options_open = false;
+            self.submenu = None;
             ctx.request_repaint();
         }
         action
     }
+}
+
+fn choice_row(
+    ui: &mut egui::Ui,
+    kind: Submenu,
+    choice: Action,
+    label: &str,
+    check: Option<bool>,
+    selected: bool,
+    custom: [u8; 3],
+) -> egui::Response {
+    let row = [ui.available_width(), 22.];
+    ui.scope(|ui| {
+        let Some(mut checked) = check else {
+            let spacer = egui::Atom::custom(
+                ui.id().with("blank icon"),
+                egui::Vec2::splat(ui.spacing().icon_width),
+            );
+            ui.spacing_mut().button_padding.x = 0.;
+            return ui.add_sized(
+                row,
+                egui::Button::new((spacer, label, egui::Atom::grow()))
+                    .wrap()
+                    .selected(selected),
+            );
+        };
+        if selected {
+            ui.visuals_mut().widgets.inactive.bg_fill = ui.visuals().selection.bg_fill;
+        }
+        let mut atoms = egui::Atoms::new((label, egui::Atom::grow()));
+        if kind == Submenu::Options {
+            return ui.add_sized(row, egui::Checkbox::new(&mut checked, atoms));
+        }
+        if choice == Action::CustomColor {
+            atoms.push_right(egui::Atom::custom(
+                ui.id().with("swatch"),
+                egui::Vec2::splat(14.),
+            ));
+        }
+        let response = ui.add_sized(row, egui::RadioButton::new(checked, atoms));
+        if choice == Action::CustomColor {
+            let [r, g, b] = custom;
+            let center = response.rect.right_center() - egui::vec2(7., 0.);
+            let swatch = egui::Rect::from_center_size(center, egui::Vec2::splat(14.));
+            ui.painter()
+                .rect_filled(swatch, 2., egui::Color32::from_rgb(r, g, b));
+            ui.painter().rect_stroke(
+                swatch,
+                2.,
+                ui.visuals().widgets.inactive.bg_stroke,
+                egui::StrokeKind::Inside,
+            );
+        }
+        response
+    })
+    .inner
 }
 
 #[cfg(test)]
@@ -500,7 +580,6 @@ mod tests {
             (2, Action::Fit),
             (3, Action::Actual),
             (4, Action::Fullscreen),
-            (5, Action::Background),
             (7, Action::About),
             (8, Action::Close),
         ] {
@@ -513,6 +592,27 @@ mod tests {
             assert_eq!(frame(&ctx, &mut menu, press(Key::Enter)), Some(action));
         }
     }
+    #[test]
+    fn background_returns_to_its_row_before_reopening() {
+        for (enter, back) in [(Key::Enter, Key::Escape), (Key::ArrowRight, Key::ArrowLeft)] {
+            let ctx = Context::default();
+            let mut menu = Menu::default();
+            frame(&ctx, &mut menu, open());
+            for _ in 0..5 {
+                frame(&ctx, &mut menu, press(Key::ArrowDown));
+            }
+            for key in [enter, back, enter, Key::ArrowDown] {
+                assert_eq!(frame(&ctx, &mut menu, press(key)), None);
+                assert!(menu.is_open());
+            }
+            assert_eq!(
+                frame(&ctx, &mut menu, press(Key::Enter)),
+                Some(Action::SetBackground(Background::White))
+            );
+            assert!(!menu.is_open());
+        }
+    }
+
     #[test]
     fn options_opens_with_right_or_enter_and_left_returns_to_the_menu() {
         for open_key in [Key::ArrowRight, Key::Enter] {
@@ -535,7 +635,7 @@ mod tests {
     #[test]
     fn pointer_opens_options_and_clicks_its_checkbox() {
         assert_eq!(
-            click_option("Show File Info", false, true, 146.),
+            click_option("Options", "Show File Info", false, true, 146.),
             Some(Action::ToggleFileInfo)
         );
     }
@@ -544,17 +644,37 @@ mod tests {
     fn right_click_on_an_inactive_window_keeps_history_options_clickable() {
         for empty in [true, false] {
             assert_eq!(
-                click_option("Clear Recent Images", empty, false, 540.),
+                click_option("Options", "Clear Recent Images", empty, false, 540.),
                 Some(Action::ClearHistory)
             );
             assert_eq!(
-                click_option("Remember Recent Images", empty, false, 540.),
+                click_option("Options", "Remember Recent Images", empty, false, 540.),
                 Some(Action::ToggleHistory)
             );
         }
     }
 
-    fn click_option(label: &str, empty: bool, focused: bool, width: f32) -> Option<Action> {
+    #[test]
+    fn background_flips_at_the_edge_and_keeps_choices_readable() {
+        for width in [540., 440., 146.] {
+            assert_eq!(
+                click_option("Background", "Transparent", false, true, width),
+                Some(Action::SetBackground(Background::Transparent))
+            );
+        }
+        assert_eq!(
+            click_option("Background", "Custom Color…", false, true, 600.),
+            Some(Action::CustomColor)
+        );
+    }
+
+    fn click_option(
+        parent: &str,
+        label: &str,
+        empty: bool,
+        focused: bool,
+        width: f32,
+    ) -> Option<Action> {
         let ctx = Context::default();
         let mut menu = Menu::default();
         let mut draw = |events| {
@@ -569,7 +689,10 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ctx| action = menu.show_with_history(ctx, true, true, empty),
+                |ctx| {
+                    action =
+                        menu.show_with_history(ctx, true, true, empty, (Background::Black, [0; 3]))
+                },
             );
             (output, action)
         };
@@ -587,7 +710,13 @@ mod tests {
             button: PointerButton::Primary,
             modifiers: Modifiers::NONE,
         };
-        let opened = draw(vec![open()]).0;
+        let mut click = open();
+        if width == 540.
+            && let Event::PointerButton { pos, .. } = &mut click
+        {
+            pos.x = width - 5.;
+        }
+        let opened = draw(vec![click]).0;
         if !focused {
             assert!(
                 opened.viewport_output[&egui::ViewportId::ROOT]
@@ -598,7 +727,7 @@ mod tests {
         draw(vec![]);
         let output = draw(vec![]).0;
         assert!(label_center(draw(vec![]).0, label).is_none());
-        let options = label_center(output, "Options").unwrap();
+        let options = label_center(output, parent).unwrap();
         draw(vec![Event::PointerMoved(options), button(options, true)]);
         assert_eq!(draw(vec![button(options, false)]).1, None);
         draw(vec![]);
@@ -610,7 +739,14 @@ mod tests {
                 egui::Shape::Text(text)
                     if matches!(
                         text.galley.text(),
-                        "Show File Info" | "Remember Recent Images" | "Clear Recent Images"
+                        "Show File Info"
+                            | "Remember Recent Images"
+                            | "Clear Recent Images"
+                            | "Black"
+                            | "White"
+                            | "Checkerboard"
+                            | "Transparent"
+                            | "Custom Color…"
                     ) =>
                 {
                     Some(text.galley.rect.translate(text.pos.to_vec2()))
@@ -618,7 +754,16 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(labels.len(), if empty { 2 } else { 3 });
+        assert_eq!(
+            labels.len(),
+            if parent == "Background" {
+                5
+            } else if empty {
+                2
+            } else {
+                3
+            }
+        );
         assert!(
             labels
                 .iter()
@@ -633,6 +778,24 @@ mod tests {
                 .all(|pair| pair[0].bottom() <= pair[1].top()),
             "{labels:?}"
         );
+        if parent == "Background" && width >= 440. {
+            let origin = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == parent => {
+                        Some(t.visual_bounding_rect())
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            assert!((labels[0].center().y - origin.center().y).abs() < 12.);
+            if width == 540. {
+                assert!(labels.iter().all(|l| l.right() < origin.left()));
+            } else {
+                assert!(labels[0].left() > origin.right());
+            }
+        }
         let target = label_center(output, label).unwrap();
         draw(vec![Event::PointerMoved(target), button(target, true)]);
         draw(vec![button(target, false)]).1

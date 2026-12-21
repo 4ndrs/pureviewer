@@ -6,7 +6,7 @@ pub struct Canvas {
     checker: Option<TextureHandle>,
     alpha: bool,
     custom: [u8; 3],
-    menu: Option<Choices>,
+    menu: Option<ColorEditor>,
 }
 
 impl Canvas {
@@ -24,7 +24,7 @@ impl Canvas {
         let pos = ctx
             .input(|i| i.pointer.latest_pos())
             .unwrap_or_else(|| ctx.content_rect().center());
-        self.menu = Some(Choices::new(pos, self.custom));
+        self.menu = Some(ColorEditor::new(pos, self.custom));
         ctx.request_repaint();
     }
 
@@ -40,21 +40,27 @@ impl Canvas {
             self.custom = p.background_color;
         }
         let Some(menu) = &mut self.menu else { return };
-        match menu.show(ctx, self.current) {
-            Decision::Choose(choice) => {
-                self.current = choice;
-                if let Background::Custom(color) = choice {
-                    self.custom = color;
-                }
-                if let Err(error) = Store::for_user().and_then(|store| store.set_background(choice))
-                {
-                    eprintln!("Cannot save PureViewer background: {error}");
-                }
-                self.dismiss();
-            }
+        match menu.show(ctx) {
+            Decision::Choose(choice) => return self.apply(ctx, choice),
             Decision::Dismiss => self.dismiss(),
             Decision::Pending => return,
         }
+        ctx.request_repaint();
+    }
+
+    pub fn settings(&self) -> (Background, [u8; 3]) {
+        (self.current, self.custom)
+    }
+
+    pub fn apply(&mut self, ctx: &egui::Context, choice: Background) {
+        self.current = choice;
+        if let Background::Custom(color) = choice {
+            self.custom = color;
+        }
+        if let Err(error) = Store::for_user().and_then(|store| store.set_background(choice)) {
+            eprintln!("Cannot save PureViewer background: {error}");
+        }
+        self.dismiss();
         ctx.request_repaint();
     }
 
@@ -108,8 +114,8 @@ fn backdrop(
     };
     Shape::rect_filled(rect, 0., fill)
 }
-mod choices;
-use choices::{Choices, Decision};
+mod editor;
+use editor::{ColorEditor, Decision};
 
 #[cfg(test)]
 mod tests {

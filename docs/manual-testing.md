@@ -195,6 +195,14 @@ for release-candidate results.
 
 ## Backgrounds
 
+Open **Background** near each side of the window. Check that the main
+menu stays visible and the submenu opens beside its row, flipping left
+near the right edge. Narrow the window and check that all labels remain
+readable and aligned beside a separate column marking the current choice.
+Use Right and Enter to open, then Left and Escape to return to the same
+row. Check that choosing a preset, clicking outside, or switching windows
+closes both menus.
+
 1. Place a contrasting window behind an image with transparent,
    semitransparent, and opaque regions. Zoom and pan, then switch among
    backgrounds. Verify that only margins and transparent areas change

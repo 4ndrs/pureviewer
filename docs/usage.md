@@ -252,7 +252,10 @@ budget covers.
 
 ## Change the background
 
-Right-click the current image and choose **Background**. Select **Black**,
+Right-click the current image and choose **Background**. With the keyboard,
+highlight **Background** and press Right or Enter to open its submenu.
+Left or Escape returns to the main menu. A dot marks the current choice.
+Select **Black**,
 **White**, **Checkerboard**, **Transparent**, or **Custom Color…**.
 For a custom color, use the color picker or enter a hex value such as
 `#2659BE` and choose **Apply**. Press Escape to cancel.

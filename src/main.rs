@@ -332,10 +332,13 @@ impl Viewer {
         self.background.interact(ctx);
         let menu_was_open = self.menu.is_open();
         if empty {
-            match self
-                .menu
-                .show_with_history(ctx, self.show_file_info, self.recent.enabled(), true)
-            {
+            match self.menu.show_with_history(
+                ctx,
+                self.show_file_info,
+                self.recent.enabled(),
+                true,
+                self.background.settings(),
+            ) {
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
                 Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
                 Some(menu::Action::About) => self.menu.open_about(ctx),
@@ -354,6 +357,7 @@ impl Viewer {
                 self.show_file_info,
                 self.recent.enabled(),
                 false,
+                self.background.settings(),
             ) {
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
                 Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
@@ -365,7 +369,8 @@ impl Viewer {
                         eprintln!("Cannot save PureViewer file path preference: {error}");
                     }
                 }
-                Some(menu::Action::Background) => self.background.open(ctx),
+                Some(menu::Action::SetBackground(choice)) => self.background.apply(ctx, choice),
+                Some(menu::Action::CustomColor) => self.background.open(ctx),
                 Some(menu::Action::Fit) => session.view.fit_to_window(),
                 Some(menu::Action::Actual) => session.view.actual_size(),
                 Some(menu::Action::Fullscreen) => {
