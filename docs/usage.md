@@ -88,6 +88,27 @@ source order. Missing keys come last, also in source order. Failed images
 and duplicate paths remain separate entries. Every method except Original
 order waits for the full collection, including EOF for pipes.
 
+Right-click an image, a gallery cell or an error placeholder in the
+collection and open **Sort by**. Switching methods keeps the current
+occurrence selected, including when a path appears more than once.
+Choose **Original order** to return to the exact source sequence without
+rescanning folders or reading stdin again.
+
+Choosing **Shuffle** while browsing puts the current occurrence first.
+Choose **Reshuffle** in the same submenu for a fresh sequence with the
+current occurrence first. Only the method is remembered. A new launch
+in Shuffle starts with a new random order.
+
+If discovery is still running, the current image stays visible and a
+small status message appears after a delay. You can continue browsing.
+The last choice takes effect once discovery finishes. Choose **Original
+order** to cancel a pending sort and continue discovery.
+
+Only a menu choice made while browsing one directory changes
+`directory_sort`. It applies to future single-directory sessions,
+including recursive launches. Opening a selection or reading a pipe
+leaves this preference alone.
+
 ## Browse paths from a pipeline
 
 Use `-` as the sole path source to open paths from standard input. Each

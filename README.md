@@ -35,6 +35,11 @@ can delay the first path. Name sorts natural filenames globally, Newest
 first and Oldest first use filesystem modification time, and Shuffle
 chooses a random order. All four wait for the full input.
 
+Right-click and open **Sort by** to change the order while keeping the
+current image. Choose **Original order** to restore the source sequence.
+See [sorting a collection](docs/usage.md#sort-a-collection) for Shuffle,
+Reshuffle and saved preferences.
+
 | Example | When images appear |
 | --- | --- |
 | `find . -type f -print0` &#124; `pview -g -0 -` | Append results in input order as they arrive. |

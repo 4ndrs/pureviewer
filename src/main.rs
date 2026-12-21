@@ -336,7 +336,7 @@ impl Viewer {
                 ctx,
                 self.show_file_info,
                 self.recent.enabled(),
-                true,
+                menu::Mode::Empty,
                 self.background.settings(),
             ) {
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
@@ -356,7 +356,7 @@ impl Viewer {
                 ctx,
                 self.show_file_info,
                 self.recent.enabled(),
-                false,
+                menu::Mode::Image(session.sort()),
                 self.background.settings(),
             ) {
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
@@ -371,6 +371,8 @@ impl Viewer {
                 }
                 Some(menu::Action::SetBackground(choice)) => self.background.apply(ctx, choice),
                 Some(menu::Action::CustomColor) => self.background.open(ctx),
+                Some(menu::Action::Sort(sort)) => session.choose_sort(sort),
+                Some(menu::Action::Reshuffle) => session.request_sort(Sort::Shuffle),
                 Some(menu::Action::Fit) => session.view.fit_to_window(),
                 Some(menu::Action::Actual) => session.view.actual_size(),
                 Some(menu::Action::Fullscreen) => {
@@ -382,6 +384,22 @@ impl Viewer {
                 Some(menu::Action::Close) => self.recent.close_window(ctx),
                 Some(menu::Action::Rotate(turn)) => session.turn(turn),
                 None => session.handle_turns(ctx),
+            }
+        } else if let Ok(Some(session)) = &mut self.session
+            && (self.gallery.visible
+                || self.loader.showing_error()
+                || session.current_open_error().is_some())
+        {
+            match self.menu.show_with_history(
+                ctx,
+                self.show_file_info,
+                self.recent.enabled(),
+                menu::Mode::Collection(session.sort()),
+                self.background.settings(),
+            ) {
+                Some(menu::Action::Sort(sort)) => session.choose_sort(sort),
+                Some(menu::Action::Reshuffle) => session.request_sort(Sort::Shuffle),
+                _ => {}
             }
         }
         if let Some(command) = ctx.input(|input| {
@@ -477,7 +495,12 @@ impl Viewer {
         }
         if self.gallery.visible {
             self.loader.poll(ctx, Instant::now());
-            self.gallery.draw(ctx, session, self.loader.draining());
+            self.gallery.draw(
+                ctx,
+                session,
+                self.loader.draining(),
+                menu_was_open || self.menu.is_open(),
+            );
             return;
         }
         let mut changed = std::mem::take(&mut self.initial_load);

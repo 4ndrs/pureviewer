@@ -24,6 +24,7 @@ fn check_discovery(path: &Path, cancelled: &AtomicBool) -> Result<(), LoadError>
 pub struct Session {
     images: Arc<Vec<PathBuf>>,
     order: Order,
+    directory_store: Option<Store>,
     pending: Option<order::Pending>,
     index: usize,
     pub order_id: u64,
@@ -34,7 +35,10 @@ pub struct Session {
 
 /// A group of paths expanded in place, with errors tied to individual occurrences.
 #[derive(Default)]
-pub struct SelectionEntries(Vec<(PathBuf, Option<LoadError>)>);
+pub struct SelectionEntries {
+    items: Vec<(PathBuf, Option<LoadError>)>,
+    directory_store: Option<Store>,
+}
 
 impl SelectionEntries {
     pub fn expand(
@@ -45,11 +49,14 @@ impl SelectionEntries {
     ) -> Result<Self, LoadError> {
         check_discovery(&path, cancelled)?;
         if !path.is_dir() {
-            return Ok(Self(vec![(path, None)]));
+            return Ok(Self {
+                items: vec![(path, None)],
+                ..Self::default()
+            });
         }
         let mut entries = Self::default();
         Self::visit_directory(path, depth, keep_directory_errors, cancelled, |entry| {
-            entries.0.push(entry)
+            entries.items.push(entry)
         })?;
         Ok(entries)
     }
@@ -80,24 +87,28 @@ impl SelectionEntries {
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.items.len()
     }
 
     pub fn into_batches(self, max_size: usize) -> impl Iterator<Item = Self> {
-        let mut entries = self.0.into_iter();
+        let mut entries = self.items.into_iter();
         std::iter::from_fn(move || {
             let batch = entries.by_ref().take(max_size).collect::<Vec<_>>();
-            (!batch.is_empty()).then_some(Self(batch))
+            (!batch.is_empty()).then_some(Self {
+                items: batch,
+                ..Self::default()
+            })
         })
     }
 
-    pub fn into_session(self) -> Option<Session> {
-        if self.0.is_empty() {
+    pub fn into_session(mut self) -> Option<Session> {
+        if self.items.is_empty() {
             return None;
         }
         let mut session = Session {
-            images: Arc::new(Vec::with_capacity(self.0.len())),
+            images: Arc::new(Vec::with_capacity(self.items.len())),
             order: Order::default(),
+            directory_store: self.directory_store.take(),
             pending: None,
             index: 0,
             order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),
@@ -173,15 +184,16 @@ impl OpenPaths {
         for path in std::iter::once(self.first.clone()).chain(self.remaining) {
             check_discovery(&path, cancelled)?;
             let directory = path.is_dir();
-            if directory
-                && !selection
-                && self.sort.is_none()
-                && let Some(prefs) = store.and_then(|store| store.read().ok())
-            {
-                sort = prefs.directory_sort;
+            if directory && !selection {
+                entries.directory_store = store.cloned();
+                if self.sort.is_none()
+                    && let Some(prefs) = store.and_then(|store| store.read().ok())
+                {
+                    sort = prefs.directory_sort;
+                }
             }
             let mut add = |entry| {
-                entries.0.push(entry);
+                entries.items.push(entry);
                 if sort == Sort::Original
                     && let Some(send) = &mut publish
                     && (!published || entries.len() >= 32)
@@ -230,8 +242,8 @@ impl Session {
 
     pub fn append(&mut self, entries: SelectionEntries) {
         let images = Arc::get_mut(&mut self.images).expect("no sort during discovery");
-        images.reserve(entries.0.len());
-        for (path, error) in entries.0 {
+        images.reserve(entries.items.len());
+        for (path, error) in entries.items {
             if let Some(error) = error {
                 self.unreadable_directories.insert(images.len(), error);
             }
@@ -268,6 +280,7 @@ impl Session {
         Self {
             images: Arc::new(vec![path]),
             order: Order::default(),
+            directory_store: None,
             pending: None,
             index: 0,
             order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),

@@ -255,6 +255,10 @@ impl Loader {
         matches!(self.content, Content::Image(_))
     }
 
+    pub fn showing_error(&self) -> bool {
+        matches!(self.content, Content::Error(_))
+    }
+
     pub fn file_info(&self) -> Option<FileInfo<'_>> {
         let displayed = self.displayed.as_ref()?;
         Some(FileInfo {

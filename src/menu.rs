@@ -1,8 +1,9 @@
 mod about;
-use pureviewer::preferences::Background;
+use pureviewer::{discovery::Sort, preferences::Background};
 
 #[derive(Clone, Copy, PartialEq, Hash)]
 enum Submenu {
+    Sort,
     Background,
     Options,
 }
@@ -15,6 +16,13 @@ enum Entry {
 use crate::rotation::Turn;
 use eframe::egui::{self, Context, Key};
 
+#[derive(Clone, Copy)]
+pub enum Mode {
+    Empty,
+    Image(Sort),
+    Collection(Sort),
+}
+
 #[derive(Default)]
 pub struct Menu {
     position: Option<egui::Pos2>,
@@ -26,6 +34,8 @@ pub struct Menu {
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Action {
+    Sort(Sort),
+    Reshuffle,
     Rotate(Turn),
     Fit,
     Actual,
@@ -61,7 +71,7 @@ impl Menu {
             ctx,
             show_file_info,
             true,
-            false,
+            Mode::Image(Sort::Original),
             (Background::Black, [0; 3]),
         )
     }
@@ -71,7 +81,7 @@ impl Menu {
         ctx: &Context,
         show_file_info: bool,
         history_enabled: bool,
-        empty: bool,
+        mode: Mode,
         (current, custom): (Background, [u8; 3]),
     ) -> Option<Action> {
         if let Some(about) = &self.about {
@@ -82,6 +92,11 @@ impl Menu {
             ctx.input_mut(|i| i.events.retain(pointer_tracking));
             return None;
         }
+        let empty = !matches!(mode, Mode::Image(_));
+        let sort = match mode {
+            Mode::Empty => Sort::Original,
+            Mode::Image(sort) | Mode::Collection(sort) => sort,
+        };
         let items = [
             (
                 Entry::Run(Action::Rotate(Turn::Left)),
@@ -99,6 +114,7 @@ impl Menu {
             (Entry::Run(Action::Actual), "Actual Size", "1", false),
             (Entry::Run(Action::Fullscreen), "Fullscreen", "F", false),
             (Entry::Open(Submenu::Background), "Background", "▶", true),
+            (Entry::Open(Submenu::Sort), "Sort by", "▶", false),
             (Entry::Open(Submenu::Options), "Options", "▶", false),
             (Entry::Run(Action::About), "About PureViewer", "", true),
             (
@@ -112,7 +128,11 @@ impl Menu {
                 true,
             ),
         ];
-        let items = if empty { &items[6..] } else { &items[..] };
+        let items = match mode {
+            Mode::Image(_) => &items[..],
+            Mode::Collection(_) => &items[6..7],
+            Mode::Empty => &items[7..],
+        };
         let options = [
             (
                 Action::ToggleFileInfo,
@@ -154,7 +174,22 @@ impl Menu {
                 Some(matches!(current, Background::Custom(_))),
             ),
         ];
+        let order = |method, label| (Action::Sort(method), label, Some(sort == method));
+        let orders = [
+            order(Sort::Original, "Original order"),
+            order(Sort::Name, "Name"),
+            order(Sort::Newest, "Newest first"),
+            order(Sort::Oldest, "Oldest first"),
+            order(Sort::Shuffle, "Shuffle"),
+            (Action::Reshuffle, "Reshuffle", None),
+        ];
+        let orders = if sort == Sort::Shuffle {
+            &orders[..]
+        } else {
+            &orders[..5]
+        };
         let choices = |submenu| match submenu {
+            Submenu::Sort => orders,
             Submenu::Background => &backgrounds[..],
             Submenu::Options => options,
         };
@@ -537,6 +572,7 @@ mod tests {
                 "Actual Size",
                 "Fullscreen",
                 "Background",
+                "Sort by",
                 "Options",
                 "About PureViewer",
                 "Close",
@@ -580,8 +616,8 @@ mod tests {
             (2, Action::Fit),
             (3, Action::Actual),
             (4, Action::Fullscreen),
-            (7, Action::About),
-            (8, Action::Close),
+            (8, Action::About),
+            (9, Action::Close),
         ] {
             let ctx = Context::default();
             let mut menu = Menu::default();
@@ -619,7 +655,7 @@ mod tests {
             let ctx = Context::default();
             let mut menu = Menu::default();
             assert_eq!(frame(&ctx, &mut menu, open()), None);
-            for _ in 0..6 {
+            for _ in 0..7 {
                 assert_eq!(frame(&ctx, &mut menu, press(Key::ArrowDown)), None);
             }
             assert_eq!(frame(&ctx, &mut menu, press(open_key)), None);
@@ -629,6 +665,57 @@ mod tests {
                 frame(&ctx, &mut menu, press(Key::Enter)),
                 Some(Action::ToggleFileInfo)
             );
+        }
+    }
+
+    #[test]
+    fn sort_by_offers_the_five_collection_orders() {
+        for (label, sort) in [
+            ("Original order", Sort::Original),
+            ("Name", Sort::Name),
+            ("Newest first", Sort::Newest),
+            ("Oldest first", Sort::Oldest),
+            ("Shuffle", Sort::Shuffle),
+        ] {
+            assert_eq!(
+                click_option("Sort by", label, false, true, 540.),
+                Some(Action::Sort(sort))
+            );
+        }
+    }
+
+    #[test]
+    fn reshuffle_is_available_only_while_shuffled() {
+        for (sort, expected) in [
+            (Sort::Name, Action::Sort(Sort::Shuffle)),
+            (Sort::Shuffle, Action::Reshuffle),
+        ] {
+            let ctx = Context::default();
+            let mut menu = Menu::default();
+            let mut draw = |events| {
+                let mut action = None;
+                let _ = ctx.run(
+                    RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        action = menu.show_with_history(
+                            ctx,
+                            false,
+                            true,
+                            Mode::Image(sort),
+                            (Background::Black, [0; 3]),
+                        );
+                    },
+                );
+                action
+            };
+            draw(vec![open()]);
+            draw(vec![press(Key::ArrowDown); 6]);
+            draw(vec![press(Key::ArrowRight)]);
+            draw(vec![press(Key::ArrowUp)]);
+            assert_eq!(draw(vec![press(Key::Enter)]), Some(expected));
         }
     }
 
@@ -690,8 +777,17 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    action =
-                        menu.show_with_history(ctx, true, true, empty, (Background::Black, [0; 3]))
+                    action = menu.show_with_history(
+                        ctx,
+                        true,
+                        true,
+                        if empty {
+                            Mode::Empty
+                        } else {
+                            Mode::Image(Sort::Original)
+                        },
+                        (Background::Black, [0; 3]),
+                    )
                 },
             );
             (output, action)
@@ -747,6 +843,11 @@ mod tests {
                             | "Checkerboard"
                             | "Transparent"
                             | "Custom Color…"
+                            | "Original order"
+                            | "Name"
+                            | "Newest first"
+                            | "Oldest first"
+                            | "Shuffle"
                     ) =>
                 {
                     Some(text.galley.rect.translate(text.pos.to_vec2()))
@@ -756,7 +857,7 @@ mod tests {
             .collect();
         assert_eq!(
             labels.len(),
-            if parent == "Background" {
+            if matches!(parent, "Background" | "Sort by") {
                 5
             } else if empty {
                 2

@@ -124,6 +124,127 @@ fn gallery_only_uploads_visible_cells_and_releases_textures_on_exit() {
     assert!(out.textures_delta.free.contains(&uploads[0]));
 }
 
+fn gallery_sort(ctx: &egui::Context, v: &mut Viewer, row: usize) {
+    let _ = ctx.run(
+        egui::RawInput {
+            events: vec![Event::PointerButton {
+                pos: egui::pos2(100., 100.),
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        },
+        |ctx| v.draw(ctx, None),
+    );
+    assert!(v.menu.is_open());
+    draw(ctx, v, &[Key::ArrowRight]);
+    for _ in 0..row {
+        draw(ctx, v, &[Key::ArrowDown]);
+    }
+    draw(ctx, v, &[Key::Enter]);
+    assert!(!v.menu.is_open());
+    assert!(v.gallery.visible);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while v
+        .session
+        .as_ref()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .pending_since()
+        .is_some()
+    {
+        assert!(Instant::now() < deadline);
+        draw(ctx, v, &[]);
+    }
+}
+
+#[test]
+fn gallery_menu_preserves_duplicate_occurrences_across_shuffle_and_reshuffle() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G, Key::ArrowDown, Key::ArrowRight]);
+    let index = |v: &Viewer| v.session.as_ref().unwrap().as_ref().unwrap().index();
+    assert_eq!(index(&v), 3);
+    gallery_sort(&ctx, &mut v, 4);
+    assert_eq!(index(&v), 0);
+    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    gallery_sort(&ctx, &mut v, 4);
+    assert_eq!(index(&v), 1);
+    draw(&ctx, &mut v, &[Key::ArrowLeft]);
+    gallery_sort(&ctx, &mut v, 5);
+    assert_eq!(index(&v), 0);
+    gallery_sort(&ctx, &mut v, 0);
+    assert_eq!(index(&v), 3);
+}
+
+#[test]
+fn only_directory_menu_choices_persist_and_cli_overrides_last_one_launch() {
+    use pureviewer::preferences::Store;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("directory");
+    std::fs::create_dir(&dir).unwrap();
+    for name in ["z.png", "a.png"] {
+        std::fs::write(dir.join(name), []).unwrap();
+    }
+    let store = Store::new(temp.path().join("settings.toml"));
+    let ctx = egui::Context::default();
+    let launch = |sort| {
+        let mut v = viewer(&ctx, Some(store.clone()));
+        v.session = Ok(None);
+        v.startup = Some(OpenPaths::new(dir.clone(), vec![], Depth::Shallow).sorted(sort));
+        v.gallery.visible = true;
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            draw(&ctx, &mut v, &[]);
+            if v.opening.started_at().is_none() {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+        }
+        v
+    };
+    let mut directory = launch(None);
+    gallery_sort(&ctx, &mut directory, 4);
+    drop(directory);
+    assert_eq!(store.read().unwrap().directory_sort, Sort::Shuffle);
+    let mut selection = viewer(&ctx, Some(store.clone()));
+    selection.gallery.visible = true;
+    gallery_sort(&ctx, &mut selection, 1);
+    drop(selection);
+    let mut stream = viewer(&ctx, Some(store.clone()));
+    stream.session = Ok(None);
+    stream.gallery.visible = true;
+    stream.stdin = Some(path_stream::PathStream::start(&ctx, 0, || {
+        std::io::Cursor::new(b"b.png\0a.png")
+    }));
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while stream.stdin.is_some() {
+        draw(&ctx, &mut stream, &[]);
+        assert!(Instant::now() < deadline);
+    }
+    assert_eq!(
+        stream.session.as_ref().unwrap().as_ref().unwrap().sort(),
+        Sort::Original
+    );
+    gallery_sort(&ctx, &mut stream, 1);
+    drop(stream);
+    let override_once = launch(Some(Sort::Original));
+    assert_eq!(
+        override_once.session.unwrap().unwrap().sort(),
+        Sort::Original
+    );
+    let mut next = launch(None);
+    assert_eq!(
+        next.session.as_ref().unwrap().as_ref().unwrap().sort(),
+        Sort::Shuffle
+    );
+    gallery_sort(&ctx, &mut next, 0);
+    drop(next);
+    assert_eq!(store.read().unwrap().directory_sort, Sort::Original);
+}
+
 #[test]
 fn gallery_keeps_selection_as_sort_requests_change_during_discovery() {
     use std::{

@@ -112,6 +112,20 @@ for release-candidate results.
 6. Set `directory_sort = "newest"` in an isolated preferences file.
    Confirm that one directory follows the preference and `--sort original`
    overrides it once. Multiple paths and stdin should keep source order.
+7. In a gallery with repeated paths, highlight the second occurrence.
+   Right-click and choose **Sort by → Shuffle**. It should move to the
+   first cell. Move to a different cell, then choose **Reshuffle** and
+   check that this occurrence moves to the start. Choose **Original order**
+   and check its source position. Confirm the menu clicks leave the gallery
+   open. Repeat with keyboard navigation and a short window.
+8. During a paused pipe, choose **Name** and then **Newest first**. Verify
+   the current image stays visible and only the last choice applies after
+   EOF. Repeat and cancel with **Original order** during the pause. Confirm
+   that additional paths still appear.
+9. Choose **Shuffle** while browsing one directory and relaunch. Check
+   that the method persists with a fresh sequence. Change the order while
+   browsing a list or pipe, then reopen the directory. It should still use
+   Shuffle. Restore Original order in the directory.
 
 ## Thumbnail gallery
 

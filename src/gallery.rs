@@ -273,7 +273,13 @@ impl Gallery {
         click
     }
 
-    pub fn draw(&mut self, ctx: &egui::Context, session: &mut Session, draining: bool) {
+    pub fn draw(
+        &mut self,
+        ctx: &egui::Context,
+        session: &mut Session,
+        draining: bool,
+        menu_active: bool,
+    ) {
         self.resize(ctx);
         let window = ctx.content_rect();
         let grid = Grid::new(window, self.size);
@@ -283,7 +289,10 @@ impl Gallery {
             return;
         }
         let visible = grid.rows(session, &mut self.offset, reveal);
-        if let Some(pos) = self.click(ctx)
+        if menu_active {
+            // Suppress a release following a press that dismissed the menu.
+            self.window_drag = true;
+        } else if let Some(pos) = self.click(ctx)
             && let Some(n) = visible
                 .clone()
                 .find(|&n| grid.cell(n, self.offset).contains(pos))
