@@ -843,7 +843,10 @@ fn clicking_abbreviated_missing_path_copies_without_dragging() {
     store.set_show_file_info(true).unwrap();
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, Some(store));
-    let path = dir.path().join("album/".repeat(30)).join("été 猫.png");
+    let path = dir
+        .path()
+        .join("album/".repeat(30))
+        .join("été 猫 avec un très long nom de fichier à copier en entier.png");
     v.session = Ok(Some(session::Session::single_file(path.clone())));
     let mut frame = |events| {
         ctx.run(
@@ -892,11 +895,18 @@ fn clicking_abbreviated_missing_path_copies_without_dragging() {
 
 #[test]
 fn short_window_keeps_error_filename_above_file_info() {
-    for directory in ["november", "november/autumn-vacation-in-the-mountains"] {
+    for (directory, basename) in [
+        ("november", "missing.png"),
+        ("november/autumn-vacation-in-the-mountains", "missing.png"),
+        (
+            "november",
+            "missing-photo-with-a-very-long-name-from-the-autumn-vacation-in-the-mountains.png",
+        ),
+    ] {
         let ctx = egui::Context::default();
         let mut v = viewer(&ctx, None);
         v.session = Ok(Some(session::Session::single_file(
-            format!("/tmp/holiday-photos/{directory}/missing.png").into(),
+            format!("/tmp/holiday-photos/{directory}/{basename}").into(),
         )));
         v.show_file_info = true;
         let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(280., 150.));
@@ -912,7 +922,7 @@ fn short_window_keeps_error_filename_above_file_info() {
         let deadline = Instant::now() + std::time::Duration::from_secs(3);
         let filename = |out: &egui::FullOutput| {
             out.shapes.iter().find_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.text() == "missing.png" => {
+                egui::Shape::Text(t) if t.galley.text() == basename => {
                     Some(t.visual_bounding_rect())
                 }
                 _ => None,
@@ -939,8 +949,32 @@ fn short_window_keeps_error_filename_above_file_info() {
         }
         let name = filename(&out).unwrap();
         assert!(name.bottom() <= panel.top(), "{name:?} overlaps {panel:?}");
+        for shape in &out.shapes {
+            if let egui::Shape::LineSegment { .. } = shape.shape {
+                assert!(
+                    window.contains_rect(shape.shape.visual_bounding_rect()),
+                    "error symbol clipped"
+                );
+            }
+        }
         v.show_file_info = false;
-        let centered = filename(&frame(&mut v)).unwrap();
+        let hidden = frame(&mut v);
+        let centered = filename(&hidden).unwrap();
+        if basename != "missing.png" {
+            let layout = |out: &egui::FullOutput| {
+                out.shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == basename => {
+                            Some((t.galley.rows.len(), t.galley.elided))
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            assert!(layout(&out).1);
+            assert_eq!(layout(&hidden), (3, false));
+        }
         assert!(centered.bottom() > panel.top());
     }
 }

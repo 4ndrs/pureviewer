@@ -49,16 +49,23 @@ pub fn show(ctx: &egui::Context, error: &LoadError, window: Rect) {
         Color32::WHITE,
         width,
     );
-    let name = painter.layout(
-        error.filename.clone(),
-        FontId::proportional(15.),
-        Color32::from_gray(180),
-        width,
-    );
-    let height = reason.size().y + 8. + name.size().y;
+    let font = FontId::proportional(15.);
+    let row_height = painter.fonts_mut(|fonts| fonts.row_height(&font));
+    let mut job =
+        egui::text::LayoutJob::simple(error.filename.clone(), font, Color32::from_gray(180), width);
+    // The slash extends six points above the normal icon box.
+    let available = window.height() - reason.size().y;
+    let (header, gap) = if available < 56. + 8. + row_height {
+        (51., 4.)
+    } else {
+        (56., 8.)
+    };
+    job.wrap.max_rows = (((available - header - gap) / row_height).floor() as usize).max(1);
+    let name = painter.layout_job(job);
+    let height = reason.size().y + gap + name.size().y;
     let center = window.center();
-    let top = center.y - (height + 56.) / 2.;
-    let icon = egui::pos2(center.x, top + 18.);
+    let top = center.y - (height + header) / 2.;
+    let icon = egui::pos2(center.x, (top + 18.).max(window.top() + 24.));
     let stroke = Stroke::new(2_f32, Color32::from_gray(165));
     let frame = Rect::from_center_size(icon, vec2(44., 34.));
     painter.rect_stroke(frame, 4., stroke, egui::StrokeKind::Inside);
@@ -74,10 +81,10 @@ pub fn show(ctx: &egui::Context, error: &LoadError, window: Rect) {
         slash,
         Stroke::new(2.5_f32, Color32::from_rgb(255, 154, 120)),
     );
-    let mut y = top + 56.;
+    let mut y = top + header;
     for text in [reason, name] {
         let pos = egui::pos2(center.x - text.size().x / 2., y);
-        y += text.size().y + 8.;
+        y += text.size().y + gap;
         painter.galley(pos, text, Color32::WHITE);
     }
 }
