@@ -224,3 +224,85 @@ fn ready_small_image_or_failure_skips_preview_and_cue() {
         assert!(displayed_mesh(&out).is_none_or(|mesh| mesh.texture_id != id));
     }
 }
+
+#[test]
+fn gallery_round_trips_keep_actual_size_of_a_reduced_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wide.png");
+    image::RgbaImage::new(768, 384).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::single_file(path)));
+    let reduced = || {
+        Ok((
+            egui::ColorImage::filled([384, 192], Color32::RED),
+            memory::Budget::new(1 << 20).reserve(1 << 20).unwrap(),
+            loading::ImageMetadata {
+                reduced_from: Some([768, 384]),
+                ..Default::default()
+            },
+        ))
+    };
+    v.loader = loader::immediate(reduced());
+    draw(&ctx, &mut v, &[Key::Num1]);
+    let width = |v: &mut Viewer| {
+        displayed_mesh(&gallery_page(&ctx, v, 0.))
+            .unwrap()
+            .calc_bounds()
+            .width()
+    };
+    assert_eq!(width(&mut v), 384.);
+    for ready in [true, false, false] {
+        draw(&ctx, &mut v, &[Key::G]);
+        wait_for_gallery_texture(&ctx, &mut v, 256);
+        draw(&ctx, &mut v, &[Key::G]);
+        if ready {
+            v.loader = loader::immediate(reduced());
+        } else {
+            let (loader, requests) = loader::controlled();
+            v.loader = loader;
+            assert_eq!(width(&mut v), 384.);
+            requests.try_recv().unwrap().1.send(reduced()).unwrap();
+        }
+        assert_eq!(width(&mut v), 384.);
+    }
+}
+
+#[test]
+fn sorting_keeps_the_pending_preview_with_its_occurrence() {
+    let path = PathBuf::from("tests/images/corners-rotate.png");
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let (loader, requests) = loader::controlled();
+    v.loader = loader;
+    v.session = OpenPaths::new(path.clone(), vec!["a.png".into(), path], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    v.gallery.visible = true;
+    let id = wait_for_gallery_texture(&ctx, &mut v, 2);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    let first = gallery_page(&ctx, &mut v, 0.);
+    assert_eq!(displayed_mesh(&first).unwrap().texture_id, id);
+    let (_, finish) = requests.try_recv().unwrap();
+    v.session
+        .as_mut()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .request_sort(Sort::Name);
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let out = gallery_page(&ctx, &mut v, 0.);
+        assert_eq!(displayed_mesh(&out).map(|m| m.texture_id), Some(id));
+        let session = v.session.as_ref().unwrap().as_ref().unwrap();
+        if session.pending_since().is_none() {
+            assert_eq!(session.index(), 1);
+            break;
+        }
+        assert!(Instant::now() < deadline);
+    }
+    drop(finish);
+    let out = gallery_page(&ctx, &mut v, 0.);
+    assert!(out.textures_delta.free.contains(&id));
+    assert!(v.loader.showing_error());
+}

@@ -40,7 +40,7 @@ pub fn toggle(ctx: &egui::Context) -> bool {
 pub struct Gallery {
     pub visible: bool,
     tiles: Tiles,
-    preview: Option<(u64, usize, Preview)>,
+    preview: Option<((u64, usize), Preview)>,
     writer: PreferenceWriter<u32>,
     size: u32,
     wheel: f32,
@@ -102,19 +102,19 @@ impl Gallery {
             && matches!(self.tiles.loaded.get(&index), Some(Tile::Image(tile)) if tile.original.is_some())
             && let Some(Tile::Image(preview)) = self.tiles.loaded.remove(&index)
         {
-            self.preview = Some((session.order_id, index, preview));
+            self.preview = Some((session.current_occurrence(), preview));
         }
         self.close(ctx);
     }
 
     pub fn preview(&self, session: &Session) -> Option<(egui::TextureId, Vec2)> {
-        let (order, index, preview) = self.preview.as_ref()?;
-        (*order == session.order_id && *index == session.index())
+        let (occurrence, preview) = self.preview.as_ref()?;
+        (*occurrence == session.current_occurrence())
             .then_some((preview.texture.id(), preview.original?))
     }
 
     pub fn clear_preview(&mut self, ctx: &egui::Context) {
-        if let Some((_, _, preview)) = self.preview.take() {
+        if let Some((_, preview)) = self.preview.take() {
             self.tiles
                 .retired
                 .push((ctx.cumulative_frame_nr(), preview.hold));

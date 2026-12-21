@@ -161,8 +161,10 @@ Image view uses the original oriented dimensions for zoom and pan. It
 polls the foreground request before painting, so an available final image
 or error takes priority. A preview never adds a decoder or a file read.
 Memory pressure can trigger a foreground retry after texture retirement.
-The preview belongs to one occurrence in the current order and clears on
-navigation, gallery reentry, session replacement or completion.
+The preview follows its occurrence across sort changes and clears on
+navigation, gallery reentry, session replacement or completion. Zoom
+adjusts only when the displayed raster dimensions change. Returning from
+the gallery to a reduced image keeps the previous framing.
 
 Gallery cells use the requested physical edge and the shorter source dimension
 to choose a decode size before center cropping. For supported single-scan

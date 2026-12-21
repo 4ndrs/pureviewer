@@ -40,6 +40,7 @@ pub struct View {
     window_drag: bool,
     pointer: Option<Pos2>,
     zoom: Zoom,
+    raster_edge: Option<f32>,
     // Image center relative to window center, in physical pixels.
     offset: Vec2,
 }
@@ -66,18 +67,6 @@ impl View {
         self.offset = Vec2::ZERO;
     }
 
-    /// A reduced final raster has fewer pixels at the same magnification.
-    pub fn replace_preview(&mut self, original: Vec2, reduced: Vec2, viewport: Vec2) {
-        let scale = original.max_elem() / reduced.max_elem();
-        match &mut self.zoom {
-            Zoom::Manual(zoom) => *zoom *= scale,
-            Zoom::Initial if fit_scale(reduced, viewport) > 1. => {
-                self.zoom = Zoom::Manual(fit_scale(original, viewport).min(1.) * scale);
-            }
-            Zoom::Initial | Zoom::Fit => {}
-        }
-    }
-
     pub fn reset_for_image_change(&mut self) {
         let fit = matches!(self.zoom, Zoom::Fit);
         *self = Self::default();
@@ -92,6 +81,21 @@ impl View {
     pub fn update(&mut self, image: Vec2, window: Rect, dpi: f32, events: &[Event]) -> Rect {
         let viewport = window.size() * dpi;
         let fit_zoom = fit_scale(image, viewport);
+        // Only a raster actually shown defines the zoom reference. A gallery
+        // round trip can switch between original and reduced in either direction.
+        let edge = image.max_elem();
+        if let Some(previous) = self.raster_edge.replace(edge)
+            && previous != edge
+        {
+            let ratio = previous / edge;
+            match &mut self.zoom {
+                Zoom::Manual(zoom) => *zoom *= ratio,
+                Zoom::Initial if fit_zoom > ratio.min(1.) => {
+                    self.zoom = Zoom::Manual(fit_zoom.min(ratio));
+                }
+                Zoom::Initial | Zoom::Fit => {}
+            }
+        }
         self.constrain(image * self.zoom.scale(fit_zoom), viewport, dpi);
         for event in events {
             let anchor = (self.pointer.unwrap_or(window.center()) - window.center()) * dpi;

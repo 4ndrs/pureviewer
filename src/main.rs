@@ -576,17 +576,6 @@ impl Viewer {
         }
         let content = self.loader.poll(ctx, Instant::now());
         let preview = self.gallery.preview(session);
-        if let Content::Image(texture) = content
-            && let Some((_, original)) = preview
-            && original != texture.size_vec2()
-        {
-            let rotation = session.rotation();
-            session.view.replace_preview(
-                rotation.size(original),
-                rotation.size(texture.size_vec2()),
-                ctx.content_rect().size() * ctx.pixels_per_point(),
-            );
-        }
         if matches!(content, Content::Image(_) | Content::Error(_)) {
             self.gallery.clear_preview(ctx);
         }
