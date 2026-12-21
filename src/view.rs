@@ -16,18 +16,23 @@ pub fn initial_size(image: [f32; 2], pixels_per_point: f32, display: [f32; 2]) -
     )
 }
 
-#[derive(Default)]
 enum Zoom {
-    #[default]
-    Initial,
+    // Limit automatic sizing to the first displayed image's logical dimensions.
+    Initial { max_scale: f32 },
     Fit,
     Manual(f32),
+}
+
+impl Default for Zoom {
+    fn default() -> Self {
+        Self::Initial { max_scale: 1. }
+    }
 }
 
 impl Zoom {
     fn scale(&self, fit: f32) -> f32 {
         match self {
-            Self::Initial => fit.min(1.),
+            Self::Initial { max_scale } => fit.min(*max_scale),
             Self::Fit => fit,
             Self::Manual(scale) => *scale,
         }
@@ -87,13 +92,11 @@ impl View {
         if let Some(previous) = self.raster_edge.replace(edge)
             && previous != edge
         {
-            let ratio = previous / edge;
             match &mut self.zoom {
-                Zoom::Manual(zoom) => *zoom *= ratio,
-                Zoom::Initial if fit_zoom > ratio.min(1.) => {
-                    self.zoom = Zoom::Manual(fit_zoom.min(ratio));
+                Zoom::Manual(scale) | Zoom::Initial { max_scale: scale } => {
+                    *scale *= previous / edge;
                 }
-                Zoom::Initial | Zoom::Fit => {}
+                Zoom::Fit => {}
             }
         }
         self.constrain(image * self.zoom.scale(fit_zoom), viewport, dpi);
@@ -180,6 +183,22 @@ impl View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn initial_view_keeps_resizing_after_a_reduced_image_replaces_a_preview() {
+        let mut view = View::default();
+        let original = egui::vec2(768., 384.);
+        let reduced = egui::vec2(384., 192.);
+        let mut show = |image, width| {
+            let window = Rect::from_min_size(Pos2::ZERO, egui::vec2(width, width / 2.));
+            view.update(image, window, 1., &[]).size()
+        };
+        assert_eq!(show(original, 512.), egui::vec2(512., 256.));
+        assert_eq!(show(reduced, 512.), egui::vec2(512., 256.));
+        assert_eq!(show(reduced, 256.), egui::vec2(256., 128.));
+        assert_eq!(show(reduced, 1024.), original);
+        assert_eq!(show(original, 1024.), original);
+    }
 
     #[test]
     fn initial_sizing_shrinks_without_enlarging() {

@@ -164,7 +164,9 @@ Memory pressure can trigger a foreground retry after texture retirement.
 The preview follows its occurrence across sort changes and clears on
 navigation, gallery reentry, session replacement or completion. Zoom
 adjusts only when the displayed raster dimensions change. Returning from
-the gallery to a reduced image keeps the previous framing.
+the gallery to a reduced image keeps the previous framing. Initial sizing
+continues to follow window resizes up to the logical dimensions of the
+first image shown, even if the final raster contains fewer pixels.
 
 Gallery cells use the requested physical edge and the shorter source dimension
 to choose a decode size before center cropping. For supported single-scan
