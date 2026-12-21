@@ -144,9 +144,21 @@ whichever is smaller. On a budget miss the window releases its offscreen
 textures and retries the visible image once after competing work in that
 window finishes. Other windows may still hold memory. Leaving the gallery,
 replacing the session or changing the thumbnail pixel size clears the cache.
-Gallery thumbnails
-stay in memory and skip the reduced decoder available in image view.
 A failed thumbnail keeps its position. Returning to the gallery retries it.
+
+Gallery cells use the requested physical edge and the shorter source dimension
+to choose a decode size before center cropping. For supported single-scan
+JPEGs, MozJPEG streams at full, half, quarter or eighth resolution. The
+gallery uses the smallest raster that preserves the requested crop detail
+when texture and memory limits permit. Progressive, other multiscan and
+four-component JPEGs use the standard decoder and its full-image limits.
+
+For static, noninterlaced PNGs of at least 1,048,576 pixels that shrink by
+at least half on each axis, the gallery averages rows with alpha-weighted
+color. It also tries this path for PNGs above full-image limits. The
+decoder still reads the entire stream. Interlaced PNGs, APNGs and other
+formats use the standard decoder. Decoding at a smaller size saves raster
+memory but does not guarantee fewer bytes read from a network share.
 
 When launched in image view with a path, the viewer requests a size based on one
 physical display pixel per image pixel, capped at 90% of the monitor's

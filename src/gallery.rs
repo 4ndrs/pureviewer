@@ -582,7 +582,8 @@ fn thumbnail(
     budget: &Budget,
     cancelled: &AtomicBool,
 ) -> Result<(egui::ColorImage, Reservation), crate::loading::LoadError> {
-    let (source, mut hold, _) = crate::loading::load_cancelable(path, max_side, budget, cancelled)?;
+    let (source, mut hold, _) =
+        crate::loading::load_thumbnail(path, edge, max_side, budget, cancelled)?;
     let (w, h) = source.dimensions();
     let side = w.min(h);
     let crop = image::imageops::crop_imm(&source, (w - side) / 2, (h - side) / 2, side, side);

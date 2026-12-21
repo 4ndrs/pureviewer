@@ -1,16 +1,12 @@
 #[cfg(unix)]
 mod jpeg;
 #[cfg(unix)]
-pub(super) use jpeg::jpeg;
+pub(super) use jpeg::{JpegTarget, jpeg};
 
 use super::{ImageMetadata, LoadError, check_cancelled, reserve};
 use crate::memory::{Budget, Reservation};
 use image::{RgbaImage, imageops, metadata::Orientation};
-use std::{
-    io::{BufReader, Read, Seek},
-    path::Path,
-    sync::atomic::AtomicBool,
-};
+use std::{io::BufReader, path::Path, sync::atomic::AtomicBool};
 
 type Decoded = (RgbaImage, Reservation, ImageMetadata);
 
@@ -113,14 +109,17 @@ pub(super) fn png_scratch(width: u32) -> (u64, usize) {
     (4 * PNG_METADATA as u64 + width * 64, codec)
 }
 
-pub(super) fn png<R: Read + Seek>(
+pub(super) fn png(
     path: &Path,
-    input: BufReader<R>,
     max_side: usize,
     budget: &Budget,
     cancelled: &AtomicBool,
-    bytes: Option<u64>,
+    thumbnail: Option<u32>,
 ) -> Result<Decoded, LoadError> {
+    let file =
+        std::fs::File::open(path).map_err(|error| super::decode_error(path, error.into()))?;
+    let bytes = file.metadata().ok().map(|metadata| metadata.len());
+    let input = BufReader::new(super::CancelableFile { file, cancelled });
     let bad_image = |_| LoadError::new(path, "Invalid or corrupt image");
     let mut scratch_reservation = reserve(path, budget, 4 * PNG_METADATA as u64)?;
     let mut decoder = png::Decoder::new(input);
@@ -143,12 +142,17 @@ pub(super) fn png<R: Read + Seek>(
     }
     let (width, height) = (info.width, info.height);
     let long = width.max(height);
-    let mut side = if max_side < long as usize {
+    let mut side = if let Some(edge) = thumbnail {
+        let short = width.min(height);
+        let edge = edge.clamp(1, short);
+        let scaled = (u64::from(long) * u64::from(edge)).div_ceil(u64::from(short));
+        (scaled as usize).min(max_side) as u32
+    } else if max_side < long as usize {
         max_side as u32
     } else {
         long / 2
     };
-    let (out_w, out_h, reservation) = loop {
+    let (out_w, out_h, reservation, row_memory) = loop {
         if side == 0 {
             return Err(unsupported(path));
         }
@@ -156,9 +160,24 @@ pub(super) fn png<R: Read + Seek>(
             ((u64::from(side) * u64::from(n) + u64::from(long) / 2) / u64::from(long)).max(1) as u32
         };
         let (w, h) = (scaled(width), scaled(height));
-        match reserve(path, budget, pixels_bytes(w, h)) {
-            Ok(reservation) => break (w, h, reservation),
-            Err(error) if side == 1 => return Err(error),
+        let row_bytes = if thumbnail.is_some() {
+            u64::from(w) * size_of::<[u64; 4]>() as u64
+        } else {
+            0
+        };
+        let needed = pixels_bytes(w, h).saturating_add(row_bytes);
+        match reserve(path, budget, needed) {
+            Ok(mut reservation) => {
+                let row_memory = reservation.split_off(row_bytes);
+                break (w, h, reservation, row_memory);
+            }
+            Err(error)
+                if side == 1
+                    || (thumbnail.is_some()
+                        && needed.saturating_add(scratch) <= budget.limit()) =>
+            {
+                return Err(error);
+            }
             Err(_) => side /= 2,
         }
     };
@@ -170,6 +189,17 @@ pub(super) fn png<R: Read + Seek>(
         .map_err(|_| unsupported(path))?;
     let mut pixels = zeroed(path, len)?;
     let (color, _) = reader.output_color_type();
+    let mut sums = Vec::<[u64; 4]>::new();
+    if thumbnail.is_some() {
+        // One alpha-weighted accumulator per output column. Bound each
+        // channel's worst case even for very large declared dimensions.
+        if u64::from(width) * u64::from(height) > u64::MAX / 65536 {
+            return Err(unsupported(path));
+        }
+        sums.try_reserve_exact(out_w as usize)
+            .map_err(|_| unsupported(path))?;
+        sums.resize(out_w as usize, [0; 4]);
+    }
     let mut out_y = 0;
     for y in 0..height {
         check_cancelled(cancelled).map_err(|_| LoadError::new(path, "Decode cancelled"))?;
@@ -177,15 +207,9 @@ pub(super) fn png<R: Read + Seek>(
             .next_row()
             .map_err(bad_image)?
             .ok_or_else(|| LoadError::new(path, "Invalid or corrupt image"))?;
-        if out_y >= out_h || sample(height, out_h, out_y) != y as usize {
-            continue;
-        }
-        let row_start = out_y as usize * out_w as usize * 4;
-        let row_end = row_start + out_w as usize * 4;
-        let (output_row, _) = pixels[row_start..row_end].as_chunks_mut::<4>();
-        for (x, pixel) in output_row.iter_mut().enumerate() {
-            let from = sample(width, out_w, x as u32) * color.samples();
-            let rgba = match color {
+        let rgba = |x: usize| {
+            let from = x * color.samples();
+            Ok(match color {
                 png::ColorType::Grayscale => {
                     let g = row.data()[from];
                     [g, g, g, 255]
@@ -202,8 +226,52 @@ pub(super) fn png<R: Read + Seek>(
                 ],
                 png::ColorType::Rgba => row.data()[from..from + 4].try_into().unwrap(),
                 png::ColorType::Indexed => return Err(unsupported(path)),
+            })
+        };
+        if out_y >= out_h {
+            continue;
+        }
+        let start = out_y as usize * out_w as usize * 4;
+        let (output_row, _) = pixels[start..start + out_w as usize * 4].as_chunks_mut::<4>();
+        if thumbnail.is_some() {
+            let boundary = |n: u32, from: u32, to: u32| {
+                (u64::from(n) * u64::from(from) / u64::from(to)) as u32
             };
-            pixel.copy_from_slice(&rgba);
+            let bottom = boundary(out_y + 1, height, out_h);
+            let top = boundary(out_y, height, out_h);
+            let mut left = 0;
+            for (x, (sum, pixel)) in sums.iter_mut().zip(output_row).enumerate() {
+                let right = boundary(x as u32 + 1, width, out_w);
+                for src in left..right {
+                    let [r, g, b, a] = rgba(src as usize)?.map(u64::from);
+                    sum[0] += r * a;
+                    sum[1] += g * a;
+                    sum[2] += b * a;
+                    sum[3] += a;
+                }
+                if y + 1 == bottom {
+                    let count = u64::from(right - left) * u64::from(bottom - top);
+                    let [r, g, b, a] = std::mem::take(sum);
+                    let straight = |c: u64| ((c + a / 2) / a.max(1)) as u8;
+                    *pixel = [
+                        straight(r),
+                        straight(g),
+                        straight(b),
+                        ((a + count / 2) / count) as u8,
+                    ];
+                }
+                left = right;
+            }
+            if y + 1 != bottom {
+                continue;
+            }
+        } else {
+            if sample(height, out_h, out_y) != y as usize {
+                continue;
+            }
+            for (x, pixel) in output_row.iter_mut().enumerate() {
+                *pixel = rgba(sample(width, out_w, x as u32))?;
+            }
         }
         out_y += 1;
     }
@@ -216,6 +284,8 @@ pub(super) fn png<R: Read + Seek>(
         .and_then(Orientation::from_exif_chunk)
         .unwrap_or(Orientation::NoTransforms);
     drop(reader);
+    drop(sums);
+    drop(row_memory);
     drop(scratch_reservation);
     let pixels = RgbaImage::from_raw(out_w, out_h, pixels).expect("reserved exact RGBA output");
     Ok((

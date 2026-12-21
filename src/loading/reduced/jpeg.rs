@@ -6,12 +6,18 @@ use crate::{
 use image::{RgbaImage, metadata::Orientation};
 use std::{path::Path, sync::atomic::AtomicBool};
 
+pub(in crate::loading) enum JpegTarget {
+    Reduced,
+    CheckFull,
+    Thumbnail(u32),
+}
+
 pub(in crate::loading) fn jpeg(
     path: &Path,
     max_side: usize,
     budget: &Budget,
     cancelled: &AtomicBool,
-    check_full_feasibility: bool,
+    target: JpegTarget,
 ) -> Result<Decoded, LoadError> {
     use std::{
         ffi::{CString, c_char, c_int, c_uint, c_void},
@@ -63,7 +69,7 @@ pub(in crate::loading) fn jpeg(
     let jpeg = Source(NonNull::new(jpeg).ok_or_else(|| unsupported(path))?);
     let [original_width, original_height] = original;
     let bytes = std::fs::metadata(path).ok().map(|metadata| metadata.len());
-    if check_full_feasibility
+    if matches!(target, JpegTarget::CheckFull)
         && original_width.max(original_height) as usize <= max_side
         && bytes
             .and_then(crate::loading::jpeg_input_charge)
@@ -85,29 +91,38 @@ pub(in crate::loading) fn jpeg(
     .unwrap_or(Orientation::NoTransforms);
 
     let mut last_error = unsupported(path);
-    for divisor in [2u32, 4, 8] {
+    let start = match target {
+        JpegTarget::Thumbnail(edge) => [8u32, 4, 2]
+            .into_iter()
+            .find(|&divisor| original_width.min(original_height).div_ceil(divisor) >= edge)
+            .unwrap_or(1),
+        _ => 2,
+    };
+    for divisor in [1u32, 2, 4, 8].into_iter().filter(|&d| d >= start) {
         let (width, height) = (
             original_width.div_ceil(divisor),
             original_height.div_ceil(divisor),
         );
-        if width.max(height) as usize > max_side || [width, height] == original {
+        if width.max(height) as usize > max_side || (divisor != 1 && [width, height] == original) {
             continue;
         }
         let allowance = (256 * 1024 + u64::from(width) * 128) as usize;
-        let scratch = match reserve(path, budget, 4 * allowance as u64) {
+        let pixels_size = pixels_bytes(width, height);
+        let needed = 4 * allowance as u64 + pixels_size;
+        let mut scratch = match reserve(path, budget, needed) {
             Ok(reservation) => reservation,
+            Err(error)
+                if matches!(target, JpegTarget::Thumbnail(_))
+                    && header.bytes() + needed <= budget.limit() =>
+            {
+                return Err(error);
+            }
             Err(error) => {
                 last_error = error;
                 continue;
             }
         };
-        let raster = match reserve(path, budget, pixels_bytes(width, height)) {
-            Ok(reservation) => reservation,
-            Err(error) => {
-                last_error = error;
-                continue;
-            }
-        };
+        let raster = scratch.split_off(pixels_size);
         let len = (u64::from(width) * u64::from(height) * 4)
             .try_into()
             .map_err(|_| unsupported(path))?;
@@ -140,11 +155,11 @@ pub(in crate::loading) fn jpeg(
         }
         let pixels =
             RgbaImage::from_raw(width, height, pixels).expect("reserved exact RGBA output");
-        return Ok((
-            output(path, pixels, orientation)?,
-            raster,
-            metadata(path, "JPEG", original, orientation, bytes),
-        ));
+        let mut metadata = metadata(path, "JPEG", original, orientation, bytes);
+        if divisor == 1 {
+            metadata.reduced_from = None;
+        }
+        return Ok((output(path, pixels, orientation)?, raster, metadata));
     }
     Err(last_error)
 }

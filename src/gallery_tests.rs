@@ -630,3 +630,16 @@ fn gallery_evicts_hidden_textures_before_retrying_a_visible_budget_miss() {
     let large = wait_for_gallery_texture(&ctx, &mut v, 256);
     assert_ne!(first, large);
 }
+
+#[test]
+fn gallery_shows_a_thumbnail_when_the_full_png_exceeds_the_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wide.png");
+    // The full raster estimate alone exceeds this viewer's 32 MiB budget.
+    image::RgbaImage::new(2200, 1024).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::single_file(path)));
+    v.gallery.visible = true;
+    wait_for_gallery_texture(&ctx, &mut v, 256);
+}
