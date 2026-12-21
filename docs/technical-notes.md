@@ -49,7 +49,9 @@ the picker and drop target remain usable. Thumbnail decoding can reserve at
 most a quarter of the process image budget, capped at 128 MiB. A filesystem
 call stalled during decoding can retain that reservation until it returns.
 Existing files that cannot safely produce a thumbnail get a filename tile.
-Image pixels are never written to the history file.
+Image pixels are never written to the history file. On normal application
+exit, PureViewer waits for queued history writes and privacy changes without
+waiting for thumbnail work. Forced termination can interrupt a pending write.
 
 ## Image memory and texture limits
 

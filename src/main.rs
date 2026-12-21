@@ -180,6 +180,10 @@ impl eframe::App for Viewer {
         }
     }
 
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.recent.flush_on_exit();
+    }
+
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         [0.; 4]
     }

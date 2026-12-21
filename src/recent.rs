@@ -21,6 +21,7 @@ enum Change {
     Clear,
     Enable(bool),
     FinishClose,
+    FinishExit(Sender<()>),
 }
 
 pub struct Recent {
@@ -135,6 +136,15 @@ impl Recent {
             self.queue_close();
         } else {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    pub fn flush_on_exit(&self) {
+        if self.has_pending_writes() {
+            let (finished, wait) = mpsc::channel();
+            if self.changes.send(Change::FinishExit(finished)).is_ok() {
+                let _ = wait.recv();
+            }
         }
     }
 
@@ -277,6 +287,10 @@ fn run_history_worker(
                     record_finished: false,
                 });
                 continue;
+            }
+            Ok(Change::FinishExit(finished)) => {
+                let _ = finished.send(());
+                return;
             }
             Err(RecvTimeoutError::Timeout) => (None, false),
             Err(RecvTimeoutError::Disconnected) => return,
@@ -461,6 +475,23 @@ fn thumbnail(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn application_exit_drains_records_and_privacy_changes_without_another_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("preferences.toml"));
+        let previous = dir.path().join("before-clear.png");
+        let next = dir.path().join("after-clear.png");
+        let ctx = egui::Context::default();
+        let mut recent = Recent::new(&ctx, Budget::new(1024), Ok(store.clone()));
+
+        recent.present(1, &previous);
+        recent.clear(&ctx);
+        recent.present(1, &next);
+        recent.flush_on_exit();
+
+        assert_eq!(store.history().unwrap().paths, [next]);
+    }
 
     #[test]
     fn closing_waits_for_a_pending_record_without_a_privacy_change() {
