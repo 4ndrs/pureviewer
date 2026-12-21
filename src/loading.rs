@@ -104,7 +104,7 @@ impl LoadError {
         }
     }
 
-    fn too_large(path: &Path) -> Self {
+    pub(crate) fn too_large(path: &Path) -> Self {
         Self {
             hard_limit: true,
             ..Self::new(path, "Image too large")

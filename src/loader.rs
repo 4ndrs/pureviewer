@@ -467,17 +467,21 @@ impl Loader {
             return;
         };
         let max_side = ctx.input(|input| input.max_texture_side);
-        if pixels.image.size.iter().any(|&side| side > max_side) {
-            let error = LoadError::new(&wanted.path, "Image too large");
-            self.foreground_failed(error, false);
-            return;
-        }
-        pixels.reservation.remove_headroom();
         let playback_bytes = pixels
             .metadata
             .animation
             .map_or(0, |_| animation::workspace(pixels.image.pixels.len()));
         let bytes = pixels.image.pixels.len() as u64 * 8 + playback_bytes;
+        // A first frame can fit even when playback cannot. Check both direct
+        // loads and promoted neighbors before waiting or evicting cached pixels.
+        if bytes > pixels.reservation.limit()
+            || pixels.image.size.iter().any(|&side| side > max_side)
+        {
+            let error = LoadError::too_large(&wanted.path);
+            self.foreground_failed(error, false);
+            return;
+        }
+        pixels.reservation.remove_headroom();
         while let Err(shortfall) = pixels.reservation.try_resize(bytes) {
             // Keep the ready image while a local reservation is about to be released.
             if retiring || self.active.is_some() {

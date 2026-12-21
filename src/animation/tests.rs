@@ -191,22 +191,7 @@ fn full_size_pixels_are_independent_of_metadata_limits() {
         gif::Repeat::Finite(1),
         gif::Repeat::Infinite,
     ] {
-        let mut bytes = Vec::new();
-        {
-            let mut encoder =
-                gif::Encoder::new(&mut bytes, 800, 600, &[255, 0, 0, 0, 255, 0]).unwrap();
-            encoder.set_repeat(repeat).unwrap();
-            for i in [0, 1] {
-                encoder
-                    .write_frame(&gif::Frame {
-                        width: 800,
-                        height: 600,
-                        buffer: vec![i; 800 * 600].into(),
-                        ..Default::default()
-                    })
-                    .unwrap();
-            }
-        }
+        let bytes = full_size_gif(repeat);
         let mut frames = Frames::open(&bytes[..], 800, &Budget::new(8 << 20)).unwrap();
         assert_eq!(frames.repeat(), repeat);
         assert_eq!(
@@ -322,4 +307,86 @@ fn check_steps(keys: &[egui::Key], expected: &[egui::Color32]) {
         pixels = draw(&[]);
     }
     assert_eq!(viewer.loader.playing(), Some(false));
+}
+
+fn full_size_gif(repeat: gif::Repeat) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    {
+        let mut encoder = gif::Encoder::new(&mut bytes, 800, 600, &[255, 0, 0, 0, 255, 0]).unwrap();
+        encoder.set_repeat(repeat).unwrap();
+        for i in [0, 1] {
+            encoder
+                .write_frame(&gif::Frame {
+                    width: 800,
+                    height: 600,
+                    buffer: vec![i; 800 * 600].into(),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+    }
+    bytes
+}
+
+#[test]
+fn impossible_playback_is_a_hard_limit_even_on_prefetch_hits() {
+    use crate::loader::{Content, Loader};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("two.gif");
+    let bytes = full_size_gif(gif::Repeat::Infinite);
+    for prefetch in [false, true] {
+        std::fs::write(&path, &bytes).unwrap();
+        let ctx = egui::Context::default();
+        let budget = Budget::new(8 << 20);
+        // The 800 by 600 first frame fits, including decoder scratch.
+        assert!(crate::loading::load_thumbnail(&path, 128, 4096, &budget, &false.into()).is_ok());
+        let mut loader = Loader::new(ctx.clone(), budget);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let neighbor = dir.path().join("neighbor.png");
+        if prefetch {
+            std::fs::copy("tests/images/red.png", &neighbor).unwrap();
+            loader.request_window(
+                &ctx,
+                0,
+                neighbor.clone(),
+                vec![path.clone()],
+                Instant::now(),
+            );
+            while loader.draining() {
+                assert!(Instant::now() < deadline);
+                loader.poll(&ctx, Instant::now());
+                std::thread::yield_now();
+            }
+            assert!(loader.showing_image());
+            let _ = ctx.run(Default::default(), |_| {});
+            // Only cached pixels can now serve either request.
+            std::fs::remove_file(&path).unwrap();
+            std::fs::remove_file(&neighbor).unwrap();
+        }
+        loader.request_window(
+            &ctx,
+            0,
+            path.clone(),
+            vec![neighbor.clone()],
+            Instant::now(),
+        );
+        loop {
+            assert!(Instant::now() < deadline);
+            if let Content::Error(error) = loader.poll(&ctx, Instant::now()) {
+                assert_eq!(error.reason, "Image too large");
+                assert_eq!(error.budget_shortfall, None);
+                break;
+            }
+            let _ = ctx.run(Default::default(), |_| {});
+            std::thread::yield_now();
+        }
+
+        if prefetch {
+            loader.request_window(&ctx, 0, neighbor, vec![], Instant::now());
+            assert!(matches!(
+                loader.poll(&ctx, Instant::now()),
+                Content::Image(_)
+            ));
+        }
+    }
 }
