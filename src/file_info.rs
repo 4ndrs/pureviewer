@@ -9,10 +9,6 @@ pub struct FileInfo<'a> {
 }
 
 impl FileInfo<'_> {
-    fn clipboard_path(&self) -> Option<&str> {
-        self.source.absolute_path.as_deref()?.to_str()
-    }
-
     fn details(&self) -> String {
         let [width, height] = self.dimensions;
         let dimensions = match self.source.reduced_from {
@@ -48,8 +44,31 @@ pub struct Hud {
     dismissing_with_pointer: bool,
 }
 
+fn clipboard_path(path: &std::path::Path) -> Option<&str> {
+    path.to_str()
+}
+
 impl Hud {
     pub fn show(&mut self, ctx: &Context, info: &FileInfo<'_>, menu_active: bool) {
+        self.panel(
+            ctx,
+            info.source.absolute_path.as_deref(),
+            Some(info.details()),
+            menu_active,
+        );
+    }
+
+    pub fn show_error(&mut self, ctx: &Context, path: &std::path::Path) -> egui::Rect {
+        self.panel(ctx, Some(path), None, false)
+    }
+
+    fn panel(
+        &mut self,
+        ctx: &Context,
+        path: Option<&std::path::Path>,
+        details: Option<String>,
+        menu_active: bool,
+    ) -> egui::Rect {
         let interactive = !menu_active && !self.dismissing_with_pointer;
         self.dismissing_with_pointer = !interactive && ctx.input(|i| i.pointer.primary_down());
         const OUTSIDE_MARGIN: f32 = 8.;
@@ -67,21 +86,19 @@ impl Hud {
                     .inner_margin(egui::Margin::symmetric(8, 5))
                     .show(ui, |ui| {
                         let font = egui::FontId::proportional(11.);
-                        let details = info.details();
-                        let path = info
-                            .source
-                            .absolute_path
-                            .as_ref()
-                            .map(|path| path.to_string_lossy());
-                        let inline = path.as_ref().is_some_and(|path| {
-                            self.fonts.ensure(ctx, path);
+                        let inline = path.is_some_and(|path| {
+                            let path = path.to_string_lossy();
+                            self.fonts.ensure(ctx, &path);
+                            let Some(details) = &details else {
+                                return false;
+                            };
                             let width = |text: &str| {
                                 ui.painter()
                                     .layout_no_wrap(text.into(), font.clone(), Color32::WHITE)
                                     .size()
                                     .x
                             };
-                            width(path) + width(&details) + ui.spacing().item_spacing.x
+                            width(&path) + width(details) + ui.spacing().item_spacing.x
                                 <= ui.available_width()
                         });
                         let row = if inline {
@@ -90,7 +107,7 @@ impl Hud {
                             egui::Layout::top_down(egui::Align::Min)
                         };
                         ui.with_layout(row, |ui| {
-                            if let Some(path) = &info.source.absolute_path {
+                            if let Some(path) = path {
                                 let full = path.to_string_lossy();
                                 let job_for = |text| {
                                     let mut job = egui::text::LayoutJob::simple(
@@ -111,7 +128,7 @@ impl Hud {
                                     )));
                                 }
 
-                                let clipboard = info.clipboard_path().filter(|_| interactive);
+                                let clipboard = clipboard_path(path).filter(|_| interactive);
                                 let label = egui::Label::new(galley)
                                     .selectable(false)
                                     .show_tooltip_when_elided(false);
@@ -144,14 +161,16 @@ impl Hud {
                                     response.surrender_focus();
                                 }
                             }
-                            ui.add(
-                                egui::Label::new(
-                                    egui::RichText::new(details)
-                                        .size(11.)
-                                        .color(Color32::from_gray(200)),
-                                )
-                                .selectable(false),
-                            );
+                            if let Some(details) = details {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(details)
+                                            .size(11.)
+                                            .color(Color32::from_gray(200)),
+                                    )
+                                    .selectable(false),
+                                );
+                            }
                         });
                     });
             });
@@ -176,6 +195,7 @@ impl Hud {
                 _ => true,
             });
         });
+        area.response.rect
     }
 }
 
@@ -367,14 +387,7 @@ mod tests {
     #[test]
     fn lossy_display_does_not_replace_unrepresentable_path_on_clipboard() {
         use std::{ffi::OsString, os::unix::ffi::OsStringExt};
-        let source = ImageMetadata {
-            absolute_path: Some(OsString::from_vec(b"/tmp/image-\xff.png".to_vec()).into()),
-            ..Default::default()
-        };
-        let info = FileInfo {
-            dimensions: [8, 8],
-            source: &source,
-        };
-        assert_eq!(info.clipboard_path(), None);
+        let path = OsString::from_vec(b"/tmp/image-\xff.png".to_vec());
+        assert_eq!(clipboard_path(path.as_ref()), None);
     }
 }

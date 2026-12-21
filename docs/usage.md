@@ -238,6 +238,10 @@ fullscreen. Click the path to copy its complete text, including when
 a narrow window abbreviates the directories. Hover to see the full path.
 Clipboard copy requires a UTF-8 path.
 
+If an image fails to open, the panel shows only its requested absolute
+path, even for a missing file. Press `i` on the error placeholder to
+toggle the same saved preference.
+
 The panel is off by default. PureViewer saves its visibility as
 `show_file_info` in the preferences file. For Japanese and other CJK
 characters, PureViewer can use the installed system fallback described

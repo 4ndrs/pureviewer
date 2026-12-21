@@ -962,3 +962,199 @@ fn gallery_budget_misses_settle_without_retrying_one_another() {
     draw(&ctx, &mut v, &[Key::ArrowRight, Key::Enter]);
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
 }
+
+#[test]
+fn failed_gallery_entry_shows_only_its_requested_path() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    store.set_show_file_info(true).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let good = PathBuf::from("tests/images/corners-rotate.png");
+    let bad = PathBuf::from("tests/images/corrupt.png");
+    let missing = dir.path().join("été 猫.png");
+    v.session = OpenPaths::new(
+        good.clone(),
+        vec![bad.clone(), missing.clone()],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
+    let check = |v: &mut Viewer, path: &std::path::Path, valid: bool| {
+        let expected = std::path::absolute(path).unwrap();
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let out = ctx.run(Default::default(), |ctx| v.draw(ctx, None));
+            let labels: Vec<_> = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text()),
+                    _ => None,
+                })
+                .collect();
+            if labels.contains(&expected.to_str().unwrap()) {
+                assert_eq!(labels.iter().any(|s| s.contains('×')), valid);
+                return;
+            }
+            assert!(Instant::now() < deadline, "{labels:?}");
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    };
+    check(&mut v, &good, true);
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::ArrowRight, Key::Enter]);
+    check(&mut v, &bad, false);
+    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    check(&mut v, &missing, false);
+    draw(&ctx, &mut v, &[Key::I]);
+    assert!(!store.read().unwrap().show_file_info);
+    draw(&ctx, &mut v, &[Key::I]);
+    assert!(store.read().unwrap().show_file_info);
+    draw(&ctx, &mut v, &[Key::ArrowLeft]);
+    draw(&ctx, &mut v, &[Key::ArrowLeft]);
+    check(&mut v, &good, true);
+}
+
+#[test]
+fn clicking_abbreviated_missing_path_copies_without_dragging() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    store.set_show_file_info(true).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store));
+    let path = dir
+        .path()
+        .join("album/".repeat(30))
+        .join("été 猫 avec un très long nom de fichier à copier en entier.png");
+    v.session = Ok(Some(session::Session::single_file(path.clone())));
+    let mut frame = |events| {
+        ctx.run(
+            egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(210., 370.),
+                )),
+                ..Default::default()
+            },
+            |ctx| v.draw(ctx, None),
+        )
+    };
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    let pos = loop {
+        if let Some(pos) = frame(vec![]).shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().starts_with('…') => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        }) {
+            break pos;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    let click = |pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame(vec![Event::PointerMoved(pos)]);
+    let press = frame(vec![click(true)]);
+    assert!(
+        !press.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::StartDrag)
+    );
+    let release = frame(vec![click(false)]);
+    assert!(release.platform_output.commands.iter().any(
+        |c| matches!(c,egui::OutputCommand::CopyText(text) if text == path.to_str().unwrap())
+    ));
+}
+
+#[test]
+fn short_window_keeps_error_filename_above_file_info() {
+    for (directory, basename) in [
+        ("november", "missing.png"),
+        ("november/autumn-vacation-in-the-mountains", "missing.png"),
+        (
+            "november",
+            "missing-photo-with-a-very-long-name-from-the-autumn-vacation-in-the-mountains.png",
+        ),
+    ] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.session = Ok(Some(session::Session::single_file(
+            format!("/tmp/holiday-photos/{directory}/{basename}").into(),
+        )));
+        v.show_file_info = true;
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(280., 150.));
+        let frame = |v: &mut Viewer| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(window),
+                    ..Default::default()
+                },
+                |ctx| v.draw(ctx, None),
+            )
+        };
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        let filename = |out: &egui::FullOutput| {
+            out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == basename => {
+                    Some(t.visual_bounding_rect())
+                }
+                _ => None,
+            })
+        };
+        while filename(&frame(&mut v)).is_none() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        frame(&mut v);
+        let out = frame(&mut v);
+        let panel = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect.left() > 0. && r.rect.bottom() > 130. => {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .unwrap();
+        if directory.contains('/') {
+            assert!(panel.height() > 30., "expected a wrapped path: {panel:?}");
+        }
+        let name = filename(&out).unwrap();
+        assert!(name.bottom() <= panel.top(), "{name:?} overlaps {panel:?}");
+        for shape in &out.shapes {
+            if let egui::Shape::LineSegment { .. } = shape.shape {
+                assert!(
+                    window.contains_rect(shape.shape.visual_bounding_rect()),
+                    "error symbol clipped"
+                );
+            }
+        }
+        v.show_file_info = false;
+        let hidden = frame(&mut v);
+        let centered = filename(&hidden).unwrap();
+        if basename != "missing.png" {
+            let layout = |out: &egui::FullOutput| {
+                out.shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == basename => {
+                            Some((t.galley.rows.len(), t.galley.elided))
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            assert!(layout(&out).1);
+            assert_eq!(layout(&hidden), (3, false));
+        }
+        assert!(centered.bottom() > panel.top());
+    }
+}

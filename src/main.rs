@@ -242,6 +242,7 @@ impl ViewerConfig {
             opening: opening::Opening::new(self.store.clone()),
             loader: Loader::new(ctx.clone(), self.budget.clone()),
             prefetch: self.prefetch,
+            store: self.store.clone(),
             show_file_info,
             file_info_hud: Default::default(),
             picker: Default::default(),
@@ -265,6 +266,7 @@ struct Viewer {
     stdin: Option<path_stream::PathStream>,
     loader: Loader,
     prefetch: [usize; 2],
+    store: Option<pureviewer::preferences::Store>,
     show_file_info: bool,
     file_info_hud: file_info::Hud,
     picker: empty::Picker,
@@ -331,6 +333,15 @@ impl Viewer {
         }
         self.background.interact(ctx);
         let menu_was_open = self.menu.is_open();
+        let toggle_file_info = |visible: &mut bool| {
+            *visible = !*visible;
+            if let Some(store) = &self.store
+                && let Err(error) = store.set_show_file_info(*visible)
+            {
+                eprintln!("Cannot save PureViewer file path preference: {error}");
+            }
+        };
+        let image_menu_active = !self.initial_load && self.loader.showing_image();
         if empty {
             match self.menu.show_with_history(
                 ctx,
@@ -345,10 +356,7 @@ impl Viewer {
                 Some(menu::Action::Close) => self.recent.close_window(ctx),
                 _ => {}
             }
-        } else if !self.initial_load
-            && self.loader.showing_image()
-            && let Ok(Some(session)) = &mut self.session
-        {
+        } else if image_menu_active && let Ok(Some(session)) = &mut self.session {
             if ctx.input(|i| i.pointer.secondary_pressed()) {
                 session.view.cancel_pan();
             }
@@ -362,12 +370,7 @@ impl Viewer {
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
                 Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
                 Some(menu::Action::ToggleFileInfo) => {
-                    self.show_file_info = !self.show_file_info;
-                    if let Err(error) = pureviewer::preferences::Store::for_user()
-                        .and_then(|store| store.set_show_file_info(self.show_file_info))
-                    {
-                        eprintln!("Cannot save PureViewer file path preference: {error}");
-                    }
+                    toggle_file_info(&mut self.show_file_info);
                 }
                 Some(menu::Action::SetBackground(choice)) => self.background.apply(ctx, choice),
                 Some(menu::Action::CustomColor) => self.background.open(ctx),
@@ -463,7 +466,7 @@ impl Viewer {
             Err(error) => {
                 // Drain any worker from the previous session without uploading it.
                 self.loader.poll(ctx, Instant::now());
-                return placeholder::show(ctx, error);
+                return placeholder::show(ctx, error, ctx.content_rect());
             }
         };
         if session.update_sort(
@@ -508,12 +511,28 @@ impl Viewer {
         if changed {
             self.recent.no_current_image();
         }
+        let mut show_error = |error: &loading::LoadError| {
+            if !image_menu_active
+                && !menu_was_open
+                && !self.menu.is_open()
+                && menu::file_info_shortcut(ctx)
+            {
+                toggle_file_info(&mut self.show_file_info);
+            }
+            let mut available = ctx.content_rect();
+            if self.show_file_info
+                && let Some(path) = &error.absolute_path
+            {
+                available.set_bottom(self.file_info_hud.show_error(ctx, path).top());
+            }
+            placeholder::show(ctx, error, available);
+        };
         if let Some(error) = session.current_open_error() {
             if changed {
                 self.loader.clear(ctx);
             }
             self.loader.poll(ctx, Instant::now());
-            return placeholder::show(ctx, error);
+            return show_error(error);
         }
         if changed {
             let [backward, forward] = self.prefetch;
@@ -544,7 +563,7 @@ impl Viewer {
                 ctx.request_repaint();
                 return;
             }
-            Content::Error(error) => return placeholder::show(ctx, error),
+            Content::Error(error) => return show_error(error),
             Content::Waiting(delay) => {
                 ctx.request_repaint_after(*delay);
                 return placeholder::drag_window(ctx);
