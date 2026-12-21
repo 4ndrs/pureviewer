@@ -436,7 +436,7 @@ impl Viewer {
             Err(error) => {
                 // Drain any worker from the previous session without uploading it.
                 self.loader.poll(ctx, Instant::now());
-                return placeholder::show(ctx, error);
+                return placeholder::show(ctx, error, ctx.content_rect());
             }
         };
         if !self.gallery.visible && !menu_was_open && !self.menu.is_open() && gallery::toggle(ctx) {
@@ -474,12 +474,13 @@ impl Viewer {
             {
                 toggle_file_info(&mut self.show_file_info);
             }
+            let mut available = ctx.content_rect();
             if self.show_file_info
                 && let Some(path) = &error.absolute_path
             {
-                self.file_info_hud.show_error(ctx, path);
+                available.set_bottom(self.file_info_hud.show_error(ctx, path).top());
             }
-            placeholder::show(ctx, error);
+            placeholder::show(ctx, error, available);
         };
         if let Some(error) = session.current_open_error() {
             if changed {

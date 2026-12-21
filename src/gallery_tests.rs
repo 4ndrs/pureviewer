@@ -889,3 +889,58 @@ fn clicking_abbreviated_missing_path_copies_without_dragging() {
         |c| matches!(c,egui::OutputCommand::CopyText(text) if text == path.to_str().unwrap())
     ));
 }
+
+#[test]
+fn short_window_keeps_error_filename_above_file_info() {
+    for directory in ["november", "november/autumn-vacation-in-the-mountains"] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.session = Ok(Some(session::Session::single_file(
+            format!("/tmp/holiday-photos/{directory}/missing.png").into(),
+        )));
+        v.show_file_info = true;
+        let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(280., 150.));
+        let frame = |v: &mut Viewer| {
+            ctx.run(
+                egui::RawInput {
+                    screen_rect: Some(window),
+                    ..Default::default()
+                },
+                |ctx| v.draw(ctx, None),
+            )
+        };
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        let filename = |out: &egui::FullOutput| {
+            out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "missing.png" => {
+                    Some(t.visual_bounding_rect())
+                }
+                _ => None,
+            })
+        };
+        while filename(&frame(&mut v)).is_none() {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        frame(&mut v);
+        let out = frame(&mut v);
+        let panel = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect.left() > 0. && r.rect.bottom() > 130. => {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .unwrap();
+        if directory.contains('/') {
+            assert!(panel.height() > 30., "expected a wrapped path: {panel:?}");
+        }
+        let name = filename(&out).unwrap();
+        assert!(name.bottom() <= panel.top(), "{name:?} overlaps {panel:?}");
+        v.show_file_info = false;
+        let centered = filename(&frame(&mut v)).unwrap();
+        assert!(centered.bottom() > panel.top());
+    }
+}

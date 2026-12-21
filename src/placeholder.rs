@@ -39,10 +39,9 @@ pub fn loading(ctx: &egui::Context) {
     );
 }
 
-pub fn show(ctx: &egui::Context, error: &LoadError) {
+pub fn show(ctx: &egui::Context, error: &LoadError, window: Rect) {
     drag_window(ctx);
     let painter = ctx.layer_painter(egui::LayerId::background());
-    let window = ctx.content_rect();
     let width = (window.width() - 32.).max(1.);
     let reason = painter.layout(
         error.reason.to_owned(),

@@ -58,8 +58,8 @@ impl Hud {
         );
     }
 
-    pub fn show_error(&mut self, ctx: &Context, path: &std::path::Path) {
-        self.panel(ctx, Some(path), None, false);
+    pub fn show_error(&mut self, ctx: &Context, path: &std::path::Path) -> egui::Rect {
+        self.panel(ctx, Some(path), None, false)
     }
 
     fn panel(
@@ -68,7 +68,7 @@ impl Hud {
         path: Option<&std::path::Path>,
         details: Option<String>,
         menu_active: bool,
-    ) {
+    ) -> egui::Rect {
         let interactive = !menu_active && !self.dismissing_with_pointer;
         self.dismissing_with_pointer = !interactive && ctx.input(|i| i.pointer.primary_down());
         const OUTSIDE_MARGIN: f32 = 8.;
@@ -195,6 +195,7 @@ impl Hud {
                 _ => true,
             });
         });
+        area.response.rect
     }
 }
 
