@@ -1,5 +1,6 @@
 mod background;
 mod empty;
+mod file_info;
 mod loader;
 mod loading;
 mod memory;
@@ -68,16 +69,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     use pureviewer::preferences::{DEFAULT_MEMORY_BUDGET_MIB, MIB, Store};
-    let (budget_mib, prefetch) = match Store::for_user().and_then(|store| store.read()) {
-        Ok(preferences) => (
-            preferences.memory_budget_mib,
-            [preferences.prefetch_backward, preferences.prefetch_forward],
-        ),
-        Err(error) => {
-            eprintln!("Cannot load PureViewer preferences: {error}");
-            (DEFAULT_MEMORY_BUDGET_MIB, [0, 0])
-        }
-    };
+    let (budget_mib, prefetch, show_file_info) =
+        match Store::for_user().and_then(|store| store.read()) {
+            Ok(preferences) => (
+                preferences.memory_budget_mib,
+                [preferences.prefetch_backward, preferences.prefetch_forward],
+                preferences.show_file_info,
+            ),
+            Err(error) => {
+                eprintln!("Cannot load PureViewer preferences: {error}");
+                (DEFAULT_MEMORY_BUDGET_MIB, [0, 0], false)
+            }
+        };
     let budget = memory::Budget::new(budget_mib * MIB);
     let viewport = egui::ViewportBuilder::default()
         .with_app_id("pureviewer")
@@ -131,6 +134,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             opening,
             loader,
             prefetch,
+            show_file_info,
+            file_info_hud: Default::default(),
             picker: Default::default(),
             initial_load: true,
             requested_size: false,
@@ -155,6 +160,8 @@ struct Viewer {
     opening: opening::Opening,
     loader: Loader,
     prefetch: [usize; 2],
+    show_file_info: bool,
+    file_info_hud: file_info::Hud,
     picker: empty::Picker,
     initial_load: bool,
     requested_size: bool,
@@ -189,6 +196,7 @@ impl eframe::App for Viewer {
         }
 
         self.background.interact(ctx);
+        let menu_was_open = self.menu.is_open();
         if !self.initial_load
             && self.loader.showing_image()
             && let Ok(Some(session)) = &mut self.session
@@ -196,7 +204,15 @@ impl eframe::App for Viewer {
             if ctx.input(|i| i.pointer.secondary_pressed()) {
                 session.view.cancel_pan();
             }
-            match self.menu.show(ctx) {
+            match self.menu.show(ctx, self.show_file_info) {
+                Some(menu::Action::ToggleFileInfo) => {
+                    self.show_file_info = !self.show_file_info;
+                    if let Err(error) = pureviewer::preferences::Store::for_user()
+                        .and_then(|store| store.set_show_file_info(self.show_file_info))
+                    {
+                        eprintln!("Cannot save PureViewer file path preference: {error}");
+                    }
+                }
                 Some(menu::Action::Background) => self.background.open(ctx),
                 Some(menu::Action::Fit) => session.view.fit_to_window(),
                 Some(menu::Action::Actual) => session.view.actual_size(),
@@ -284,6 +300,7 @@ impl eframe::App for Viewer {
             Content::Loading => return placeholder::loading(ctx),
         };
         let image = texture.size_vec2();
+        let texture_id = texture.id();
         let scale = ctx.pixels_per_point();
         // Request once so later compositor and user resizes always win.
         if !self.requested_size
@@ -296,6 +313,12 @@ impl eframe::App for Viewer {
 
         painter.set(base, self.background.paint(ctx));
         let window = ctx.content_rect();
+        if self.show_file_info
+            && let Some(info) = self.loader.file_info()
+        {
+            self.file_info_hud
+                .show(ctx, &info, menu_was_open || self.menu.is_open());
+        }
         let rotation = session.rotation();
         let target = ctx.input(|input| {
             session
@@ -306,7 +329,7 @@ impl eframe::App for Viewer {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
         ctx.layer_painter(egui::LayerId::background())
-            .add(rotation.mesh(texture.id(), target));
+            .add(rotation.mesh(texture_id, target));
     }
 }
 

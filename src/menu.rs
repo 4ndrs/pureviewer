@@ -6,6 +6,7 @@ use eframe::egui::{self, Context, Key};
 pub struct Menu {
     position: Option<egui::Pos2>,
     selected: usize,
+    options_open: bool,
     about: Option<about::About>,
 }
 
@@ -16,6 +17,7 @@ pub enum Action {
     Actual,
     Fullscreen,
     Background,
+    ToggleFileInfo,
     About,
     Close,
 }
@@ -28,11 +30,15 @@ fn pointer_tracking(event: &egui::Event) -> bool {
 }
 
 impl Menu {
+    pub fn is_open(&self) -> bool {
+        self.position.is_some() || self.about.is_some()
+    }
+
     pub fn open_about(&mut self, ctx: &Context) {
         self.about = Some(about::About::new(ctx));
         ctx.request_repaint();
     }
-    pub fn show(&mut self, ctx: &Context) -> Option<Action> {
+    pub fn show(&mut self, ctx: &Context, show_file_info: bool) -> Option<Action> {
         if let Some(about) = &self.about {
             if !about.show(ctx) {
                 self.about = None;
@@ -42,21 +48,33 @@ impl Menu {
             return None;
         }
         let items = [
-            (Action::Rotate(Turn::Left), "Rotate Left", "Shift+R"),
-            (Action::Rotate(Turn::Right), "Rotate Right", "R"),
-            (Action::Fit, "Fit to Window", "0"),
-            (Action::Actual, "Actual Size", "1"),
-            (Action::Fullscreen, "Fullscreen", "F"),
-            (Action::Background, "Background", "▶"),
-            (Action::About, "About PureViewer", ""),
             (
-                Action::Close,
+                Some(Action::Rotate(Turn::Left)),
+                "Rotate Left",
+                "Shift+R",
+                true,
+            ),
+            (
+                Some(Action::Rotate(Turn::Right)),
+                "Rotate Right",
+                "R",
+                false,
+            ),
+            (Some(Action::Fit), "Fit to Window", "0", true),
+            (Some(Action::Actual), "Actual Size", "1", false),
+            (Some(Action::Fullscreen), "Fullscreen", "F", false),
+            (Some(Action::Background), "Background", "▶", true),
+            (None, "Options", "▶", false),
+            (Some(Action::About), "About PureViewer", "", true),
+            (
+                Some(Action::Close),
                 "Close",
                 if cfg!(target_os = "macos") {
                     "Q / ⌘Q"
                 } else {
                     "Q"
                 },
+                true,
             ),
         ];
         if let Some(pos) = ctx.input(|i| {
@@ -72,11 +90,26 @@ impl Menu {
         }) {
             self.position = Some(pos);
             self.selected = 0;
+            self.options_open = false;
         }
-        let pos = self.position?;
+        let Some(pos) = self.position else {
+            return (!ctx.wants_keyboard_input()
+                && !egui::Popup::is_any_open(ctx)
+                && ctx.memory(|m| m.top_modal_layer().is_none())
+                && ctx.input(|i| {
+                    i.events.iter().any(|e| {
+                        matches!(e, egui::Event::Key {
+                        key: Key::I, pressed: true, repeat: false, modifiers, ..
+                    } if modifiers.is_none())
+                    })
+                }))
+            .then_some(Action::ToggleFileInfo);
+        };
         let mut action = None;
         let mut moved = false;
-        let mut dismiss = ctx.input(|i| !i.focused || i.key_pressed(Key::Escape));
+        let was_in_options = self.options_open;
+        let mut dismiss =
+            ctx.input(|i| !i.focused || (!was_in_options && i.key_pressed(Key::Escape)));
         // The viewer reads raw events after this, including on the dismissal frame.
         ctx.input_mut(|i| {
             for event in &i.events {
@@ -84,13 +117,25 @@ impl Menu {
                     key, pressed: true, ..
                 } = event
                 {
+                    if self.options_open {
+                        match key {
+                            Key::Escape | Key::ArrowLeft => self.options_open = false,
+                            Key::Enter => action = Some(Action::ToggleFileInfo),
+                            _ => continue,
+                        }
+                        break;
+                    }
                     match key {
                         Key::ArrowUp => {
                             self.selected = (self.selected + items.len() - 1) % items.len()
                         }
                         Key::ArrowDown => self.selected = (self.selected + 1) % items.len(),
+                        Key::Enter | Key::ArrowRight if items[self.selected].0.is_none() => {
+                            self.options_open = true;
+                            break;
+                        }
                         Key::Enter => {
-                            action = Some(items[self.selected].0);
+                            action = items[self.selected].0;
                             break;
                         }
                         _ => continue,
@@ -103,6 +148,7 @@ impl Menu {
             i.events.retain(pointer_tracking);
         });
         let size = (ctx.content_rect().size() - egui::Vec2::splat(16.)).max(egui::Vec2::splat(1.));
+        let mut anchor = None;
         let area = egui::Area::new("viewer menu".into())
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
@@ -114,27 +160,25 @@ impl Menu {
                     egui::ScrollArea::vertical()
                         .min_scrolled_height(1.)
                         .show(ui, |ui| {
-                            for (n, (item, label, shortcut)) in items.into_iter().enumerate() {
-                                if matches!(
-                                    item,
-                                    Action::Fit
-                                        | Action::Background
-                                        | Action::About
-                                        | Action::Close
-                                ) {
+                            for (n, (item, label, shortcut, separator)) in
+                                items.iter().copied().enumerate()
+                            {
+                                if separator {
                                     ui.separator();
                                 }
                                 let selected = n == self.selected;
+                                let size = egui::vec2(ui.available_width(), 22.);
                                 let button = if shortcut.is_empty() {
                                     egui::Button::new(label).wrap()
                                 } else if ui.available_width() < 130. {
                                     egui::Button::new(format!("{label} ({shortcut})")).wrap()
                                 } else {
                                     egui::Button::new(label).shortcut_text(shortcut)
+                                };
+                                let response = ui.add(button.selected(selected).min_size(size));
+                                if item.is_none() {
+                                    anchor = Some(response.rect);
                                 }
-                                .selected(selected)
-                                .min_size(egui::vec2(ui.available_width(), 22.));
-                                let response = ui.add(button);
                                 if response.hovered()
                                     && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO)
                                 {
@@ -144,23 +188,65 @@ impl Menu {
                                     response.scroll_to_me(None);
                                 }
                                 if response.clicked() {
-                                    action = Some(item);
+                                    if item.is_none() {
+                                        self.selected = n;
+                                        self.options_open = !self.options_open;
+                                    } else {
+                                        action = item;
+                                    }
                                 }
                             }
                         });
                 });
             });
+        let mut options_rect = None;
+        if self.options_open
+            && let Some(anchor) = anchor
+        {
+            let width = size.x.min(172.);
+            let popup_left = if anchor.right() + width + 16. <= ctx.content_rect().right() {
+                area.response.rect.right()
+            } else {
+                area.response.rect.left() - width - 16.
+            };
+            let options = egui::Area::new("viewer options submenu".into())
+                .order(egui::Order::Foreground)
+                .fixed_pos(egui::pos2(popup_left, anchor.top()))
+                .show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                        let mut checked = show_file_info;
+                        ui.visuals_mut().widgets.inactive.weak_bg_fill =
+                            ui.visuals().selection.bg_fill;
+                        if ui
+                            .add_sized(
+                                [width, 22.],
+                                egui::Checkbox::new(&mut checked, "Show File Info"),
+                            )
+                            .on_hover_text("I")
+                            .changed()
+                        {
+                            action = Some(Action::ToggleFileInfo);
+                        }
+                    });
+                });
+            options_rect = Some(options.response.rect);
+        }
+        if was_in_options != self.options_open {
+            ctx.request_repaint();
+        }
         dismiss |= ctx.input(|i| {
             i.pointer.primary_pressed()
-                && i.pointer
-                    .interact_pos()
-                    .is_some_and(|p| !area.response.rect.contains(p))
+                && i.pointer.interact_pos().is_some_and(|p| {
+                    !area.response.rect.contains(p)
+                        && options_rect.is_none_or(|rect| !rect.contains(p))
+                })
         });
         if dismiss {
             action = None;
         }
         if dismiss || action.is_some() {
             self.position = None;
+            self.options_open = false;
             ctx.request_repaint();
         }
         action
@@ -180,7 +266,7 @@ mod tests {
                 ..Default::default()
             },
             |ctx| {
-                action = menu.show(ctx);
+                action = menu.show(ctx, false);
                 assert!(ctx.input(|i| i.events.is_empty()));
             },
         );
@@ -217,7 +303,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    menu.show(ctx);
+                    menu.show(ctx, false);
                 },
             );
             output
@@ -250,36 +336,71 @@ mod tests {
         draw(large, vec![]);
         draw(large, vec![click(large)]);
         draw(large, vec![]);
-        let visible = draw(large, vec![]);
-        for label in [
-            "Rotate Left",
-            "Rotate Right",
-            "Fit to Window",
-            "Actual Size",
-            "Fullscreen",
-            "Background",
-            "About PureViewer",
-            "Close",
-        ] {
-            assert!(visible.iter().any(|text| text == label), "{visible:?}");
+        let visible = draw(large, vec![])
+            .into_iter()
+            .filter(|text| {
+                !matches!(
+                    text.as_str(),
+                    "Shift+R" | "R" | "0" | "1" | "F" | "▶" | "Q" | "Q / ⌘Q"
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            visible,
+            [
+                "Rotate Left",
+                "Rotate Right",
+                "Fit to Window",
+                "Actual Size",
+                "Fullscreen",
+                "Background",
+                "Options",
+                "About PureViewer",
+                "Close",
+            ]
+        );
+    }
+
+    #[test]
+    fn plain_i_toggles_file_info_and_menu_keeps_the_shortcut_to_itself() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        let shortcut = |menu: &mut Menu, event: Event| {
+            let mut action = None;
+            let _ = ctx.run(
+                RawInput {
+                    events: vec![event],
+                    ..Default::default()
+                },
+                |ctx| action = menu.show(ctx, false),
+            );
+            action
+        };
+        assert_eq!(
+            shortcut(&mut menu, press(Key::I)),
+            Some(Action::ToggleFileInfo)
+        );
+        let mut repeated = press(Key::I);
+        if let Event::Key { repeat, .. } = &mut repeated {
+            *repeat = true;
         }
+        assert_eq!(shortcut(&mut menu, repeated), None);
+        frame(&ctx, &mut menu, open());
+        assert_eq!(shortcut(&mut menu, press(Key::I)), None);
     }
 
     #[test]
     fn arrows_and_enter_choose_viewer_actions_without_passing_keys_to_image() {
         for (index, action) in [
-            Action::Rotate(Turn::Left),
-            Action::Rotate(Turn::Right),
-            Action::Fit,
-            Action::Actual,
-            Action::Fullscreen,
-            Action::Background,
-            Action::About,
-            Action::Close,
-        ]
-        .into_iter()
-        .enumerate()
-        {
+            (0, Action::Rotate(Turn::Left)),
+            (1, Action::Rotate(Turn::Right)),
+            (2, Action::Fit),
+            (3, Action::Actual),
+            (4, Action::Fullscreen),
+            (5, Action::Background),
+            (7, Action::About),
+            (8, Action::Close),
+        ] {
             let ctx = Context::default();
             let mut menu = Menu::default();
             assert_eq!(frame(&ctx, &mut menu, open()), None);
@@ -289,6 +410,74 @@ mod tests {
             assert_eq!(frame(&ctx, &mut menu, press(Key::Enter)), Some(action));
         }
     }
+    #[test]
+    fn options_opens_with_right_or_enter_and_left_returns_to_the_menu() {
+        for open_key in [Key::ArrowRight, Key::Enter] {
+            let ctx = Context::default();
+            let mut menu = Menu::default();
+            assert_eq!(frame(&ctx, &mut menu, open()), None);
+            for _ in 0..6 {
+                assert_eq!(frame(&ctx, &mut menu, press(Key::ArrowDown)), None);
+            }
+            assert_eq!(frame(&ctx, &mut menu, press(open_key)), None);
+            assert_eq!(frame(&ctx, &mut menu, press(Key::ArrowLeft)), None);
+            assert_eq!(frame(&ctx, &mut menu, press(open_key)), None);
+            assert_eq!(
+                frame(&ctx, &mut menu, press(Key::Enter)),
+                Some(Action::ToggleFileInfo)
+            );
+        }
+    }
+
+    #[test]
+    fn pointer_opens_options_and_clicks_its_checkbox() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        let mut draw = |events| {
+            let mut action = None;
+            let output = ctx.run(
+                RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(540., 430.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| action = menu.show(ctx, true),
+            );
+            (output, action)
+        };
+        let label_center = |output: egui::FullOutput, label| {
+            output.shapes.into_iter().find_map(|s| match s.shape {
+                egui::Shape::Text(text) if text.galley.text() == label => {
+                    Some(text.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+        };
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: PointerButton::Primary,
+            modifiers: Modifiers::NONE,
+        };
+        draw(vec![open()]);
+        draw(vec![]);
+        let output = draw(vec![]).0;
+        assert!(label_center(draw(vec![]).0, "Show File Info").is_none());
+        let options = label_center(output, "Options").unwrap();
+        draw(vec![Event::PointerMoved(options), button(options, true)]);
+        assert_eq!(draw(vec![button(options, false)]).1, None);
+        draw(vec![]);
+        let path = label_center(draw(vec![]).0, "Show File Info").unwrap();
+        draw(vec![Event::PointerMoved(path), button(path, true)]);
+        assert_eq!(
+            draw(vec![button(path, false)]).1,
+            Some(Action::ToggleFileInfo)
+        );
+    }
+
     #[test]
     fn dismissal_absorbs_escape_or_outside_press_and_returns_input_to_image() {
         for event in [
@@ -310,7 +499,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    assert_eq!(menu.show(ctx), None);
+                    assert_eq!(menu.show(ctx, false), None);
                     assert!(ctx.input(|i| i.key_pressed(Key::ArrowRight)));
                 },
             );
@@ -347,7 +536,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    action = menu.show(ctx);
+                    action = menu.show(ctx, false);
                 },
             );
         }
@@ -372,7 +561,7 @@ mod tests {
                         ..Default::default()
                     },
                     |ctx| {
-                        assert_eq!(menu.show(ctx), None);
+                        assert_eq!(menu.show(ctx, false), None);
                         target =
                             ctx.input(|i| view.update(vec2(800., 600.), window, 1., &i.events));
                     },
@@ -424,7 +613,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    assert_eq!(menu.show(ctx), None);
+                    assert_eq!(menu.show(ctx, false), None);
                     assert!(
                         ctx.input(|i| i.events.iter().all(|e| matches!(e, Event::PointerMoved(_))))
                     );
@@ -498,7 +687,7 @@ mod tests {
                 ..Default::default()
             },
             |ctx| {
-                menu.show(ctx);
+                menu.show(ctx, false);
                 assert!(ctx.input(|i| i.key_pressed(Key::ArrowRight)));
             },
         );

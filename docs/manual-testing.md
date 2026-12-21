@@ -87,6 +87,25 @@ for release-candidate results.
    plus Enter. Keep a second viewer process open to verify **Close**
    affects only the current window.
 
+## File information
+
+1. Open a directory containing a path such as `Summer photos/été 猫.png`.
+   Confirm the panel defaults to hidden. Press `i` and check that the panel
+   shows the absolute path and available dimensions, file size, and format.
+   Verify the accented and Japanese characters are readable and share a
+   visually aligned line in a mixed-script name such as `été やる気 猫.png`.
+2. Zoom, pan, rotate, and enter fullscreen. The panel should stay at the
+   window's lower-left corner. Click the path and paste into a text editor.
+   Expect the complete path and no movement or zoom in the viewer. Repeat
+   with a long path. It should stay on one row when there is room, wrap
+   near the right edge as the window narrows, and preserve the filename
+   when directories are abbreviated.
+3. Navigate in both directions. Drop another image or selection. The
+   panel should follow the displayed image. An error placeholder carries
+   no file information from the previous image.
+4. Toggle **Options → Show File Info** and check its saved state after
+   restarting. The context menu has a single File Info control.
+
 ## Backgrounds
 
 1. Place a contrasting window behind an image with transparent,

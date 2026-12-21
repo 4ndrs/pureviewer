@@ -1,0 +1,355 @@
+mod fonts;
+
+use crate::loading::ImageMetadata;
+use eframe::egui::{self, Color32, Context, Event, PointerButton, Sense};
+
+pub struct FileInfo<'a> {
+    pub dimensions: [usize; 2],
+    pub source: &'a ImageMetadata,
+}
+
+impl FileInfo<'_> {
+    fn clipboard_path(&self) -> Option<&str> {
+        self.source.absolute_path.as_deref()?.to_str()
+    }
+
+    fn details(&self) -> String {
+        let [width, height] = self.dimensions;
+        let mut fields = vec![format!("{width} × {height}")];
+        if let Some(bytes) = self.source.bytes {
+            let size = if bytes >= 1024 * 1024 {
+                format!("{:.1} MiB", bytes as f64 / (1024. * 1024.))
+            } else if bytes >= 1024 {
+                format!("{:.1} KiB", bytes as f64 / 1024.)
+            } else {
+                format!("{bytes} B")
+            };
+            fields.push(size);
+        }
+        if let Some(format) = self.source.format {
+            fields.push(format.into());
+        }
+        fields.join(" · ")
+    }
+}
+
+#[derive(Default)]
+pub struct Hud {
+    fonts: fonts::Fallback,
+    capture_primary: bool,
+    dismissing_with_pointer: bool,
+}
+
+impl Hud {
+    pub fn show(&mut self, ctx: &Context, info: &FileInfo<'_>, menu_active: bool) {
+        let interactive = !menu_active && !self.dismissing_with_pointer;
+        self.dismissing_with_pointer = !interactive && ctx.input(|i| i.pointer.primary_down());
+        const OUTSIDE_MARGIN: f32 = 8.;
+        let max_width = (ctx.content_rect().width() - 2. * OUTSIDE_MARGIN).max(1.);
+        let area = egui::Area::new("file info hud".into())
+            .order(egui::Order::Middle)
+            .anchor(egui::Align2::LEFT_BOTTOM, [OUTSIDE_MARGIN, -OUTSIDE_MARGIN])
+            .movable(false)
+            .show(ctx, |ui| {
+                ui.set_max_width(max_width);
+                egui::Frame::new()
+                    .fill(Color32::from_black_alpha(204))
+                    .stroke(egui::Stroke::new(1.0_f32, Color32::from_white_alpha(48)))
+                    .corner_radius(6)
+                    .inner_margin(egui::Margin::symmetric(8, 5))
+                    .show(ui, |ui| {
+                        let font = egui::FontId::proportional(11.);
+                        let details = info.details();
+                        let path = info
+                            .source
+                            .absolute_path
+                            .as_ref()
+                            .map(|path| path.to_string_lossy());
+                        let inline = path.as_ref().is_some_and(|path| {
+                            self.fonts.ensure(ctx, path);
+                            let width = |text: &str| {
+                                ui.painter()
+                                    .layout_no_wrap(text.into(), font.clone(), Color32::WHITE)
+                                    .size()
+                                    .x
+                            };
+                            width(path) + width(&details) + ui.spacing().item_spacing.x
+                                <= ui.available_width()
+                        });
+                        let row = if inline {
+                            egui::Layout::left_to_right(egui::Align::Center)
+                        } else {
+                            egui::Layout::top_down(egui::Align::Min)
+                        };
+                        ui.with_layout(row, |ui| {
+                            if let Some(path) = &info.source.absolute_path {
+                                let full = path.to_string_lossy();
+                                let job_for = |text| {
+                                    let mut job = egui::text::LayoutJob::simple(
+                                        text,
+                                        font.clone(),
+                                        Color32::WHITE,
+                                        ui.available_width(),
+                                    );
+                                    job.wrap.max_rows = 2;
+                                    job
+                                };
+                                let mut galley = ui.painter().layout_job(job_for(full.to_string()));
+                                let shortened = galley.elided;
+                                if shortened && let Some(filename) = path.file_name() {
+                                    galley = ui.painter().layout_job(job_for(format!(
+                                        "…/{}",
+                                        filename.to_string_lossy()
+                                    )));
+                                }
+
+                                let clipboard = info.clipboard_path().filter(|_| interactive);
+                                let label = egui::Label::new(galley)
+                                    .selectable(false)
+                                    .show_tooltip_when_elided(false);
+                                let response = if clipboard.is_some() {
+                                    ui.add(label.sense(Sense::click()))
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                } else {
+                                    ui.add(label)
+                                };
+                                if shortened && interactive {
+                                    let margins =
+                                        egui::Frame::popup(&ctx.style()).total_margin().sum();
+                                    let width = (ctx.content_rect().width() - margins.x - 2.)
+                                        .clamp(1., 360.);
+                                    egui::Tooltip::for_enabled(&response)
+                                        .width(width)
+                                        .show(|ui| {
+                                            ui.set_max_width(width);
+                                            ui.add(
+                                                egui::Label::new(full.as_ref())
+                                                    .wrap()
+                                                    .selectable(false),
+                                            );
+                                        });
+                                }
+                                if let Some(path) = clipboard {
+                                    if response.clicked() {
+                                        ctx.copy_text(path.to_owned());
+                                    }
+                                    response.surrender_focus();
+                                }
+                            }
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(details)
+                                        .size(11.)
+                                        .color(Color32::from_gray(200)),
+                                )
+                                .selectable(false),
+                            );
+                        });
+                    });
+            });
+
+        // The image view consumes raw pointer events after the HUD handles its widgets.
+        ctx.input_mut(|input| {
+            input.events.retain(|event| match event {
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    ..
+                } => {
+                    let captured = if *pressed {
+                        self.capture_primary = area.response.rect.contains(*pos);
+                        self.capture_primary
+                    } else {
+                        std::mem::take(&mut self.capture_primary)
+                    };
+                    !captured
+                }
+                _ => true,
+            });
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Modifiers, MouseWheelUnit, OutputCommand, Pos2, RawInput, Rect, Shape, vec2};
+
+    #[test]
+    fn wide_window_keeps_long_path_and_metadata_on_one_row() {
+        let path = "/very-long-directory".repeat(7) + "/photo.png";
+        let source = ImageMetadata {
+            absolute_path: Some(path.clone().into()),
+            format: Some("PNG"),
+            bytes: Some(256),
+        };
+        let info = FileInfo {
+            dimensions: [32, 24],
+            source: &source,
+        };
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(1080., 370.));
+        let ctx = Context::default();
+        let mut hud = Hud::default();
+        let mut draw = || {
+            ctx.run(
+                RawInput {
+                    screen_rect: Some(window),
+                    ..Default::default()
+                },
+                |ctx| hud.show(ctx, &info, false),
+            )
+        };
+        draw();
+        draw();
+        let output = draw();
+        let galley = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(text) if text.galley.text() == label => Some(text),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let path = galley(&path);
+        let details = galley("32 × 24 · 256 B · PNG");
+        assert_eq!(path.galley.rows.len(), 1);
+        assert!(path.galley.size().x > 540.);
+        assert!(
+            (path.visual_bounding_rect().center().y - details.visual_bounding_rect().center().y)
+                .abs()
+                <= 2.
+        );
+        assert!(details.visual_bounding_rect().right() <= window.right() - 8.);
+    }
+
+    #[test]
+    fn hud_wraps_at_window_corner_and_copies_without_changing_view() {
+        let path = "/Volumes/Pictures/album of summer images/averylongdirectorysegmentwithoutanyspacesthatmustwrapinsidethedesktopwindow/another even longer nested folder/été avec des amis.png";
+        let info = ImageMetadata {
+            absolute_path: Some(path.into()),
+            format: Some("PNG"),
+            bytes: Some(256),
+        };
+        let info = FileInfo {
+            dimensions: [32, 24],
+            source: &info,
+        };
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(200., 370.));
+        let ctx = Context::default();
+        ctx.style_mut(|style| style.interaction.tooltip_delay = 0.);
+        let mut time = 0.;
+        let mut hud = Hud::default();
+        let mut menu = crate::menu::Menu::default();
+        let mut view = crate::view::View::default();
+        let mut draw = |events| {
+            time += 0.1;
+            let mut view_rect = Rect::NOTHING;
+            let output = ctx.run(
+                RawInput {
+                    screen_rect: Some(window),
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    let menu_was_open = menu.is_open();
+                    menu.show(ctx, true);
+                    hud.show(ctx, &info, menu_was_open || menu.is_open());
+                    view_rect = ctx.input(|i| view.update(vec2(800., 600.), window, 1., &i.events));
+                    assert!(!view.take_window_drag());
+                },
+            );
+            (output, view_rect)
+        };
+        draw(vec![]);
+        draw(vec![]);
+        let (output, before) = draw(vec![]);
+        let overlay = output
+            .shapes
+            .into_iter()
+            .find_map(|s| match s.shape {
+                Shape::Text(text) if text.galley.text().starts_with('…') => Some(text),
+                _ => None,
+            })
+            .unwrap();
+        let bounds = overlay.visual_bounding_rect();
+        let visible = overlay
+            .galley
+            .rows
+            .iter()
+            .flat_map(|row| row.glyphs.iter().map(|glyph| glyph.chr))
+            .collect::<String>();
+        assert!(visible.contains("été avec des amis.png"), "{visible}");
+        assert!(window.contains_rect(bounds));
+        assert!(bounds.left() < 24. && bounds.bottom() > window.bottom() - 45.);
+        let pointer = bounds.left_top() + vec2(12., 3.);
+        draw(vec![Event::PointerMoved(pointer)]);
+        draw(vec![]);
+        draw(vec![]);
+        let tooltip = draw(vec![])
+            .0
+            .shapes
+            .into_iter()
+            .find_map(|s| match s.shape {
+                Shape::Text(text) if text.galley.text() == path => Some(text),
+                _ => None,
+            })
+            .expect("full path tooltip");
+        let tooltip_bounds = tooltip.visual_bounding_rect();
+        assert!(window.contains_rect(tooltip_bounds), "{tooltip_bounds:?}");
+        assert!(tooltip.galley.rows.len() > 2);
+        let click = |pressed| Event::PointerButton {
+            pos: pointer,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let menu_button = |pressed| Event::PointerButton {
+            pos: egui::pos2(100., 12.),
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        draw(vec![menu_button(true)]);
+        draw(vec![menu_button(false)]);
+        draw(vec![Event::PointerMoved(pointer), click(true)]);
+        let (dismissed, _) = draw(vec![click(false)]);
+        assert!(dismissed.platform_output.commands.is_empty());
+        draw(vec![]);
+        let (_, after_press) = draw(vec![Event::PointerMoved(pointer), click(true)]);
+        assert_eq!(before, after_press);
+        let (output, after_release) = draw(vec![click(false)]);
+        assert_eq!(before, after_release);
+        assert!(
+            output
+                .platform_output
+                .commands
+                .contains(&OutputCommand::CopyText(path.into()))
+        );
+        let (_, zoomed) = draw(vec![Event::MouseWheel {
+            unit: MouseWheelUnit::Line,
+            delta: vec2(0., 1.),
+            modifiers: Modifiers::NONE,
+        }]);
+        assert!(zoomed.width() > before.width());
+        assert!(!ctx.wants_keyboard_input());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lossy_display_does_not_replace_unrepresentable_path_on_clipboard() {
+        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+        let source = ImageMetadata {
+            absolute_path: Some(OsString::from_vec(b"/tmp/image-\xff.png".to_vec()).into()),
+            ..Default::default()
+        };
+        let info = FileInfo {
+            dimensions: [8, 8],
+            source: &source,
+        };
+        assert_eq!(info.clipboard_path(), None);
+    }
+}

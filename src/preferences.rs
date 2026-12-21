@@ -4,6 +4,7 @@ pub const DEFAULT_MEMORY_BUDGET_MIB: u64 = 512;
 pub const MIB: u64 = 1024 * 1024;
 
 pub struct Preferences {
+    pub show_file_info: bool,
     pub background: Background,
     pub background_color: [u8; 3],
     pub remember_recent_images: bool,
@@ -66,7 +67,14 @@ impl Store {
                 .and_then(|n| usize::try_from(n).ok())
                 .ok_or_else(|| io::Error::other(format!("invalid {key}"))),
         };
+        let show_file_info = match doc.get("show_file_info") {
+            None => false,
+            Some(item) => item
+                .as_bool()
+                .ok_or_else(|| io::Error::other("expected boolean show_file_info"))?,
+        };
         Ok(Preferences {
+            show_file_info,
             background,
             background_color,
             remember_recent_images,
@@ -75,6 +83,10 @@ impl Store {
             prefetch_backward: prefetch_count("prefetch_backward")?,
             prefetch_forward: prefetch_count("prefetch_forward")?,
         })
+    }
+
+    pub fn set_show_file_info(&self, enabled: bool) -> io::Result<()> {
+        self.save("show_file_info", toml_edit::value(enabled))
     }
 
     pub fn set_history(&self, enabled: bool) -> io::Result<()> {

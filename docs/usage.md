@@ -97,6 +97,21 @@ to open the project, contributor list, issue form, or license in your
 browser. Scroll in a short window. Choose **Close**, press Escape, or
 click outside the dialog to return to the image.
 
+## File information
+
+Press `i` or choose **Options → Show File Info** from the image context
+menu. A panel at the bottom-left of the window shows the current image's
+absolute path, pixel dimensions, file size, and format when available.
+It stays at the same window corner when you zoom, pan, rotate, or go
+fullscreen. Click the path to copy its complete text, including when
+a narrow window abbreviates the directories. Hover to see the full path.
+Clipboard copy requires a UTF-8 path.
+
+The panel is off by default. PureViewer saves its visibility as
+`show_file_info` in the preferences file. For Japanese and other CJK
+characters, PureViewer can use the installed system fallback described
+in [installation](install.md#path-fonts).
+
 ## Preferences
 
 To change image memory or prefetch settings, close PureViewer, create the parent

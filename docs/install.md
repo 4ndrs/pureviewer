@@ -56,3 +56,12 @@ xdg-mime default pureviewer.desktop image/png
 
 On macOS, the source build runs from the command line and uses the
 PureViewer name in the app menu. The Dock shows the kitten icon while it runs.
+
+## Path fonts
+
+The File Info panel can load a Japanese font from macOS or Fontconfig on
+Linux when a path uses characters absent from the default fonts. On Gentoo,
+the fallback uses the `fc-match` command to find an installed Japanese
+outline font. If those characters appear as missing glyphs, verify that
+Fontconfig can find such a font. Its coverage determines which characters
+the panel can display.

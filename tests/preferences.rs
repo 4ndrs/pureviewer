@@ -147,3 +147,18 @@ fn prefetch_counts_default_to_zero_and_are_independent() {
     std::fs::write(&path, "prefetch_forward = -1\n").unwrap();
     assert!(store.read().is_err());
 }
+
+#[test]
+fn show_file_info_defaults_off_and_persists_without_changing_other_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    std::fs::write(&path, "prefetch_forward = 3\n").unwrap();
+    assert!(!store.read().unwrap().show_file_info);
+    for enabled in [true, false] {
+        store.set_show_file_info(enabled).unwrap();
+        let preferences = Store::new(path.clone()).read().unwrap();
+        assert_eq!(preferences.show_file_info, enabled);
+        assert_eq!(preferences.prefetch_forward, 3);
+    }
+}
