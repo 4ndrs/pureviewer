@@ -45,7 +45,7 @@ pub struct Gallery {
     wheel: f32,
     offset: f32,
     viewport: Vec2,
-    window_drag: bool,
+    pressed_cell: Option<usize>,
 }
 
 impl Gallery {
@@ -72,7 +72,7 @@ impl Gallery {
             wheel: 0.,
             offset: 0.,
             viewport: Vec2::ZERO,
-            window_drag: false,
+            pressed_cell: None,
         }
     }
 
@@ -197,8 +197,12 @@ impl Gallery {
         reveal
     }
 
-    fn click(&mut self, ctx: &egui::Context) -> Option<egui::Pos2> {
-        // Native window moves need the original press. Remember its modifier even
+    fn click(
+        &mut self,
+        ctx: &egui::Context,
+        cell_at: impl Fn(egui::Pos2) -> Option<usize>,
+    ) -> Option<usize> {
+        // Native window moves need the original press. Remember the decision even
         // if the user lets go of the key first or the OS consumes the release.
         let mut start_drag = false;
         let click = ctx.input(|input| {
@@ -207,19 +211,25 @@ impl Gallery {
                     button: egui::PointerButton::Primary,
                     pressed: true,
                     modifiers,
-                    ..
+                    pos,
                 } = event
                 {
-                    self.window_drag = if cfg!(target_os = "macos") {
+                    let modified = if cfg!(target_os = "macos") {
                         modifiers.mac_cmd
                     } else {
                         modifiers.alt
                     };
-                    start_drag |= self.window_drag;
+                    self.pressed_cell = if modified { None } else { cell_at(*pos) };
+                    start_drag |= self.pressed_cell.is_none();
                 }
             }
-            if input.pointer.primary_clicked() && !self.window_drag {
-                input.pointer.interact_pos()
+            if input.pointer.primary_clicked() {
+                let pressed = self.pressed_cell.take()?;
+                input
+                    .pointer
+                    .interact_pos()
+                    .and_then(cell_at)
+                    .filter(|&n| n == pressed)
             } else {
                 None
             }
@@ -246,14 +256,15 @@ impl Gallery {
             return;
         }
         let visible = grid.rows(session, &mut self.offset, reveal);
+        let offset = self.offset;
         if menu_active {
             // Suppress a release following a press that dismissed the menu.
-            self.window_drag = true;
-        } else if let Some(pos) = self.click(ctx)
-            && let Some(n) = visible
+            self.pressed_cell = None;
+        } else if let Some(n) = self.click(ctx, |pos| {
+            visible
                 .clone()
-                .find(|&n| grid.cell(n, self.offset).contains(pos))
-        {
+                .find(|&n| thumbnail_rect(grid.cell(n, offset)).contains(pos))
+        }) {
             session.select(n);
             self.close(ctx);
             return;
@@ -323,9 +334,13 @@ impl Grid {
         Rect::from_min_size(pos, Vec2::splat(edge))
     }
 }
+fn thumbnail_rect(cell: Rect) -> Rect {
+    cell.shrink(2.)
+}
+
 impl Tiles {
     fn paint(&self, painter: &egui::Painter, cell: Rect, n: usize, selected: bool) {
-        let rect = cell.shrink(2.);
+        let rect = thumbnail_rect(cell);
         match self.loaded.get(&n) {
             Some(Tile::Image(texture, _)) => {
                 painter.image(

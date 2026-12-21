@@ -153,9 +153,9 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
 - Press `g` to switch back. The grid highlights the current image and
   scrolls only as needed to show it. Viewing thumbnails alone leaves
   recent image history unchanged.
-- To move the gallery window, hold Command on macOS or Alt on Linux and
-  left-drag anywhere, including over a thumbnail. An ordinary left drag
-  leaves the window in place.
+- Left-drag empty space around, between or below thumbnails to move the
+  gallery window. To start anywhere, including over a thumbnail, hold
+  Command on macOS or Alt on Linux while starting the drag.
 - Use `+` and `-`, Ctrl+scroll on Linux or Command+scroll on macOS to change
   the square cell size. PureViewer saves `thumbnail_size` in preferences.
   Choose 128, 192, 256 (default), 320, 384 or 512 logical pixels. A narrow
