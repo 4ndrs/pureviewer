@@ -21,8 +21,15 @@ Viewing one explicitly opened file. Other images in the same directory are outsi
 _Avoid_: File mode
 
 **Directory mode**:
-Viewing an ordered collection of images directly inside an explicitly opened directory, one **current image** at a time.
+Viewing an ordered collection from one explicitly opened directory, one
+**current image** at a time. It includes direct children by default and
+eligible descendants when launched with recursive browsing.
 _Avoid_: Gallery mode, slideshow
+
+**Recursive browsing**:
+An opt-in traversal of explicitly opened directories and their eligible
+descendants. A single directory opens in **directory mode**. Multiple paths
+form a **selection**.
 
 **Selection**:
 An ordered collection made from multiple explicitly opened files or

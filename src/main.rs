@@ -20,19 +20,22 @@ mod window;
 
 use eframe::egui::{self, Color32, ViewportCommand};
 use loader::{Content, Loader};
+use pureviewer::discovery::Depth;
 use session::OpenPaths;
 use std::{path::PathBuf, time::Instant};
 
 const PRODUCT_NAME: &str = "PureViewer";
 const LOADING_SIZE: [f32; 2] = [480., 280.];
 
-const USAGE: &str = "Usage: pureviewer [image-or-directory ...]";
+const USAGE: &str = "Usage: pureviewer [-r|--recursive] [image-or-directory ...]
+
+Use -r or --recursive to browse nested images in the supplied directories.";
 
 #[derive(Debug, PartialEq)]
 enum Launch {
     Empty,
     Help,
-    Open(PathBuf, Vec<PathBuf>),
+    Open(Depth, PathBuf, Vec<PathBuf>),
 }
 
 fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, &'static str> {
@@ -40,17 +43,26 @@ fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, 
     let Some(first) = args.next() else {
         return Ok(Launch::Empty);
     };
-    let remaining: Vec<PathBuf> = args.map(PathBuf::from).collect();
-    if first == "--help" && remaining.is_empty() {
-        return Ok(Launch::Help);
+    if first == "--help" {
+        return if args.next().is_none() {
+            Ok(Launch::Help)
+        } else {
+            Err(USAGE)
+        };
     }
-    if std::iter::once(first.as_os_str())
-        .chain(remaining.iter().map(|path| path.as_os_str()))
-        .any(|arg| arg.as_encoded_bytes().starts_with(b"-"))
-    {
-        return Err(USAGE);
+
+    let mut depth = Depth::Shallow;
+    let mut paths = Vec::new();
+    for arg in std::iter::once(first).chain(args) {
+        match arg.as_encoded_bytes() {
+            b"-r" | b"--recursive" => depth = Depth::Recursive,
+            bytes if bytes.starts_with(b"-") => return Err(USAGE),
+            _ => paths.push(PathBuf::from(arg)),
+        }
     }
-    Ok(Launch::Open(first.into(), remaining))
+    let mut paths = paths.into_iter();
+    let first = paths.next().ok_or(USAGE)?;
+    Ok(Launch::Open(depth, first, paths.collect()))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -59,10 +71,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{USAGE}");
             return Ok(());
         }
-        Launch::Open(first, remaining) if remaining.is_empty() => {
+        Launch::Open(Depth::Shallow, first, remaining) if remaining.is_empty() => {
             (session::Session::open(first).map(Some), None)
         }
-        Launch::Open(first, remaining) => (Ok(None), Some(OpenPaths { first, remaining })),
+        Launch::Open(depth, first, remaining) => {
+            (Ok(None), Some(OpenPaths::new(first, remaining, depth)))
+        }
         Launch::Empty => (Ok(None), None),
     };
     // winit builds About, Hide and Quit labels from the process name.
@@ -443,7 +457,7 @@ fn launch_without_a_path_is_empty_and_dot_slash_escapes_help() {
     assert_eq!(launch([]), Ok(Launch::Empty));
     assert_eq!(
         launch(["./--help".into()]),
-        Ok(Launch::Open("./--help".into(), vec![]))
+        Ok(Launch::Open(Depth::Shallow, "./--help".into(), vec![]))
     );
 }
 
@@ -459,9 +473,26 @@ fn launch_preserves_the_order_and_repeated_occurrences_of_explicit_paths() {
     assert_eq!(
         invocation,
         Ok(Launch::Open(
+            Depth::Shallow,
             names[0].into(),
             names[1..].iter().map(PathBuf::from).collect()
         ))
     );
     assert!(launch(["photo 2.jpg".into(), "--help".into()]).is_err());
+}
+
+#[test]
+fn explicit_recursive_flags_accept_mixed_paths() {
+    let short = launch(["-r", "photos", "favorite.png", "vacation"].map(Into::into));
+    let long = launch(["--recursive", "photos", "favorite.png", "vacation"].map(Into::into));
+    assert_eq!(
+        short,
+        Ok(Launch::Open(
+            Depth::Recursive,
+            "photos".into(),
+            vec!["favorite.png".into(), "vacation".into()],
+        ))
+    );
+    assert_eq!(short, long);
+    assert!(launch(["--recursive".into()]).is_err());
 }

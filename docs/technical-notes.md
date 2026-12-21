@@ -116,13 +116,14 @@ discarded. The cache writes no image data to disk.
 
 When launched with a path, the viewer requests a size based on one
 physical display pixel per image pixel, capped at 90% of the monitor's
-width and height. On Wayland, an initial probe uses the first advertised
-output and waits up to 100 ms for image dimensions and orientation. If
-metadata or output information is unavailable in time, PureViewer starts
-with a 480 × 280 logical-pixel fallback. After the first successful
-decode, the viewer requests a size for the actual monitor when its size
-is known. The compositor controls the final size and may retain the
-initial one.
+width and height. On Wayland, an ordinary single-path launch probes the
+first advertised output and waits up to 100 ms for image dimensions and
+orientation. If metadata or output information is unavailable in time,
+PureViewer starts with a 480 × 280 logical-pixel fallback. Recursive
+launches open at the fallback size while discovery runs, including when
+the sole input is a file. After the first successful decode, the viewer
+requests a size for the actual monitor when its size is known. The
+compositor controls the final size and may retain the initial one.
 
 On macOS, AppKit clips the full-size window content at the native rounded
 corners. The window hides the title and window buttons. macOS can report
@@ -145,13 +146,21 @@ the final window closes.
 
 ### Selection discovery
 
-Finder requests, multiple CLI paths and drops resolve off the UI thread, with up to two
-discovery workers per window. A replacement can start while one older scan
-waits on the filesystem. If both workers are busy, only the newest selection
-queues. A superseded scan stops at its next filesystem boundary and its
-result is discarded. Calls already blocked in the operating system may
-still delay a queued selection until a worker frees up. Native Wayland
-drops use local file URIs and keep the 64 KiB transfer limit.
+Finder requests, recursive CLI launches, multiple CLI paths and drops resolve
+off the UI thread, with up to two discovery workers and one pending request
+per window.
+A replacement can start while one older scan waits on the filesystem. If
+both workers are busy, the pending slot holds the newest request. A
+superseded scan stops at its next filesystem boundary and its result is
+discarded. Calls already blocked in the operating system may still delay a
+queued selection until a worker frees up.
+
+Each discovery worker returns one ordered result. It retains discovered
+paths and entries waiting on the traversal stack, with no fixed entry cap.
+Recursive traversal rechecks a child directory's type before opening it.
+The walk reflects the filesystem as it reads it, so filtering and opening
+can see different states during concurrent changes. Native Wayland drops
+use local file URIs and keep the 64 KiB transfer limit.
 
 ## Window transparency
 

@@ -1,4 +1,4 @@
-use crate::OpenPaths;
+use crate::{Depth, OpenPaths};
 use eframe::egui;
 use objc2_foundation::NSAppleEventDescriptor as Descriptor;
 use std::cell::{OnceCell, RefCell};
@@ -29,10 +29,11 @@ fn selection(list: &Descriptor) -> Option<OpenPaths> {
             .fileURLValue()?
             .to_file_path()
     });
-    Some(OpenPaths {
-        first: paths.next()??,
-        remaining: paths.collect::<Option<_>>()?,
-    })
+    Some(OpenPaths::new(
+        paths.next()??,
+        paths.collect::<Option<_>>()?,
+        Depth::Shallow,
+    ))
 }
 
 pub fn take_requests() -> Vec<OpenPaths> {
@@ -96,10 +97,13 @@ mod tests {
         }
 
         let paths = selection(&list).unwrap();
-        assert_eq!(paths.first, PathBuf::from(names[0]));
         assert_eq!(
-            paths.remaining,
-            names[1..].iter().map(PathBuf::from).collect::<Vec<_>>()
+            paths,
+            OpenPaths::new(
+                names[0].into(),
+                names[1..].iter().map(PathBuf::from).collect(),
+                Depth::Shallow,
+            )
         );
     }
 }

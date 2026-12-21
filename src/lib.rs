@@ -1,3 +1,4 @@
+pub mod discovery;
 pub mod preferences;
 
 // Cargo bundles the C JPEG adapter in this library. Keep its codec dependency

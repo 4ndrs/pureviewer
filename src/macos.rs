@@ -86,7 +86,7 @@ impl eframe::App for Windows {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{OpenPaths, ViewerConfig, memory, session::Session};
+    use crate::{Depth, OpenPaths, ViewerConfig, memory, session::Session};
     use eframe::{
         App,
         egui::{self, ViewportCommand, ViewportId},
@@ -121,10 +121,7 @@ mod tests {
     }
 
     fn open(path: &str) {
-        crate::finder::enqueue(OpenPaths {
-            first: path.into(),
-            remaining: vec![],
-        });
+        crate::finder::enqueue(OpenPaths::new(path.into(), vec![], Depth::Shallow));
     }
 
     #[test]
