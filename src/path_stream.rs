@@ -16,7 +16,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-const PENDING_RECORDS: usize = 128;
+const MAX_PENDING_BATCHES: usize = 128;
+const MAX_PATHS_PER_BATCH: usize = 32;
+const PATHS_PER_FRAME: usize = 128;
 
 pub struct PathStream {
     records: mpsc::Receiver<Message>,
@@ -40,7 +42,7 @@ impl PathStream {
         separator: u8,
         reader: impl FnOnce() -> R + Send + 'static,
     ) -> Self {
-        let (sender, records) = mpsc::sync_channel(PENDING_RECORDS);
+        let (sender, records) = mpsc::sync_channel(MAX_PENDING_BATCHES);
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let ctx = ctx.clone();
@@ -74,9 +76,12 @@ impl PathStream {
         session: &mut Result<Option<Session>, LoadError>,
     ) -> bool {
         let mut appended = false;
-        for _ in 0..PENDING_RECORDS {
+        let mut received = 0;
+        // Finish the last batch, then give input and rendering a turn.
+        while received < PATHS_PER_FRAME {
             let end = match self.records.try_recv() {
                 Ok(Message::Entries(entries)) => {
+                    received += entries.len();
                     if let Ok(current) = session {
                         if let Some(current) = current {
                             current.append(entries);
@@ -152,8 +157,10 @@ fn read_paths(
         let Ok(entries) = SelectionEntries::expand(path, true, cancelled) else {
             break; // The selection was cancelled.
         };
-        if !entries.is_empty() && !publish(entries) {
-            break;
+        for batch in entries.into_batches(MAX_PATHS_PER_BATCH) {
+            if cancelled.load(Ordering::Relaxed) || !publish(batch) {
+                return Ok(());
+            }
         }
     }
     Ok(())
@@ -257,6 +264,35 @@ mod tests {
             assert!(advance(&ctx, &mut session));
         }
         assert_eq!(session.current(), Path::new(&names[0]));
+    }
+
+    #[test]
+    fn large_directory_record_is_delivered_progressively_in_natural_order() {
+        let ctx = egui::Context::default();
+        let directory = tempfile::tempdir().unwrap();
+        let images = (0..256)
+            .map(|number| directory.path().join(format!("image{number}.png")))
+            .collect::<Vec<_>>();
+        for path in images.iter().rev() {
+            std::fs::write(path, b"corrupt").unwrap();
+        }
+        let record = directory.path().as_os_str().as_encoded_bytes().to_vec();
+        let mut stream = PathStream::start(&ctx, b'\n', move || Cursor::new(record));
+        let mut session = Ok(None);
+        receive(&mut stream, &ctx, &mut session);
+        let viewing = session.as_mut().unwrap().as_mut().unwrap();
+        assert_eq!(viewing.current(), images[0]);
+        assert_ne!(viewing.neighbors(1, 0), vec![images[255].clone()]);
+        assert!(advance(&ctx, viewing));
+        while !stream.finished() {
+            receive(&mut stream, &ctx, &mut session);
+        }
+        let mut viewing = session.unwrap().unwrap();
+        for path in &images[1..] {
+            assert_eq!(viewing.current(), path);
+            assert!(advance(&ctx, &mut viewing));
+        }
+        assert_eq!(viewing.current(), images[0]);
     }
 
     fn advance(ctx: &egui::Context, session: &mut Session) -> bool {

@@ -92,12 +92,20 @@ impl SelectionEntries {
         }
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn into_batches(self, max_size: usize) -> impl Iterator<Item = Self> {
+        let mut entries = self.0.into_iter();
+        std::iter::from_fn(move || {
+            let batch = entries.by_ref().take(max_size).collect::<Vec<_>>();
+            (!batch.is_empty()).then_some(Self(batch))
+        })
     }
 
     pub fn into_session(self) -> Option<Session> {
-        if self.is_empty() {
+        if self.0.is_empty() {
             return None;
         }
         let mut session = Session {

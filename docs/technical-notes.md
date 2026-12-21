@@ -112,3 +112,11 @@ The **Transparent** background asks the compositor to show what is behind
 the viewer. A framebuffer without alpha displays black and preserves the
 saved setting. Wayland compositor rules for blur and fullscreen can change
 what shows through. PureViewer leaves those rules to the compositor.
+
+## Progressive stdin
+
+Stdin path reads and shallow directory expansion run on a worker. A directory
+is sorted before its paths are emitted in bounded batches. The viewer drains
+batches within a per-frame path budget, then repaints to continue. With
+neighbor prefetch enabled, the existing neighbor lookup can scan past many
+repeated paths while looking for distinct neighbors in a large selection.
