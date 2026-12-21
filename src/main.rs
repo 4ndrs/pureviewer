@@ -401,7 +401,12 @@ impl Viewer {
                 Some(menu::Action::Close) => self.recent.close_window(ctx),
                 Some(menu::Action::Animation(command)) => self.loader.command(command),
                 Some(menu::Action::Rotate(turn)) => session.turn(turn),
-                None => session.handle_turns(ctx),
+                None => {
+                    if !menu_was_open && !self.menu.is_open() && self.loader.playing().is_some() {
+                        menu::animation_shortcuts(ctx, |command| self.loader.command(command));
+                    }
+                    session.handle_turns(ctx);
+                }
             }
         } else if let Ok(Some(session)) = &mut self.session
             && (self.gallery.visible

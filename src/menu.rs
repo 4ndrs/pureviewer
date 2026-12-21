@@ -59,6 +59,36 @@ fn pointer_tracking(event: &egui::Event) -> bool {
     )
 }
 
+pub fn animation_shortcuts(ctx: &Context, mut apply: impl FnMut(Command)) {
+    if ctx.wants_keyboard_input()
+        || egui::Popup::is_any_open(ctx)
+        || ctx.memory(|m| m.top_modal_layer().is_some())
+    {
+        return;
+    }
+    ctx.input(|i| {
+        for event in &i.events {
+            if let egui::Event::Key {
+                key,
+                pressed: true,
+                repeat: false,
+                modifiers,
+                ..
+            } = event
+                && modifiers.is_none()
+            {
+                apply(match key {
+                    Key::Space => Command::Toggle,
+                    Key::Home => Command::Restart,
+                    Key::Comma => Command::Back,
+                    Key::Period => Command::Forward,
+                    _ => continue,
+                });
+            }
+        }
+    })
+}
+
 pub fn file_info_shortcut(ctx: &Context) -> bool {
     !ctx.wants_keyboard_input()
         && !egui::Popup::is_any_open(ctx)
@@ -247,37 +277,6 @@ impl Menu {
             self.option_selected = 0;
         }
         let Some(pos) = self.position else {
-            if matches!(mode, Mode::Animated(..))
-                && !ctx.wants_keyboard_input()
-                && !egui::Popup::is_any_open(ctx)
-                && ctx.memory(|m| m.top_modal_layer().is_none())
-                && let Some(command) = ctx.input(|i| {
-                    i.events.iter().find_map(|e| {
-                        let egui::Event::Key {
-                            key,
-                            pressed: true,
-                            repeat: false,
-                            modifiers,
-                            ..
-                        } = e
-                        else {
-                            return None;
-                        };
-                        if !modifiers.is_none() {
-                            return None;
-                        }
-                        Some(match key {
-                            Key::Space => Command::Toggle,
-                            Key::Home => Command::Restart,
-                            Key::Comma => Command::Back,
-                            Key::Period => Command::Forward,
-                            _ => return None,
-                        })
-                    })
-                })
-            {
-                return Some(Action::Animation(command));
-            }
             return (!empty && file_info_shortcut(ctx)).then_some(Action::ToggleFileInfo);
         };
         self.selected = self.selected.min(items.len() - 1);
@@ -1190,6 +1189,11 @@ mod tests {
                         Mode::Animated(Sort::Original, true),
                         (Background::Black, [0; 3]),
                     );
+                    if action.is_none() && !menu.is_open() {
+                        animation_shortcuts(ctx, |command| {
+                            action = Some(Action::Animation(command))
+                        });
+                    }
                 },
             );
             action

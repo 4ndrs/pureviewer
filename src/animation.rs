@@ -121,6 +121,10 @@ pub fn first(
 use std::time::Instant;
 
 struct Clock {
+    // Relative to the last presented frame. Resolve wraps one result at a
+    // time because a progressive decoder may not know the frame count yet.
+    steps: i64,
+    restarting: bool,
     animation: Animation,
     index: usize,
     last: bool,
@@ -134,6 +138,8 @@ impl Clock {
     fn new(animation: Animation, now: Instant) -> Self {
         Self {
             animation,
+            steps: 0,
+            restarting: false,
             index: 0,
             last: false,
             playing: true,
@@ -161,6 +167,11 @@ impl Clock {
             && let gif::Repeat::Finite(n) = &mut self.repeats
         {
             *n = n.saturating_sub(1);
+        }
+        if self.restarting {
+            self.restarting = false;
+        } else {
+            self.steps -= self.steps.signum();
         }
         self.index = index;
         self.last = last;
@@ -330,28 +341,37 @@ impl Clock {
     fn forward(&self) -> Target {
         Target::Index(if self.last { 0 } else { self.index + 1 })
     }
-    fn command(&mut self, command: Command, now: Instant) -> Option<Target> {
+    fn forced(&self) -> Option<Target> {
+        if self.restarting {
+            return Some(Target::Index(0));
+        }
+        match self.steps.signum() {
+            1 => Some(self.forward()),
+            -1 => Some(
+                self.index
+                    .checked_sub(1)
+                    .map_or(Target::Last, Target::Index),
+            ),
+            _ => None,
+        }
+    }
+    fn command(&mut self, command: Command, now: Instant) {
         match command {
             Command::Toggle if !(self.last && self.repeats == gif::Repeat::Finite(0)) => {
                 self.wait(now, false);
                 self.playing = !self.playing;
                 self.since = self.playing.then_some(now);
-                None
             }
             Command::Restart | Command::Toggle => {
                 *self = Self::new(self.animation, now);
-                Some(Target::Index(0))
+                self.restarting = true;
             }
             Command::Back | Command::Forward => {
                 self.playing = false;
                 self.since = None;
-                Some(if command == Command::Forward {
-                    self.forward()
-                } else {
-                    self.index
-                        .checked_sub(1)
-                        .map_or(Target::Last, Target::Index)
-                })
+                self.steps =
+                    self.steps
+                        .saturating_add(if command == Command::Forward { 1 } else { -1 });
             }
         }
     }
@@ -360,7 +380,6 @@ impl Clock {
 use std::sync::{Arc, mpsc};
 pub struct Playback {
     clock: Clock,
-    forced: Option<Target>,
     pending: Option<Target>,
     requests: mpsc::Sender<Target>,
     results: mpsc::Receiver<Ready>,
@@ -408,7 +427,6 @@ impl Playback {
         });
         Self {
             clock: Clock::new(animation, now),
-            forced: None,
             pending: None,
             requests,
             results,
@@ -422,9 +440,7 @@ impl Playback {
         self.clock.playing
     }
     pub fn command(&mut self, command: Command, now: Instant) {
-        if let Some(target) = self.clock.command(command, now) {
-            self.forced = Some(target);
-        }
+        self.clock.command(command, now);
     }
     // There is at most one outstanding request. Keep the decoded frame on
     // the channel until its deadline, even when other input wakes the GUI.
@@ -439,9 +455,9 @@ impl Playback {
         if minimized {
             return Ok(());
         }
-        let target = self.forced.unwrap_or_else(|| self.clock.forward());
+        let target = self.clock.forced().unwrap_or_else(|| self.clock.forward());
         if let Some(pending) = self.pending {
-            if target == pending && self.forced.is_none() {
+            if target == pending && self.clock.forced().is_none() {
                 let Some(wait) = wait else { return Ok(()) };
                 if !wait.is_zero() {
                     ctx.request_repaint_after(wait);
@@ -455,17 +471,16 @@ impl Playback {
             };
             self.pending = None;
             if pending == target {
-                self.forced = None;
                 self.clock
                     .present(ready.index, ready.last, ready.delay, now);
                 texture.set(ready.image, egui::TextureOptions::LINEAR);
             }
         }
-        if self.forced.is_some() || self.clock.playing {
-            let target = self.forced.unwrap_or_else(|| self.clock.forward());
+        if self.clock.forced().is_some() || self.clock.playing {
+            let target = self.clock.forced().unwrap_or_else(|| self.clock.forward());
             self.requests.send(target).map_err(|_| Failure::Invalid)?;
             self.pending = Some(target);
-            if self.forced.is_none() {
+            if self.clock.forced().is_none() {
                 ctx.request_repaint_after(self.clock.remaining);
             }
         }

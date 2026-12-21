@@ -123,17 +123,28 @@ fn commands_pause_step_wrap_resume_and_restart() {
         },
         now,
     );
-    assert_eq!(clock.command(Command::Back, now), Some(Target::Last));
+    clock.command(Command::Back, now);
+    assert_eq!(clock.forced(), Some(Target::Last));
+    // The last frame hasn't arrived when the opposite step is requested.
+    clock.command(Command::Forward, now + Duration::from_millis(5));
+    assert_eq!(clock.forced(), None);
+    assert!(!clock.playing);
+    clock.command(Command::Back, now);
+    assert_eq!(clock.forced(), Some(Target::Last));
     assert!(!clock.playing);
     clock.present(3, true, Duration::from_secs(1), now);
-    assert_eq!(clock.command(Command::Forward, now), Some(Target::Index(0)));
+    clock.command(Command::Forward, now);
+    assert_eq!(clock.forced(), Some(Target::Index(0)));
     assert!(!clock.playing);
     clock.present(0, false, Duration::from_secs(1), now);
-    assert_eq!(clock.command(Command::Toggle, now), None);
+    clock.command(Command::Toggle, now);
+    assert_eq!(clock.forced(), None);
     assert!(clock.playing);
-    assert_eq!(clock.command(Command::Forward, now), Some(Target::Index(1)));
+    clock.command(Command::Forward, now);
+    assert_eq!(clock.forced(), Some(Target::Index(1)));
     assert!(!clock.playing);
-    assert_eq!(clock.command(Command::Restart, now), Some(Target::Index(0)));
+    clock.command(Command::Restart, now);
+    assert_eq!(clock.forced(), Some(Target::Index(0)));
     assert!(clock.playing);
 }
 #[test]
@@ -246,4 +257,69 @@ fn viewer_uploads_two_passes_then_stops_and_restart_reuses_the_same_texture() {
     }
     assert!(uploads.iter().all(|id| *id == uploads[0]));
     assert_eq!(loader.playing(), Some(true));
+}
+
+#[test]
+fn rapid_steps_in_one_input_batch_advance_for_each_tap() {
+    check_steps(
+        &[egui::Key::Period, egui::Key::Period],
+        &[egui::Color32::BLUE, egui::Color32::RED],
+    );
+}
+
+#[test]
+fn opposite_steps_before_presentation_cancel_even_at_the_start() {
+    // The following forward step must start from the original first frame.
+    check_steps(
+        &[egui::Key::Comma, egui::Key::Period, egui::Key::Period],
+        &[egui::Color32::RED, egui::Color32::GREEN],
+    );
+}
+
+fn check_steps(keys: &[egui::Key], expected: &[egui::Color32]) {
+    use egui::{Event, Key};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("steps.gif");
+    std::fs::write(&path, sample(gif::Repeat::Infinite)).unwrap();
+    let ctx = egui::Context::default();
+    let mut viewer = crate::ViewerConfig {
+        store: None,
+        budget: Budget::new(1 << 20),
+        prefetch: [0; 2],
+        alpha: false,
+    }
+    .viewer(&ctx, egui::ViewportId::ROOT);
+    viewer.session = Ok(Some(crate::session::Session::single_file(path)));
+    let mut draw = |keys: &[Key]| {
+        let mut raw = egui::RawInput::default();
+        for &key in keys {
+            for pressed in [true, false] {
+                raw.events.push(Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Default::default(),
+                });
+            }
+        }
+        let out = ctx.run(raw, |ctx| viewer.draw(ctx, None));
+        out.textures_delta.set.into_iter().find_map(|(_, delta)| {
+            let egui::ImageData::Color(image) = delta.image;
+            (image.size == [2, 1]).then(|| image.pixels.clone())
+        })
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while draw(&[]).is_none() {
+        assert!(Instant::now() < deadline);
+    }
+    let mut pixels = draw(keys);
+    while pixels.as_deref() != Some(expected) {
+        assert!(
+            Instant::now() < deadline,
+            "steps {keys:?} did not reach {expected:?}"
+        );
+        pixels = draw(&[]);
+    }
+    assert_eq!(viewer.loader.playing(), Some(false));
 }
