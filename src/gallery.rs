@@ -97,6 +97,8 @@ impl Gallery {
             tiles: Tiles {
                 budget,
                 edge: 0,
+                order: None,
+                visible: 0..0,
                 active: Vec::new(),
                 loaded: Default::default(),
                 retired: Vec::new(),
@@ -405,6 +407,8 @@ impl Drop for Active {
 struct Tiles {
     budget: Budget,
     edge: u32,
+    order: Option<u64>,
+    visible: Range<usize>,
     active: Vec<Active>,
     loaded: HashMap<usize, Tile>,
     retired: Vec<(u64, Reservation)>,
@@ -412,22 +416,48 @@ struct Tiles {
 
 impl Tiles {
     fn keep(&mut self, ctx: &egui::Context, visible: Range<usize>) {
+        if self.visible == visible {
+            return;
+        }
         for job in &self.active {
             if !visible.contains(&job.index) {
                 job.cancelled.store(true, Ordering::Relaxed);
             }
         }
-        self.loaded.retain(|index, entry| {
-            if visible.contains(index) {
-                return true;
+        self.visible = visible;
+        // Never start offscreen work. Keep nearby results from previous pages
+        // within one eighth of the shared budget, capped at 64 MiB per window.
+        let allowance = if self.visible.is_empty() {
+            0
+        } else {
+            (self.budget.limit() / 8).min(64 << 20)
+        };
+        self.trim(ctx, allowance);
+    }
+
+    fn trim(&mut self, ctx: &egui::Context, mut allowance: u64) {
+        let middle = self.visible.start + self.visible.len() / 2;
+        let mut hidden: Vec<_> = self
+            .loaded
+            .keys()
+            .copied()
+            .filter(|n| !self.visible.contains(n))
+            .collect();
+        hidden.sort_unstable_by_key(|n| (n.abs_diff(middle), *n));
+        for (rank, index) in hidden.into_iter().enumerate() {
+            if let Tile::Image(_, hold) = &self.loaded[&index]
+                && rank < 256
+                && hold.bytes() <= allowance
+            {
+                allowance -= hold.bytes();
+                continue;
             }
-            // The renderer applies frees after painting the current frame.
-            if let Tile::Image(_, hold) = std::mem::replace(entry, Tile::Failed) {
+            // Texture frees take effect after painting this frame.
+            if let Some(Tile::Image(_, hold)) = self.loaded.remove(&index) {
                 self.retired.push((ctx.cumulative_frame_nr(), hold));
                 ctx.request_repaint();
             }
-            false
-        });
+        }
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
@@ -464,7 +494,8 @@ impl Tiles {
     ) {
         let max_side = ctx.input(|i| i.max_texture_side);
         let edge = edge.min(max_side as u32);
-        if edge != self.edge {
+        if edge != self.edge || self.order != Some(session.order_id) {
+            self.order = Some(session.order_id);
             self.keep(ctx, 0..0);
             self.edge = edge;
         }
@@ -487,7 +518,10 @@ impl Tiles {
                 .clone()
                 .find(|i| matches!(self.loaded.get(i), Some(Tile::Retry)))
         {
-            self.start(ctx, session, index, max_side, true);
+            self.trim(ctx, 0);
+            if self.retired.is_empty() {
+                self.start(ctx, session, index, max_side, true);
+            }
             return;
         }
         for index in visible {

@@ -111,7 +111,10 @@ for release-candidate results.
 5. Scroll rapidly through large local and Samba collections including
    oversized images. Record peak memory and responsiveness. Toggle views,
    replace the session by dropping a file, and quit while work is pending.
-   Check for stale results, missing retries and delays after a share recovers.
+   Scroll back one page and check for immediate reuse of nearby thumbnails.
+   Compare time to the first visible cells and to a complete grid. Check for
+   stale results, missing retries and delays after a share recovers. With
+   multiple windows, record combined peak memory and repeat after closing one.
 6. In a floating gallery window, hold Command on macOS or Alt on Linux
    and left-drag from a thumbnail, then from blank space. The window should
    move both times. Release the modifier before the button and verify the

@@ -529,3 +529,104 @@ fn gallery_loads_other_visible_images_while_a_read_is_blocked() {
     assert!(!v.gallery.visible);
     drop(writer);
 }
+
+fn gallery_page(ctx: &egui::Context, v: &mut Viewer, pages: f32) -> egui::FullOutput {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(256., 256.),
+        )),
+        events: vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Page,
+            delta: egui::vec2(0., pages),
+            modifiers: Default::default(),
+        }],
+        ..Default::default()
+    };
+    ctx.run(input, |ctx| v.draw(ctx, None))
+}
+
+fn wait_for_gallery_texture(ctx: &egui::Context, v: &mut Viewer, edge: usize) -> egui::TextureId {
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let out = gallery_page(ctx, v, 0.);
+        if let Some((id, _)) = out
+            .textures_delta
+            .set
+            .into_iter()
+            .find(|(_, d)| d.image.size() == [edge; 2])
+        {
+            return id;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "no {edge} px gallery texture uploaded"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn gallery_reuses_a_loaded_thumbnail_on_return_and_frees_offscreen_images_on_exit() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let path = PathBuf::from("tests/images/corners-rotate.png");
+    v.session = OpenPaths::new(path.clone(), vec![path], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    v.gallery.visible = true;
+    let first = wait_for_gallery_texture(&ctx, &mut v, 2);
+    let away = gallery_page(&ctx, &mut v, -1.);
+    assert!(!away.textures_delta.free.contains(&first));
+    let second = wait_for_gallery_texture(&ctx, &mut v, 2);
+    let back = gallery_page(&ctx, &mut v, 1.);
+    assert!(
+        back.shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Mesh(mesh) if mesh.texture_id==first))
+    );
+    let out = ctx.run(
+        egui::RawInput {
+            events: vec![Event::Key {
+                key: Key::Enter,
+                pressed: true,
+                repeat: false,
+                physical_key: None,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        },
+        |ctx| v.draw(ctx, None),
+    );
+    for id in [first, second] {
+        assert!(out.textures_delta.free.contains(&id));
+    }
+}
+
+#[test]
+fn gallery_evicts_hidden_textures_before_retrying_a_visible_budget_miss() {
+    let dir = tempfile::tempdir().unwrap();
+    let small = dir.path().join("small.bmp");
+    let large = dir.path().join("large.bmp");
+    image::RgbaImage::new(256, 256).save(&small).unwrap();
+    image::RgbaImage::new(512, 512).save(&large).unwrap();
+    // A cached 256 px thumbnail fits the 512 KiB reuse allowance. The next
+    // image needs the entire 4 MiB budget for its full decode.
+    let ctx = egui::Context::default();
+    let config = ViewerConfig {
+        store: None,
+        budget: memory::Budget::new(4 << 20),
+        prefetch: [0; 2],
+        alpha: false,
+    };
+    let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+    v.session = OpenPaths::new(small, vec![large], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    v.gallery.visible = true;
+    let first = wait_for_gallery_texture(&ctx, &mut v, 256);
+    let away = gallery_page(&ctx, &mut v, -1.);
+    assert!(!away.textures_delta.free.contains(&first));
+    let large = wait_for_gallery_texture(&ctx, &mut v, 256);
+    assert_ne!(first, large);
+}
