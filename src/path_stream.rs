@@ -37,7 +37,7 @@ impl PathStream {
         Self::start(ctx, separator, || io::stdin().lock())
     }
 
-    fn start<R: BufRead>(
+    pub(super) fn start<R: BufRead>(
         ctx: &egui::Context,
         separator: u8,
         reader: impl FnOnce() -> R + Send + 'static,
@@ -45,13 +45,12 @@ impl PathStream {
         let (sender, records) = mpsc::sync_channel(MAX_PENDING_BATCHES);
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
-        let ctx = ctx.clone();
-        let viewport = ctx.viewport_id();
+        let repaint = crate::window::Repaint::current(ctx);
         std::thread::spawn(move || {
             let publish = |message| {
                 let sent = sender.send(message).is_ok();
                 if sent {
-                    ctx.request_repaint_of(viewport);
+                    repaint.request();
                 }
                 sent
             };

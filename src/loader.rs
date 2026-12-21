@@ -33,6 +33,7 @@ fn start_decode(
 ) -> Receiver<Decoded> {
     let (tx, rx) = std::sync::mpsc::channel();
     let max_side = ctx.input(|input| input.max_texture_side);
+    let repaint = crate::window::Repaint::current(&ctx);
     std::thread::spawn(move || {
         let result = std::panic::catch_unwind(|| {
             let result = match task {
@@ -55,7 +56,7 @@ fn start_decode(
         })
         .unwrap_or_else(|_| Err(LoadError::new(&path, "Could not decode image")));
         if tx.send(result).is_ok() {
-            ctx.request_repaint();
+            repaint.request();
         }
     });
     rx
@@ -220,7 +221,7 @@ impl Prefetch {
 }
 
 pub struct Loader {
-    start: Box<dyn Fn(PathBuf, Option<PrefetchTask>) -> Receiver<Decoded>>,
+    start: Box<dyn Fn(PathBuf, Option<PrefetchTask>) -> Receiver<Decoded> + Send>,
     request_id: u64,
     wanted: Option<Request>,
     active: Option<ForegroundJob>,
@@ -248,7 +249,7 @@ impl Loader {
     }
 
     fn with_workers(
-        start: impl Fn(PathBuf, Option<PrefetchTask>) -> Receiver<Decoded> + 'static,
+        start: impl Fn(PathBuf, Option<PrefetchTask>) -> Receiver<Decoded> + Send + 'static,
     ) -> Self {
         Self {
             start: Box::new(start),

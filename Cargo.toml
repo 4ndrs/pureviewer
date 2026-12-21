@@ -19,7 +19,7 @@ wayland-client = { version = "0.31", features = ["system"] }
 winit = { version = "0.30", default-features = false, features = ["wayland", "rwh_06"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSAppleEventDescriptor", "NSURL"] }
 
 [build-dependencies]
 cc = "1"
