@@ -28,6 +28,7 @@ pub struct Recent {
     changes: Sender<Change>,
     snapshots: Receiver<HistoryUpdate>,
     pending_privacy: bool,
+    pending_records: usize,
     closing: bool,
     privacy_error: bool,
     store: Option<Store>,
@@ -62,6 +63,7 @@ impl Recent {
             changes,
             snapshots: updates,
             pending_privacy: false,
+            pending_records: 0,
             closing: false,
             privacy_error: false,
             store,
@@ -78,6 +80,9 @@ impl Recent {
         let mut close_flushed = false;
         for update in self.snapshots.try_iter() {
             close_flushed |= update.close_flushed;
+            if update.record_finished {
+                self.pending_records -= 1;
+            }
             if let Some(success) = update.privacy_saved {
                 self.pending_privacy = false;
                 self.privacy_error = !success;
@@ -93,9 +98,7 @@ impl Recent {
         if !showing_empty {
             self.thumbnails.reset(frame);
         }
-        if ctx.input(|input| input.viewport().close_requested())
-            && (self.pending_privacy || self.closing)
-        {
+        if ctx.input(|input| input.viewport().close_requested()) && self.has_pending_writes() {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             self.queue_close();
         }
@@ -128,11 +131,15 @@ impl Recent {
     }
 
     pub fn close_window(&mut self, ctx: &egui::Context) {
-        if self.pending_privacy || self.closing {
+        if self.has_pending_writes() {
             self.queue_close();
         } else {
             ctx.send_viewport_cmd(egui::ViewportCommand::Close);
         }
+    }
+
+    fn has_pending_writes(&self) -> bool {
+        self.pending_privacy || self.pending_records != 0 || self.closing
     }
 
     fn queue_close(&mut self) {
@@ -176,9 +183,13 @@ impl Recent {
         self.presented = Some((order, path.to_owned()));
         if !self.closing && (self.enabled() || self.pending_privacy) {
             let generation = (!self.pending_privacy).then_some(self.history.generation);
-            let _ = self
+            if self
                 .changes
-                .send(Change::Record(generation, path.to_owned()));
+                .send(Change::Record(generation, path.to_owned()))
+                .is_ok()
+            {
+                self.pending_records += 1;
+            }
         }
     }
 
@@ -236,6 +247,7 @@ struct HistoryUpdate {
     history: History,
     privacy_saved: Option<bool>,
     close_flushed: bool,
+    record_finished: bool,
 }
 
 fn run_history_worker(
@@ -246,26 +258,27 @@ fn run_history_worker(
 ) {
     let mut after_change = None;
     loop {
-        let privacy = match requests.recv_timeout(Duration::from_secs(1)) {
+        let (privacy, record_finished) = match requests.recv_timeout(Duration::from_secs(1)) {
             Ok(Change::Record(generation, path)) => {
                 if let Some(generation) = generation.or(after_change)
                     && let Err(error) = store.record_recent(generation, &path)
                 {
                     eprintln!("Cannot record PureViewer recent image: {error}");
                 }
-                None
+                (None, true)
             }
-            Ok(Change::Clear) => Some(store.clear_history()),
-            Ok(Change::Enable(enabled)) => Some(store.set_history_generation(enabled)),
+            Ok(Change::Clear) => (Some(store.clear_history()), false),
+            Ok(Change::Enable(enabled)) => (Some(store.set_history_generation(enabled)), false),
             Ok(Change::FinishClose) => {
                 publish(HistoryUpdate {
                     history: observed.clone(),
                     privacy_saved: None,
                     close_flushed: true,
+                    record_finished: false,
                 });
                 continue;
             }
-            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Timeout) => (None, false),
             Err(RecvTimeoutError::Disconnected) => return,
         };
         if let Some(result) = &privacy {
@@ -275,12 +288,13 @@ fn run_history_worker(
             }
         }
         let current = store.history().unwrap_or_default();
-        if privacy.is_some() || current != observed {
+        if privacy.is_some() || record_finished || current != observed {
             observed = current.clone();
             publish(HistoryUpdate {
                 history: current,
                 privacy_saved: privacy.map(|result| result.is_ok()),
                 close_flushed: false,
+                record_finished,
             });
         }
     }
@@ -447,6 +461,37 @@ fn thumbnail(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn closing_waits_for_a_pending_record_without_a_privacy_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("preferences.toml"));
+        let path = dir.path().join("last-viewed.png");
+        let ctx = egui::Context::default();
+        let mut recent = Recent::new(&ctx, Budget::new(1024), Ok(store.clone()));
+        let close_sent = |output: &egui::FullOutput| {
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close)
+        };
+        store
+            .with_history_enabled(|| {
+                let frame = ctx.run(Default::default(), |ctx| {
+                    recent.present(1, &path);
+                    recent.close_window(ctx);
+                });
+                assert!(!close_sent(&frame));
+                Ok(())
+            })
+            .unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !close_sent(&ctx.run(Default::default(), |ctx| recent.update(ctx, false))) {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(store.history().unwrap().paths, [path]);
+    }
 
     #[test]
     fn closing_waits_for_clear_and_keeps_only_images_first_painted_after_it() {
