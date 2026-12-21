@@ -12,11 +12,16 @@ pub struct Picker {
 }
 
 impl Picker {
-    pub fn show<F>(&mut self, ctx: &Context, pick: impl FnOnce() -> F) -> Option<PathBuf>
+    pub fn show<F>(
+        &mut self,
+        ctx: &Context,
+        menu_active: bool,
+        pick: impl FnOnce() -> F,
+    ) -> Option<PathBuf>
     where
         F: Future<Output = Option<PathBuf>> + Send + 'static,
     {
-        if prompt(ctx) && self.pending.is_none() {
+        if prompt(ctx, menu_active) && self.pending.is_none() {
             self.pending = Some(Box::pin(pick()));
         }
         let pending = self.pending.as_mut()?;
@@ -34,7 +39,7 @@ impl Picker {
     }
 }
 
-fn prompt(ctx: &Context) -> bool {
+fn prompt(ctx: &Context, menu_active: bool) -> bool {
     let mut open = ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::O));
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
@@ -49,8 +54,9 @@ fn prompt(ctx: &Context) -> bool {
             let response = ui
                 .interact(prompt, ui.id().with("open"), egui::Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            open |= response.clicked();
-            if !prompt.contains(ui.input(|i| i.pointer.interact_pos().unwrap_or_default())) {
+            open |= !menu_active && response.clicked();
+            if !menu_active && ui.rect_contains_pointer(bounds) && !ui.rect_contains_pointer(prompt)
+            {
                 crate::placeholder::drag_window(ctx);
             }
             let painter = ui.painter();
@@ -124,7 +130,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    path = picker.show(ctx, || {
+                    path = picker.show(ctx, false, || {
                         calls += 1;
                         let mut pending = calls == 1;
                         let selected = calls == 2;

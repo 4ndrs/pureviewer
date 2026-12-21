@@ -13,6 +13,9 @@ Install a current stable Rust toolchain and a C compiler.
   USE flag. For the file picker, run an XDG desktop portal with a
   file chooser backend or install Zenity as a fallback.
 
+Oversized JPEG fallback compiles the vendored MozJPEG C sources as part of
+the Cargo build. A separate JPEG library and NASM are unnecessary.
+
 From the repository root, build and install for your user account. Add
 `$HOME/.local/bin` to your shell's `PATH`.
 

@@ -3,6 +3,7 @@ use crate::{
     session::{SelectionEntries, Session},
 };
 use eframe::egui;
+use pureviewer::discovery::Depth;
 use std::{
     ffi::OsString,
     io::{self, BufRead},
@@ -149,7 +150,7 @@ fn read_paths(
             continue;
         }
         let path = OsString::from_vec(record).into();
-        let Ok(entries) = SelectionEntries::expand(path, true, cancelled) else {
+        let Ok(entries) = SelectionEntries::expand(path, Depth::Shallow, true, cancelled) else {
             break; // The selection was cancelled.
         };
         for batch in entries.into_batches(MAX_PATHS_PER_BATCH) {
@@ -314,6 +315,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         std::fs::write(dir.path().join("z10.png"), b"corrupt").unwrap();
         std::fs::write(dir.path().join("z2.png"), b"corrupt").unwrap();
+        std::fs::create_dir(dir.path().join("nested")).unwrap();
+        std::fs::write(dir.path().join("nested/skip.png"), b"corrupt").unwrap();
         let mut bytes = b"before.png\n".to_vec();
         bytes.extend(dir.path().as_os_str().as_encoded_bytes());
         bytes.extend(b"\nafter.png");

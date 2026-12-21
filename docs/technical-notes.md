@@ -31,12 +31,27 @@ placeholder. See [build dependencies](install.md#build-from-source).
 
 The preferences store also validates `remember_recent_images` (defaults
 to `true`) and `thumbnail_size` (defaults to 256 and accepts 128, 192, 256,
-320, 384, or 512 logical pixels). These keys are reserved for recent images
-and a thumbnail gallery. The viewer currently stores preferences only.
+320, 384, or 512 logical pixels). The latter is reserved for the gallery.
 Store API writes take a lock in the preferences directory, validate the
-current preferences, and atomically replace the TOML file. The API
-reads the file on each access. Invalid preferences block API writes and
-the history callback until the file is corrected.
+current preferences, and atomically replace the TOML file. Invalid preferences
+block API writes and history recording until corrected.
+
+The recent-image list is a separate local file. It stores absolute native
+path bytes and a generation used to reject records queued before clear or
+disable. Preference changes and history updates share the same lock across
+processes. Concurrent views are ordered by when their history writes acquire
+the lock. The history file stores paths without per-image view timestamps.
+Running windows check for history changes approximately once per second.
+File availability and thumbnail decoding run on a worker. Before publishing
+each thumbnail the worker checks that its path and history generation are
+still current. A stalled filesystem call can delay other thumbnails while
+the picker and drop target remain usable. Thumbnail decoding can reserve at
+most a quarter of the process image budget, capped at 128 MiB. A filesystem
+call stalled during decoding can retain that reservation until it returns.
+Existing files that cannot safely produce a thumbnail get a filename tile.
+Image pixels are never written to the history file. On normal application
+exit, PureViewer waits for queued history writes and privacy changes without
+waiting for thumbnail work. Forced termination can interrupt a pending write.
 
 ## Image memory and texture limits
 
@@ -57,10 +72,44 @@ For HEIC, the checks include uncropped dimensions and declared dimensions
 of ancillary images. A large auxiliary image can cause rejection. A 48 MP
 still exceeds the default budget.
 
-An image above a dimension or memory limit shows “Image too large”.
+An image above a dimension or memory limit shows “Image too large” if the
+reduced fallback is unavailable.
 An image that fits the budget on its own can show “Image memory budget in use”
 if other reservations leave insufficient space. You can navigate away or
 close the window.
+
+### Reduced image fallback
+
+Foreground opens try full resolution first. A hard texture or memory limit can
+trigger this fallback. Temporary contention still follows the loader's eviction
+and retry behavior. Reduced pixels are excluded from the prefetch cache.
+Reserved reduced output, orientation copies, and color conversion buffers
+use fallible allocation. Codec internals and graphics uploads still depend on
+their library allocators.
+
+The JPEG fallback uses the statically bundled MozJPEG decoder at half, quarter
+or eighth resolution. It accepts single-scan grayscale and three-component
+JPEGs. Progressive, other multiscan, and four-component JPEGs are excluded from
+the reduced path. The adapter blocks virtual coefficient arrays and reserves
+space for codec working buffers and their pool overhead before decoding.
+
+The exact `mozjpeg-sys` 2.2.3 dependency builds vendored MozJPEG C sources with
+default features disabled. It adds no separate runtime library, NASM, SIMD,
+parallel-build, or Rust-unwind requirement. This software is based in part on
+the work of the Independent JPEG Group. Binary package notices must preserve
+that acknowledgment and the BSD-3-Clause copyright, conditions, and disclaimer.
+Source redistribution of the codec uses the upstream IJG README and notices.
+The Zlib license covers SIMD source, which this build omits. Keep the upstream
+license materials together when bundling notices for #49.
+See the [MozJPEG license](https://github.com/mozilla/mozjpeg/blob/c2bc3511d547870c4f67bbafda5fba794ba71f7f/LICENSE.md)
+and [IJG terms](https://github.com/mozilla/mozjpeg/blob/c2bc3511d547870c4f67bbafda5fba794ba71f7f/README.ijg).
+
+The PNG fallback samples rows from static, noninterlaced PNGs. It reads through
+the end of the stream and keeps only row buffers and reduced pixels. Images
+whose decoder working storage exceeds the budget remain errors. Neither format
+uses region decoding or writes an image cache to disk. Navigation, session
+replacement, and window closure cancel obsolete reduced work between readable
+chunks or output rows. A read already blocked in the kernel can still delay it.
 
 ## Loading and window sizing
 
@@ -82,13 +131,14 @@ discarded. The cache writes no image data to disk.
 
 When launched with a path, the viewer requests a size based on one
 physical display pixel per image pixel, capped at 90% of the monitor's
-width and height. On Wayland, an initial probe uses the first advertised
-output and waits up to 100 ms for image dimensions and orientation. If
-metadata or output information is unavailable in time, PureViewer starts
-with a 480 × 280 logical-pixel fallback. After the first successful
-decode, the viewer requests a size for the actual monitor when its size
-is known. The compositor controls the final size and may retain the
-initial one.
+width and height. On Wayland, an ordinary single-path launch probes the
+first advertised output and waits up to 100 ms for image dimensions and
+orientation. If metadata or output information is unavailable in time,
+PureViewer starts with a 480 × 280 logical-pixel fallback. Recursive
+launches open at the fallback size while discovery runs, including when
+the sole input is a file. After the first successful decode, the viewer
+requests a size for the actual monitor when its size is known. The
+compositor controls the final size and may retain the initial one.
 
 On macOS, AppKit clips the full-size window content at the native rounded
 corners. The window hides the title and window buttons. macOS can report
@@ -113,13 +163,21 @@ the final window closes.
 
 ### Selection discovery
 
-Finder requests, multiple CLI paths and drops resolve off the UI thread, with up to two
-discovery workers per window. A replacement can start while one older scan
-waits on the filesystem. If both workers are busy, only the newest selection
-queues. A superseded scan stops at its next filesystem boundary and its
-result is discarded. Calls already blocked in the operating system may
-still delay a queued selection until a worker frees up. Native Wayland
-drops use local file URIs and keep the 64 KiB transfer limit.
+Finder requests, recursive CLI launches, multiple CLI paths and drops resolve
+off the UI thread, with up to two discovery workers and one pending request
+per window.
+A replacement can start while one older scan waits on the filesystem. If
+both workers are busy, the pending slot holds the newest request. A
+superseded scan stops at its next filesystem boundary and its result is
+discarded. Calls already blocked in the operating system may still delay a
+queued selection until a worker frees up.
+
+Each discovery worker returns one ordered result. It retains discovered
+paths and entries waiting on the traversal stack, with no fixed entry cap.
+Recursive traversal rechecks a child directory's type before opening it.
+The walk reflects the filesystem as it reads it, so filtering and opening
+can see different states during concurrent changes. Native Wayland drops
+use local file URIs and keep the 64 KiB transfer limit.
 
 ## Window transparency
 

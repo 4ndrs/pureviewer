@@ -1,0 +1,802 @@
+use crate::{
+    loading,
+    memory::{Budget, Reservation},
+};
+use eframe::egui;
+use pureviewer::preferences::{History, Store};
+use std::{
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, Receiver, RecvTimeoutError, Sender},
+    },
+    time::Duration,
+};
+
+const THUMBNAIL_EDGE: u32 = 144;
+
+enum Change {
+    Record(Option<u128>, PathBuf),
+    Clear,
+    Enable(bool),
+    FinishClose,
+    FinishExit(Sender<()>),
+}
+
+pub struct Recent {
+    history: History,
+    changes: Sender<Change>,
+    snapshots: Receiver<HistoryUpdate>,
+    pending_privacy: bool,
+    pending_records: usize,
+    closing: bool,
+    privacy_error: bool,
+    store: Option<Store>,
+    presented: Option<(u64, PathBuf)>,
+    thumbnails: Thumbnails,
+}
+
+impl Recent {
+    pub fn new(
+        ctx: &egui::Context,
+        viewport: egui::ViewportId,
+        budget: Budget,
+        store: Option<Store>,
+    ) -> Self {
+        let history = store
+            .as_ref()
+            .and_then(|store| store.history().ok())
+            .unwrap_or_default();
+        let (changes, requests) = mpsc::channel();
+        let (snapshots, updates) = mpsc::channel();
+        let context = ctx.clone();
+        let observed = history.clone();
+        if let Some(worker_store) = store.clone() {
+            std::thread::spawn(move || {
+                run_history_worker(worker_store, observed, requests, |update| {
+                    if snapshots.send(update).is_ok() {
+                        context.request_repaint_of(viewport);
+                    }
+                });
+            });
+        }
+        Self {
+            history,
+            changes,
+            snapshots: updates,
+            pending_privacy: false,
+            pending_records: 0,
+            closing: false,
+            privacy_error: false,
+            store,
+            presented: None,
+            thumbnails: Thumbnails::new(budget),
+        }
+    }
+
+    pub fn update(&mut self, ctx: &egui::Context, showing_empty: bool) {
+        let frame = ctx.cumulative_frame_nr();
+        self.thumbnails
+            .retired
+            .retain(|(retired_frame, _)| *retired_frame == frame);
+        // Match the window host's close decision before consuming newly arrived writes.
+        if ctx.input(|input| input.viewport().close_requested()) && self.has_pending_writes() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.queue_close();
+        }
+        let mut close_flushed = false;
+        for update in self.snapshots.try_iter() {
+            close_flushed |= update.close_flushed;
+            if update.record_finished {
+                self.pending_records -= 1;
+            }
+            if let Some(success) = update.privacy_saved {
+                self.pending_privacy = false;
+                self.privacy_error = !success;
+            }
+            if self.pending_privacy {
+                continue;
+            }
+            if update.history != self.history {
+                self.thumbnails.reset(frame);
+                self.history = update.history;
+            }
+        }
+        if !showing_empty {
+            self.thumbnails.reset(frame);
+        }
+        if self.closing && close_flushed {
+            self.closing = false;
+            if !self.privacy_error {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        let message = if self.pending_privacy {
+            Some("Saving recent image settings…")
+        } else if self.privacy_error {
+            Some("Could not save recent image settings")
+        } else {
+            None
+        };
+        if let Some(message) = message {
+            ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("recent image settings"),
+            ))
+            .text(
+                ctx.content_rect().center_top() + egui::vec2(0., 8.),
+                egui::Align2::CENTER_TOP,
+                message,
+                egui::FontId::proportional(14.),
+                egui::Color32::WHITE,
+            );
+        }
+    }
+
+    pub fn close_window(&mut self, ctx: &egui::Context) {
+        if self.has_pending_writes() {
+            self.queue_close();
+        } else {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    pub fn flush_on_exit(&self) {
+        if self.has_pending_writes() {
+            let (finished, wait) = mpsc::channel();
+            if self.changes.send(Change::FinishExit(finished)).is_ok() {
+                let _ = wait.recv();
+            }
+        }
+    }
+
+    pub fn has_pending_writes(&self) -> bool {
+        self.pending_privacy || self.pending_records != 0 || self.closing
+    }
+
+    fn queue_close(&mut self) {
+        if !self.closing && self.changes.send(Change::FinishClose).is_ok() {
+            self.closing = true;
+        }
+    }
+
+    pub fn enabled(&self) -> bool {
+        self.history.enabled
+    }
+
+    pub fn clear(&mut self, ctx: &egui::Context) {
+        self.change_privacy(ctx, Change::Clear);
+    }
+
+    pub fn toggle(&mut self, ctx: &egui::Context) {
+        self.change_privacy(ctx, Change::Enable(!self.enabled()));
+    }
+
+    fn change_privacy(&mut self, ctx: &egui::Context, change: Change) {
+        if self.pending_privacy || self.closing {
+            return;
+        }
+        self.privacy_error = self.changes.send(change).is_err();
+        self.pending_privacy = !self.privacy_error;
+        if self.pending_privacy {
+            self.thumbnails.reset(ctx.cumulative_frame_nr());
+        }
+        ctx.request_repaint();
+    }
+
+    pub fn present(&mut self, order: u64, path: &Path) {
+        if self
+            .presented
+            .as_ref()
+            .is_some_and(|(previous_order, previous)| *previous_order == order && previous == path)
+        {
+            return;
+        }
+        self.presented = Some((order, path.to_owned()));
+        if !self.closing && (self.enabled() || self.pending_privacy) {
+            let generation = (!self.pending_privacy).then_some(self.history.generation);
+            if self
+                .changes
+                .send(Change::Record(generation, path.to_owned()))
+                .is_ok()
+            {
+                self.pending_records += 1;
+            }
+        }
+    }
+
+    pub fn no_current_image(&mut self) {
+        self.presented = None;
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, menu_active: bool) -> Option<PathBuf> {
+        if self.pending_privacy {
+            return None;
+        }
+        self.thumbnails
+            .poll(ctx, &self.history, self.store.as_ref()?);
+        if self.thumbnails.entries.is_empty() {
+            return None;
+        }
+        let mut open = None;
+        let height = (ctx.content_rect().height() * 0.4).min(105.);
+        egui::TopBottomPanel::bottom("recent images")
+            .exact_height(height)
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)))
+            .show(ctx, |ui| {
+                ui.label("Recent images");
+                let edge = (ui.available_height() - 3.).max(1.);
+                egui::ScrollArea::horizontal().show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        for entry in &self.thumbnails.entries {
+                            let name = entry.path.file_name().unwrap_or(entry.path.as_os_str());
+                            let button = match &entry.image {
+                                Some((texture, _)) => {
+                                    let size = texture.size_vec2();
+                                    let size = size * (edge / size.x.max(size.y));
+                                    egui::Button::image(egui::Image::new((texture.id(), size)))
+                                        .min_size(egui::Vec2::splat(edge))
+                                }
+                                None => egui::Button::new(name.to_string_lossy())
+                                    .truncate()
+                                    .min_size(egui::Vec2::splat(edge)),
+                            };
+                            let response = ui
+                                .add_enabled(!menu_active, button)
+                                .on_hover_text(name.to_string_lossy());
+                            if response.clicked() {
+                                open = Some(entry.path.clone());
+                            }
+                        }
+                    });
+                });
+            });
+        open
+    }
+}
+
+struct HistoryUpdate {
+    history: History,
+    privacy_saved: Option<bool>,
+    close_flushed: bool,
+    record_finished: bool,
+}
+
+fn run_history_worker(
+    store: Store,
+    mut observed: History,
+    requests: Receiver<Change>,
+    mut publish: impl FnMut(HistoryUpdate),
+) {
+    let mut after_change = None;
+    loop {
+        let (privacy, record_finished) = match requests.recv_timeout(Duration::from_secs(1)) {
+            Ok(Change::Record(generation, path)) => {
+                if let Some(generation) = generation.or(after_change)
+                    && let Err(error) = store.record_recent(generation, &path)
+                {
+                    eprintln!("Cannot record PureViewer recent image: {error}");
+                }
+                (None, true)
+            }
+            Ok(Change::Clear) => (Some(store.clear_history()), false),
+            Ok(Change::Enable(enabled)) => (Some(store.set_history_generation(enabled)), false),
+            Ok(Change::FinishClose) => {
+                publish(HistoryUpdate {
+                    history: observed.clone(),
+                    privacy_saved: None,
+                    close_flushed: true,
+                    record_finished: false,
+                });
+                continue;
+            }
+            Ok(Change::FinishExit(finished)) => {
+                let _ = finished.send(());
+                return;
+            }
+            Err(RecvTimeoutError::Timeout) => (None, false),
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        if let Some(result) = &privacy {
+            after_change = result.as_ref().ok().copied();
+            if let Err(error) = result {
+                eprintln!("Cannot update PureViewer recent images: {error}");
+            }
+        }
+        let current = store.history().unwrap_or_default();
+        if privacy.is_some() || record_finished || current != observed {
+            observed = current.clone();
+            publish(HistoryUpdate {
+                history: current,
+                privacy_saved: privacy.map(|result| result.is_ok()),
+                close_flushed: false,
+                record_finished,
+            });
+        }
+    }
+}
+
+struct Pending {
+    cancelled: Arc<AtomicBool>,
+    updates: Receiver<Thumbnail>,
+}
+
+struct Thumbnail {
+    path: PathBuf,
+    image: Option<(egui::ColorImage, Reservation)>,
+}
+
+struct Entry {
+    path: PathBuf,
+    image: Option<(egui::TextureHandle, Reservation)>,
+}
+
+struct Thumbnails {
+    budget: Budget,
+    pending: Option<Pending>,
+    started: bool,
+    entries: Vec<Entry>,
+    retired: Vec<(u64, Reservation)>,
+}
+
+impl Thumbnails {
+    fn new(budget: Budget) -> Self {
+        Self {
+            budget,
+            pending: None,
+            started: false,
+            entries: Vec::new(),
+            retired: Vec::new(),
+        }
+    }
+
+    fn reset(&mut self, frame: u64) {
+        if let Some(pending) = &self.pending {
+            pending.cancelled.store(true, Ordering::Relaxed);
+            // Keep the receiver until disconnection so a blocked worker stays
+            // the only worker. Each viewing frame also discards late results.
+            pending.updates.try_iter().for_each(drop);
+        }
+        self.started = false;
+        // Keep uploaded pixels in the budget for the frame that frees them.
+        self.retired
+            .extend(self.entries.drain(..).filter_map(|entry| {
+                let (texture, reservation) = entry.image?;
+                drop(texture);
+                Some((frame, reservation))
+            }));
+    }
+
+    fn poll(&mut self, ctx: &egui::Context, history: &History, store: &Store) {
+        if let Some(pending) = &self.pending {
+            loop {
+                match pending.updates.try_recv() {
+                    Ok(thumbnail) if !pending.cancelled.load(Ordering::Relaxed) => {
+                        let image = thumbnail.image.map(|(pixels, reservation)| {
+                            (
+                                ctx.load_texture("recent image", pixels, Default::default()),
+                                reservation,
+                            )
+                        });
+                        self.entries.push(Entry {
+                            path: thumbnail.path,
+                            image,
+                        });
+                    }
+                    Ok(_) => {}
+                    Err(mpsc::TryRecvError::Disconnected) => {
+                        self.pending = None;
+                        break;
+                    }
+                    Err(mpsc::TryRecvError::Empty) => return,
+                }
+            }
+        }
+        if self.started || !history.enabled || history.paths.is_empty() {
+            return;
+        }
+        self.started = true;
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (result, updates) = mpsc::channel();
+        self.pending = Some(Pending {
+            cancelled: cancelled.clone(),
+            updates,
+        });
+        let paths = history.paths.clone();
+        let generation = history.generation;
+        let store = store.clone();
+        let ctx = ctx.clone();
+        let viewport = ctx.viewport_id();
+        let max_side = ctx.input(|input| input.max_texture_side);
+        let limit = self.budget.limit();
+        let decode_share = (limit / 4).min(128 * 1024 * 1024);
+        let budget = self.budget.with_headroom(limit - decode_share);
+        std::thread::spawn(move || {
+            for path in paths {
+                if cancelled.load(Ordering::Relaxed) {
+                    break;
+                }
+                if !path.is_file() {
+                    continue;
+                }
+                let image =
+                    std::panic::catch_unwind(|| thumbnail(&path, max_side, &budget, &cancelled))
+                        .ok()
+                        .flatten();
+                if cancelled.load(Ordering::Relaxed) {
+                    break;
+                }
+                if !path.is_file() {
+                    continue;
+                }
+                // Filesystem work may have outlasted history clearing in another window.
+                let thumbnail = Thumbnail {
+                    path: path.clone(),
+                    image,
+                };
+                match store.with_recent_path(generation, &path, || result.send(thumbnail)) {
+                    Ok(Some(Ok(()))) => ctx.request_repaint_of(viewport),
+                    Ok(None) => continue,
+                    _ => break,
+                }
+            }
+            drop(result);
+            ctx.request_repaint_of(viewport);
+        });
+    }
+}
+
+impl Drop for Thumbnails {
+    fn drop(&mut self) {
+        if let Some(pending) = &self.pending {
+            pending.cancelled.store(true, Ordering::Relaxed);
+        }
+    }
+}
+
+fn thumbnail(
+    path: &Path,
+    max_side: usize,
+    budget: &Budget,
+    cancelled: &AtomicBool,
+) -> Option<(egui::ColorImage, Reservation)> {
+    let edge = THUMBNAIL_EDGE.min(max_side.try_into().unwrap_or(u32::MAX));
+    let bytes = u64::from(edge).pow(2) * 4;
+    // Hold room for resize pixels, egui conversion and the uploaded texture.
+    let mut thumbnail = budget.try_reserve(3 * bytes).ok()?;
+    let (source, source_memory, _) =
+        loading::load_cancelable(path, max_side, budget, cancelled).ok()?;
+    let resized = image::DynamicImage::ImageRgba8(source)
+        .thumbnail(edge, edge)
+        .into_rgba8();
+    drop(source_memory);
+    let dimensions = [resized.width() as usize, resized.height() as usize];
+    let pixels = egui::ColorImage::from_rgba_unmultiplied(dimensions, &resized);
+    drop(resized);
+    thumbnail.resize(dimensions.iter().product::<usize>() as u64 * 8);
+    Some((pixels, thumbnail))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn application_exit_drains_records_and_privacy_changes_without_another_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("preferences.toml"));
+        let previous = dir.path().join("before-clear.png");
+        let next = dir.path().join("after-clear.png");
+        let ctx = egui::Context::default();
+        let mut recent = Recent::new(
+            &ctx,
+            egui::ViewportId::ROOT,
+            Budget::new(1024),
+            Some(store.clone()),
+        );
+
+        recent.present(1, &previous);
+        recent.clear(&ctx);
+        recent.present(1, &next);
+        recent.flush_on_exit();
+
+        assert_eq!(store.history().unwrap().paths, [next]);
+    }
+
+    #[test]
+    fn native_close_is_deferred_if_a_write_completes_before_the_close_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("preferences.toml"));
+        let ctx = egui::Context::default();
+        let mut recent = Recent::new(&ctx, egui::ViewportId::ROOT, Budget::new(1024), Some(store));
+        for _ in 0..3 {
+            let _ = ctx.run(Default::default(), |_| {});
+        }
+        let (wake, repaint) = mpsc::channel();
+        ctx.set_request_repaint_callback(move |_| {
+            let _ = wake.send(());
+        });
+        recent.present(1, &dir.path().join("recent.png"));
+        repaint.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .events
+            .push(egui::ViewportEvent::Close);
+        let frame = ctx.run(input, |ctx| recent.update(ctx, false));
+        // The window host has already elected to keep this viewer for another frame.
+        assert!(
+            frame.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::CancelClose)
+        );
+    }
+
+    #[test]
+    fn closing_waits_for_a_pending_record_without_a_privacy_change() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("preferences.toml"));
+        let path = dir.path().join("last-viewed.png");
+        let ctx = egui::Context::default();
+        let mut recent = Recent::new(
+            &ctx,
+            egui::ViewportId::ROOT,
+            Budget::new(1024),
+            Some(store.clone()),
+        );
+        let close_sent = |output: &egui::FullOutput| {
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close)
+        };
+        store
+            .with_history_enabled(|| {
+                let frame = ctx.run(Default::default(), |ctx| {
+                    recent.present(1, &path);
+                    recent.close_window(ctx);
+                });
+                assert!(!close_sent(&frame));
+                Ok(())
+            })
+            .unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while !close_sent(&ctx.run(Default::default(), |ctx| recent.update(ctx, false))) {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(store.history().unwrap().paths, [path]);
+    }
+
+    #[test]
+    fn closing_waits_for_clear_and_keeps_only_images_first_painted_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("preferences.toml"));
+        let previous = dir.path().join("painted-before.png");
+        let next = dir.path().join("painted-after.png");
+        let history = store.history().unwrap();
+        store.record_recent(history.generation, &previous).unwrap();
+        let ctx = egui::Context::default();
+        let mut recent = Recent::new(
+            &ctx,
+            egui::ViewportId::ROOT,
+            Budget::new(1024),
+            Some(store.clone()),
+        );
+        let close_sent = |output: &egui::FullOutput| {
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close)
+        };
+
+        // Hold the store lock so the window cannot acknowledge the clear
+        // until after its first close attempt.
+        store
+            .with_history_enabled(|| {
+                let frame = ctx.run(Default::default(), |ctx| {
+                    recent.present(1, &previous);
+                    recent.clear(ctx);
+                    recent.present(1, &previous);
+                    recent.present(1, &next);
+                    recent.close_window(ctx);
+                });
+                assert!(!close_sent(&frame));
+                Ok(())
+            })
+            .unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let frame = ctx.run(Default::default(), |ctx| recent.update(ctx, false));
+            if close_sent(&frame) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(store.history().unwrap().paths, [next]);
+    }
+
+    #[test]
+    fn only_unused_empty_window_space_starts_a_drag() {
+        use egui::{Event, PointerButton, RawInput, Rect, pos2, vec2};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("preferences.toml"));
+        for (pos, menu_active, drag) in [
+            (pos2(32., 360.), false, false),
+            (pos2(32., 32.), true, false),
+            (pos2(32., 32.), false, true),
+            (pos2(250., 150.), false, false),
+        ] {
+            let ctx = egui::Context::default();
+            let mut recent = Recent::new(
+                &ctx,
+                egui::ViewportId::ROOT,
+                Budget::new(1024),
+                Some(store.clone()),
+            );
+            recent.thumbnails.entries.push(Entry {
+                path: "/recent.png".into(),
+                image: None,
+            });
+            let mut picker = crate::empty::Picker::default();
+            let mut opened = None;
+            for pressed in [None, Some(true), Some(false)] {
+                let event = match pressed {
+                    None => Event::PointerMoved(pos),
+                    Some(pressed) => Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: PointerButton::Primary,
+                        modifiers: Default::default(),
+                    },
+                };
+                let output = ctx.run(
+                    RawInput {
+                        screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(500., 400.))),
+                        events: vec![event],
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        opened = recent.show(ctx, menu_active);
+                        picker.show(ctx, menu_active, || std::future::ready(None));
+                    },
+                );
+                let dragging = output.viewport_output[&egui::ViewportId::ROOT]
+                    .commands
+                    .contains(&egui::ViewportCommand::StartDrag);
+                assert_eq!(
+                    dragging,
+                    drag && pressed == Some(true),
+                    "{pos:?}, menu {menu_active}"
+                );
+            }
+            if pos.y == 360. {
+                assert_eq!(opened, Some("/recent.png".into()));
+            }
+        }
+    }
+
+    #[test]
+    fn retired_thumbnail_remains_reserved_for_every_pass_of_its_frame() {
+        let ctx = egui::Context::default();
+        let budget = Budget::new(4);
+        let mut recent = Recent::new(&ctx, egui::ViewportId::ROOT, budget.clone(), None);
+        let _ = ctx.run(Default::default(), |ctx| {
+            let reservation = budget.try_reserve(4).unwrap();
+            let texture = ctx.load_texture(
+                "thumbnail",
+                egui::ColorImage::filled([1, 1], egui::Color32::WHITE),
+                Default::default(),
+            );
+            recent.thumbnails.entries.push(Entry {
+                path: "/thumbnail.png".into(),
+                image: Some((texture, reservation)),
+            });
+            recent.update(ctx, false);
+            recent.update(ctx, false);
+            assert!(budget.try_reserve(4).is_err());
+        });
+        let _ = ctx.run(Default::default(), |ctx| {
+            recent.update(ctx, false);
+            assert!(budget.try_reserve(4).is_ok());
+        });
+    }
+
+    #[test]
+    fn opening_an_image_releases_queued_thumbnail_memory() {
+        let ctx = egui::Context::default();
+        let budget = Budget::new(4);
+        let mut recent = Recent::new(&ctx, egui::ViewportId::ROOT, budget.clone(), None);
+        let (sender, updates) = mpsc::channel();
+        recent.thumbnails.pending = Some(Pending {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            updates,
+        });
+        let send = || {
+            sender.send(Thumbnail {
+                path: "/queued.png".into(),
+                image: Some((
+                    egui::ColorImage::filled([1, 1], egui::Color32::WHITE),
+                    budget.try_reserve(4).unwrap(),
+                )),
+            })
+        };
+        send().unwrap();
+        recent.update(&ctx, false);
+        assert!(budget.try_reserve(4).is_ok());
+        // A worker can still be publishing when the window changes.
+        drop(send());
+        recent.update(&ctx, false);
+        assert!(budget.try_reserve(4).is_ok());
+    }
+
+    #[test]
+    fn cancelled_results_never_restore_a_thumbnail() {
+        let ctx = egui::Context::default();
+        let mut thumbnails = Thumbnails::new(Budget::new(1024));
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let (sender, updates) = mpsc::channel();
+        thumbnails.pending = Some(Pending {
+            cancelled: cancelled.clone(),
+            updates,
+        });
+        thumbnails.reset(ctx.cumulative_frame_nr());
+        assert!(cancelled.load(Ordering::Relaxed));
+        sender
+            .send(Thumbnail {
+                path: "/late.png".into(),
+                image: None,
+            })
+            .unwrap();
+        drop(sender);
+
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path().join("preferences.toml"));
+        thumbnails.poll(&ctx, &History::default(), &store);
+        assert!(thumbnails.entries.is_empty());
+    }
+
+    #[test]
+    fn skips_missing_paths_and_loads_them_after_they_return() {
+        let dir = tempfile::tempdir().unwrap();
+        let offline = dir.path().join("offline.png");
+        let available = dir.path().join("available.png");
+        let fixture = image::RgbaImage::new(16, 16);
+        fixture.save(&available).unwrap();
+
+        let ctx = egui::Context::default();
+        let mut thumbnails = Thumbnails::new(Budget::new(16 * 1024 * 1024));
+        let store = Store::new(dir.path().join("preferences.toml"));
+        let generation = store.history().unwrap().generation;
+        store.record_recent(generation, &available).unwrap();
+        store.record_recent(generation, &offline).unwrap();
+        let history = store.history().unwrap();
+        let finish = |worker: &mut Thumbnails| {
+            let deadline = std::time::Instant::now() + Duration::from_secs(2);
+            loop {
+                worker.poll(&ctx, &history, &store);
+                if worker.pending.is_none() {
+                    return;
+                }
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        finish(&mut thumbnails);
+        assert_eq!(thumbnails.entries.len(), 1);
+        assert_eq!(thumbnails.entries[0].path, available);
+        assert!(thumbnails.entries[0].image.is_some());
+
+        fixture.save(&offline).unwrap();
+        thumbnails.reset(ctx.cumulative_frame_nr());
+        finish(&mut thumbnails);
+        assert_eq!(thumbnails.entries.len(), 2);
+        assert_eq!(thumbnails.entries[0].path, offline);
+        assert_eq!(thumbnails.entries[1].path, available);
+    }
+}

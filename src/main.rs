@@ -12,6 +12,7 @@ mod menu;
 mod opening;
 mod path_stream;
 mod placeholder;
+mod recent;
 mod rotation;
 mod session;
 mod view;
@@ -21,15 +22,17 @@ mod window;
 
 use eframe::egui::{self, Color32, ViewportCommand};
 use loader::{Content, Loader};
+use pureviewer::discovery::Depth;
 use session::OpenPaths;
 use std::{path::PathBuf, time::Instant};
 
 const PRODUCT_NAME: &str = "PureViewer";
 const LOADING_SIZE: [f32; 2] = [480., 280.];
 
-const USAGE: &str = "Usage: pureviewer [image-or-directory ...]
+const USAGE: &str = "Usage: pureviewer [-r|--recursive] [image-or-directory ...]
        pureviewer [-0] -
 
+Use -r or --recursive to browse nested images in the supplied directories.
 Use - to read paths from standard input, one per line. Use -0 with - for NUL separators.
 Use ./- for a file named -.";
 
@@ -38,7 +41,7 @@ enum Launch {
     Empty,
     Help,
     Stdin(u8),
-    Open(PathBuf, Vec<PathBuf>),
+    Open(Depth, PathBuf, Vec<PathBuf>),
 }
 
 fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, &'static str> {
@@ -46,23 +49,40 @@ fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, 
     let Some(first) = args.next() else {
         return Ok(Launch::Empty);
     };
-    let remaining: Vec<PathBuf> = args.map(PathBuf::from).collect();
-    if first == "--help" && remaining.is_empty() {
-        return Ok(Launch::Help);
+    if first == "--help" {
+        return if args.next().is_none() {
+            Ok(Launch::Help)
+        } else {
+            Err(USAGE)
+        };
     }
-    if first == "-" && remaining.is_empty() {
-        return Ok(Launch::Stdin(b'\n'));
+    if first == "-" || first == "-0" {
+        let separator = if first == "-" {
+            b'\n'
+        } else if args.next().is_some_and(|arg| arg == "-") {
+            0
+        } else {
+            return Err(USAGE);
+        };
+        return if args.next().is_none() {
+            Ok(Launch::Stdin(separator))
+        } else {
+            Err(USAGE)
+        };
     }
-    if first == "-0" && matches!(remaining.as_slice(), [path] if path.as_os_str() == "-") {
-        return Ok(Launch::Stdin(0));
+
+    let mut depth = Depth::Shallow;
+    let mut paths = Vec::new();
+    for arg in std::iter::once(first).chain(args) {
+        match arg.as_encoded_bytes() {
+            b"-r" | b"--recursive" => depth = Depth::Recursive,
+            bytes if bytes.starts_with(b"-") => return Err(USAGE),
+            _ => paths.push(PathBuf::from(arg)),
+        }
     }
-    if std::iter::once(first.as_os_str())
-        .chain(remaining.iter().map(|path| path.as_os_str()))
-        .any(|arg| arg.as_encoded_bytes().starts_with(b"-"))
-    {
-        return Err(USAGE);
-    }
-    Ok(Launch::Open(first.into(), remaining))
+    let mut paths = paths.into_iter();
+    let first = paths.next().ok_or(USAGE)?;
+    Ok(Launch::Open(depth, first, paths.collect()))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -71,10 +91,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{USAGE}");
             return Ok(());
         }
-        Launch::Open(first, remaining) if remaining.is_empty() => {
+        Launch::Open(Depth::Shallow, first, remaining) if remaining.is_empty() => {
             (session::Session::open(first).map(Some), None, None)
         }
-        Launch::Open(first, remaining) => (Ok(None), Some(OpenPaths { first, remaining }), None),
+        Launch::Open(depth, first, remaining) => (
+            Ok(None),
+            Some(OpenPaths::new(first, remaining, depth)),
+            None,
+        ),
         Launch::Empty => (Ok(None), None, None),
         Launch::Stdin(separator) => (Ok(None), None, Some(separator)),
     };
@@ -138,11 +162,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cc.egui_ctx
             .options_mut(|options| options.zoom_with_keyboard = false);
         let config = ViewerConfig {
+            store: Store::for_user().ok(),
             budget,
             prefetch,
             alpha: cc.gl.as_deref().is_some_and(background::has_alpha),
         };
-        let mut viewer = config.viewer(&cc.egui_ctx);
+        let mut viewer = config.viewer(&cc.egui_ctx, egui::ViewportId::ROOT);
         viewer.session = session;
         viewer.startup = initial_selection;
         viewer.stdin = stdin_separator
@@ -174,15 +199,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 struct ViewerConfig {
+    store: Option<pureviewer::preferences::Store>,
     budget: memory::Budget,
     prefetch: [usize; 2],
     alpha: bool,
 }
 
 impl ViewerConfig {
-    fn viewer(&self, ctx: &egui::Context) -> Viewer {
-        let (show_file_info, background, custom) = pureviewer::preferences::Store::for_user()
-            .and_then(|store| store.read())
+    fn viewer(&self, ctx: &egui::Context, viewport: egui::ViewportId) -> Viewer {
+        let (show_file_info, background, custom) = self
+            .store
+            .as_ref()
+            .and_then(|store| store.read().ok())
             .map(|p| (p.show_file_info, p.background, p.background_color))
             .unwrap_or_default();
         Viewer {
@@ -198,6 +226,7 @@ impl ViewerConfig {
             show_file_info,
             file_info_hud: Default::default(),
             picker: Default::default(),
+            recent: recent::Recent::new(ctx, viewport, self.budget.clone(), self.store.clone()),
             initial_load: true,
             requested_size: false,
             background: background::Canvas::new(self.alpha, background, custom),
@@ -218,6 +247,7 @@ struct Viewer {
     show_file_info: bool,
     file_info_hud: file_info::Hud,
     picker: empty::Picker,
+    recent: recent::Recent,
     initial_load: bool,
     requested_size: bool,
     background: background::Canvas,
@@ -229,6 +259,10 @@ impl eframe::App for Viewer {
         if let Some(drops) = &self.drops {
             drops.forward(input);
         }
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.recent.flush_on_exit();
     }
 
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
@@ -260,22 +294,44 @@ impl Viewer {
             self.requested_size = true;
         }
 
+        let empty = matches!(self.session, Ok(None))
+            && self.opening.started_at().is_none()
+            && self.stdin.is_none();
+        self.recent.update(ctx, empty);
         // Command-W belongs to the window even when a popover consumes keys.
         #[cfg(target_os = "macos")]
         if ctx.input(|i| i.events.iter().any(window::command_w)) {
-            ctx.send_viewport_cmd(ViewportCommand::Close);
+            self.recent.close_window(ctx);
             return;
         }
         self.background.interact(ctx);
         let menu_was_open = self.menu.is_open();
-        if !self.initial_load
+        if empty {
+            match self
+                .menu
+                .show_with_history(ctx, self.show_file_info, self.recent.enabled(), true)
+            {
+                Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
+                Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
+                Some(menu::Action::About) => self.menu.open_about(ctx),
+                Some(menu::Action::Close) => self.recent.close_window(ctx),
+                _ => {}
+            }
+        } else if !self.initial_load
             && self.loader.showing_image()
             && let Ok(Some(session)) = &mut self.session
         {
             if ctx.input(|i| i.pointer.secondary_pressed()) {
                 session.view.cancel_pan();
             }
-            match self.menu.show(ctx, self.show_file_info) {
+            match self.menu.show_with_history(
+                ctx,
+                self.show_file_info,
+                self.recent.enabled(),
+                false,
+            ) {
+                Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
+                Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
                 Some(menu::Action::ToggleFileInfo) => {
                     self.show_file_info = !self.show_file_info;
                     if let Err(error) = pureviewer::preferences::Store::for_user()
@@ -293,7 +349,7 @@ impl Viewer {
                     ))
                 }
                 Some(menu::Action::About) => self.menu.open_about(ctx),
-                Some(menu::Action::Close) => ctx.send_viewport_cmd(ViewportCommand::Close),
+                Some(menu::Action::Close) => self.recent.close_window(ctx),
                 Some(menu::Action::Rotate(turn)) => session.turn(turn),
                 None => session.handle_turns(ctx),
             }
@@ -305,7 +361,11 @@ impl Viewer {
                 .iter()
                 .find_map(|event| window::command(event, fullscreen))
         }) {
-            ctx.send_viewport_cmd(command);
+            if command == ViewportCommand::Close {
+                self.recent.close_window(ctx);
+            } else {
+                ctx.send_viewport_cmd(command);
+            }
         }
 
         let mut requested_at = self.opening.started_at();
@@ -335,7 +395,13 @@ impl Viewer {
             Ok(None) => {
                 // Only a bare launch can be empty, and its picker belongs to the root frame.
                 let Some(frame) = frame else { return };
-                if let Some(path) = self.picker.show(ctx, || {
+                let menu_active = menu_was_open || self.menu.is_open();
+                if let Some(path) = self.recent.show(ctx, menu_active) {
+                    self.session = Ok(Some(session::Session::single_file(path)));
+                    self.initial_load = true;
+                    self.requested_size = true;
+                    ctx.request_repaint();
+                } else if let Some(path) = self.picker.show(ctx, menu_active, || {
                     let selection = rfd::AsyncFileDialog::new().set_parent(frame).pick_file();
                     async move { selection.await.map(|file| file.path().to_owned()) }
                 }) {
@@ -354,6 +420,9 @@ impl Viewer {
         };
         let mut changed = std::mem::take(&mut self.initial_load);
         changed |= session.handle_navigation(ctx);
+        if changed {
+            self.recent.no_current_image();
+        }
         if let Some(error) = session.current_open_error() {
             if changed {
                 self.loader.clear(ctx);
@@ -418,6 +487,13 @@ impl Viewer {
         }
         ctx.layer_painter(egui::LayerId::background())
             .add(rotation.mesh(texture_id, target));
+        if target.is_positive()
+            && window.intersects(target)
+            && let Some(info) = self.loader.file_info()
+            && let Some(path) = &info.source.absolute_path
+        {
+            self.recent.present(session.order_id, path);
+        }
     }
 }
 
@@ -476,7 +552,7 @@ fn launch_without_a_path_is_empty_and_dot_slash_escapes_help() {
     assert_eq!(launch([]), Ok(Launch::Empty));
     assert_eq!(
         launch(["./--help".into()]),
-        Ok(Launch::Open("./--help".into(), vec![]))
+        Ok(Launch::Open(Depth::Shallow, "./--help".into(), vec![]))
     );
 }
 
@@ -492,6 +568,7 @@ fn launch_preserves_the_order_and_repeated_occurrences_of_explicit_paths() {
     assert_eq!(
         invocation,
         Ok(Launch::Open(
+            Depth::Shallow,
             names[0].into(),
             names[1..].iter().map(PathBuf::from).collect()
         ))
@@ -505,7 +582,7 @@ fn stdin_is_an_explicit_and_exclusive_path_source() {
     assert_eq!(launch(["-0".into(), "-".into()]), Ok(Launch::Stdin(0)));
     assert_eq!(
         launch(["./-".into()]),
-        Ok(Launch::Open("./-".into(), vec![]))
+        Ok(Launch::Open(Depth::Shallow, "./-".into(), vec![]))
     );
     for args in [
         vec!["-0"],
@@ -518,4 +595,20 @@ fn stdin_is_an_explicit_and_exclusive_path_source() {
     ] {
         assert!(launch(args.into_iter().map(Into::into)).is_err());
     }
+}
+
+#[test]
+fn explicit_recursive_flags_accept_mixed_paths() {
+    let short = launch(["-r", "photos", "favorite.png", "vacation"].map(Into::into));
+    let long = launch(["--recursive", "photos", "favorite.png", "vacation"].map(Into::into));
+    assert_eq!(
+        short,
+        Ok(Launch::Open(
+            Depth::Recursive,
+            "photos".into(),
+            vec!["favorite.png".into(), "vacation".into()],
+        ))
+    );
+    assert_eq!(short, long);
+    assert!(launch(["--recursive".into()]).is_err());
 }
