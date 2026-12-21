@@ -49,7 +49,7 @@ fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, 
     if first == "-" && remaining.is_empty() {
         return Ok(Launch::Stdin(b'\n'));
     }
-    if first == "-0" && remaining == [PathBuf::from("-")] {
+    if first == "-0" && matches!(remaining.as_slice(), [path] if path.as_os_str() == "-") {
         return Ok(Launch::Stdin(0));
     }
     if std::iter::once(first.as_os_str())
@@ -453,6 +453,8 @@ fn stdin_is_an_explicit_and_exclusive_path_source() {
     );
     for args in [
         vec!["-0"],
+        vec!["-0", "-/"],
+        vec!["-0", "-/."],
         vec!["-", "photo.png"],
         vec!["photo.png", "-"],
         vec!["-", "-"],
