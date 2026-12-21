@@ -142,7 +142,7 @@ pub(in crate::loading) fn jpeg(
         let pixels =
             RgbaImage::from_raw(width, height, pixels).expect("reserved exact RGBA output");
         return Ok((
-            output(pixels, orientation),
+            output(path, pixels, orientation)?,
             raster,
             metadata(path, "JPEG", original, orientation, bytes),
         ));

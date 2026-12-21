@@ -45,13 +45,22 @@ fn start_decode(
                 ),
                 None => loading::load_foreground(&path, max_side, &budget, &cancelled),
             };
-            result.map(|(pixels, reservation, metadata)| {
+            result.and_then(|(pixels, reservation, metadata)| {
                 let size = [pixels.width() as usize, pixels.height() as usize];
-                (
-                    egui::ColorImage::from_rgba_unmultiplied(size, &pixels),
-                    reservation,
-                    metadata,
-                )
+                let image = if metadata.reduced_from.is_some() {
+                    let mut colors = Vec::new();
+                    colors
+                        .try_reserve_exact(pixels.as_raw().len() / 4)
+                        .map_err(|_| LoadError::new(&path, "Could not allocate reduced image"))?;
+                    for pixel in pixels.pixels() {
+                        let [r, g, b, a] = pixel.0;
+                        colors.push(egui::Color32::from_rgba_unmultiplied(r, g, b, a));
+                    }
+                    egui::ColorImage::new(size, colors)
+                } else {
+                    egui::ColorImage::from_rgba_unmultiplied(size, &pixels)
+                };
+                Ok((image, reservation, metadata))
             })
         })
         .unwrap_or_else(|_| Err(LoadError::new(&path, "Could not decode image")));

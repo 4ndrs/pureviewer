@@ -5,7 +5,7 @@ pub(super) use jpeg::jpeg;
 
 use super::{ImageMetadata, LoadError, check_cancelled, reserve};
 use crate::memory::{Budget, Reservation};
-use image::{DynamicImage, RgbaImage, metadata::Orientation};
+use image::{RgbaImage, imageops, metadata::Orientation};
 use std::{
     io::{BufReader, Read, Seek},
     path::Path,
@@ -57,13 +57,51 @@ fn metadata(
     }
 }
 
-fn output(mut pixels: RgbaImage, orientation: Orientation) -> RgbaImage {
-    if orientation != Orientation::NoTransforms {
-        let mut image = DynamicImage::ImageRgba8(pixels);
-        image.apply_orientation(orientation);
-        pixels = image.into_rgba8();
+fn output(
+    path: &Path,
+    mut pixels: RgbaImage,
+    orientation: Orientation,
+) -> Result<RgbaImage, LoadError> {
+    use Orientation::*;
+    match orientation {
+        NoTransforms => {}
+        Rotate180 => imageops::rotate180_in_place(&mut pixels),
+        FlipHorizontal => imageops::flip_horizontal_in_place(&mut pixels),
+        FlipVertical => imageops::flip_vertical_in_place(&mut pixels),
+        Rotate90 | Rotate90FlipH | Rotate270 | Rotate270FlipH => {
+            let buffer = zeroed(path, pixels.as_raw().len())?;
+            let mut rotated = RgbaImage::from_raw(pixels.height(), pixels.width(), buffer)
+                .expect("reserved exact rotated RGBA output");
+            let result = if matches!(orientation, Rotate90 | Rotate90FlipH) {
+                imageops::rotate90_in(&pixels, &mut rotated)
+            } else {
+                imageops::rotate270_in(&pixels, &mut rotated)
+            };
+            result.map_err(|error| super::decode_error(path, error))?;
+            if matches!(orientation, Rotate90FlipH | Rotate270FlipH) {
+                imageops::flip_horizontal_in_place(&mut rotated);
+            }
+            pixels = rotated;
+        }
     }
-    pixels
+    Ok(pixels)
+}
+
+#[test]
+fn reduced_rotation_and_mirror_preserves_the_oriented_pixels() {
+    let source = RgbaImage::from_fn(3, 2, |x, y| image::Rgba([(1 + x + 3 * y) as u8, 0, 0, 255]));
+    let oriented = output(Path::new("corners.png"), source, Orientation::Rotate90FlipH).unwrap();
+    assert_eq!(oriented.dimensions(), (2, 3));
+    assert_eq!(
+        oriented.pixels().map(|pixel| pixel[0]).collect::<Vec<_>>(),
+        [1, 4, 2, 5, 3, 6]
+    );
+}
+
+#[test]
+fn reduced_raster_allocation_failure_returns_a_loading_error() {
+    let result = zeroed(Path::new("huge.png"), usize::MAX);
+    assert!(result.unwrap_err().hard_limit);
 }
 
 const PNG_METADATA: usize = 256 * 1024;
@@ -181,7 +219,7 @@ pub(super) fn png<R: Read + Seek>(
     drop(scratch_reservation);
     let pixels = RgbaImage::from_raw(out_w, out_h, pixels).expect("reserved exact RGBA output");
     Ok((
-        output(pixels, orientation),
+        output(path, pixels, orientation)?,
         reservation,
         metadata(path, "PNG", [width, height], orientation, bytes),
     ))

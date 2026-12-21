@@ -57,7 +57,8 @@ For HEIC, the checks include uncropped dimensions and declared dimensions
 of ancillary images. A large auxiliary image can cause rejection. A 48 MP
 still exceeds the default budget.
 
-An image above a dimension or memory limit shows “Image too large”.
+An image above a dimension or memory limit shows “Image too large” if the
+reduced fallback is unavailable.
 An image that fits the budget on its own can show “Image memory budget in use”
 if other reservations leave insufficient space. You can navigate away or
 close the window.
@@ -67,6 +68,9 @@ close the window.
 Foreground opens try full resolution first. A hard texture or memory limit can
 trigger this fallback. Temporary contention still follows the loader's eviction
 and retry behavior. Reduced pixels are excluded from the prefetch cache.
+Reserved reduced output, orientation copies, and color conversion buffers
+use fallible allocation. Codec internals and graphics uploads still depend on
+their library allocators.
 
 The JPEG fallback uses the statically bundled MozJPEG decoder at half, quarter
 or eighth resolution. It accepts single-scan grayscale and three-component
@@ -88,7 +92,9 @@ and [IJG terms](https://github.com/mozilla/mozjpeg/blob/c2bc3511d547870c4f67bbaf
 The PNG fallback samples rows from static, noninterlaced PNGs. It reads through
 the end of the stream and keeps only row buffers and reduced pixels. Images
 whose decoder working storage exceeds the budget remain errors. Neither format
-uses region decoding or writes an image cache to disk.
+uses region decoding or writes an image cache to disk. Navigation, session
+replacement, and window closure cancel obsolete reduced work between readable
+chunks or output rows. A read already blocked in the kernel can still delay it.
 
 ## Loading and window sizing
 
