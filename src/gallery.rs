@@ -37,6 +37,12 @@ pub fn toggle(ctx: &egui::Context) -> bool {
     })
 }
 
+struct CellPress {
+    index: usize,
+    origin: egui::Pos2,
+    time: f64,
+}
+
 pub struct Gallery {
     pub visible: bool,
     tiles: Tiles,
@@ -45,7 +51,7 @@ pub struct Gallery {
     wheel: f32,
     offset: f32,
     viewport: Vec2,
-    pressed_cell: Option<usize>,
+    pressed_cell: Option<CellPress>,
 }
 
 impl Gallery {
@@ -202,37 +208,58 @@ impl Gallery {
         ctx: &egui::Context,
         cell_at: impl Fn(egui::Pos2) -> Option<usize>,
     ) -> Option<usize> {
-        // Native window moves need the original press. Remember the decision even
-        // if the user lets go of the key first or the OS consumes the release.
+        // A frame can contain several releases. Apply egui's click limits to
+        // each gesture since primary_clicked() describes the whole frame.
+        let limits = ctx.options(|o| o.input_options);
         let mut start_drag = false;
         let click = ctx.input(|input| {
             for event in &input.events {
-                if let Event::PointerButton {
-                    button: egui::PointerButton::Primary,
-                    pressed: true,
-                    modifiers,
-                    pos,
-                } = event
-                {
-                    let modified = if cfg!(target_os = "macos") {
-                        modifiers.mac_cmd
-                    } else {
-                        modifiers.alt
-                    };
-                    self.pressed_cell = if modified { None } else { cell_at(*pos) };
-                    start_drag |= self.pressed_cell.is_none();
+                match *event {
+                    Event::PointerButton {
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers,
+                        pos,
+                    } => {
+                        let modified = if cfg!(target_os = "macos") {
+                            modifiers.mac_cmd
+                        } else {
+                            modifiers.alt
+                        };
+                        self.pressed_cell =
+                            cell_at(pos).filter(|_| !modified).map(|index| CellPress {
+                                index,
+                                origin: pos,
+                                time: input.time,
+                            });
+                        start_drag |= self.pressed_cell.is_none();
+                    }
+                    Event::PointerMoved(pos)
+                        if self
+                            .pressed_cell
+                            .as_ref()
+                            .is_some_and(|p| p.origin.distance(pos) > limits.max_click_dist) =>
+                    {
+                        self.pressed_cell = None;
+                    }
+                    Event::PointerButton {
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        pos,
+                        ..
+                    } => {
+                        if let Some(press) = self.pressed_cell.take()
+                            && input.time - press.time <= limits.max_click_duration
+                            && press.origin.distance(pos) <= limits.max_click_dist
+                            && cell_at(pos) == Some(press.index)
+                        {
+                            return Some(press.index);
+                        }
+                    }
+                    _ => {}
                 }
             }
-            if input.pointer.primary_clicked() {
-                let pressed = self.pressed_cell.take()?;
-                input
-                    .pointer
-                    .interact_pos()
-                    .and_then(cell_at)
-                    .filter(|&n| n == pressed)
-            } else {
-                None
-            }
+            None
         });
         if start_drag {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);

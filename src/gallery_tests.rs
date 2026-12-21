@@ -1395,3 +1395,51 @@ fn gallery_drag_respects_scrolled_partial_rows_gaps_and_menu_dismissal() {
     assert!(!v.gallery.visible);
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 3);
 }
+
+#[test]
+fn gallery_matches_each_release_to_its_press_before_processing_later_events() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    let frame = |v: &mut Viewer, events| {
+        let _ = ctx.run(
+            egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(512., 256.),
+                )),
+                ..Default::default()
+            },
+            |ctx| v.draw(ctx, None),
+        );
+    };
+    let primary = |pos, pressed| Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: Default::default(),
+    };
+    let gap = egui::pos2(256., 100.);
+    let tile = egui::pos2(350., 100.);
+    // A background click must not make a subsequent drag count as a click.
+    frame(
+        &mut v,
+        vec![
+            primary(gap, true),
+            primary(gap, false),
+            primary(tile, true),
+            Event::PointerMoved(gap),
+            Event::PointerMoved(tile),
+            primary(tile, false),
+        ],
+    );
+    assert!(v.gallery.visible);
+    frame(&mut v, vec![primary(gap, true)]);
+    frame(&mut v, vec![primary(gap, false), primary(tile, true)]);
+    assert!(v.gallery.visible);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
+    frame(&mut v, vec![primary(tile, false), Event::PointerMoved(gap)]);
+    assert!(!v.gallery.visible);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
+}
