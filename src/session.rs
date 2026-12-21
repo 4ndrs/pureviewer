@@ -9,19 +9,6 @@ use std::{
 
 static NEXT_ORDER: AtomicU64 = AtomicU64::new(0);
 
-// Compare digit runs by significant length and digits without parsing an integer.
-fn parts(name: &[u8]) -> impl Iterator<Item = (u8, usize, &[u8])> {
-    name.chunk_by(|a, b| a.is_ascii_digit() && b.is_ascii_digit())
-        .map(|part| {
-            if part[0].is_ascii_digit() {
-                let start = part.iter().position(|b| *b != b'0').unwrap_or(part.len());
-                (b'0', part.len() - start, &part[start..])
-            } else {
-                (part[0], 0, part)
-            }
-        })
-}
-
 fn check_discovery(path: &Path, cancelled: &AtomicBool) -> Result<(), LoadError> {
     if cancelled.load(Ordering::Relaxed) {
         return Err(LoadError::new(path, "Selection cancelled"));
@@ -30,34 +17,12 @@ fn check_discovery(path: &Path, cancelled: &AtomicBool) -> Result<(), LoadError>
 }
 
 fn directory_images(path: &Path, cancelled: &AtomicBool) -> Result<Vec<PathBuf>, LoadError> {
-    let unreadable = |_| LoadError::new(path, "Could not read directory");
-    check_discovery(path, cancelled)?;
-    let mut entries = std::fs::read_dir(path).map_err(unreadable)?;
-    let mut images = Vec::new();
-    loop {
-        check_discovery(path, cancelled)?;
-        let Some(entry) = entries.next() else {
-            break;
-        };
-        let file = entry.map_err(unreadable)?.path();
-        check_discovery(path, cancelled)?;
-        if !file
-            .file_name()
-            .unwrap()
-            .as_encoded_bytes()
-            .starts_with(b".")
-            && file.is_file()
-            && crate::loading::is_candidate(&file, cancelled)
-        {
-            images.push(file);
-        }
-    }
-    images.sort_unstable_by(|a, b| {
-        let left = a.file_name().unwrap().as_encoded_bytes();
-        let right = b.file_name().unwrap().as_encoded_bytes();
-        parts(left).cmp(parts(right)).then_with(|| left.cmp(right))
+    use pureviewer::discovery::{Depth, directory_images};
+    let discovered = directory_images(path, Depth::Shallow, cancelled, |file| {
+        crate::loading::is_candidate(file, cancelled)
     });
-    Ok(images)
+    check_discovery(path, cancelled)?;
+    discovered.map_err(|_| LoadError::new(path, "Could not read directory"))
 }
 
 pub struct Session {
