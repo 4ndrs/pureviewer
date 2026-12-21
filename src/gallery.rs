@@ -40,6 +40,7 @@ pub fn toggle(ctx: &egui::Context) -> bool {
 pub struct Gallery {
     pub visible: bool,
     tiles: Tiles,
+    preview: Option<(u64, usize, Preview)>,
     writer: PreferenceWriter<u32>,
     size: u32,
     wheel: f32,
@@ -56,6 +57,7 @@ impl Gallery {
             .map_or(256, |p| p.thumbnail_size);
         Self {
             visible: false,
+            preview: None,
             tiles: Tiles {
                 budget,
                 edge: 0,
@@ -91,6 +93,32 @@ impl Gallery {
 
     pub fn draining(&self) -> bool {
         !self.tiles.active.is_empty() || !self.tiles.retired.is_empty()
+    }
+
+    pub fn open_current(&mut self, ctx: &egui::Context, session: &Session) {
+        self.tiles.poll(ctx);
+        let index = session.index();
+        if self.tiles.order == Some(session.order_id)
+            && let Some(Tile::Image(preview)) = self.tiles.loaded.remove(&index)
+        {
+            self.preview = Some((session.order_id, index, preview));
+        }
+        self.close(ctx);
+    }
+
+    pub fn preview(&self, session: &Session) -> Option<(egui::TextureId, Vec2)> {
+        let (order, index, preview) = self.preview.as_ref()?;
+        (*order == session.order_id && *index == session.index())
+            .then(|| (preview.texture.id(), preview.size))
+    }
+
+    pub fn clear_preview(&mut self, ctx: &egui::Context) {
+        if let Some((_, _, preview)) = self.preview.take() {
+            self.tiles
+                .retired
+                .push((ctx.cumulative_frame_nr(), preview.hold));
+            ctx.request_repaint();
+        }
     }
 
     pub fn close(&mut self, ctx: &egui::Context) {
@@ -242,7 +270,7 @@ impl Gallery {
         let grid = Grid::new(window, self.size);
         let reveal = self.navigate(ctx, session, grid.columns);
         if !self.visible {
-            self.close(ctx);
+            self.open_current(ctx, session);
             return;
         }
         let visible = grid.rows(session, &mut self.offset, reveal);
@@ -255,7 +283,7 @@ impl Gallery {
                 .find(|&n| grid.cell(n, self.offset).contains(pos))
         {
             session.select(n);
-            self.close(ctx);
+            self.open_current(ctx, session);
             return;
         }
         let pixels = (grid.edge * ctx.pixels_per_point()).ceil().clamp(1., 1024.) as u32;
@@ -327,11 +355,12 @@ impl Tiles {
     fn paint(&self, painter: &egui::Painter, cell: Rect, n: usize, selected: bool) {
         let rect = cell.shrink(2.);
         match self.loaded.get(&n) {
-            Some(Tile::Image(texture, _)) => {
+            Some(Tile::Image(preview)) => {
+                let texture = &preview.texture;
                 painter.image(
                     texture.id(),
                     rect,
-                    Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                    center_crop(preview.size),
                     Color32::WHITE,
                 );
             }
@@ -355,8 +384,19 @@ impl Tiles {
     }
 }
 
+fn center_crop(size: Vec2) -> Rect {
+    let edge = size.min_elem();
+    Rect::from_center_size(egui::pos2(0.5, 0.5), Vec2::splat(edge) / size)
+}
+
+struct Preview {
+    texture: egui::TextureHandle,
+    hold: Reservation,
+    size: Vec2,
+}
+
 enum Tile {
-    Image(egui::TextureHandle, Reservation),
+    Image(Preview),
     Failed,
     Retry(Option<u64>),
 }
@@ -420,16 +460,16 @@ impl Tiles {
             .collect();
         hidden.sort_unstable_by_key(|n| (n.abs_diff(middle), *n));
         for (rank, index) in hidden.into_iter().enumerate() {
-            if let Tile::Image(_, hold) = &self.loaded[&index]
+            if let Tile::Image(preview) = &self.loaded[&index]
                 && rank < 256
-                && hold.bytes() <= allowance
+                && preview.hold.bytes() <= allowance
             {
-                allowance -= hold.bytes();
+                allowance -= preview.hold.bytes();
                 continue;
             }
             // Texture frees take effect after painting this frame.
-            if let Some(Tile::Image(_, hold)) = self.loaded.remove(&index) {
-                self.retired.push((ctx.cumulative_frame_nr(), hold));
+            if let Some(Tile::Image(preview)) = self.loaded.remove(&index) {
+                self.retired.push((ctx.cumulative_frame_nr(), preview.hold));
                 ctx.request_repaint();
             }
         }
@@ -446,10 +486,11 @@ impl Tiles {
                 self.releases += 1;
             } else {
                 let tile = match result {
-                    Some(Ok((pixels, hold))) => Tile::Image(
-                        ctx.load_texture("gallery", pixels, egui::TextureOptions::LINEAR),
+                    Some(Ok((pixels, hold))) => Tile::Image(Preview {
+                        size: pixels.source_size,
+                        texture: ctx.load_texture("gallery", pixels, egui::TextureOptions::LINEAR),
                         hold,
-                    ),
+                    }),
                     Some(Err(error)) if error.budget_shortfall.is_some() => {
                         Tile::Retry(job.retry_at)
                     }
@@ -572,19 +613,27 @@ fn thumbnail(
     budget: &Budget,
     cancelled: &AtomicBool,
 ) -> Result<(egui::ColorImage, Reservation), crate::loading::LoadError> {
-    let (source, mut hold, _) =
+    let (source, mut hold, metadata) =
         crate::loading::load_thumbnail(path, edge, max_side, budget, cancelled)?;
     let (w, h) = source.dimensions();
-    let side = w.min(h);
-    let crop = image::imageops::crop_imm(&source, (w - side) / 2, (h - side) / 2, side, side);
-    let edge = edge.min(side);
-    // The full decoder has finished. Replace its scratch estimate with the
-    // live source buffer and room for both the crop and egui conversion.
-    let bytes = 8 * u64::from(edge).pow(2);
+    // Keep detail for the square cell, but cap the long edge for panoramas.
+    let long = w.max(h);
+    let short = w.min(h);
+    let side = (u64::from(long) * u64::from(edge))
+        .div_ceil(u64::from(short))
+        .min(u64::from(long))
+        .min(u64::from(edge) * 4)
+        .min(max_side as u64);
+    let scale = |n| ((side * u64::from(n) + u64::from(long) / 2) / u64::from(long)).max(1) as u32;
+    let (width, height) = (scale(w), scale(h));
+    let bytes = 8 * u64::from(width) * u64::from(height);
     hold.try_resize(source.as_raw().len() as u64 + bytes)
         .map_err(|shortfall| crate::loading::LoadError::budget(path, shortfall))?;
-    let pixels = image::imageops::thumbnail(&*crop, edge, edge);
-    let image = egui::ColorImage::from_rgba_unmultiplied([edge as usize; 2], &pixels);
+    let pixels = image::imageops::thumbnail(&source, width, height);
+    let mut image =
+        egui::ColorImage::from_rgba_unmultiplied([width as usize, height as usize], &pixels);
+    let [original_w, original_h] = metadata.reduced_from.unwrap_or([w, h]);
+    image.source_size = egui::vec2(original_w as f32, original_h as f32);
     drop(pixels);
     drop(source);
     hold.resize(bytes);
@@ -607,8 +656,11 @@ fn gallery_center_crops_both_aspects_and_releases_budget() {
         .save(&path)
         .unwrap();
         let (pixels, hold) = thumbnail(&path, 4, 4096, &budget, &Default::default()).unwrap();
-        assert_eq!(pixels.size, [4, 4]);
-        assert!(pixels.pixels.iter().all(|p| *p == Color32::RED));
+        assert_eq!(pixels.size, [w as usize, h as usize]);
+        assert_eq!(pixels.pixels[0], Color32::BLUE);
+        let crop = center_crop(pixels.source_size);
+        assert!((crop.size() * pixels.source_size - Vec2::splat(4.)).length() < 0.001);
+        assert_eq!(crop.center(), egui::pos2(0.5, 0.5));
         assert!(budget.reserve(8 << 20).is_none());
         drop((pixels, hold));
         assert!(budget.reserve(8 << 20).is_some());

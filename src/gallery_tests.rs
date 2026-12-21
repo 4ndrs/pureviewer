@@ -80,7 +80,7 @@ fn gallery_saves_size_within_bounds() {
 }
 
 #[test]
-fn gallery_only_uploads_visible_cells_and_releases_textures_on_exit() {
+fn gallery_only_uploads_visible_cells_and_retains_the_oriented_selection() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
     let file = PathBuf::from("tests/images/corners-rotate.png");
@@ -102,7 +102,7 @@ fn gallery_only_uploads_visible_cells_and_releases_textures_on_exit() {
             out.textures_delta
                 .set
                 .into_iter()
-                .filter(|(_, d)| d.image.size() == [2, 2])
+                .filter(|(_, d)| d.image.size() == [2, 3])
                 .map(|(id, _)| id),
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
@@ -121,7 +121,7 @@ fn gallery_only_uploads_visible_cells_and_releases_textures_on_exit() {
         },
         |ctx| v.draw(ctx, None),
     );
-    assert!(out.textures_delta.free.contains(&uploads[0]));
+    assert!(!out.textures_delta.free.contains(&uploads[0]));
 }
 
 fn gallery_sort(ctx: &egui::Context, v: &mut Viewer, row: usize) {
@@ -562,7 +562,7 @@ fn gallery_discards_a_pending_crop_when_the_user_scrolls_to_an_error() {
             !out.textures_delta
                 .set
                 .iter()
-                .any(|(_, delta)| delta.image.size() == [2, 2])
+                .any(|(_, delta)| delta.image.size() == [2, 3])
         );
         if out
             .shapes
@@ -695,7 +695,7 @@ fn gallery_loads_other_visible_images_while_a_read_is_blocked() {
             .textures_delta
             .set
             .iter()
-            .any(|(_, delta)| delta.image.size() == [2, 2])
+            .any(|(_, delta)| delta.image.size() == [2, 3])
         {
             break;
         }
@@ -734,7 +734,7 @@ fn wait_for_gallery_texture(ctx: &egui::Context, v: &mut Viewer, edge: usize) ->
             .textures_delta
             .set
             .into_iter()
-            .find(|(_, d)| d.image.size() == [edge; 2])
+            .find(|(_, d)| d.image.size().into_iter().min() == Some(edge))
         {
             return id;
         }
@@ -778,9 +778,8 @@ fn gallery_reuses_a_loaded_thumbnail_on_return_and_frees_offscreen_images_on_exi
         },
         |ctx| v.draw(ctx, None),
     );
-    for id in [first, second] {
-        assert!(out.textures_delta.free.contains(&id));
-    }
+    assert!(out.textures_delta.free.contains(&second));
+    assert!(!out.textures_delta.free.contains(&first));
 }
 
 #[test]
@@ -907,7 +906,7 @@ fn gallery_repeated_blocked_path_cannot_fill_all_slots_across_replacement() {
             .textures_delta
             .set
             .iter()
-            .any(|(_, delta)| delta.image.size() == [2, 2])
+            .any(|(_, delta)| delta.image.size() == [2, 3])
         {
             break;
         }
