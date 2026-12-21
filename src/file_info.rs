@@ -15,7 +15,15 @@ impl FileInfo<'_> {
 
     fn details(&self) -> String {
         let [width, height] = self.dimensions;
-        let mut fields = vec![format!("{width} × {height}")];
+        let dimensions = match self.source.reduced_from {
+            Some([original_width, original_height]) => {
+                format!(
+                    "Reduced {width} × {height} (original {original_width} × {original_height})"
+                )
+            }
+            None => format!("{width} × {height}"),
+        };
+        let mut fields = vec![dimensions];
         if let Some(bytes) = self.source.bytes {
             let size = if bytes >= 1024 * 1024 {
                 format!("{:.1} MiB", bytes as f64 / (1024. * 1024.))
@@ -177,12 +185,28 @@ mod tests {
     use egui::{Modifiers, MouseWheelUnit, OutputCommand, Pos2, RawInput, Rect, Shape, vec2};
 
     #[test]
+    fn file_info_labels_original_and_reduced_dimensions() {
+        let source = ImageMetadata {
+            format: Some("PNG"),
+            reduced_from: Some([800, 200]),
+            ..Default::default()
+        };
+        let details = FileInfo {
+            dimensions: [400, 100],
+            source: &source,
+        }
+        .details();
+        assert_eq!(details, "Reduced 400 × 100 (original 800 × 200) · PNG");
+    }
+
+    #[test]
     fn wide_window_keeps_long_path_and_metadata_on_one_row() {
         let path = "/very-long-directory".repeat(7) + "/photo.png";
         let source = ImageMetadata {
             absolute_path: Some(path.clone().into()),
             format: Some("PNG"),
             bytes: Some(256),
+            ..Default::default()
         };
         let info = FileInfo {
             dimensions: [32, 24],
@@ -232,6 +256,7 @@ mod tests {
             absolute_path: Some(path.into()),
             format: Some("PNG"),
             bytes: Some(256),
+            ..Default::default()
         };
         let info = FileInfo {
             dimensions: [32, 24],

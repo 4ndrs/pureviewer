@@ -1754,6 +1754,7 @@ dependencies = [
  "image",
  "objc2-foundation 0.3.2",
  "pkg-config",
+ "png",
  "rfd",
  "tempfile",
  "toml_edit",

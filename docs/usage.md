@@ -165,3 +165,5 @@ background_color = "#000000"
 Valid background names are `black`, `white`, `checkerboard`, `transparent`,
 and `custom`. Use a `#RRGGBB` value for `background_color`. The last custom
 color stays available when switching modes.
+
+If a PNG exceeds the memory budget or texture size limit, PureViewer can display a reduced image. File Info labels the result and shows its displayed and original dimensions. Interlaced and animated PNGs do not use this fallback.

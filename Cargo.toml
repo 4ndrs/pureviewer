@@ -7,6 +7,7 @@ license = "GPL-3.0-or-later"
 [dependencies]
 eframe = { version = "0.33", default-features = false, features = ["default_fonts", "glow", "wayland"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "tiff", "ico", "gif"] }
+png = "0.18"
 rfd = "0.17"
 tempfile = "3"
 toml_edit = "0.25"

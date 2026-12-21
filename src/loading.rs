@@ -1,4 +1,5 @@
 mod heic;
+mod reduced;
 
 use crate::memory::{Budget, Reservation};
 use image::{ImageDecoder, ImageError};
@@ -129,6 +130,7 @@ pub struct ImageMetadata {
     pub absolute_path: Option<PathBuf>,
     pub format: Option<&'static str>,
     pub bytes: Option<u64>,
+    pub reduced_from: Option<[u32; 2]>,
 }
 
 struct OpenImage<D> {
@@ -144,7 +146,7 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
     format: Option<image::ImageFormat>,
     max_side: usize,
     budget: &Budget,
-    read_file: impl FnOnce(std::fs::File) -> R,
+    read_file: impl Fn(std::fs::File) -> R,
 ) -> Result<OpenImage<impl ImageDecoder + 'reader>, LoadError> {
     let file = std::fs::File::open(path).map_err(|error| decode_error(path, error.into()))?;
     let format = format.or_else(|| image::ImageFormat::from_path(path).ok());
@@ -208,6 +210,7 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
             absolute_path: std::path::absolute(path).ok(),
             format,
             bytes,
+            reduced_from: None,
         },
     })
 }
@@ -277,7 +280,7 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
     max_side: usize,
     budget: &Budget,
     cancelled: &AtomicBool,
-    read_file: impl FnOnce(std::fs::File) -> R,
+    read_file: impl Fn(std::fs::File) -> R,
 ) -> Result<(image::RgbaImage, Reservation, ImageMetadata), LoadError> {
     let check = || check_cancelled(cancelled).map_err(|_| LoadError::new(path, "Decode cancelled"));
     check()?;
@@ -299,11 +302,31 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
                     absolute_path: std::path::absolute(path).ok(),
                     format: Some("HEIC"),
                     bytes,
+                    reduced_from: None,
                 },
             ));
         }
     };
-    let source = open(path, format, max_side, budget, read_file)?;
+    let source = match open(path, format, max_side, budget, &read_file) {
+        Ok(source) => source,
+        Err(error)
+            if error.reason == "Image too large" && format == Some(image::ImageFormat::Png) =>
+        {
+            check()?;
+            let file =
+                std::fs::File::open(path).map_err(|error| decode_error(path, error.into()))?;
+            let bytes = file.metadata().ok().map(|metadata| metadata.len());
+            return reduced::png(
+                path,
+                std::io::BufReader::new(read_file(file)),
+                max_side,
+                budget,
+                cancelled,
+                bytes,
+            );
+        }
+        Err(error) => return Err(error),
+    };
     check()?;
     let reservation = reserve(path, budget, source.estimate)?;
     let pixels = image::DynamicImage::from_decoder(source.decoder)
@@ -332,6 +355,34 @@ fn decode_error(path: &Path, error: ImageError) -> LoadError {
         _ => "Could not read image",
     };
     LoadError::new(path, reason)
+}
+
+#[test]
+fn an_oversized_png_loads_within_the_texture_limit() {
+    let path = Path::new("tests/images/red.png");
+    let budget = Budget::new(BUDGET);
+    let (full, _, full_metadata) = load_reserved(path, 4, &budget).unwrap();
+    assert_eq!(full.dimensions(), (4, 4));
+    assert_eq!(full_metadata.reduced_from, None);
+    let (pixels, _, metadata) = load_reserved(path, 2, &budget).unwrap();
+    assert_eq!(pixels.dimensions(), (2, 2));
+    assert_eq!(metadata.reduced_from, Some([4, 4]));
+    assert_eq!(pixels.get_pixel(1, 1).0, [255, 0, 0, 255]);
+}
+
+#[test]
+fn budget_limited_png_reduces_at_full_texture_capacity() {
+    let fixture = tempfile::Builder::new().suffix(".png").tempfile().unwrap();
+    let path = fixture.path();
+    image::RgbaImage::from_pixel(800, 200, image::Rgba([90, 60, 200, 127]))
+        .save(path)
+        .unwrap();
+    let (pixels, reservation, metadata) = load_reserved(path, 8192, &Budget::new(2 << 20)).unwrap();
+    assert_eq!(metadata.reduced_from, Some([800, 200]));
+    assert_eq!(pixels.width(), 4 * pixels.height());
+    assert!(pixels.width() < 800);
+    assert_eq!(pixels.get_pixel(0, 0).0, [90, 60, 200, 127]);
+    assert!(reservation.bytes() <= 2 << 20);
 }
 
 #[test]
@@ -396,10 +447,10 @@ fn peak_buffer_budget_includes_the_boundary_and_rejects_overflow() {
 
 #[test]
 fn device_limit_is_inclusive_and_reports_oversized_images() {
-    let path = Path::new("tests/images/red.png");
+    let path = Path::new("tests/images/red.bmp");
     assert!(load(path, 4).is_ok());
     let error = load(path, 3).unwrap_err();
-    assert_eq!(error.filename, "red.png");
+    assert_eq!(error.filename, "red.bmp");
     assert_eq!(error.reason, "Image too large");
 }
 
