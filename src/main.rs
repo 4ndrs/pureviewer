@@ -202,16 +202,16 @@ impl eframe::App for Viewer {
         self.background.interact(ctx);
         let menu_was_open = self.menu.is_open();
         let empty = matches!(self.session, Ok(None)) && self.opening.started_at().is_none();
-        self.recent.update(empty);
+        self.recent.update(ctx, empty);
         if empty {
             match self
                 .menu
                 .show_with_history(ctx, self.show_file_info, self.recent.enabled(), true)
             {
-                Some(menu::Action::ToggleHistory) => self.recent.toggle(),
-                Some(menu::Action::ClearHistory) => self.recent.clear(),
+                Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
+                Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
                 Some(menu::Action::About) => self.menu.open_about(ctx),
-                Some(menu::Action::Close) => ctx.send_viewport_cmd(ViewportCommand::Close),
+                Some(menu::Action::Close) => self.recent.close_window(ctx),
                 _ => {}
             }
         } else if !self.initial_load
@@ -227,8 +227,8 @@ impl eframe::App for Viewer {
                 self.recent.enabled(),
                 false,
             ) {
-                Some(menu::Action::ToggleHistory) => self.recent.toggle(),
-                Some(menu::Action::ClearHistory) => self.recent.clear(),
+                Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
+                Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
                 Some(menu::Action::ToggleFileInfo) => {
                     self.show_file_info = !self.show_file_info;
                     if let Err(error) = pureviewer::preferences::Store::for_user()
@@ -246,7 +246,7 @@ impl eframe::App for Viewer {
                     ))
                 }
                 Some(menu::Action::About) => self.menu.open_about(ctx),
-                Some(menu::Action::Close) => ctx.send_viewport_cmd(ViewportCommand::Close),
+                Some(menu::Action::Close) => self.recent.close_window(ctx),
                 Some(menu::Action::Rotate(turn)) => session.turn(turn),
                 None => session.handle_turns(ctx),
             }
@@ -258,7 +258,11 @@ impl eframe::App for Viewer {
                 .iter()
                 .find_map(|event| window::command(event, fullscreen))
         }) {
-            ctx.send_viewport_cmd(command);
+            if command == ViewportCommand::Close {
+                self.recent.close_window(ctx);
+            } else {
+                ctx.send_viewport_cmd(command);
+            }
         }
 
         let requested_at = self.opening.started_at();

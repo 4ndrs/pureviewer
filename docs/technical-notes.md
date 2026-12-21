@@ -39,11 +39,17 @@ block API writes and history recording until corrected.
 The recent-image list is a separate local file. It stores absolute native
 path bytes and a generation used to reject records queued before clear or
 disable. Preference changes and history updates share the same lock across
-processes. Running windows check for history changes approximately once per
-second. File availability and thumbnail decoding run on a worker; a stalled
-filesystem call can delay other thumbnails while the picker and drop target
-remain usable. Existing files that cannot safely produce a thumbnail get
-a filename tile. Image pixels are never written to the history file.
+processes. Concurrent views are ordered by when their history writes acquire
+the lock. The history file stores paths without per-image view timestamps.
+Running windows check for history changes approximately once per second.
+File availability and thumbnail decoding run on a worker. Before publishing
+each thumbnail the worker checks that its path and history generation are
+still current. A stalled filesystem call can delay other thumbnails while
+the picker and drop target remain usable. Thumbnail decoding can reserve at
+most a quarter of the process image budget, capped at 128 MiB. A filesystem
+call stalled during decoding can retain that reservation until it returns.
+Existing files that cannot safely produce a thumbnail get a filename tile.
+Image pixels are never written to the history file.
 
 ## Image memory and texture limits
 

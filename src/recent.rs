@@ -17,16 +17,20 @@ use std::{
 const THUMBNAIL_EDGE: u32 = 144;
 
 enum Change {
-    Record(u128, PathBuf),
+    Record(Option<u128>, PathBuf),
     Clear,
     Enable(bool),
+    FinishClose,
 }
 
 pub struct Recent {
     history: History,
     changes: Sender<Change>,
-    snapshots: Receiver<(History, bool)>,
-    pending_privacy: usize,
+    snapshots: Receiver<HistoryUpdate>,
+    pending_privacy: bool,
+    closing: bool,
+    privacy_error: bool,
+    store: Option<Store>,
     presented: Option<(u64, PathBuf)>,
     thumbnails: Thumbnails,
 }
@@ -42,61 +46,98 @@ impl Recent {
         let (snapshots, updates) = mpsc::channel();
         let context = ctx.clone();
         let viewport = ctx.viewport_id();
-        let mut observed = history.clone();
-        std::thread::spawn(move || {
-            let Ok(store) = store else { return };
-            loop {
-                let (result, privacy) = match requests.recv_timeout(Duration::from_secs(1)) {
-                    Ok(Change::Record(generation, path)) => {
-                        (store.record_recent(generation, &path), false)
+        let observed = history.clone();
+        let store = store.ok();
+        if let Some(worker_store) = store.clone() {
+            std::thread::spawn(move || {
+                run_history_worker(worker_store, observed, requests, |update| {
+                    if snapshots.send(update).is_ok() {
+                        context.request_repaint_of(viewport);
                     }
-                    Ok(Change::Clear) => (store.clear_history(), true),
-                    Ok(Change::Enable(enabled)) => (store.set_history(enabled), true),
-                    Err(RecvTimeoutError::Timeout) => (Ok(()), false),
-                    Err(RecvTimeoutError::Disconnected) => return,
-                };
-                if let Err(error) = result {
-                    eprintln!("Cannot update PureViewer recent images: {error}");
-                }
-                let current = store.history().unwrap_or_default();
-                if privacy || current != observed {
-                    observed = current.clone();
-                    if snapshots.send((current, privacy)).is_err() {
-                        return;
-                    }
-                    context.request_repaint_of(viewport);
-                }
-            }
-        });
+                });
+            });
+        }
         Self {
             history,
             changes,
             snapshots: updates,
-            pending_privacy: 0,
+            pending_privacy: false,
+            closing: false,
+            privacy_error: false,
+            store,
             presented: None,
             thumbnails: Thumbnails::new(budget),
         }
     }
 
-    pub fn update(&mut self, showing_empty: bool) {
-        self.thumbnails.retired.clear();
-        for (snapshot, privacy) in self.snapshots.try_iter() {
-            if privacy {
-                self.pending_privacy = self.pending_privacy.saturating_sub(1);
+    pub fn update(&mut self, ctx: &egui::Context, showing_empty: bool) {
+        let frame = ctx.cumulative_frame_nr();
+        self.thumbnails
+            .retired
+            .retain(|(retired_frame, _)| *retired_frame == frame);
+        let mut close_flushed = false;
+        for update in self.snapshots.try_iter() {
+            close_flushed |= update.close_flushed;
+            if let Some(success) = update.privacy_saved {
+                self.pending_privacy = false;
+                self.privacy_error = !success;
             }
-            if self.pending_privacy != 0 {
+            if self.pending_privacy {
                 continue;
             }
-            if snapshot.paths != self.history.paths
-                || snapshot.generation != self.history.generation
-                || snapshot.enabled != self.history.enabled
-            {
-                self.thumbnails.reset();
+            if update.history != self.history {
+                self.thumbnails.reset(frame);
+                self.history = update.history;
             }
-            self.history = snapshot;
         }
         if !showing_empty {
-            self.thumbnails.reset();
+            self.thumbnails.reset(frame);
+        }
+        if ctx.input(|input| input.viewport().close_requested())
+            && (self.pending_privacy || self.closing)
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.queue_close();
+        }
+        if self.closing && close_flushed {
+            self.closing = false;
+            if !self.privacy_error {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        }
+        let message = if self.pending_privacy {
+            Some("Saving recent image settings…")
+        } else if self.privacy_error {
+            Some("Could not save recent image settings")
+        } else {
+            None
+        };
+        if let Some(message) = message {
+            ctx.layer_painter(egui::LayerId::new(
+                egui::Order::Foreground,
+                egui::Id::new("recent image settings"),
+            ))
+            .text(
+                ctx.content_rect().center_top() + egui::vec2(0., 8.),
+                egui::Align2::CENTER_TOP,
+                message,
+                egui::FontId::proportional(14.),
+                egui::Color32::WHITE,
+            );
+        }
+    }
+
+    pub fn close_window(&mut self, ctx: &egui::Context) {
+        if self.pending_privacy || self.closing {
+            self.queue_close();
+        } else {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+    }
+
+    fn queue_close(&mut self) {
+        if !self.closing && self.changes.send(Change::FinishClose).is_ok() {
+            self.closing = true;
         }
     }
 
@@ -104,23 +145,24 @@ impl Recent {
         self.history.enabled
     }
 
-    pub fn clear(&mut self) {
-        self.thumbnails.reset();
-        self.history.paths.clear();
-        if self.changes.send(Change::Clear).is_ok() {
-            self.pending_privacy += 1;
-        }
+    pub fn clear(&mut self, ctx: &egui::Context) {
+        self.change_privacy(ctx, Change::Clear);
     }
 
-    pub fn toggle(&mut self) {
-        let enabled = !self.enabled();
-        if !enabled {
-            self.thumbnails.reset();
-            self.history.paths.clear();
+    pub fn toggle(&mut self, ctx: &egui::Context) {
+        self.change_privacy(ctx, Change::Enable(!self.enabled()));
+    }
+
+    fn change_privacy(&mut self, ctx: &egui::Context, change: Change) {
+        if self.pending_privacy || self.closing {
+            return;
         }
-        if self.changes.send(Change::Enable(enabled)).is_ok() {
-            self.pending_privacy += 1;
+        self.privacy_error = self.changes.send(change).is_err();
+        self.pending_privacy = !self.privacy_error;
+        if self.pending_privacy {
+            self.thumbnails.reset(ctx.cumulative_frame_nr());
         }
+        ctx.request_repaint();
     }
 
     pub fn present(&mut self, order: u64, path: &Path) {
@@ -132,10 +174,11 @@ impl Recent {
             return;
         }
         self.presented = Some((order, path.to_owned()));
-        if self.enabled() && self.pending_privacy == 0 {
+        if !self.closing && (self.enabled() || self.pending_privacy) {
+            let generation = (!self.pending_privacy).then_some(self.history.generation);
             let _ = self
                 .changes
-                .send(Change::Record(self.history.generation, path.to_owned()));
+                .send(Change::Record(generation, path.to_owned()));
         }
     }
 
@@ -144,7 +187,11 @@ impl Recent {
     }
 
     pub fn show(&mut self, ctx: &egui::Context, menu_active: bool) -> Option<PathBuf> {
-        self.thumbnails.poll(ctx, &self.history.paths);
+        if self.pending_privacy {
+            return None;
+        }
+        self.thumbnails
+            .poll(ctx, &self.history, self.store.as_ref()?);
         if self.thumbnails.entries.is_empty() {
             return None;
         }
@@ -185,6 +232,60 @@ impl Recent {
     }
 }
 
+struct HistoryUpdate {
+    history: History,
+    privacy_saved: Option<bool>,
+    close_flushed: bool,
+}
+
+fn run_history_worker(
+    store: Store,
+    mut observed: History,
+    requests: Receiver<Change>,
+    mut publish: impl FnMut(HistoryUpdate),
+) {
+    let mut after_change = None;
+    loop {
+        let privacy = match requests.recv_timeout(Duration::from_secs(1)) {
+            Ok(Change::Record(generation, path)) => {
+                if let Some(generation) = generation.or(after_change)
+                    && let Err(error) = store.record_recent(generation, &path)
+                {
+                    eprintln!("Cannot record PureViewer recent image: {error}");
+                }
+                None
+            }
+            Ok(Change::Clear) => Some(store.clear_history()),
+            Ok(Change::Enable(enabled)) => Some(store.set_history_generation(enabled)),
+            Ok(Change::FinishClose) => {
+                publish(HistoryUpdate {
+                    history: observed.clone(),
+                    privacy_saved: None,
+                    close_flushed: true,
+                });
+                continue;
+            }
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        if let Some(result) = &privacy {
+            after_change = result.as_ref().ok().copied();
+            if let Err(error) = result {
+                eprintln!("Cannot update PureViewer recent images: {error}");
+            }
+        }
+        let current = store.history().unwrap_or_default();
+        if privacy.is_some() || current != observed {
+            observed = current.clone();
+            publish(HistoryUpdate {
+                history: current,
+                privacy_saved: privacy.map(|result| result.is_ok()),
+                close_flushed: false,
+            });
+        }
+    }
+}
+
 struct Pending {
     cancelled: Arc<AtomicBool>,
     updates: Receiver<Thumbnail>,
@@ -205,7 +306,7 @@ struct Thumbnails {
     pending: Option<Pending>,
     started: bool,
     entries: Vec<Entry>,
-    retired: Vec<Reservation>,
+    retired: Vec<(u64, Reservation)>,
 }
 
 impl Thumbnails {
@@ -219,7 +320,7 @@ impl Thumbnails {
         }
     }
 
-    fn reset(&mut self) {
+    fn reset(&mut self, frame: u64) {
         if let Some(pending) = &self.pending {
             pending.cancelled.store(true, Ordering::Relaxed);
         }
@@ -229,11 +330,11 @@ impl Thumbnails {
             .extend(self.entries.drain(..).filter_map(|entry| {
                 let (texture, reservation) = entry.image?;
                 drop(texture);
-                Some(reservation)
+                Some((frame, reservation))
             }));
     }
 
-    fn poll(&mut self, ctx: &egui::Context, paths: &[PathBuf]) {
+    fn poll(&mut self, ctx: &egui::Context, history: &History, store: &Store) {
         if let Some(pending) = &self.pending {
             loop {
                 match pending.updates.try_recv() {
@@ -258,7 +359,7 @@ impl Thumbnails {
                 }
             }
         }
-        if self.started || paths.is_empty() {
+        if self.started || !history.enabled || history.paths.is_empty() {
             return;
         }
         self.started = true;
@@ -268,11 +369,15 @@ impl Thumbnails {
             cancelled: cancelled.clone(),
             updates,
         });
-        let paths = paths.to_vec();
+        let paths = history.paths.clone();
+        let generation = history.generation;
+        let store = store.clone();
         let ctx = ctx.clone();
         let viewport = ctx.viewport_id();
         let max_side = ctx.input(|input| input.max_texture_side);
-        let budget = self.budget.with_headroom(self.budget.limit() / 2);
+        let limit = self.budget.limit();
+        let decode_share = (limit / 4).min(128 * 1024 * 1024);
+        let budget = self.budget.with_headroom(limit - decode_share);
         std::thread::spawn(move || {
             for path in paths {
                 if cancelled.load(Ordering::Relaxed) {
@@ -285,12 +390,22 @@ impl Thumbnails {
                     std::panic::catch_unwind(|| thumbnail(&path, max_side, &budget, &cancelled))
                         .ok()
                         .flatten();
-                if cancelled.load(Ordering::Relaxed)
-                    || result.send(Thumbnail { path, image }).is_err()
-                {
+                if cancelled.load(Ordering::Relaxed) {
                     break;
                 }
-                ctx.request_repaint_of(viewport);
+                if !path.is_file() {
+                    continue;
+                }
+                // Filesystem work may have outlasted history clearing in another window.
+                let thumbnail = Thumbnail {
+                    path: path.clone(),
+                    image,
+                };
+                match store.with_recent_path(generation, &path, || result.send(thumbnail)) {
+                    Ok(Some(Ok(()))) => ctx.request_repaint_of(viewport),
+                    Ok(None) => continue,
+                    _ => break,
+                }
             }
             drop(result);
             ctx.request_repaint_of(viewport);
@@ -300,7 +415,9 @@ impl Thumbnails {
 
 impl Drop for Thumbnails {
     fn drop(&mut self) {
-        self.reset();
+        if let Some(pending) = &self.pending {
+            pending.cancelled.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -332,6 +449,76 @@ mod tests {
     use super::*;
 
     #[test]
+    fn closing_waits_for_clear_and_keeps_only_images_first_painted_after_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("preferences.toml"));
+        let previous = dir.path().join("painted-before.png");
+        let next = dir.path().join("painted-after.png");
+        let history = store.history().unwrap();
+        store.record_recent(history.generation, &previous).unwrap();
+        let ctx = egui::Context::default();
+        let mut recent = Recent::new(&ctx, Budget::new(1024), Ok(store.clone()));
+        let close_sent = |output: &egui::FullOutput| {
+            output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::Close)
+        };
+
+        // Hold the store lock so the window cannot acknowledge the clear
+        // until after its first close attempt.
+        store
+            .with_history_enabled(|| {
+                let frame = ctx.run(Default::default(), |ctx| {
+                    recent.present(1, &previous);
+                    recent.clear(ctx);
+                    recent.present(1, &previous);
+                    recent.present(1, &next);
+                    recent.close_window(ctx);
+                });
+                assert!(!close_sent(&frame));
+                Ok(())
+            })
+            .unwrap();
+
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            let frame = ctx.run(Default::default(), |ctx| recent.update(ctx, false));
+            if close_sent(&frame) {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(store.history().unwrap().paths, [next]);
+    }
+
+    #[test]
+    fn retired_thumbnail_remains_reserved_for_every_pass_of_its_frame() {
+        let ctx = egui::Context::default();
+        let budget = Budget::new(4);
+        let mut recent = Recent::new(&ctx, budget.clone(), Err(std::io::Error::other("test")));
+        let _ = ctx.run(Default::default(), |ctx| {
+            let reservation = budget.try_reserve(4).unwrap();
+            let texture = ctx.load_texture(
+                "thumbnail",
+                egui::ColorImage::filled([1, 1], egui::Color32::WHITE),
+                Default::default(),
+            );
+            recent.thumbnails.entries.push(Entry {
+                path: "/thumbnail.png".into(),
+                image: Some((texture, reservation)),
+            });
+            recent.update(ctx, false);
+            recent.update(ctx, false);
+            assert!(budget.try_reserve(4).is_err());
+        });
+        let _ = ctx.run(Default::default(), |ctx| {
+            recent.update(ctx, false);
+            assert!(budget.try_reserve(4).is_ok());
+        });
+    }
+
+    #[test]
     fn cancelled_results_never_restore_a_thumbnail() {
         let ctx = egui::Context::default();
         let mut thumbnails = Thumbnails::new(Budget::new(1024));
@@ -341,7 +528,7 @@ mod tests {
             cancelled: cancelled.clone(),
             updates,
         });
-        thumbnails.reset();
+        thumbnails.reset(ctx.cumulative_frame_nr());
         assert!(cancelled.load(Ordering::Relaxed));
         sender
             .send(Thumbnail {
@@ -351,7 +538,9 @@ mod tests {
             .unwrap();
         drop(sender);
 
-        thumbnails.poll(&ctx, &[]);
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path().join("preferences.toml"));
+        thumbnails.poll(&ctx, &History::default(), &store);
         assert!(thumbnails.entries.is_empty());
     }
 
@@ -365,11 +554,15 @@ mod tests {
 
         let ctx = egui::Context::default();
         let mut thumbnails = Thumbnails::new(Budget::new(16 * 1024 * 1024));
-        let paths = [offline.clone(), available.clone()];
+        let store = Store::new(dir.path().join("preferences.toml"));
+        let generation = store.history().unwrap().generation;
+        store.record_recent(generation, &available).unwrap();
+        store.record_recent(generation, &offline).unwrap();
+        let history = store.history().unwrap();
         let finish = |worker: &mut Thumbnails| {
             let deadline = std::time::Instant::now() + Duration::from_secs(2);
             loop {
-                worker.poll(&ctx, &paths);
+                worker.poll(&ctx, &history, &store);
                 if worker.pending.is_none() {
                     return;
                 }
@@ -383,7 +576,7 @@ mod tests {
         assert!(thumbnails.entries[0].image.is_some());
 
         fixture.save(&offline).unwrap();
-        thumbnails.reset();
+        thumbnails.reset(ctx.cumulative_frame_nr());
         finish(&mut thumbnails);
         assert_eq!(thumbnails.entries.len(), 2);
         assert_eq!(thumbnails.entries[0].path, offline);

@@ -14,6 +14,7 @@ pub struct Preferences {
     pub prefetch_forward: usize,
 }
 
+#[derive(Clone)]
 pub struct Store(PathBuf);
 
 impl Store {
@@ -90,14 +91,21 @@ impl Store {
     }
 
     pub fn set_history(&self, enabled: bool) -> io::Result<()> {
+        self.set_history_generation(enabled).map(drop)
+    }
+
+    pub fn set_history_generation(&self, enabled: bool) -> io::Result<u128> {
         let _lock = self.lock()?;
         let mut doc = self.document()?;
         let previous = Self::parse(&doc)?.remember_recent_images;
-        if !enabled || !previous {
-            self.clear_history_locked()?;
-        }
+        let generation = if !enabled || !previous {
+            self.clear_history_locked()?
+        } else {
+            self.read_history(true)?.generation
+        };
         doc["remember_recent_images"] = toml_edit::value(enabled);
-        self.write_document(&doc)
+        self.write_document(&doc)?;
+        Ok(generation)
     }
 
     pub fn set_thumbnail_size(&self, size: u32) -> io::Result<()> {

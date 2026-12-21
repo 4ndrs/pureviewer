@@ -28,12 +28,12 @@ impl Store {
         self.read_history(self.read()?.remember_recent_images)
     }
 
-    pub fn clear_history(&self) -> io::Result<()> {
+    pub fn clear_history(&self) -> io::Result<u128> {
         let _lock = self.lock()?;
         self.clear_history_locked()
     }
 
-    pub(super) fn clear_history_locked(&self) -> io::Result<()> {
+    pub(super) fn clear_history_locked(&self) -> io::Result<u128> {
         let observed = self.read_history(true).ok();
         // Recover even when this file was damaged or replaced. A time-based
         // generation cannot revert to the initial generation of an old window.
@@ -47,7 +47,27 @@ impl Store {
         self.write_history(&History {
             generation,
             ..History::default()
-        })
+        })?;
+        Ok(generation)
+    }
+
+    /// Check eligibility and publish under the same lock as clear and disable.
+    /// The callback must not re-enter a locking store method.
+    pub fn with_recent_path<T>(
+        &self,
+        generation: u128,
+        path: &Path,
+        publish: impl FnOnce() -> T,
+    ) -> io::Result<Option<T>> {
+        let _lock = self.lock()?;
+        if !self.read()?.remember_recent_images {
+            return Ok(None);
+        }
+        let history = self.read_history(true)?;
+        Ok(
+            (history.generation == generation && history.paths.iter().any(|entry| entry == path))
+                .then(publish),
+        )
     }
 
     pub fn record_recent(&self, generation: u128, path: &Path) -> io::Result<()> {
@@ -65,7 +85,7 @@ impl Store {
         self.write_history(&history)
     }
 
-    fn read_history(&self, enabled: bool) -> io::Result<History> {
+    pub(super) fn read_history(&self, enabled: bool) -> io::Result<History> {
         let file = match File::open(self.history_path()) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {

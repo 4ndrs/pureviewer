@@ -60,3 +60,28 @@ fn clearing_a_damaged_history_rejects_delayed_records() {
     store.record_recent(old, &file).unwrap();
     assert!(store.history().unwrap().paths.is_empty());
 }
+
+#[test]
+fn another_window_cannot_publish_a_delayed_thumbnail_after_clear() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("preferences.toml");
+    let display = Store::new(config.clone());
+    let control = Store::new(config);
+    let path = dir.path().join("image.png");
+    let generation = display.history().unwrap().generation;
+    display.record_recent(generation, &path).unwrap();
+
+    let (release, delayed) = std::sync::mpsc::channel();
+    std::thread::scope(|scope| {
+        let path = &path;
+        let worker = scope.spawn(move || {
+            delayed.recv().unwrap();
+            display
+                .with_recent_path(generation, path, || panic!("stale thumbnail"))
+                .unwrap()
+        });
+        control.clear_history().unwrap();
+        release.send(()).unwrap();
+        assert_eq!(worker.join().unwrap(), None);
+    });
+}
