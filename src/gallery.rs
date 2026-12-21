@@ -232,7 +232,7 @@ impl Gallery {
                                 origin: pos,
                                 time: input.time,
                             });
-                        start_drag |= self.pressed_cell.is_none();
+                        start_drag = self.pressed_cell.is_none();
                     }
                     Event::PointerMoved(pos)
                         if self
@@ -248,6 +248,8 @@ impl Gallery {
                         pos,
                         ..
                     } => {
+                        // Native commands run after the whole input batch.
+                        start_drag = false;
                         if let Some(press) = self.pressed_cell.take()
                             && input.time - press.time <= limits.max_click_duration
                             && press.origin.distance(pos) <= limits.max_click_dist

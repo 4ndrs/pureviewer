@@ -1402,7 +1402,7 @@ fn gallery_matches_each_release_to_its_press_before_processing_later_events() {
     let mut v = viewer(&ctx, None);
     draw(&ctx, &mut v, &[Key::G]);
     let frame = |v: &mut Viewer, events| {
-        let _ = ctx.run(
+        let out = ctx.run(
             egui::RawInput {
                 events,
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -1413,6 +1413,9 @@ fn gallery_matches_each_release_to_its_press_before_processing_later_events() {
             },
             |ctx| v.draw(ctx, None),
         );
+        out.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::StartDrag)
     };
     let primary = |pos, pressed| Event::PointerButton {
         pos,
@@ -1422,6 +1425,24 @@ fn gallery_matches_each_release_to_its_press_before_processing_later_events() {
     };
     let gap = egui::pos2(256., 100.);
     let tile = egui::pos2(350., 100.);
+    // A native move must belong to a press still held at dispatch.
+    assert!(!frame(
+        &mut v,
+        vec![primary(gap, true), primary(gap, false), primary(tile, true)]
+    ));
+    assert!(frame(
+        &mut v,
+        vec![
+            Event::PointerMoved(gap),
+            primary(gap, false),
+            primary(gap, true)
+        ]
+    ));
+    assert!(!frame(&mut v, vec![primary(gap, false)]));
+    assert!(!frame(
+        &mut v,
+        vec![primary(gap, true), primary(gap, false)]
+    ));
     // A background click must not make a subsequent drag count as a click.
     frame(
         &mut v,
