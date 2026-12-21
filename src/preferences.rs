@@ -1,3 +1,4 @@
+use crate::discovery::Sort;
 use std::{io, path::PathBuf};
 
 pub const DEFAULT_MEMORY_BUDGET_MIB: u64 = 512;
@@ -6,6 +7,7 @@ pub const MIB: u64 = 1024 * 1024;
 pub const THUMBNAIL_SIZES: [u32; 6] = [128, 192, 256, 320, 384, 512];
 
 pub struct Preferences {
+    pub directory_sort: Sort,
     pub show_file_info: bool,
     pub background: Background,
     pub background_color: [u8; 3],
@@ -76,7 +78,15 @@ impl Store {
                 .as_bool()
                 .ok_or_else(|| io::Error::other("expected boolean show_file_info"))?,
         };
+        let directory_sort = match doc.get("directory_sort") {
+            None => Sort::Original,
+            Some(item) => item
+                .as_str()
+                .and_then(Sort::parse)
+                .ok_or_else(|| io::Error::other("invalid directory_sort"))?,
+        };
         Ok(Preferences {
+            directory_sort,
             show_file_info,
             background,
             background_color,
@@ -86,6 +96,10 @@ impl Store {
             prefetch_backward: prefetch_count("prefetch_backward")?,
             prefetch_forward: prefetch_count("prefetch_forward")?,
         })
+    }
+
+    pub fn set_directory_sort(&self, sort: Sort) -> io::Result<()> {
+        self.save("directory_sort", toml_edit::value(sort.name()))
     }
 
     pub fn set_show_file_info(&self, enabled: bool) -> io::Result<()> {

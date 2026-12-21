@@ -10,6 +10,39 @@ pub enum Depth {
     Recursive,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sort {
+    #[default]
+    Original,
+    Name,
+    Newest,
+    Oldest,
+    Shuffle,
+}
+
+impl Sort {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::Name => "name",
+            Self::Newest => "newest",
+            Self::Oldest => "oldest",
+            Self::Shuffle => "shuffle",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "original" => Self::Original,
+            "name" => Self::Name,
+            "newest" => Self::Newest,
+            "oldest" => Self::Oldest,
+            "shuffle" => Self::Shuffle,
+            _ => return None,
+        })
+    }
+}
+
 enum Entry {
     Image(PathBuf),
     Directory(PathBuf),
@@ -34,6 +67,19 @@ fn parts(name: &[u8]) -> impl Iterator<Item = (u8, usize, &[u8])> {
                 (part[0], 0, part)
             }
         })
+}
+
+pub fn compare_names(left: &Path, right: &Path) -> std::cmp::Ordering {
+    match (left.file_name(), right.file_name()) {
+        (Some(left), Some(right)) => {
+            let left = left.as_encoded_bytes();
+            let right = right.as_encoded_bytes();
+            parts(left).cmp(parts(right)).then_with(|| left.cmp(right))
+        }
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (Some(_), None) => std::cmp::Ordering::Less,
+        _ => std::cmp::Ordering::Equal,
+    }
 }
 
 fn check_cancelled(cancelled: &AtomicBool) -> io::Result<()> {
@@ -71,11 +117,7 @@ fn read_entries(
             found.push(Entry::Image(path));
         }
     }
-    found.sort_unstable_by(|a, b| {
-        let left = a.path().file_name().unwrap().as_encoded_bytes();
-        let right = b.path().file_name().unwrap().as_encoded_bytes();
-        parts(left).cmp(parts(right)).then_with(|| left.cmp(right))
-    });
+    found.sort_unstable_by(|a, b| compare_names(a.path(), b.path()));
     check_cancelled(cancelled)?;
     Ok(found)
 }

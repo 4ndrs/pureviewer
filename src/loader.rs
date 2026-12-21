@@ -332,7 +332,7 @@ impl Loader {
     }
 
     pub fn update_neighbors(&mut self, order: u64, current: &Path, neighbors: Vec<PathBuf>) {
-        if self.prefetch.neighbors != neighbors {
+        if self.prefetch.order != order || self.prefetch.neighbors != neighbors {
             self.prefetch.move_window(order, current, neighbors);
         }
     }

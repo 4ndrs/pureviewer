@@ -71,3 +71,30 @@ pub fn show(ctx: &egui::Context, error: &LoadError) {
         painter.galley(pos, text, Color32::WHITE);
     }
 }
+
+pub fn sorting(
+    ctx: &egui::Context,
+    started: std::time::Instant,
+    sort: pureviewer::discovery::Sort,
+) {
+    let delay = std::time::Duration::from_millis(150).saturating_sub(started.elapsed());
+    if !delay.is_zero() {
+        ctx.request_repaint_after(delay);
+        return;
+    }
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Middle,
+        egui::Id::new("sort"),
+    ));
+    let position = ctx.content_rect().right_top() + vec2(-10., 10.);
+    let label = if sort == pureviewer::discovery::Sort::Shuffle {
+        "Shuffling…"
+    } else {
+        "Sorting…"
+    };
+    let galley =
+        painter.layout_no_wrap(label.to_owned(), FontId::proportional(14.), Color32::WHITE);
+    let rect = egui::Align2::RIGHT_TOP.anchor_size(position, galley.size());
+    painter.rect_filled(rect.expand(5.), 4., Color32::from_black_alpha(180));
+    painter.galley(rect.min, galley, Color32::WHITE);
+}

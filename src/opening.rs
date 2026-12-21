@@ -29,12 +29,20 @@ impl Drop for Discovery {
 
 #[derive(Default)]
 pub struct Opening {
+    store: Option<pureviewer::preferences::Store>,
     active: Vec<Discovery>,
     latest: Option<OpenPaths>,
     started_at: Option<Instant>,
 }
 
 impl Opening {
+    pub fn new(store: Option<pureviewer::preferences::Store>) -> Self {
+        Self {
+            store,
+            ..Self::default()
+        }
+    }
+
     pub fn submit(&mut self, paths: OpenPaths, ctx: &egui::Context) {
         self.started_at = Some(Instant::now());
         for discovery in &self.active {
@@ -56,8 +64,9 @@ impl Opening {
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let repaint = crate::window::Repaint::current(ctx);
+        let store = self.store.clone();
         std::thread::spawn(move || {
-            let opened = paths.open(&worker_cancelled);
+            let opened = paths.open_with_store(&worker_cancelled, store.as_ref());
             if sender.send(opened).is_ok() {
                 repaint.request();
             }

@@ -66,6 +66,27 @@ Drop local files or directories onto the viewer to replace the session
 and reset zoom, pan, and fit mode. The window keeps its size. A multi-item
 drop uses the order supplied by your file manager.
 
+## Sort a collection
+
+Pass `--sort` before the paths or the final `-`. The choice overrides the
+saved order for this launch only. For a single directory, the
+[preferences file](#preferences) accepts `directory_sort = "original"`
+or any other method listed below. Explicit lists, multiple directories
+and pipelines default to Original order.
+
+| Method | Order |
+| --- | --- |
+| `original` | Follow directory traversal, argument or pipe order. |
+| `name` | Compare filenames in natural order across the whole collection. |
+| `newest` | Use most recently modified files first. |
+| `oldest` | Use least recently modified files first. |
+| `shuffle` | Choose one random sequence for this session. Navigation wraps through that same sequence. |
+
+Time comes from the filesystem, independent of EXIF. Ties keep their
+source order. Missing keys come last, also in source order. Failed images
+and duplicate paths remain separate entries. Every method except Original
+order waits for the full collection, including EOF for pipes.
+
 ## Browse paths from a pipeline
 
 Use `-` as the sole path source to open paths from standard input. Each
@@ -78,7 +99,7 @@ find ~/Pictures -type f -iname '*.jpg' | pview -
 find ~/Pictures -type f -iname '*.jpg' -print0 | pview -0 -
 ```
 
-PureViewer keeps the input order, including repeated paths, and expands each
+By default PureViewer keeps the input order, including repeated paths, and expands each
 folder in shallow natural order at its position. The viewer can display the
 first image while the pipe stays open. New paths extend the selection without
 resetting the current image, zoom, or pan. Navigation wraps through the paths
@@ -94,8 +115,8 @@ literal, including paths starting with a dash.
 Start with `-g` or `--gallery`, or press `g` while viewing an image.
 A single file gets one cell. Directories and selections keep their usual
 order, including repeated paths. Combine the flags as `-rg` for recursive
-browsing. The grid appears after directory discovery finishes. Piped paths
-appear as they arrive, even while the producer pauses.
+browsing. The grid appears after directory discovery finishes. In Original order,
+piped paths appear as they arrive, even while the producer pauses.
 
 ```sh
 pview -g cats/ favorite.jpg dogs/

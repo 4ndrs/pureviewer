@@ -190,7 +190,7 @@ impl Gallery {
     }
     fn navigate(&mut self, ctx: &egui::Context, session: &mut Session, columns: usize) -> bool {
         let window = ctx.content_rect();
-        let count = session.images().len();
+        let count = session.len();
         let mut reveal = self.viewport != window.size();
         self.viewport = window.size();
         ctx.input(|i| {
@@ -330,7 +330,7 @@ impl Grid {
             ..
         } = *self;
         let mut offset = *scroll;
-        let count = session.images().len();
+        let count = session.len();
         let rows = count.div_ceil(columns);
         if reveal {
             let top = (session.index() / columns) as f32 * edge;
@@ -538,7 +538,7 @@ impl Tiles {
             if self
                 .active
                 .iter()
-                .any(|job| job.path == session.images()[index])
+                .any(|job| job.path == session.image(index))
             {
                 continue;
             }
@@ -572,7 +572,7 @@ impl Tiles {
         retry: bool,
     ) {
         let edge = self.edge;
-        let path = session.images()[index].clone();
+        let path = session.image(index).to_owned();
         let wake = Repaint::current(ctx);
         let budget = self.budget.clone();
         let (send, result) = mpsc::channel();

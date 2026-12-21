@@ -1,7 +1,11 @@
 use crate::loading::LoadError;
 use crate::rotation::{Rotation, Turn};
 use eframe::egui::{self, Key};
-use pureviewer::discovery::Depth;
+use pureviewer::discovery::{Depth, Sort};
+use pureviewer::preferences::Store;
+use std::sync::Arc;
+mod order;
+use order::Order;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -30,7 +34,9 @@ fn directory_images(
 }
 
 pub struct Session {
-    images: Vec<PathBuf>,
+    images: Arc<Vec<PathBuf>>,
+    order: Order,
+    pending: Option<order::Pending>,
     index: usize,
     pub order_id: u64,
     pub view: crate::view::View,
@@ -53,6 +59,15 @@ impl SelectionEntries {
         if !path.is_dir() {
             return Ok(Self(vec![(path, None)]));
         }
+        Self::directory(path, depth, keep_directory_errors, cancelled)
+    }
+
+    fn directory(
+        path: PathBuf,
+        depth: Depth,
+        keep_directory_errors: bool,
+        cancelled: &AtomicBool,
+    ) -> Result<Self, LoadError> {
         let images = directory_images(&path, depth, cancelled);
         check_discovery(&path, cancelled)?;
         match images {
@@ -79,7 +94,9 @@ impl SelectionEntries {
             return None;
         }
         let mut session = Session {
-            images: Vec::with_capacity(self.0.len()),
+            images: Arc::new(Vec::with_capacity(self.0.len())),
+            order: Order::default(),
+            pending: None,
             index: 0,
             order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),
             view: Default::default(),
@@ -96,6 +113,7 @@ pub struct OpenPaths {
     pub first: PathBuf,
     remaining: Vec<PathBuf>,
     depth: Depth,
+    sort: Option<Sort>,
 }
 
 impl OpenPaths {
@@ -104,7 +122,18 @@ impl OpenPaths {
             first,
             remaining,
             depth,
+            sort: None,
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn single_shallow_path(&self) -> bool {
+        self.depth == Depth::Shallow && self.remaining.is_empty()
+    }
+
+    pub fn sorted(mut self, sort: Option<Sort>) -> Self {
+        self.sort = sort;
+        self
     }
 
     pub fn from_drop(files: &[egui::DroppedFile]) -> Option<Self> {
@@ -114,8 +143,40 @@ impl OpenPaths {
         Some(Self::new(first, remaining, Depth::Shallow))
     }
 
+    #[cfg(test)]
     pub fn open(self, cancelled: &AtomicBool) -> Result<Session, LoadError> {
-        Session::open_paths(self.first, self.remaining, self.depth, cancelled)
+        self.open_with_store(cancelled, None)
+    }
+
+    pub fn open_with_store(
+        self,
+        cancelled: &AtomicBool,
+        store: Option<&Store>,
+    ) -> Result<Session, LoadError> {
+        let selection = !self.remaining.is_empty();
+        let mut entries = SelectionEntries::default();
+        let mut sort = self.sort.unwrap_or_default();
+        for path in std::iter::once(self.first.clone()).chain(self.remaining) {
+            check_discovery(&path, cancelled)?;
+            if !path.is_dir() {
+                entries.0.push((path, None));
+                continue;
+            }
+            if !selection
+                && self.sort.is_none()
+                && let Some(prefs) = store.and_then(|store| store.read().ok())
+            {
+                sort = prefs.directory_sort;
+            }
+            entries
+                .0
+                .extend(SelectionEntries::directory(path, self.depth, selection, cancelled)?.0);
+        }
+        let mut session = entries
+            .into_session()
+            .ok_or_else(|| LoadError::new(&self.first, "No supported images in directory"))?;
+        session.order = Order::build(&session.images, sort, cancelled);
+        Ok(session)
     }
 }
 
@@ -132,41 +193,29 @@ fn replace_from_drop(
 }
 
 impl Session {
+    #[cfg(test)]
     pub fn open(path: PathBuf) -> Result<Self, LoadError> {
-        Self::open_paths(path, Vec::new(), Depth::Shallow, &AtomicBool::new(false))
-    }
-
-    fn open_paths(
-        first: PathBuf,
-        remaining: Vec<PathBuf>,
-        depth: Depth,
-        cancelled: &AtomicBool,
-    ) -> Result<Self, LoadError> {
-        let selection = !remaining.is_empty();
-        let mut entries = SelectionEntries::default();
-        for path in std::iter::once(first.clone()).chain(remaining) {
-            entries
-                .0
-                .extend(SelectionEntries::expand(path, depth, selection, cancelled)?.0);
-        }
-        entries
-            .into_session()
-            .ok_or_else(|| LoadError::new(&first, "No supported images in directory"))
+        OpenPaths::new(path, Vec::new(), Depth::Shallow).open(&AtomicBool::new(false))
     }
 
     pub fn append(&mut self, entries: SelectionEntries) {
-        self.images.reserve(entries.0.len());
+        let images = Arc::get_mut(&mut self.images).expect("no sort during discovery");
+        images.reserve(entries.0.len());
         for (path, error) in entries.0 {
             if let Some(error) = error {
-                self.unreadable_directories.insert(self.images.len(), error);
+                self.unreadable_directories.insert(images.len(), error);
             }
-            self.images.push(path);
+            images.push(path);
         }
     }
 
-    pub fn images(&self) -> &[PathBuf] {
-        &self.images
+    pub fn len(&self) -> usize {
+        self.images.len()
     }
+    pub fn image(&self, index: usize) -> &Path {
+        &self.images[self.order.source(index)]
+    }
+
     pub fn index(&self) -> usize {
         self.index
     }
@@ -178,15 +227,18 @@ impl Session {
     }
 
     pub fn current(&self) -> &Path {
-        &self.images[self.index]
+        self.image(self.index)
     }
     pub fn current_open_error(&self) -> Option<&LoadError> {
-        self.unreadable_directories.get(&self.index)
+        self.unreadable_directories
+            .get(&self.order.source(self.index))
     }
 
     pub fn single_file(path: PathBuf) -> Self {
         Self {
-            images: vec![path],
+            images: Arc::new(vec![path]),
+            order: Order::default(),
+            pending: None,
             index: 0,
             order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),
             view: Default::default(),
@@ -253,9 +305,11 @@ impl Session {
             }
             indices = [(indices[0] + 1) % count, (indices[1] + count - 1) % count];
             for (index, available) in indices.into_iter().zip(&mut remaining) {
-                let path = self.images[index].as_path();
+                let path = self.image(index);
                 if *available > 0
-                    && !self.unreadable_directories.contains_key(&index)
+                    && !self
+                        .unreadable_directories
+                        .contains_key(&self.order.source(index))
                     && seen.insert(path)
                 {
                     paths.push(path.to_owned());
@@ -863,5 +917,118 @@ mod tests {
             );
             assert_eq!(session.rotation(), expected);
         }
+    }
+}
+
+#[cfg(test)]
+mod sort_tests {
+    use super::*;
+    use pureviewer::discovery::Sort;
+    #[test]
+    fn global_name_order_is_natural_stable_and_restores_the_selected_duplicate() {
+        let paths = ["z/2.png", "b/10.png", "a/2.png", "z/2.png"].map(PathBuf::from);
+        let mut session = OpenPaths::new(paths[0].clone(), paths[1..].to_vec(), Depth::Shallow)
+            .sorted(Some(Sort::Name))
+            .open(&Default::default())
+            .unwrap();
+        assert_eq!(session.current(), paths[0]);
+        session.select(1);
+        assert_eq!(session.current(), paths[2]);
+        session.select(2);
+        assert_eq!(session.current(), paths[3]);
+        assert_eq!(session.neighbors(0, 1), vec![paths[1].clone()]);
+        settle(&mut session, Sort::Original);
+        assert_eq!(session.index(), 3);
+        assert_eq!(session.current(), paths[3]);
+        assert_eq!(session.neighbors(1, 0), vec![paths[2].clone()]);
+    }
+
+    #[test]
+    fn modification_times_keep_equal_and_unavailable_keys_in_source_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["missing", "old", "new", "gone", "same"].map(|name| dir.path().join(name));
+        for (index, seconds) in [(1, 1000), (2, 2000), (4, 1000)] {
+            std::fs::File::create(&paths[index])
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+                .unwrap();
+        }
+        for (sort, expected) in [
+            (Sort::Newest, [2, 1, 4, 0, 3]),
+            (Sort::Oldest, [1, 4, 2, 0, 3]),
+        ] {
+            let session = OpenPaths::new(paths[0].clone(), paths[1..].to_vec(), Depth::Shallow)
+                .sorted(Some(sort))
+                .open(&Default::default())
+                .unwrap();
+            for (index, original) in expected.into_iter().enumerate() {
+                assert_eq!(session.image(index), paths[original]);
+            }
+        }
+    }
+
+    fn settle(session: &mut Session, sort: Sort) {
+        let ctx = egui::Context::default();
+        session.request_sort(sort);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !session.update_sort(&ctx, false) {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn shuffle_keeps_current_duplicate_and_navigation_uses_one_permutation() {
+        let paths = ["z", "b", "a", "z", "c"].map(PathBuf::from);
+        let mut session = OpenPaths::new(paths[0].clone(), paths[1..].to_vec(), Depth::Shallow)
+            .open(&Default::default())
+            .unwrap();
+        session.select(3);
+        for _ in 0..2 {
+            settle(&mut session, Sort::Shuffle);
+            assert_eq!(session.index(), 0);
+            assert_eq!(session.current(), paths[3]);
+            let mut observed = vec![];
+            for _ in 0..paths.len() {
+                observed.push(session.current().to_owned());
+                session.navigate(Key::ArrowRight);
+            }
+            assert_eq!(session.index(), 0);
+            session.navigate(Key::ArrowLeft);
+            assert_eq!(session.current(), observed.last().unwrap());
+            session.navigate(Key::ArrowRight);
+            assert_eq!(session.index(), 0);
+            observed.sort();
+            assert_eq!(observed, ["a", "b", "c", "z", "z"].map(PathBuf::from));
+        }
+        settle(&mut session, Sort::Name);
+        assert_eq!(session.index(), 4);
+        settle(&mut session, Sort::Original);
+        assert_eq!(session.index(), 3);
+    }
+
+    #[test]
+    fn only_a_single_directory_uses_the_saved_order_and_cli_overrides_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("b");
+        std::fs::create_dir(&folder).unwrap();
+        let z = folder.join("z.png");
+        let a = dir.path().join("c.png");
+        for file in [&z, &a] {
+            std::fs::write(file, b"failed").unwrap();
+        }
+        let store = pureviewer::preferences::Store::new(dir.path().join("prefs.toml"));
+        store.set_directory_sort(Sort::Name).unwrap();
+        let open = |remaining, sort| {
+            OpenPaths::new(dir.path().into(), remaining, Depth::Recursive)
+                .sorted(sort)
+                .open_with_store(&Default::default(), Some(&store))
+                .unwrap()
+        };
+        assert_eq!(open(vec![], None).current(), a);
+        assert_eq!(open(vec![], Some(Sort::Original)).current(), z);
+        assert_eq!(open(vec![folder.clone()], None).current(), z);
+        assert_eq!(open(vec![folder], Some(Sort::Name)).current(), a);
+        assert_eq!(store.read().unwrap().directory_sort, Sort::Name);
     }
 }

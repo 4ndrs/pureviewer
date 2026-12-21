@@ -1768,6 +1768,7 @@ dependencies = [
  "calloop-wayland-source 0.4.2",
  "cc",
  "eframe",
+ "fastrand",
  "image",
  "mozjpeg-sys",
  "objc2-foundation 0.3.2",
