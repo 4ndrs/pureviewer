@@ -38,18 +38,20 @@ pub struct Recent {
 }
 
 impl Recent {
-    pub fn new(ctx: &egui::Context, budget: Budget, store: std::io::Result<Store>) -> Self {
+    pub fn new(
+        ctx: &egui::Context,
+        viewport: egui::ViewportId,
+        budget: Budget,
+        store: Option<Store>,
+    ) -> Self {
         let history = store
             .as_ref()
-            .ok()
             .and_then(|store| store.history().ok())
             .unwrap_or_default();
         let (changes, requests) = mpsc::channel();
         let (snapshots, updates) = mpsc::channel();
         let context = ctx.clone();
-        let viewport = ctx.viewport_id();
         let observed = history.clone();
-        let store = store.ok();
         if let Some(worker_store) = store.clone() {
             std::thread::spawn(move || {
                 run_history_worker(worker_store, observed, requests, |update| {
@@ -78,6 +80,11 @@ impl Recent {
         self.thumbnails
             .retired
             .retain(|(retired_frame, _)| *retired_frame == frame);
+        // Match the window host's close decision before consuming newly arrived writes.
+        if ctx.input(|input| input.viewport().close_requested()) && self.has_pending_writes() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.queue_close();
+        }
         let mut close_flushed = false;
         for update in self.snapshots.try_iter() {
             close_flushed |= update.close_flushed;
@@ -98,10 +105,6 @@ impl Recent {
         }
         if !showing_empty {
             self.thumbnails.reset(frame);
-        }
-        if ctx.input(|input| input.viewport().close_requested()) && self.has_pending_writes() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.queue_close();
         }
         if self.closing && close_flushed {
             self.closing = false;
@@ -148,7 +151,7 @@ impl Recent {
         }
     }
 
-    fn has_pending_writes(&self) -> bool {
+    pub fn has_pending_writes(&self) -> bool {
         self.pending_privacy || self.pending_records != 0 || self.closing
     }
 
@@ -486,7 +489,12 @@ mod tests {
         let previous = dir.path().join("before-clear.png");
         let next = dir.path().join("after-clear.png");
         let ctx = egui::Context::default();
-        let mut recent = Recent::new(&ctx, Budget::new(1024), Ok(store.clone()));
+        let mut recent = Recent::new(
+            &ctx,
+            egui::ViewportId::ROOT,
+            Budget::new(1024),
+            Some(store.clone()),
+        );
 
         recent.present(1, &previous);
         recent.clear(&ctx);
@@ -497,12 +505,49 @@ mod tests {
     }
 
     #[test]
+    fn native_close_is_deferred_if_a_write_completes_before_the_close_frame() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("preferences.toml"));
+        let ctx = egui::Context::default();
+        let mut recent = Recent::new(&ctx, egui::ViewportId::ROOT, Budget::new(1024), Some(store));
+        for _ in 0..3 {
+            let _ = ctx.run(Default::default(), |_| {});
+        }
+        let (wake, repaint) = mpsc::channel();
+        ctx.set_request_repaint_callback(move |_| {
+            let _ = wake.send(());
+        });
+        recent.present(1, &dir.path().join("recent.png"));
+        repaint.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .events
+            .push(egui::ViewportEvent::Close);
+        let frame = ctx.run(input, |ctx| recent.update(ctx, false));
+        // The window host has already elected to keep this viewer for another frame.
+        assert!(
+            frame.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&egui::ViewportCommand::CancelClose)
+        );
+    }
+
+    #[test]
     fn closing_waits_for_a_pending_record_without_a_privacy_change() {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("preferences.toml"));
         let path = dir.path().join("last-viewed.png");
         let ctx = egui::Context::default();
-        let mut recent = Recent::new(&ctx, Budget::new(1024), Ok(store.clone()));
+        let mut recent = Recent::new(
+            &ctx,
+            egui::ViewportId::ROOT,
+            Budget::new(1024),
+            Some(store.clone()),
+        );
         let close_sent = |output: &egui::FullOutput| {
             output.viewport_output[&egui::ViewportId::ROOT]
                 .commands
@@ -536,7 +581,12 @@ mod tests {
         let history = store.history().unwrap();
         store.record_recent(history.generation, &previous).unwrap();
         let ctx = egui::Context::default();
-        let mut recent = Recent::new(&ctx, Budget::new(1024), Ok(store.clone()));
+        let mut recent = Recent::new(
+            &ctx,
+            egui::ViewportId::ROOT,
+            Budget::new(1024),
+            Some(store.clone()),
+        );
         let close_sent = |output: &egui::FullOutput| {
             output.viewport_output[&egui::ViewportId::ROOT]
                 .commands
@@ -583,7 +633,12 @@ mod tests {
             (pos2(250., 150.), false, false),
         ] {
             let ctx = egui::Context::default();
-            let mut recent = Recent::new(&ctx, Budget::new(1024), Ok(store.clone()));
+            let mut recent = Recent::new(
+                &ctx,
+                egui::ViewportId::ROOT,
+                Budget::new(1024),
+                Some(store.clone()),
+            );
             recent.thumbnails.entries.push(Entry {
                 path: "/recent.png".into(),
                 image: None,
@@ -630,7 +685,7 @@ mod tests {
     fn retired_thumbnail_remains_reserved_for_every_pass_of_its_frame() {
         let ctx = egui::Context::default();
         let budget = Budget::new(4);
-        let mut recent = Recent::new(&ctx, budget.clone(), Err(std::io::Error::other("test")));
+        let mut recent = Recent::new(&ctx, egui::ViewportId::ROOT, budget.clone(), None);
         let _ = ctx.run(Default::default(), |ctx| {
             let reservation = budget.try_reserve(4).unwrap();
             let texture = ctx.load_texture(
@@ -656,7 +711,7 @@ mod tests {
     fn opening_an_image_releases_queued_thumbnail_memory() {
         let ctx = egui::Context::default();
         let budget = Budget::new(4);
-        let mut recent = Recent::new(&ctx, budget.clone(), Err(std::io::Error::other("test")));
+        let mut recent = Recent::new(&ctx, egui::ViewportId::ROOT, budget.clone(), None);
         let (sender, updates) = mpsc::channel();
         recent.thumbnails.pending = Some(Pending {
             cancelled: Arc::new(AtomicBool::new(false)),

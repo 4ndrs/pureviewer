@@ -84,7 +84,7 @@ impl Menu {
                 Some(Action::Close),
                 "Close",
                 if cfg!(target_os = "macos") {
-                    "Q / ⌘Q"
+                    "Q / ⌘W"
                 } else {
                     "Q"
                 },
@@ -423,7 +423,7 @@ mod tests {
             .filter(|text| {
                 !matches!(
                     text.as_str(),
-                    "Shift+R" | "R" | "0" | "1" | "F" | "▶" | "Q" | "Q / ⌘Q"
+                    "Shift+R" | "R" | "0" | "1" | "F" | "▶" | "Q" | "Q / ⌘W"
                 )
             })
             .collect::<Vec<_>>();

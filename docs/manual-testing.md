@@ -40,6 +40,10 @@ for release-candidate results.
    Reconnect and launch empty again. The Samba entry should reappear. If
    the file disappears after its thumbnail loads, clicking it should show
    the error placeholder.
+4. On macOS, use Finder to open two different images in separate windows.
+   Close the first as soon as its image appears. Confirm the second remains
+   usable, then quit with Command+Q. Launch empty and check both images appear
+   in the recent list.
 
 ## Directory and selection navigation and drops
 
@@ -238,3 +242,26 @@ distinct fixtures, including a corrupt image.
    `PureViewer`, class `pureviewer`, and native Wayland.
 3. On macOS, run `cargo run -- pureviewer.png`. Check the Dock icon and
    the **PureViewer** name in the active app menu.
+
+## macOS Finder windows
+
+1. Note the default apps for an image and a folder. Follow the
+   [bundle instructions](install.md#build-the-macos-app-bundle). Launch
+   PureViewer.app without a selection and check the kitten icon, app
+   menu name and empty prompt. Open the picker with Command+O, cancel,
+   then quit.
+2. With the app closed, choose **Open With → PureViewer** for image A.
+   Verify there is one window and no empty prompt. Repeat from a cold
+   start with a folder, a multi-file selection and a mixed selection.
+   Check the [navigation rules](usage.md#open-files-and-directories),
+   including order, first image and wrapping.
+3. In a folder, advance, zoom and pan. Open B separately from Finder,
+   navigate or drop a replacement into B and close it. Confirm the
+   first window retained its image, zoom, pan and navigation position.
+   Repeat with a corrupt B, while A loads and with A fullscreen.
+4. Close the first window before B. Try both lowercase `q` and Command+W
+   in fullscreen and windowed mode. Verify the survivor still responds,
+   another Finder open works and the app exits after the final close.
+   With two fresh windows, verify Command+Q quits both. Check that a
+   separately launched terminal viewer stays open and Finder defaults
+   are unchanged.
