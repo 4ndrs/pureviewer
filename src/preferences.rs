@@ -90,7 +90,14 @@ impl Store {
     }
 
     pub fn set_history(&self, enabled: bool) -> io::Result<()> {
-        self.save("remember_recent_images", toml_edit::value(enabled))
+        let _lock = self.lock()?;
+        let mut doc = self.document()?;
+        let previous = Self::parse(&doc)?.remember_recent_images;
+        if !enabled || !previous {
+            self.clear_history_locked()?;
+        }
+        doc["remember_recent_images"] = toml_edit::value(enabled);
+        self.write_document(&doc)
     }
 
     pub fn set_thumbnail_size(&self, size: u32) -> io::Result<()> {
@@ -146,13 +153,17 @@ impl Store {
     }
 
     fn update(&self, apply: impl FnOnce(&mut toml_edit::DocumentMut)) -> io::Result<()> {
-        use std::io::Write;
         let _lock = self.lock()?;
-        let dir = self.0.parent().expect("lock requires parent");
         let mut doc = self.document()?;
         Self::parse(&doc)?;
         apply(&mut doc);
         Self::parse(&doc)?;
+        self.write_document(&doc)
+    }
+
+    fn write_document(&self, doc: &toml_edit::DocumentMut) -> io::Result<()> {
+        use std::io::Write;
+        let dir = self.0.parent().expect("lock requires parent");
         let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
         tmp.write_all(doc.to_string().as_bytes())?;
         tmp.persist(&self.0)?;
@@ -162,3 +173,6 @@ impl Store {
 
 mod background;
 pub use background::{Background, hex_color, parse_color};
+
+mod history;
+pub use history::History;
