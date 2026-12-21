@@ -4,6 +4,7 @@ mod loader;
 mod loading;
 mod memory;
 mod menu;
+mod opening;
 mod placeholder;
 mod rotation;
 mod session;
@@ -14,6 +15,7 @@ mod window;
 
 use eframe::egui::{self, Color32, ViewportCommand};
 use loader::{Content, Loader};
+use session::OpenPaths;
 use std::{path::PathBuf, time::Instant};
 
 const PRODUCT_NAME: &str = "PureViewer";
@@ -47,13 +49,16 @@ fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, 
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let session = match launch(std::env::args_os().skip(1))? {
+    let (session, initial_selection) = match launch(std::env::args_os().skip(1))? {
         Launch::Help => {
             println!("{USAGE}");
             return Ok(());
         }
-        Launch::Open(first, remaining) => session::Session::open_paths(first, remaining).map(Some),
-        Launch::Empty => Ok(None),
+        Launch::Open(first, remaining) if remaining.is_empty() => {
+            (session::Session::open(first).map(Some), None)
+        }
+        Launch::Open(first, remaining) => (Ok(None), Some(OpenPaths { first, remaining })),
+        Launch::Empty => (Ok(None), None),
     };
     // winit builds About, Hide and Quit labels from the process name.
     #[cfg(target_os = "macos")]
@@ -114,11 +119,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let loader = Loader::new(cc.egui_ctx.clone(), budget);
         #[cfg(target_os = "linux")]
         let drops = drops.map(|listener| listener.attach(cc.egui_ctx.clone()));
+        let mut opening = opening::Opening::default();
+        if let Some(paths) = initial_selection {
+            opening.submit(paths, &cc.egui_ctx);
+        }
         Ok(Box::new(Viewer {
             #[cfg(target_os = "linux")]
             drops,
             menu: Default::default(),
             session,
+            opening,
             loader,
             prefetch,
             picker: Default::default(),
@@ -142,6 +152,7 @@ struct Viewer {
     drops: Option<wayland::Listener>,
     menu: menu::Menu,
     session: Result<Option<session::Session>, loading::LoadError>,
+    opening: opening::Opening,
     loader: Loader,
     prefetch: [usize; 2],
     picker: empty::Picker,
@@ -167,13 +178,12 @@ impl eframe::App for Viewer {
         let painter = ctx.layer_painter(egui::LayerId::background());
         let base = painter.rect_filled(ctx.content_rect(), 0., Color32::BLACK);
         let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
-        if session::replace_from_drop(&mut self.session, &files) {
+        if let Some(paths) = OpenPaths::from_drop(&files) {
+            self.opening.submit(paths, ctx);
             self.menu = Default::default();
             self.background.dismiss();
             self.picker = Default::default();
-            if self.session.is_err() {
-                self.loader.clear(ctx);
-            }
+            self.loader.clear(ctx);
             self.initial_load = true;
             self.requested_size = true;
         }
@@ -211,6 +221,19 @@ impl eframe::App for Viewer {
             ctx.send_viewport_cmd(command);
         }
 
+        let requested_at = self.opening.started_at();
+        if let Some(result) = self.opening.poll(ctx) {
+            self.session = result.map(Some);
+        }
+        if let Some(delay) = self.opening.remaining_delay() {
+            self.loader.poll(ctx, Instant::now());
+            if delay.is_zero() {
+                return placeholder::loading(ctx);
+            }
+            ctx.request_repaint_after(delay);
+            return placeholder::drag_window(ctx);
+        }
+
         // The backend supplies its texture limit with the first frame.
         let session = match &mut self.session {
             Ok(Some(session)) => session,
@@ -234,6 +257,13 @@ impl eframe::App for Viewer {
         };
         let mut changed = std::mem::take(&mut self.initial_load);
         changed |= session.handle_navigation(ctx);
+        if let Some(error) = session.current_open_error() {
+            if changed {
+                self.loader.clear(ctx);
+            }
+            self.loader.poll(ctx, Instant::now());
+            return placeholder::show(ctx, error);
+        }
         if changed {
             let [backward, forward] = self.prefetch;
             self.loader.request_window(
@@ -241,7 +271,7 @@ impl eframe::App for Viewer {
                 session.order_id,
                 session.current().to_owned(),
                 session.neighbors(backward, forward),
-                Instant::now(),
+                requested_at.unwrap_or_else(Instant::now),
             );
         }
         let texture = match self.loader.poll(ctx, Instant::now()) {

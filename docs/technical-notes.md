@@ -96,6 +96,14 @@ the unbundled executable as `pureviewer` through NSWorkspace while the
 app menu uses PureViewer. On Wayland, the app requests an undecorated
 window and uses the app ID `pureviewer`.
 
+### Selection discovery
+
+Multiple CLI paths and drops resolve on one background discovery worker per
+window. The newest pending selection supersedes older requests. The window
+stays responsive while storage responds. A filesystem call already blocked
+by a mount can delay the next selection until that call returns. Native
+Wayland drops use local file URIs and keep the 64 KiB transfer limit.
+
 ## Window transparency
 
 The **Transparent** background asks the compositor to show what is behind
