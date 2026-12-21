@@ -5,18 +5,25 @@ use crate::{
 use eframe::egui;
 use std::{
     path::PathBuf,
-    sync::mpsc::{self, TryRecvError},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, TryRecvError},
+    },
     time::{Duration, Instant},
 };
 
+const MAX_DISCOVERIES: usize = 2;
+
 struct Discovery {
     first: PathBuf,
+    cancelled: Arc<AtomicBool>,
     result: mpsc::Receiver<Result<Session, LoadError>>,
 }
 
 #[derive(Default)]
 pub struct Opening {
-    active: Option<Discovery>,
+    active: Vec<Discovery>,
     latest: Option<OpenPaths>,
     started_at: Option<Instant>,
 }
@@ -24,42 +31,58 @@ pub struct Opening {
 impl Opening {
     pub fn submit(&mut self, paths: OpenPaths, ctx: &egui::Context) {
         self.started_at = Some(Instant::now());
-        if self.active.is_some() {
-            self.latest = Some(paths);
-        } else {
-            self.start(paths, ctx);
+        for discovery in &self.active {
+            discovery.cancelled.store(true, Ordering::Relaxed);
         }
+        self.latest = Some(paths);
+        self.start_latest(ctx);
     }
 
-    fn start(&mut self, paths: OpenPaths, ctx: &egui::Context) {
+    fn start_latest(&mut self, ctx: &egui::Context) {
+        if self.active.len() == MAX_DISCOVERIES {
+            return;
+        }
+        let Some(paths) = self.latest.take() else {
+            return;
+        };
         let (sender, result) = mpsc::channel();
         let first = paths.first.clone();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker_cancelled = Arc::clone(&cancelled);
         let ctx = ctx.clone();
         std::thread::spawn(move || {
-            let opened = paths.open();
+            let opened = paths.open(&worker_cancelled);
             if sender.send(opened).is_ok() {
                 ctx.request_repaint();
             }
         });
-        self.active = Some(Discovery { first, result });
+        self.active.push(Discovery {
+            first,
+            cancelled,
+            result,
+        });
     }
 
     pub fn poll(&mut self, ctx: &egui::Context) -> Option<Result<Session, LoadError>> {
-        let active = self.active.as_ref()?;
-        let completed = match active.result.try_recv() {
-            Ok(result) => result,
-            Err(TryRecvError::Disconnected) => {
-                Err(LoadError::new(&active.first, "Could not open selection"))
+        let mut completed = None;
+        self.active.retain(|discovery| {
+            let result = match discovery.result.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Disconnected) => {
+                    Err(LoadError::new(&discovery.first, "Could not open selection"))
+                }
+                Err(TryRecvError::Empty) => return true,
+            };
+            if !discovery.cancelled.load(Ordering::Relaxed) {
+                completed = Some(result);
             }
-            Err(TryRecvError::Empty) => return None,
-        };
-        self.active = None;
-        if let Some(paths) = self.latest.take() {
-            self.start(paths, ctx);
-            return None;
+            false
+        });
+        self.start_latest(ctx);
+        if completed.is_some() {
+            self.started_at = None;
         }
-        self.started_at = None;
-        Some(completed)
+        completed
     }
 
     pub fn started_at(&self) -> Option<Instant> {
@@ -75,6 +98,41 @@ impl Opening {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_local_drop_can_replace_a_stalled_discovery() {
+        let ctx = egui::Context::default();
+        let (stalled, result) = mpsc::channel();
+        let mut opening = Opening {
+            active: vec![Discovery {
+                first: "offline mount".into(),
+                cancelled: Arc::new(AtomicBool::new(false)),
+                result,
+            }],
+            ..Opening::default()
+        };
+        let latest = OpenPaths {
+            first: "local.png".into(),
+            remaining: vec![],
+        };
+        opening.submit(latest, &ctx);
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let opened = loop {
+            if let Some(result) = opening.poll(&ctx) {
+                break result.unwrap();
+            }
+            assert!(
+                Instant::now() < deadline,
+                "replacement waited for the offline mount"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(opened.current(), std::path::Path::new("local.png"));
+
+        stalled.send(Session::open("stale.png".into())).unwrap();
+        assert!(opening.poll(&ctx).is_none());
+    }
 
     #[test]
     fn only_the_newest_drop_replaces_a_selection_while_discovery_is_pending() {

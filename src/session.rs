@@ -4,7 +4,7 @@ use eframe::egui::{self, Key};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 static NEXT_ORDER: AtomicU64 = AtomicU64::new(0);
@@ -22,18 +22,32 @@ fn parts(name: &[u8]) -> impl Iterator<Item = (u8, usize, &[u8])> {
         })
 }
 
-fn directory_images(path: &Path) -> Result<Vec<PathBuf>, LoadError> {
+fn check_discovery(path: &Path, cancelled: &AtomicBool) -> Result<(), LoadError> {
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(LoadError::new(path, "Selection cancelled"));
+    }
+    Ok(())
+}
+
+fn directory_images(path: &Path, cancelled: &AtomicBool) -> Result<Vec<PathBuf>, LoadError> {
     let unreadable = |_| LoadError::new(path, "Could not read directory");
+    check_discovery(path, cancelled)?;
+    let mut entries = std::fs::read_dir(path).map_err(unreadable)?;
     let mut images = Vec::new();
-    for entry in std::fs::read_dir(path).map_err(unreadable)? {
+    loop {
+        check_discovery(path, cancelled)?;
+        let Some(entry) = entries.next() else {
+            break;
+        };
         let file = entry.map_err(unreadable)?.path();
+        check_discovery(path, cancelled)?;
         if !file
             .file_name()
             .unwrap()
             .as_encoded_bytes()
             .starts_with(b".")
             && file.is_file()
-            && crate::loading::is_candidate(&file)
+            && crate::loading::is_candidate(&file, cancelled)
         {
             images.push(file);
         }
@@ -68,8 +82,8 @@ impl OpenPaths {
         Some(Self { first, remaining })
     }
 
-    pub fn open(self) -> Result<Session, LoadError> {
-        Session::open_paths(self.first, self.remaining)
+    pub fn open(self, cancelled: &AtomicBool) -> Result<Session, LoadError> {
+        Session::open_paths(self.first, self.remaining, cancelled)
     }
 }
 
@@ -81,22 +95,29 @@ fn replace_from_drop(
     let Some(paths) = OpenPaths::from_drop(files) else {
         return false;
     };
-    *session = paths.open().map(Some);
+    *session = paths.open(&AtomicBool::new(false)).map(Some);
     true
 }
 
 impl Session {
     pub fn open(path: PathBuf) -> Result<Self, LoadError> {
-        Self::open_paths(path, Vec::new())
+        Self::open_paths(path, Vec::new(), &AtomicBool::new(false))
     }
 
-    fn open_paths(first: PathBuf, remaining: Vec<PathBuf>) -> Result<Self, LoadError> {
+    fn open_paths(
+        first: PathBuf,
+        remaining: Vec<PathBuf>,
+        cancelled: &AtomicBool,
+    ) -> Result<Self, LoadError> {
         let selection = !remaining.is_empty();
         let mut images = Vec::new();
         let mut unreadable_directories = HashMap::new();
         for path in std::iter::once(first.clone()).chain(remaining) {
+            check_discovery(&path, cancelled)?;
             if path.is_dir() {
-                match directory_images(&path) {
+                let files = directory_images(&path, cancelled);
+                check_discovery(&path, cancelled)?;
+                match files {
                     Ok(files) => images.extend(files),
                     Err(error) if selection => {
                         unreadable_directories.insert(path.clone(), error);
@@ -592,7 +613,7 @@ mod tests {
             first: empty.clone(),
             remaining: vec![also_empty],
         }
-        .open()
+        .open(&AtomicBool::new(false))
         .err()
         .unwrap();
         assert_eq!(error.reason, "No supported images in directory");
@@ -601,7 +622,7 @@ mod tests {
             first: empty,
             remaining: vec![missing.clone(), corrupt.clone(), valid.clone()],
         }
-        .open()
+        .open(&AtomicBool::new(false))
         .unwrap();
         assert_eq!(session.current(), missing);
         assert_eq!(
@@ -631,7 +652,7 @@ mod tests {
             first: blocked.clone(),
             remaining: vec![next.clone()],
         }
-        .open();
+        .open(&AtomicBool::new(false));
         let can_read = fs::read_dir(&blocked).is_ok();
         fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).unwrap();
         let mut session = result.unwrap();

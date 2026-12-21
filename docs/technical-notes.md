@@ -98,11 +98,13 @@ window and uses the app ID `pureviewer`.
 
 ### Selection discovery
 
-Multiple CLI paths and drops resolve on one background discovery worker per
-window. The newest pending selection supersedes older requests. The window
-stays responsive while storage responds. A filesystem call already blocked
-by a mount can delay the next selection until that call returns. Native
-Wayland drops use local file URIs and keep the 64 KiB transfer limit.
+Multiple CLI paths and drops resolve off the UI thread, with up to two
+discovery workers per window. A replacement can start while one older scan
+waits on the filesystem. If both workers are busy, only the newest selection
+queues. A superseded scan stops at its next filesystem boundary and its
+result is discarded. Calls already blocked in the operating system may
+still delay a queued selection until a worker frees up. Native Wayland
+drops use local file URIs and keep the 64 KiB transfer limit.
 
 ## Window transparency
 
