@@ -11,6 +11,7 @@ pub(in crate::loading) fn jpeg(
     max_side: usize,
     budget: &Budget,
     cancelled: &AtomicBool,
+    check_full_feasibility: bool,
 ) -> Result<Decoded, LoadError> {
     use mozjpeg_sys as _;
     use std::{
@@ -62,6 +63,16 @@ pub(in crate::loading) fn jpeg(
     let jpeg = unsafe { pv_jpeg_open(c_path.as_ptr(), HEADER_ALLOWANCE, original.as_mut_ptr()) };
     let jpeg = Source(NonNull::new(jpeg).ok_or_else(|| unsupported(path))?);
     let [original_width, original_height] = original;
+    let bytes = std::fs::metadata(path).ok().map(|metadata| metadata.len());
+    if check_full_feasibility
+        && original_width.max(original_height) as usize <= max_side
+        && bytes
+            .and_then(crate::loading::jpeg_input_charge)
+            .and_then(|input| input.checked_add(pixels_bytes(original_width, original_height)))
+            .is_some_and(|total| total <= budget.limit())
+    {
+        return Err(unsupported(path));
+    }
     let mut exif_len = 0;
     // SAFETY: the context is live, and the borrowed marker remains valid until decode.
     let orientation = unsafe {
@@ -130,7 +141,6 @@ pub(in crate::loading) fn jpeg(
         }
         let pixels =
             RgbaImage::from_raw(width, height, pixels).expect("reserved exact RGBA output");
-        let bytes = std::fs::metadata(path).ok().map(|metadata| metadata.len());
         return Ok((
             output(pixels, orientation),
             raster,

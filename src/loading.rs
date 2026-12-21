@@ -76,6 +76,7 @@ pub struct LoadError {
     pub filename: String,
     pub reason: &'static str,
     pub budget_shortfall: Option<u64>,
+    hard_limit: bool,
 }
 
 impl LoadError {
@@ -88,6 +89,14 @@ impl LoadError {
                 .into_owned(),
             reason,
             budget_shortfall: None,
+            hard_limit: false,
+        }
+    }
+
+    fn too_large(path: &Path) -> Self {
+        Self {
+            hard_limit: true,
+            ..Self::new(path, "Image too large")
         }
     }
 
@@ -125,6 +134,60 @@ impl std::io::Seek for CancelableFile<'_> {
     }
 }
 
+// Keep compressed JPEG buffering within the opened file's charged length,
+// even if another process extends the file during the read.
+struct ChargedInput<R> {
+    inner: R,
+    limit: Option<u64>,
+    remaining: u64,
+}
+
+impl<R: std::io::Read> std::io::Read for ChargedInput<R> {
+    fn read(&mut self, incoming: &mut [u8]) -> std::io::Result<usize> {
+        if self.limit.is_none() {
+            return self.inner.read(incoming);
+        }
+        let count = self.remaining.min(incoming.len() as u64) as usize;
+        let got = self.inner.read(&mut incoming[..count])?;
+        self.remaining -= got as u64;
+        Ok(got)
+    }
+
+    fn read_to_end(&mut self, buffer: &mut Vec<u8>) -> std::io::Result<usize> {
+        if self.limit.is_none() {
+            return self.inner.read_to_end(buffer);
+        }
+        let size = usize::try_from(self.remaining).map_err(|_| std::io::ErrorKind::OutOfMemory)?;
+        let start = buffer.len();
+        let end = start
+            .checked_add(size)
+            .ok_or(std::io::ErrorKind::OutOfMemory)?;
+        buffer
+            .try_reserve_exact(size)
+            .map_err(|_| std::io::ErrorKind::OutOfMemory)?;
+        buffer.resize(end, 0);
+        if let Err(error) = self.read_exact(&mut buffer[start..]) {
+            buffer.truncate(start);
+            return Err(error);
+        }
+        Ok(size)
+    }
+}
+
+impl<R: std::io::Seek> std::io::Seek for ChargedInput<R> {
+    fn seek(&mut self, pos: std::io::SeekFrom) -> std::io::Result<u64> {
+        let position = self.inner.seek(pos)?;
+        if let Some(limit) = self.limit {
+            self.remaining = limit.saturating_sub(position);
+        }
+        Ok(position)
+    }
+}
+
+fn jpeg_input_charge(len: u64) -> Option<u64> {
+    len.checked_mul(2).and_then(|bytes| bytes.checked_add(8192))
+}
+
 #[derive(Default)]
 pub struct ImageMetadata {
     pub absolute_path: Option<PathBuf>,
@@ -156,16 +219,52 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
             .metadata()
             .map_err(|error| decode_error(path, error.into()))?
             .len();
-        let bytes = len
-            .checked_mul(2)
-            .and_then(|bytes| bytes.checked_add(8192))
+        let bytes = jpeg_input_charge(len)
             .filter(|&bytes| bytes <= budget.limit())
-            .ok_or_else(|| LoadError::new(path, "Image too large"))?;
+            .ok_or_else(|| LoadError::too_large(path))?;
         (Some(reserve(path, budget, bytes)?), Some(len))
     } else {
         (None, file.metadata().ok().map(|metadata| metadata.len()))
     };
-    let mut reader = image::ImageReader::new(std::io::BufReader::new(read_file(file)));
+    let limit = bytes.filter(|_| format == Some(image::ImageFormat::Jpeg));
+    let mut input = std::io::BufReader::new(ChargedInput {
+        inner: read_file(file),
+        limit,
+        remaining: limit.unwrap_or_default(),
+    });
+    let png_scratch = if format == Some(image::ImageFormat::Png) {
+        use std::io::Read as _;
+        let mut header = [0; 33];
+        input.read_exact(&mut header).map_err(|error| {
+            if error.kind() == ErrorKind::UnexpectedEof {
+                LoadError::new(path, "Invalid or corrupt image")
+            } else {
+                decode_error(path, error.into())
+            }
+        })?;
+        input
+            .seek_relative(-33)
+            .map_err(|error| decode_error(path, error.into()))?;
+        let mut header_decoder = png::Decoder::new(std::io::Cursor::new(header));
+        let info = header_decoder
+            .read_header_info()
+            .map_err(|_| LoadError::new(path, "Invalid or corrupt image"))?;
+        let (width, height) = (info.width, info.height);
+        let output = estimated_bytes(width, height, image::ColorType::Rgba8)
+            .ok_or_else(|| LoadError::too_large(path))?;
+        let (scratch, codec) = reduced::png_scratch(width);
+        if width.max(height) as usize > max_side
+            || output
+                .checked_add(scratch)
+                .is_none_or(|total| total > budget.limit())
+        {
+            return Err(LoadError::too_large(path));
+        }
+        Some((reserve(path, budget, scratch)?, codec))
+    } else {
+        None
+    };
+    let mut reader = image::ImageReader::new(input);
     if let Some(format) = format {
         reader.set_format(format);
     }
@@ -174,7 +273,11 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
     limits.max_image_width = Some(side);
     limits.max_image_height = Some(side);
     limits.max_alloc = Some(budget.limit());
-    reader.limits(limits.clone());
+    let mut setup_limits = limits.clone();
+    if let Some((_, codec)) = &png_scratch {
+        setup_limits.max_alloc = Some(*codec as u64);
+    }
+    reader.limits(setup_limits);
     let mut decoder = reader
         .into_decoder()
         .map_err(|error| decode_error(path, error))?;
@@ -186,7 +289,7 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
                 .checked_add(compressed)
                 .is_some_and(|total| total <= budget.limit())
         })
-        .ok_or_else(|| LoadError::new(path, "Image too large"))?;
+        .ok_or_else(|| LoadError::too_large(path))?;
     limits
         .reserve(decoder.total_bytes())
         .map_err(|error| decode_error(path, error))?;
@@ -210,7 +313,8 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
         decoder,
         orientation,
         estimate,
-        input_reservation,
+        input_reservation: input_reservation
+            .or_else(|| png_scratch.map(|(reservation, _)| reservation)),
         metadata: ImageMetadata {
             absolute_path: std::path::absolute(path).ok(),
             format,
@@ -318,16 +422,22 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
         #[cfg(unix)]
         Err(error)
             if allow_reduced
-                && error.reason == "Image too large"
-                && format == Some(image::ImageFormat::Jpeg) =>
+                && format == Some(image::ImageFormat::Jpeg)
+                && (error.hard_limit || error.budget_shortfall.is_some()) =>
         {
             check()?;
-            return reduced::jpeg(path, max_side, budget, cancelled);
+            return reduced::jpeg(path, max_side, budget, cancelled, !error.hard_limit).map_err(
+                |fallback| {
+                    if error.budget_shortfall.is_some() && fallback.hard_limit {
+                        error
+                    } else {
+                        fallback
+                    }
+                },
+            );
         }
         Err(error)
-            if allow_reduced
-                && error.reason == "Image too large"
-                && format == Some(image::ImageFormat::Png) =>
+            if allow_reduced && error.hard_limit && format == Some(image::ImageFormat::Png) =>
         {
             check()?;
             let file =
@@ -366,7 +476,7 @@ fn decode_error(path: &Path, error: ImageError) -> LoadError {
     let reason = match error {
         ImageError::IoError(e) if e.kind() == ErrorKind::NotFound => "File not found",
         ImageError::IoError(e) if e.kind() == ErrorKind::PermissionDenied => "Permission denied",
-        ImageError::Limits(_) => "Image too large",
+        ImageError::Limits(_) => return LoadError::too_large(path),
         ImageError::Unsupported(_) => "Unsupported image format",
         ImageError::Decoding(_) => "Invalid or corrupt image",
         _ => "Could not read image",
@@ -416,6 +526,20 @@ fn an_oversized_jpeg_decodes_scaled_to_the_texture_limit() {
     assert_eq!(metadata.reduced_from, Some([4, 4]));
     let [red, green, blue, alpha] = pixels.get_pixel(1, 1).0;
     assert!(red > 240 && green < 15 && blue < 15 && alpha == 255);
+}
+
+#[test]
+fn jpeg_input_read_stops_at_the_charged_capture_length() {
+    use std::io::{Cursor, Read as _};
+    let mut src = ChargedInput {
+        inner: Cursor::new(b"original appended"),
+        limit: Some(8),
+        remaining: 8,
+    };
+    let mut bytes = vec![];
+    assert_eq!(src.read_to_end(&mut bytes).unwrap(), 8);
+    assert_eq!(bytes, b"original");
+    assert_eq!(src.read_to_end(&mut bytes).unwrap(), 0);
 }
 
 #[test]
@@ -670,7 +794,7 @@ fn heic_primary_can_follow_another_still() {
 
 #[test]
 fn decoded_results_hold_shared_capacity_until_they_are_dropped() {
-    let path = Path::new("tests/images/red.png");
+    let path = Path::new("tests/images/red.bmp");
     let budget = crate::memory::Budget::new(4 * 4 * 16);
     let image = load_reserved(path, 8192, &budget).unwrap();
     let error = std::thread::scope(|scope| {

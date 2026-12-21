@@ -7,7 +7,7 @@ use super::{ImageMetadata, LoadError, check_cancelled, reserve};
 use crate::memory::{Budget, Reservation};
 use image::{DynamicImage, RgbaImage, metadata::Orientation};
 use std::{
-    io::{BufReader, Read, Seek, SeekFrom},
+    io::{BufReader, Read, Seek},
     path::Path,
     sync::atomic::AtomicBool,
 };
@@ -15,7 +15,7 @@ use std::{
 type Decoded = (RgbaImage, Reservation, ImageMetadata);
 
 fn unsupported(path: &Path) -> LoadError {
-    LoadError::new(path, "Image too large")
+    LoadError::too_large(path)
 }
 
 fn zeroed(path: &Path, bytes: usize) -> Result<Vec<u8>, LoadError> {
@@ -66,32 +66,35 @@ fn output(mut pixels: RgbaImage, orientation: Orientation) -> RgbaImage {
     pixels
 }
 
+const PNG_METADATA: usize = 256 * 1024;
+
+pub(super) fn png_scratch(width: u32) -> (u64, usize) {
+    // Conservatively cover parser metadata, inflater storage, and scanline buffers.
+    let width = u64::from(width);
+    let codec = PNG_METADATA.saturating_add((width * 8).try_into().unwrap_or(usize::MAX));
+    (4 * PNG_METADATA as u64 + width * 64, codec)
+}
+
 pub(super) fn png<R: Read + Seek>(
     path: &Path,
-    mut input: BufReader<R>,
+    input: BufReader<R>,
     max_side: usize,
     budget: &Budget,
     cancelled: &AtomicBool,
     bytes: Option<u64>,
 ) -> Result<Decoded, LoadError> {
     let bad_image = |_| LoadError::new(path, "Invalid or corrupt image");
-    let mut header = [0; 29];
-    input
-        .read_exact(&mut header)
-        .map_err(|_| unsupported(path))?;
-    input
-        .seek(SeekFrom::Start(0))
-        .map_err(|_| unsupported(path))?;
-    // The signature and IHDR are validated by png before producing any rows.
-    let width = u32::from_be_bytes(header[16..20].try_into().unwrap());
-    // Bound the codec's chunk/metadata storage, inflater window and row buffers.
-    const METADATA: usize = 256 * 1024;
-    let scratch = 4 * METADATA as u64 + u64::from(width) * 64;
-    let scratch_reservation = reserve(path, budget, scratch)?;
+    let mut scratch_reservation = reserve(path, budget, 4 * PNG_METADATA as u64)?;
     let mut decoder = png::Decoder::new(input);
     decoder.set_limits(png::Limits {
-        bytes: METADATA.saturating_add((u64::from(width) * 8).try_into().unwrap_or(usize::MAX)),
+        bytes: PNG_METADATA,
     });
+    let width = decoder.read_header_info().map_err(bad_image)?.width;
+    let (scratch, codec) = png_scratch(width);
+    scratch_reservation
+        .try_resize(scratch)
+        .map_err(|shortfall| LoadError::budget(path, shortfall))?;
+    decoder.set_limits(png::Limits { bytes: codec });
     decoder.set_ignore_text_chunk(true);
     decoder.set_ignore_iccp_chunk(true);
     decoder.set_transformations(png::Transformations::normalize_to_color8());
