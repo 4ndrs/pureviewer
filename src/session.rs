@@ -659,6 +659,22 @@ mod tests {
     }
 
     #[test]
+    fn recursive_selection_reports_empty_when_no_eligible_images_are_found() {
+        let dir = Directory::new(&[]);
+        let nested = dir.0.join("nested");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("notes.txt"), "not an image").unwrap();
+        fs::copy("tests/images/red.png", nested.join(".hidden.png")).unwrap();
+
+        let result =
+            OpenPaths::new(dir.0.clone(), vec![], Depth::Recursive).open(&AtomicBool::new(false));
+        assert_eq!(
+            result.err().unwrap().reason,
+            "No supported images in directory"
+        );
+    }
+
+    #[test]
     fn unreadable_directory_keeps_its_position_and_has_a_directory_error() {
         use std::os::unix::fs::PermissionsExt;
 

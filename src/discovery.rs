@@ -96,7 +96,10 @@ pub fn directory_images(
         match entries.next() {
             Some(Entry::Image(path)) => images.push(path),
             Some(Entry::Directory(path)) => {
-                if let Ok(entries) = read_entries(&path, depth, cancelled, &is_candidate) {
+                // Recheck because a listed directory can be replaced before descent.
+                if fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir())
+                    && let Ok(entries) = read_entries(&path, depth, cancelled, &is_candidate)
+                {
                     directories.push(entries.into_iter());
                 }
             }
@@ -174,5 +177,66 @@ mod tests {
         assert_eq!(paths, [image]);
         let error = directory_images(&child, Depth::Recursive, &cancelled, |_| true).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    }
+
+    #[test]
+    fn a_listed_directory_replaced_by_a_symlink_is_skipped() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let trigger = root.path().join("1");
+        let replaced = root.path().join("2");
+        fs::create_dir(&trigger).unwrap();
+        fs::create_dir(&replaced).unwrap();
+        let visible = trigger.join("visible.png");
+        fs::write(&visible, []).unwrap();
+        fs::write(outside.path().join("outside.png"), []).unwrap();
+
+        let images = directory_images(
+            root.path(),
+            Depth::Recursive,
+            &AtomicBool::new(false),
+            |path| {
+                if path == visible {
+                    // Both children have already been classified in the root listing.
+                    fs::remove_dir(&replaced).unwrap();
+                    symlink(outside.path(), &replaced).unwrap();
+                }
+                true
+            },
+        )
+        .unwrap();
+        assert_eq!(images, [visible]);
+    }
+
+    #[test]
+    fn an_unreadable_descendant_leaves_accessible_siblings_in_the_walk() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let blocked = root.path().join("a");
+        fs::create_dir(&blocked).unwrap();
+        let blocked_image = blocked.join("blocked.png");
+        let sibling = root.path().join("b.png");
+        fs::write(&blocked_image, []).unwrap();
+        fs::write(&sibling, []).unwrap();
+        let permissions = fs::metadata(&blocked).unwrap().permissions();
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
+
+        let can_read = fs::read_dir(&blocked).is_ok();
+        let images = directory_images(
+            root.path(),
+            Depth::Recursive,
+            &AtomicBool::new(false),
+            |_| true,
+        );
+        fs::set_permissions(&blocked, permissions).unwrap();
+
+        // Elevated test environments can list a mode-000 directory.
+        let expected = if can_read {
+            vec![blocked_image, sibling]
+        } else {
+            vec![sibling]
+        };
+        assert_eq!(images.unwrap(), expected);
     }
 }
