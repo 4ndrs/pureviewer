@@ -44,10 +44,11 @@ impl Hud {
     pub fn show(&mut self, ctx: &Context, info: &FileInfo<'_>, menu_active: bool) {
         let interactive = !menu_active && !self.dismissing_with_pointer;
         self.dismissing_with_pointer = !interactive && ctx.input(|i| i.pointer.primary_down());
-        let max_width = (ctx.content_rect().width() - 34.).clamp(1., 540.);
+        const OUTSIDE_MARGIN: f32 = 8.;
+        let max_width = (ctx.content_rect().width() - 2. * OUTSIDE_MARGIN).max(1.);
         let area = egui::Area::new("file info hud".into())
             .order(egui::Order::Middle)
-            .anchor(egui::Align2::LEFT_BOTTOM, [8., -8.])
+            .anchor(egui::Align2::LEFT_BOTTOM, [OUTSIDE_MARGIN, -OUTSIDE_MARGIN])
             .movable(false)
             .show(ctx, |ui| {
                 ui.set_max_width(max_width);
@@ -174,6 +175,55 @@ impl Hud {
 mod tests {
     use super::*;
     use egui::{Modifiers, MouseWheelUnit, OutputCommand, Pos2, RawInput, Rect, Shape, vec2};
+
+    #[test]
+    fn wide_window_keeps_long_path_and_metadata_on_one_row() {
+        let path = "/very-long-directory".repeat(7) + "/photo.png";
+        let source = ImageMetadata {
+            absolute_path: Some(path.clone().into()),
+            format: Some("PNG"),
+            bytes: Some(256),
+        };
+        let info = FileInfo {
+            dimensions: [32, 24],
+            source: &source,
+        };
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(1080., 370.));
+        let ctx = Context::default();
+        let mut hud = Hud::default();
+        let mut draw = || {
+            ctx.run(
+                RawInput {
+                    screen_rect: Some(window),
+                    ..Default::default()
+                },
+                |ctx| hud.show(ctx, &info, false),
+            )
+        };
+        draw();
+        draw();
+        let output = draw();
+        let galley = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Text(text) if text.galley.text() == label => Some(text),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let path = galley(&path);
+        let details = galley("32 × 24 · 256 B · PNG");
+        assert_eq!(path.galley.rows.len(), 1);
+        assert!(path.galley.size().x > 540.);
+        assert!(
+            (path.visual_bounding_rect().center().y - details.visual_bounding_rect().center().y)
+                .abs()
+                <= 2.
+        );
+        assert!(details.visual_bounding_rect().right() <= window.right() - 8.);
+    }
 
     #[test]
     fn hud_wraps_at_window_corner_and_copies_without_changing_view() {

@@ -97,12 +97,49 @@ fn load() -> Option<FontData> {
     }
     let mut data = FontData::from_owned(bytes);
     data.index = index;
+    #[cfg(target_os = "macos")]
+    {
+        // At 11 points, Hiragino W3's kana and kanji ink lands 2–3 points
+        // above the neighboring Latin body in egui's mixed-font line.
+        data.tweak.y_offset_factor = 2.5 / 11.;
+    }
     Some(data)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn japanese_glyphs_align_with_the_latin_body_in_a_mixed_path() {
+        let ctx = Context::default();
+        let mut data = load();
+        let _ = ctx.run(Default::default(), |ctx| install(ctx, data.take().unwrap()));
+        for pixels_per_point in [1., 2.] {
+            ctx.set_pixels_per_point(pixels_per_point);
+            let _ = ctx.run(Default::default(), |ctx| {
+                let galley = ctx.fonts_mut(|fonts| {
+                    fonts.layout_no_wrap(
+                        "été/やる気猫.png".into(),
+                        FontId::proportional(11.),
+                        egui::Color32::WHITE,
+                    )
+                });
+                let row = &galley.rows[0];
+                let bottom = |character| {
+                    let glyph = row.glyphs.iter().find(|glyph| glyph.chr == character).unwrap();
+                    assert!(glyph.uv_rect.size.y > 0.);
+                    let quad = &row.visuals.mesh.vertices[glyph.first_vertex as usize..][..4];
+                    quad.iter().map(|vertex| vertex.pos.y).fold(f32::NEG_INFINITY, f32::max)
+                };
+                for character in ['や', 'る', '気', '猫'] {
+                    let difference = (bottom(character) - bottom('n')).abs();
+                    assert!(difference <= 1.5, "{character} differs from the Latin body by {difference} points at {pixels_per_point}×");
+                }
+            });
+        }
+    }
 
     #[test]
     fn japanese_system_fallback_draws_the_cat_character() {

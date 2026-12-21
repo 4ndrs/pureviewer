@@ -92,11 +92,14 @@ for release-candidate results.
 1. Open a directory containing a path such as `Summer photos/été 猫.png`.
    Confirm the panel defaults to hidden. Press `i` and check that the panel
    shows the absolute path and available dimensions, file size, and format.
-   Verify the accented and Japanese characters are readable.
+   Verify the accented and Japanese characters are readable and share a
+   visually aligned line in a mixed-script name such as `été やる気 猫.png`.
 2. Zoom, pan, rotate, and enter fullscreen. The panel should stay at the
    window's lower-left corner. Click the path and paste into a text editor.
    Expect the complete path and no movement or zoom in the viewer. Repeat
-   with a long path in a narrow window.
+   with a long path. It should stay on one row when there is room, wrap
+   near the right edge as the window narrows, and preserve the filename
+   when directories are abbreviated.
 3. Navigate in both directions. Drop another image or selection. The
    panel should follow the displayed image. An error placeholder carries
    no file information from the previous image.
