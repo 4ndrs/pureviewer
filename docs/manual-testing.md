@@ -127,6 +127,26 @@ for release-candidate results.
    browsing a list or pipe, then reopen the directory. It should still use
    Shuffle. Restore Original order in the directory.
 
+## Gallery preview handoff
+
+1. Open a slow, large portrait or landscape with `pview -g`. Wait for a
+   sharp thumbnail, then press Enter. Check the full framing, EXIF orientation
+   and a small top-left loading cue after 150 ms. Pan and zoom before the
+   image sharpens. Repeat in fit mode and with a reduced final image.
+   Check that the view stays put and the cue disappears.
+2. Repeat with a small file and an unavailable file. Check for immediate
+   completion or an error without lingering preview pixels. Navigate quickly
+   between duplicates and drop a new selection during a load. Check that
+   the previous preview disappears and never enters history on its own.
+3. For a repeatable comparison on each platform run
+   `cargo test --locked --bin pureviewer measure_gallery_preview -- --ignored --nocapture`.
+   The test opens synthetic local 1536 × 1024 JPEG and PNG files after the
+   gallery has decoded them. Compare retaining and discarding the texture.
+   Exclude run 0, then compare median times from gallery exit to the first
+   image mesh and final mesh. Budget samples after each frame can miss
+   short-lived allocations. Record actual screen timing and process memory
+   separately on a desktop.
+
 ## Thumbnail gallery
 
 1. Open a single file with `pview -g` and check for exactly one cell. Repeat

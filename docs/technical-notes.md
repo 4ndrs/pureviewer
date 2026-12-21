@@ -136,8 +136,8 @@ discarded. The cache writes no image data to disk.
 Gallery launches request 960 × 640 logical pixels and keep the window size
 when switching views. Each window starts up to four visible thumbnail
 decodes at a time. All windows share the same process-wide image budget.
-Workers take a square center crop after EXIF orientation, up to 1024 physical
-pixels per side. Scrolling cancels obsolete loads. A read or codec call that
+The grid samples a square center crop after EXIF orientation, up to 1024
+physical pixels per side. Scrolling cancels obsolete loads. A read or codec call that
 cannot stop immediately occupies its slot until it returns. Each window
 allows only one outstanding thumbnail read per path, even across a resize
 or session replacement. Repeated paths keep separate cells. Other paths
@@ -150,8 +150,19 @@ textures and retries the visible image after those textures retire, even
 if an unrelated read is blocked. Further attempts wait for an event that
 can free memory, such as a competing decode finishing. Other windows may
 still hold memory. Leaving the gallery, replacing the session or changing
-the thumbnail pixel size clears the cache.
+the thumbnail pixel size clears the cache. Opening a cell can transfer
+its texture and reservation to image view until the current request ends.
 A failed thumbnail keeps its position. Returning to the gallery retries it.
+
+The gallery retains the full framing when the longer side fits within
+four times the shorter side, the renderer limit and the shared memory
+budget. Otherwise it keeps a sharp square crop and skips preview reuse.
+Image view uses the original oriented dimensions for zoom and pan. It
+polls the foreground request before painting, so an available final image
+or error takes priority. A preview never adds a decoder or a file read.
+Memory pressure can trigger a foreground retry after texture retirement.
+The preview belongs to one occurrence in the current order and clears on
+navigation, gallery reentry, session replacement or completion.
 
 Gallery cells use the requested physical edge and the shorter source dimension
 to choose a decode size before center cropping. For supported single-scan

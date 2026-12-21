@@ -1,0 +1,226 @@
+use super::*;
+
+fn displayed_mesh(out: &egui::FullOutput) -> Option<&egui::Mesh> {
+    out.shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
+            Some(mesh.as_ref())
+        }
+        _ => None,
+    })
+}
+
+fn loading_cue(out: &egui::FullOutput) -> bool {
+    out.shapes
+        .iter()
+        .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text()=="Loading…"))
+}
+
+#[test]
+fn preview_keeps_zoom_and_pan_through_a_reduced_final_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wide.png");
+    image::RgbaImage::new(768, 384).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let (loader, requests) = loader::controlled();
+    v.loader = loader;
+    v.session = Ok(Some(session::Session::single_file(path)));
+    v.gallery.visible = true;
+    let id = wait_for_gallery_texture(&ctx, &mut v, 256);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    let first = gallery_page(&ctx, &mut v, 0.);
+    let mesh = displayed_mesh(&first).unwrap();
+    assert_eq!(mesh.texture_id, id);
+    assert_eq!(mesh.calc_bounds().size(), egui::vec2(256., 128.));
+    assert!(!loading_cue(&first));
+    assert!(v.loader.file_info().is_none());
+    let (_, finish) = requests.try_recv().unwrap();
+    draw(&ctx, &mut v, &[Key::Num1, Key::Plus]);
+    std::thread::sleep(std::time::Duration::from_millis(155));
+    let before = ctx.run(
+        egui::RawInput {
+            events: vec![
+                Event::PointerButton {
+                    pos: egui::pos2(90., 90.),
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+                Event::PointerMoved(egui::pos2(110., 100.)),
+            ],
+            ..Default::default()
+        },
+        |ctx| v.draw(ctx, None),
+    );
+    assert!(loading_cue(&before));
+    let target = displayed_mesh(&before).unwrap().calc_bounds();
+    assert_eq!(target.size(), egui::vec2(960., 480.));
+    assert_eq!(target.center(), egui::pos2(276., 138.));
+    finish
+        .send(Ok((
+            egui::ColorImage::filled([384, 192], Color32::RED),
+            memory::Budget::new(1 << 20).reserve(1 << 20).unwrap(),
+            loading::ImageMetadata {
+                reduced_from: Some([768, 384]),
+                ..Default::default()
+            },
+        )))
+        .unwrap();
+    let after = ctx.run(Default::default(), |ctx| v.draw(ctx, None));
+    assert!(after.textures_delta.free.contains(&id));
+    assert!(!loading_cue(&after));
+    assert_eq!(displayed_mesh(&after).unwrap().calc_bounds(), target);
+    let next = ctx.run(Default::default(), |ctx| v.draw(ctx, None));
+    assert_eq!(displayed_mesh(&next).unwrap().calc_bounds(), target);
+}
+
+#[test]
+#[ignore = "manual timing comparison with synthetic local files"]
+fn measure_gallery_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = image::RgbImage::from_fn(1536, 1024, |x, y| {
+        image::Rgb([x as u8, y as u8, (x ^ y) as u8])
+    });
+    for extension in ["jpg", "png"] {
+        let path = dir.path().join(format!("gradient.{extension}"));
+        fixture.save(&path).unwrap();
+        for run in 0..4 {
+            for reuse in [false, true] {
+                let ctx = egui::Context::default();
+                let budget = memory::Budget::new(64 << 20);
+                let mut v = ViewerConfig {
+                    store: None,
+                    budget: budget.clone(),
+                    prefetch: [0; 2],
+                    alpha: false,
+                }
+                .viewer(&ctx, egui::ViewportId::ROOT);
+                v.session = Ok(Some(session::Session::single_file(path.clone())));
+                v.gallery.visible = true;
+                let id = wait_for_gallery_texture(&ctx, &mut v, 256);
+                // Both paths start with the same warm file and gallery.
+                // Discard the texture at exit to reproduce the old behavior.
+                let start = Instant::now();
+                let _ = ctx.run(Default::default(), |ctx| {
+                    let session = v.session.as_ref().unwrap().as_ref().unwrap();
+                    if reuse {
+                        v.gallery.open_current(ctx, session);
+                    } else {
+                        v.gallery.close(ctx);
+                    }
+                });
+                let mut first = None;
+                let mut peak = 0;
+                loop {
+                    let out = gallery_page(&ctx, &mut v, 0.);
+                    let elapsed = start.elapsed();
+                    if let Err(used) = budget.try_reserve(budget.limit()) {
+                        peak = peak.max(used);
+                    }
+                    if let Some(mesh) = displayed_mesh(&out) {
+                        let useful = *first.get_or_insert(elapsed);
+                        if mesh.texture_id != id {
+                            println!(
+                                "{extension} run={run} reuse={reuse} first={useful:.2?} final={elapsed:.2?} sampled_budget_bytes={peak}"
+                            );
+                            break;
+                        }
+                    }
+                    assert!(elapsed.as_secs() < 15);
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn repeated_paths_never_receive_an_obsolete_preview_or_completion() {
+    for replace_session in [false, true] {
+        let path = PathBuf::from("tests/images/corners-rotate.png");
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        let (loader, requests) = loader::controlled();
+        v.loader = loader;
+        v.session = OpenPaths::new(path.clone(), vec![path.clone()], Depth::Shallow)
+            .open(&Default::default())
+            .map(Some);
+        v.gallery.visible = true;
+        let id = wait_for_gallery_texture(&ctx, &mut v, 2);
+        draw(&ctx, &mut v, &[Key::Enter]);
+        let out = gallery_page(&ctx, &mut v, 0.);
+        let mesh = displayed_mesh(&out).unwrap();
+        assert_eq!(mesh.texture_id, id);
+        assert_eq!(mesh.calc_bounds().size(), egui::vec2(2., 3.));
+        let (_, late) = requests.try_recv().unwrap();
+        let mut input = egui::RawInput::default();
+        if replace_session {
+            input.dropped_files.push(egui::DroppedFile {
+                path: Some(path.clone()),
+                ..Default::default()
+            });
+        } else {
+            input.events.push(Event::Key {
+                key: Key::ArrowRight,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            });
+        }
+        let out = ctx.run(input, |ctx| v.draw(ctx, None));
+        assert!(out.textures_delta.free.contains(&id));
+        assert!(displayed_mesh(&out).is_none());
+        late.send(Ok((
+            egui::ColorImage::filled([2, 3], Color32::RED),
+            memory::Budget::new(96).reserve(96).unwrap(),
+            Default::default(),
+        )))
+        .unwrap();
+        let deadline = Instant::now() + std::time::Duration::from_secs(2);
+        loop {
+            let out = gallery_page(&ctx, &mut v, 0.);
+            assert!(displayed_mesh(&out).is_none());
+            if let Ok((requested, finish)) = requests.try_recv() {
+                assert_eq!(requested, path);
+                finish
+                    .send(Err(loading::LoadError::new(&path, "Decode failed")))
+                    .unwrap();
+                break;
+            }
+            assert!(Instant::now() < deadline);
+        }
+        let out = gallery_page(&ctx, &mut v, 0.);
+        assert!(v.loader.showing_error());
+        assert!(!loading_cue(&out));
+        assert!(displayed_mesh(&out).is_none());
+    }
+}
+
+#[test]
+fn ready_small_image_or_failure_skips_preview_and_cue() {
+    let path = PathBuf::from("tests/images/corners-rotate.png");
+    for success in [true, false] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.session = Ok(Some(session::Session::single_file(path.clone())));
+        v.gallery.visible = true;
+        let id = wait_for_gallery_texture(&ctx, &mut v, 2);
+        v.loader = loader::immediate(if success {
+            Ok((
+                egui::ColorImage::filled([2, 3], Color32::RED),
+                memory::Budget::new(96).reserve(96).unwrap(),
+                Default::default(),
+            ))
+        } else {
+            Err(loading::LoadError::new(&path, "Decode failed"))
+        });
+        draw(&ctx, &mut v, &[Key::Enter]);
+        let out = gallery_page(&ctx, &mut v, 0.);
+        assert!(out.textures_delta.free.contains(&id));
+        assert!(!loading_cue(&out));
+        assert_eq!(v.loader.showing_image(), success);
+        assert_eq!(v.loader.showing_error(), !success);
+        assert!(displayed_mesh(&out).is_none_or(|mesh| mesh.texture_id != id));
+    }
+}
