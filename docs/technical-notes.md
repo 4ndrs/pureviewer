@@ -30,9 +30,12 @@ placeholder. See [build dependencies](install.md#build-from-source).
 ## Preferences storage
 
 The preferences store also validates `remember_recent_images` (defaults
-to `true`) and the [gallery size](usage.md#thumbnail-gallery). A background
-worker saves size changes and keeps only the latest pending size. Closing
-a window waits for outstanding saves, including any preferences lock wait.
+to `true`), [directory order](usage.md#sort-a-collection) and
+[gallery size](usage.md#thumbnail-gallery). Directory order and gallery size
+changes take effect immediately. Each window queues the latest value of each
+while the file is locked. On close the viewer waits up to 150 ms per writer.
+A preference may remain unsaved if the lock or filesystem is still unavailable.
+
 Store API writes take a lock in the preferences directory, validate the
 current preferences, and atomically replace the TOML file. Invalid preferences
 block API writes and history recording until corrected.
@@ -196,13 +199,6 @@ Closing the first viewer releases its session. If other windows remain,
 the root viewport stays hidden to keep the event loop running until
 the final window closes.
 
-### Directory order and thumbnail preferences
-
-Menu changes to directory order and gallery size take effect immediately.
-Each window queues the latest value of each preference while the file is
-locked. On close the viewer waits up to 150 ms per writer. A preference
-may remain unsaved if the lock or filesystem is still unavailable.
-
 ### Selection discovery
 
 Finder requests, CLI paths and drops resolve
@@ -224,6 +220,11 @@ Global orders wait for discovery to finish. Workers build a permutation of
 source positions and its inverse so returning to Original never revisits the
 filesystem. Time sorting checks modification times once per occurrence,
 including duplicate paths. Original, Name and Shuffle skip those checks.
+
+Each window allows two simultaneous sort workers for order changes. If
+both are waiting on a mount, only the latest request stays queued. An
+obsolete worker releases its slot as soon as it can stop. Original order
+is available immediately, including while both workers are busy.
 
 Recursive traversal rechecks a child directory's type before opening it.
 The walk reflects the filesystem as it reads it, so filtering and opening

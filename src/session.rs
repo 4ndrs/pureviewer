@@ -6,6 +6,7 @@ use pureviewer::preferences::Store;
 use std::sync::Arc;
 mod order;
 use order::Order;
+pub use order::SortWorkers;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -220,7 +221,8 @@ impl OpenPaths {
         let mut session = entries
             .into_session()
             .ok_or_else(|| LoadError::new(&self.first, "No supported images in directory"))?;
-        session.order = Order::build(&session.images, sort, cancelled);
+        session.order = Order::build(&session.images, sort, cancelled)
+            .ok_or_else(|| LoadError::new(&self.first, "Selection cancelled"))?;
         Ok(Some(session))
     }
 }
@@ -1017,9 +1019,10 @@ mod sort_tests {
 
     fn settle(session: &mut Session, sort: Sort) {
         let ctx = egui::Context::default();
+        let workers = SortWorkers::default();
         session.request_sort(sort);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        while !session.update_sort(&ctx, false) {
+        while !session.update_sort(&ctx, false, &workers) {
             assert!(std::time::Instant::now() < deadline);
             std::thread::yield_now();
         }
@@ -1087,13 +1090,107 @@ mod sort_tests {
             .open(&Default::default())
             .unwrap();
         let original = session.order_id;
+        let workers = SortWorkers::default();
         for discovering in [true, false] {
             session.request_sort(Sort::Name);
-            assert!(!session.update_sort(&ctx, discovering));
+            assert!(!session.update_sort(&ctx, discovering, &workers));
             session.request_sort(Sort::Original);
-            assert!(!session.update_sort(&ctx, discovering));
+            assert!(!session.update_sort(&ctx, discovering, &workers));
             assert_eq!(session.order_id, original);
             assert!(session.pending_since().is_none());
         }
+    }
+
+    #[test]
+    fn large_interleaved_name_groups_keep_source_order_across_the_whole_selection() {
+        let paths = (0..4097)
+            .map(|i| PathBuf::from(format!("{i}/photo{}.png", i % 13)))
+            .collect::<Vec<_>>();
+        let mut session = SelectionEntries {
+            items: paths.iter().map(|p| (p.clone(), None)).collect(),
+            ..Default::default()
+        }
+        .into_session()
+        .unwrap();
+        session.select(4096);
+        settle(&mut session, Sort::Name);
+        for (index, source) in (0..13).flat_map(|i| (i..4097).step_by(13)).enumerate() {
+            assert_eq!(session.image(index), paths[source]);
+        }
+        assert_eq!(session.current(), paths[4096]);
+        settle(&mut session, Sort::Original);
+        assert_eq!(session.index(), 4096);
+    }
+
+    #[test]
+    fn two_stalled_metadata_reads_hold_only_the_latest_request_and_wake_it_on_release() {
+        use std::{
+            sync::mpsc,
+            time::{Duration, Instant},
+        };
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            let _ = ctx.run(Default::default(), |_| {});
+        }
+        let (wake, repaint) = mpsc::channel();
+        ctx.set_request_repaint_callback(move |_| {
+            let _ = wake.send(());
+        });
+        let (started, requests) = mpsc::channel();
+        let workers = SortWorkers::new(move |_| {
+            let (release, wait) = mpsc::channel::<()>();
+            started.send(release).unwrap();
+            let _ = wait.recv_timeout(Duration::from_secs(5));
+            None
+        });
+        let open = || {
+            OpenPaths::new("z".into(), vec!["a".into()], Depth::Shallow)
+                .open(&Default::default())
+                .unwrap()
+        };
+        let mut session = open();
+        let timeout = Duration::from_secs(3);
+        session.request_sort(Sort::Newest);
+        assert!(!session.update_sort(&ctx, false, &workers));
+        let first = requests.recv_timeout(timeout).unwrap();
+        session.request_sort(Sort::Oldest);
+        assert!(!session.update_sort(&ctx, false, &workers));
+        let second = requests.recv_timeout(timeout).unwrap();
+
+        // Dropping the old session must not reset the window's worker budget.
+        session = open();
+        for sort in [
+            Sort::Name,
+            Sort::Newest,
+            Sort::Oldest,
+            Sort::Shuffle,
+            Sort::Original,
+            Sort::Newest,
+            Sort::Name,
+        ] {
+            session.request_sort(sort);
+            assert!(!session.update_sort(&ctx, false, &workers));
+            if sort == Sort::Original {
+                assert!(session.pending_since().is_none());
+            }
+        }
+        assert!(requests.recv_timeout(Duration::from_millis(50)).is_err());
+        assert!(repaint.try_recv().is_err());
+        first.send(()).unwrap();
+        repaint
+            .recv_timeout(timeout)
+            .expect("a cancelled worker must wake the next sort");
+        let deadline = Instant::now() + timeout;
+        while !session.update_sort(&ctx, false, &workers) {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(session.sort(), Sort::Name);
+        assert_eq!(session.index(), 1);
+        assert_eq!(session.current(), Path::new("z"));
+        second.send(()).unwrap();
+        assert!(requests.recv_timeout(Duration::from_millis(50)).is_err());
+        assert!(!session.update_sort(&ctx, false, &workers));
+        assert_eq!(session.sort(), Sort::Name);
     }
 }

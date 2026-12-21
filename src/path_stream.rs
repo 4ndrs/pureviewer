@@ -1,6 +1,6 @@
 use crate::{
     loading::LoadError,
-    session::{SelectionEntries, Session},
+    session::{SelectionEntries, Session, SortWorkers},
 };
 use eframe::egui;
 use pureviewer::discovery::{Depth, Sort};
@@ -83,6 +83,7 @@ impl PathStream {
         &mut self,
         ctx: &egui::Context,
         session: &mut Result<Option<Session>, LoadError>,
+        workers: &SortWorkers,
     ) -> bool {
         if self.sort == Sort::Original {
             return self.receive(ctx, session);
@@ -94,7 +95,7 @@ impl PathStream {
                 if current.pending_since().is_none() {
                     current.request_sort(self.sort);
                 }
-                current.poll_initial_sort(ctx);
+                current.poll_initial_sort(ctx, workers);
                 if current.pending_since().is_some() {
                     self.buffered = buffered;
                     return progress;
@@ -211,7 +212,8 @@ mod tests {
         session: &mut Result<Option<Session>, LoadError>,
     ) {
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !stream.update(ctx, session) && !stream.finished() {
+        let workers = SortWorkers::default();
+        while !stream.update(ctx, session, &workers) && !stream.finished() {
             assert!(
                 Instant::now() < deadline,
                 "stdin worker did not report progress"
@@ -425,7 +427,7 @@ mod tests {
         let mut session = session.unwrap().unwrap();
         assert_eq!(session.current(), Path::new("a.png"));
         session.request_sort(Sort::Original);
-        assert!(session.update_sort(&ctx, false));
+        assert!(session.update_sort(&ctx, false, &SortWorkers::default()));
         assert_eq!(session.index(), 1);
     }
 }

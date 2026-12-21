@@ -244,6 +244,7 @@ impl ViewerConfig {
             loader: Loader::new(ctx.clone(), self.budget.clone()),
             prefetch: self.prefetch,
             store: self.store.clone(),
+            sort_workers: Default::default(),
             directory_sort: preference_writer::PreferenceWriter::new(
                 self.store.clone(),
                 pureviewer::preferences::Store::try_set_directory_sort,
@@ -272,6 +273,7 @@ struct Viewer {
     loader: Loader,
     prefetch: [usize; 2],
     store: Option<pureviewer::preferences::Store>,
+    sort_workers: session::SortWorkers,
     directory_sort: preference_writer::PreferenceWriter<Sort>,
     show_file_info: bool,
     file_info_hud: file_info::Hud,
@@ -435,7 +437,7 @@ impl Viewer {
             if self.initial_load {
                 requested_at = Some(stdin.started_at());
             }
-            appended = stdin.update(ctx, &mut self.session);
+            appended = stdin.update(ctx, &mut self.session, &self.sort_workers);
             if stdin.finished() {
                 self.stdin = None;
             } else if matches!(self.session, Ok(None)) {
@@ -482,6 +484,7 @@ impl Viewer {
         if session.update_sort(
             ctx,
             self.stdin.is_some() || self.opening.started_at().is_some(),
+            &self.sort_workers,
         ) {
             self.gallery.reveal();
             appended = true;
