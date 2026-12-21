@@ -286,7 +286,10 @@ impl Menu {
                                                     }
                                                     ui.add_sized(
                                                         row,
-                                                        egui::Checkbox::new(&mut checked, label),
+                                                        egui::Checkbox::new(
+                                                            &mut checked,
+                                                            (label, egui::Atom::grow()),
+                                                        ),
                                                     )
                                                 })
                                                 .inner;
@@ -294,9 +297,21 @@ impl Menu {
                                             (response, changed)
                                         }
                                         None => {
+                                            // Reserve the same leading column as a checkbox.
+                                            let spacer = egui::Atom::custom(
+                                                ui.id().with("blank icon"),
+                                                egui::Vec2::splat(ui.spacing().icon_width),
+                                            );
+                                            ui.spacing_mut().button_padding.x = 0.;
                                             let response = ui.add_sized(
                                                 row,
-                                                egui::Button::new(label).wrap().selected(selected),
+                                                egui::Button::new((
+                                                    spacer,
+                                                    label,
+                                                    egui::Atom::grow(),
+                                                ))
+                                                .wrap()
+                                                .selected(selected),
                                             );
                                             let clicked = response.clicked();
                                             (response, clicked)
@@ -520,7 +535,7 @@ mod tests {
     #[test]
     fn pointer_opens_options_and_clicks_its_checkbox() {
         assert_eq!(
-            click_option("Show File Info", false, true),
+            click_option("Show File Info", false, true, 146.),
             Some(Action::ToggleFileInfo)
         );
     }
@@ -529,17 +544,17 @@ mod tests {
     fn right_click_on_an_inactive_window_keeps_history_options_clickable() {
         for empty in [true, false] {
             assert_eq!(
-                click_option("Clear Recent Images", empty, false),
+                click_option("Clear Recent Images", empty, false, 540.),
                 Some(Action::ClearHistory)
             );
             assert_eq!(
-                click_option("Remember Recent Images", empty, false),
+                click_option("Remember Recent Images", empty, false, 540.),
                 Some(Action::ToggleHistory)
             );
         }
     }
 
-    fn click_option(label: &str, empty: bool, focused: bool) -> Option<Action> {
+    fn click_option(label: &str, empty: bool, focused: bool, width: f32) -> Option<Action> {
         let ctx = Context::default();
         let mut menu = Menu::default();
         let mut draw = |events| {
@@ -549,7 +564,7 @@ mod tests {
                     focused,
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
-                        egui::vec2(540., 430.),
+                        egui::vec2(width, 430.),
                     )),
                     events,
                     ..Default::default()
@@ -587,7 +602,38 @@ mod tests {
         draw(vec![Event::PointerMoved(options), button(options, true)]);
         assert_eq!(draw(vec![button(options, false)]).1, None);
         draw(vec![]);
-        let target = label_center(draw(vec![]).0, label).unwrap();
+        let output = draw(vec![]).0;
+        let labels: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(text)
+                    if matches!(
+                        text.galley.text(),
+                        "Show File Info" | "Remember Recent Images" | "Clear Recent Images"
+                    ) =>
+                {
+                    Some(text.galley.rect.translate(text.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels.len(), if empty { 2 } else { 3 });
+        assert!(
+            labels
+                .iter()
+                .all(|r| (r.left() - labels[0].left()).abs() <= 1.
+                    && r.left() >= 0.
+                    && r.right() <= width),
+            "{labels:?}"
+        );
+        assert!(
+            labels
+                .windows(2)
+                .all(|pair| pair[0].bottom() <= pair[1].top()),
+            "{labels:?}"
+        );
+        let target = label_center(output, label).unwrap();
         draw(vec![Event::PointerMoved(target), button(target, true)]);
         draw(vec![button(target, false)]).1
     }
