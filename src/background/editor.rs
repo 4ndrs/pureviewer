@@ -8,24 +8,22 @@ pub(super) enum Decision {
     Dismiss,
 }
 
-pub(super) struct Choices {
+pub(super) struct ColorEditor {
     position: Pos2,
-    selected: usize,
     custom: [u8; 3],
-    hex: Option<String>,
+    hex: String,
 }
 
-impl Choices {
+impl ColorEditor {
     pub fn new(position: Pos2, custom: [u8; 3]) -> Self {
         Self {
             position,
             custom,
-            selected: 0,
-            hex: None,
+            hex: hex_color(custom),
         }
     }
 
-    pub fn show(&mut self, ctx: &Context, current: Background) -> Decision {
+    pub fn show(&mut self, ctx: &Context) -> Decision {
         let size = (ctx.content_rect().size() - egui::Vec2::splat(16.)).max(egui::Vec2::splat(1.));
         let mut decision = Decision::Pending;
         let area = egui::Area::new("background choices".into())
@@ -33,17 +31,13 @@ impl Choices {
             .fixed_pos(self.position)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_width(size.x.min(if self.hex.is_some() { 290. } else { 172. }));
+                    ui.set_width(size.x.min(290.));
                     ui.set_max_height(size.y);
                     egui::ScrollArea::both()
                         .min_scrolled_height(1.)
                         .min_scrolled_width(1.)
                         .show(ui, |ui| {
-                            decision = if self.hex.is_some() {
-                                self.editor(ui)
-                            } else {
-                                self.list(ui, current)
-                            };
+                            decision = self.editor(ui);
                         });
                 });
             });
@@ -64,67 +58,8 @@ impl Choices {
         decision
     }
 
-    fn list(&mut self, ui: &mut egui::Ui, current: Background) -> Decision {
-        let items = [
-            ("Black", Background::Black),
-            ("White", Background::White),
-            ("Checkerboard", Background::Checkerboard),
-            ("Transparent", Background::Transparent),
-            ("Custom Color…", Background::Custom(self.custom)),
-        ];
-        let moved = ui.input(|i| i.key_pressed(Key::ArrowDown) || i.key_pressed(Key::ArrowUp));
-        if moved {
-            let delta = if ui.input(|i| i.key_pressed(Key::ArrowDown)) {
-                1
-            } else {
-                items.len() - 1
-            };
-            self.selected = (self.selected + delta) % items.len();
-        }
-        for (index, (name, value)) in items.into_iter().enumerate() {
-            let label = if current == value {
-                format!("✓ {name}")
-            } else {
-                name.to_owned()
-            };
-            let selected = index == self.selected;
-            let response = ui.add(
-                egui::Button::new(label)
-                    .selected(selected)
-                    .min_size(egui::vec2(ui.available_width(), 22.)),
-            );
-            if let Background::Custom([r, g, b]) = value {
-                let center = response.rect.right_center() - egui::vec2(12., 0.);
-                let swatch = egui::Rect::from_center_size(center, egui::Vec2::splat(14.));
-                ui.painter()
-                    .rect_filled(swatch, 2., Color32::from_rgb(r, g, b));
-                ui.painter().rect_stroke(
-                    swatch,
-                    2.,
-                    ui.visuals().widgets.inactive.bg_stroke,
-                    egui::StrokeKind::Inside,
-                );
-            }
-            if response.hovered() && ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
-                self.selected = index;
-            }
-            if selected && moved {
-                response.scroll_to_me(None);
-            }
-            if response.clicked() || selected && ui.input(|i| i.key_pressed(Key::Enter)) {
-                if matches!(value, Background::Custom(_)) {
-                    self.hex = Some(hex_color(self.custom));
-                    ui.ctx().request_repaint();
-                    return Decision::Pending;
-                }
-                return Decision::Choose(value);
-            }
-        }
-        Decision::Pending
-    }
-
     fn editor(&mut self, ui: &mut egui::Ui) -> Decision {
-        let hex = self.hex.as_mut().unwrap();
+        let hex = &mut self.hex;
         let [r, g, b] = self.custom;
         let mut color = Color32::from_rgb(r, g, b);
         ui.horizontal(|ui| {
@@ -165,7 +100,7 @@ mod tests {
 
     fn select(keys: &[Key]) -> Decision {
         let ctx = Context::default();
-        let mut menu = Choices::new(egui::pos2(100., 50.), [1, 2, 3]);
+        let mut menu = ColorEditor::new(egui::pos2(100., 50.), [1, 2, 3]);
         let mut result = Decision::Pending;
         for &key in keys {
             assert_eq!(result, Decision::Pending);
@@ -184,7 +119,7 @@ mod tests {
                 ..Default::default()
             };
             let _ = ctx.run(input, |ctx| {
-                result = menu.show(ctx, Background::Black);
+                result = menu.show(ctx);
                 assert!(ctx.input(|i| i.events.is_empty()));
             });
         }
@@ -192,16 +127,12 @@ mod tests {
     }
 
     #[test]
-    fn small_submenu_keeps_choices_and_dismissal_out_of_the_viewer() {
+    fn small_color_editor_keeps_input_and_dismissal_out_of_the_viewer() {
         use Key::*;
-        assert_eq!(select(&[R, ArrowUp, Enter, R, Escape]), Decision::Dismiss);
+        assert_eq!(select(&[R, Escape]), Decision::Dismiss);
         assert_eq!(
-            select(&[ArrowUp, Enter, Enter]),
+            select(&[Enter]),
             Decision::Choose(Background::Custom([1, 2, 3]))
-        );
-        assert_eq!(
-            select(&[ArrowDown, ArrowDown, ArrowDown, Enter]),
-            Decision::Choose(Background::Transparent)
         );
     }
 }
