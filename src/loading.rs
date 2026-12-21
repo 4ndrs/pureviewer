@@ -23,6 +23,7 @@ pub fn is_candidate(path: &Path, cancelled: &AtomicBool) -> bool {
 
 enum Format {
     Image(image::ImageFormat),
+    NoninterlacedPng { width: u32, height: u32 },
     Heic,
 }
 
@@ -45,6 +46,14 @@ fn detect(path: &Path, cancelled: &AtomicBool) -> std::io::Result<Option<Format>
     if let Ok(format) = image::guess_format(&bytes)
         && format.reading_enabled()
     {
+        // Use the IHDR already in the format probe as a routing hint only.
+        // The PNG decoder validates the real dimensions before allocation.
+        if format == image::ImageFormat::Png && bytes.get(28) == Some(&0) {
+            return Ok(Some(Format::NoninterlacedPng {
+                width: u32::from_be_bytes(bytes[16..20].try_into().unwrap()),
+                height: u32::from_be_bytes(bytes[20..24].try_into().unwrap()),
+            }));
+        }
         return Ok(Some(Format::Image(format)));
     }
     if bytes.get(4..8) == Some(b"ftyp") {
@@ -332,6 +341,7 @@ pub fn display_dimensions(path: &Path, budget: &Budget) -> Option<[f32; 2]> {
     }
     let cancelled = AtomicBool::new(false);
     let format = match format_for(path, &cancelled) {
+        Some(Format::NoninterlacedPng { .. }) => Some(image::ImageFormat::Png),
         Some(Format::Image(format)) => Some(format),
         None => None,
         Some(Format::Heic) => {
@@ -366,6 +376,12 @@ fn load_reserved(
     load_foreground(path, max_side, budget, &AtomicBool::new(false))
 }
 
+enum LoadMode {
+    Foreground,
+    Background,
+    Thumbnail(u32),
+}
+
 pub fn load_foreground(
     path: &Path,
     max_side: usize,
@@ -379,7 +395,7 @@ pub fn load_foreground(
         max_side,
         budget,
         cancelled,
-        true,
+        LoadMode::Foreground,
         std::convert::identity,
     )
 }
@@ -390,9 +406,32 @@ pub fn load_cancelable(
     budget: &Budget,
     cancelled: &AtomicBool,
 ) -> Result<(image::RgbaImage, Reservation, ImageMetadata), LoadError> {
-    load_with_reader(path, max_side, budget, cancelled, false, |file| {
-        CancelableFile { file, cancelled }
-    })
+    load_with_reader(
+        path,
+        max_side,
+        budget,
+        cancelled,
+        LoadMode::Background,
+        |file| CancelableFile { file, cancelled },
+    )
+}
+
+/// Return oriented pixels with enough detail for a square center crop when possible.
+pub fn load_thumbnail(
+    path: &Path,
+    edge: u32,
+    max_side: usize,
+    budget: &Budget,
+    cancelled: &AtomicBool,
+) -> Result<(image::RgbaImage, Reservation, ImageMetadata), LoadError> {
+    load_with_reader(
+        path,
+        max_side,
+        budget,
+        cancelled,
+        LoadMode::Thumbnail(edge),
+        |file| CancelableFile { file, cancelled },
+    )
 }
 
 fn load_with_reader<R: std::io::Read + std::io::Seek>(
@@ -400,7 +439,7 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
     max_side: usize,
     budget: &Budget,
     cancelled: &AtomicBool,
-    allow_reduced: bool,
+    mode: LoadMode,
     read_file: impl Fn(std::fs::File) -> R,
 ) -> Result<(image::RgbaImage, Reservation, ImageMetadata), LoadError> {
     let check = || check_cancelled(cancelled).map_err(|_| LoadError::new(path, "Decode cancelled"));
@@ -408,6 +447,27 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
     let detected = format_for(path, cancelled);
     check()?;
     let format = match detected {
+        Some(Format::NoninterlacedPng { width, height }) => {
+            if let LoadMode::Thumbnail(edge) = mode {
+                // Keep the normal fast path for small images and modest
+                // resizes. Stream larger reductions and oversized sources.
+                let (scratch, _) = reduced::png_scratch(width);
+                let full = estimated_bytes(width, height, image::ColorType::Rgba8)
+                    .and_then(|bytes| bytes.checked_add(scratch));
+                if width.max(height) as usize > max_side
+                    || full.is_none_or(|bytes| bytes > budget.limit())
+                    || (u64::from(width) * u64::from(height) >= 1024 * 1024
+                        && width.min(height) / 2 >= edge)
+                {
+                    match reduced::png(path, max_side, budget, cancelled, Some(edge)) {
+                        // APNG needs the standard first-frame decoder.
+                        Err(error) if error.hard_limit => check()?,
+                        result => return result,
+                    }
+                }
+            }
+            Some(image::ImageFormat::Png)
+        }
         Some(Format::Image(format)) => Some(format),
         None => None,
         Some(Format::Heic) => {
@@ -428,40 +488,52 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
             ));
         }
     };
+    #[cfg(unix)]
+    if let LoadMode::Thumbnail(edge) = mode
+        && format == Some(image::ImageFormat::Jpeg)
+    {
+        // The full decoder buffers the entire compressed file, so try scaled
+        // decoding immediately. Multiscan and CMYK headers need the full path.
+        match reduced::jpeg(
+            path,
+            max_side,
+            budget,
+            cancelled,
+            reduced::JpegTarget::Thumbnail(edge),
+        ) {
+            Err(error) if error.hard_limit => check()?,
+            result => return result,
+        }
+    }
     let source = match open(path, format, max_side, budget, &read_file) {
         Ok(source) => source,
         #[cfg(unix)]
         Err(error)
-            if allow_reduced
+            if matches!(mode, LoadMode::Foreground)
                 && format == Some(image::ImageFormat::Jpeg)
                 && (error.hard_limit || error.budget_shortfall.is_some()) =>
         {
             check()?;
-            return reduced::jpeg(path, max_side, budget, cancelled, !error.hard_limit).map_err(
-                |fallback| {
-                    if error.budget_shortfall.is_some() && fallback.hard_limit {
-                        error
-                    } else {
-                        fallback
-                    }
-                },
-            );
+            let target = if error.hard_limit {
+                reduced::JpegTarget::Reduced
+            } else {
+                reduced::JpegTarget::CheckFull
+            };
+            return reduced::jpeg(path, max_side, budget, cancelled, target).map_err(|fallback| {
+                if error.budget_shortfall.is_some() && fallback.hard_limit {
+                    error
+                } else {
+                    fallback
+                }
+            });
         }
         Err(error)
-            if allow_reduced && error.hard_limit && format == Some(image::ImageFormat::Png) =>
+            if matches!(mode, LoadMode::Foreground)
+                && error.hard_limit
+                && format == Some(image::ImageFormat::Png) =>
         {
             check()?;
-            let file =
-                std::fs::File::open(path).map_err(|error| decode_error(path, error.into()))?;
-            let bytes = file.metadata().ok().map(|metadata| metadata.len());
-            return reduced::png(
-                path,
-                std::io::BufReader::new(CancelableFile { file, cancelled }),
-                max_side,
-                budget,
-                cancelled,
-                bytes,
-            );
+            return reduced::png(path, max_side, budget, cancelled, None);
         }
         Err(error) => return Err(error),
     };
@@ -835,4 +907,102 @@ fn loaded_metadata_reports_content_format_and_size_for_a_misleading_name() {
         source.absolute_path.unwrap(),
         std::env::current_dir().unwrap().join(relative)
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn gallery_jpeg_decodes_just_enough_detail_for_a_center_crop() {
+    use image::ImageEncoder as _;
+    let fixture = tempfile::Builder::new().suffix(".jpg").tempfile().unwrap();
+    let path = fixture.path();
+    let exif = image::ImageReader::open("tests/images/corners-rotate.png")
+        .unwrap()
+        .into_decoder()
+        .unwrap()
+        .exif_metadata()
+        .unwrap()
+        .unwrap();
+    let mut encoder = image::codecs::jpeg::JpegEncoder::new(fixture.as_file());
+    encoder.set_exif_metadata(exif).unwrap();
+    encoder
+        .encode_image(&image::RgbImage::new(1200, 800))
+        .unwrap();
+    let budget = Budget::new(BUDGET);
+    let (pixels, reservation, metadata) =
+        load_thumbnail(path, 192, 8192, &budget, &AtomicBool::new(false)).unwrap();
+    assert_eq!(pixels.dimensions(), (200, 300));
+    assert_eq!(metadata.reduced_from, Some([800, 1200]));
+    assert_eq!(reservation.bytes(), 300 * 200 * 16);
+    assert!(
+        budget
+            .try_reserve(budget.limit() - reservation.bytes())
+            .is_ok()
+    );
+}
+
+#[test]
+fn gallery_png_reduces_fine_detail_without_bleeding_transparent_colors() {
+    let fixture = tempfile::Builder::new().suffix(".png").tempfile().unwrap();
+    let path = fixture.path();
+    image::RgbaImage::from_fn(1600, 800, |x, y| {
+        if (x + y) % 2 == 0 {
+            image::Rgba([255, 0, 0, 0])
+        } else {
+            image::Rgba([0, 0, 255, 255])
+        }
+    })
+    .save(path)
+    .unwrap();
+    for limit in [BUDGET, 4 << 20] {
+        let budget = Budget::new(limit);
+        let (pixels, reservation, metadata) =
+            load_thumbnail(path, 200, 8192, &budget, &AtomicBool::new(false)).unwrap();
+        assert_eq!(pixels.dimensions(), (400, 200));
+        assert_eq!(metadata.reduced_from, Some([1600, 800]));
+        assert_eq!(pixels.get_pixel(100, 100).0, [0, 0, 255, 128]);
+        assert_eq!(reservation.bytes(), 400 * 200 * 16);
+        assert!(budget.try_reserve(limit - reservation.bytes()).is_ok());
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn gallery_jpeg_retries_temporary_pressure_instead_of_losing_crop_detail() {
+    let fixture = tempfile::Builder::new().suffix(".jpg").tempfile().unwrap();
+    let path = fixture.path();
+    image::RgbImage::new(1200, 800).save(path).unwrap();
+    let budget = Budget::new(4 << 20);
+    let hold = budget.reserve(1 << 20).unwrap();
+    let decode = || load_thumbnail(path, 192, 8192, &budget, &AtomicBool::new(false));
+    assert!(decode().err().unwrap().budget_shortfall.is_some());
+    drop(hold);
+    assert_eq!(decode().unwrap().0.dimensions(), (300, 200));
+    assert!(budget.try_reserve(budget.limit()).is_ok());
+}
+
+#[test]
+fn gallery_keeps_small_jpegs_available_below_scaled_decoder_overhead() {
+    let path = Path::new("tests/images/red.jpg");
+    for mib in [1, 2] {
+        let budget = Budget::new(mib << 20);
+        let (pixels, _, _) =
+            load_thumbnail(path, 256, 8192, &budget, &AtomicBool::new(false)).unwrap();
+        assert_eq!(pixels.dimensions(), (4, 4));
+    }
+}
+
+#[test]
+fn gallery_keeps_full_jpeg_detail_when_only_the_standard_decoder_fits() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("square.jpg");
+    image::RgbImage::new(512, 512).save(&path).unwrap();
+    let (pixels, _, _) = load_thumbnail(
+        &path,
+        512,
+        8192,
+        &Budget::new(5 << 20),
+        &AtomicBool::new(false),
+    )
+    .unwrap();
+    assert_eq!(pixels.dimensions(), (512, 512));
 }

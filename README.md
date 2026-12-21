@@ -11,6 +11,7 @@ to inspect details, and switch between fit, actual size, and fullscreen.
 ```sh
 pview "path/to/my image.png"
 pview path/to/directory
+pview -rg path/to/directory
 pview "path/to/my image.png" path/to/directory
 find . -type f -iname '*.jpg' -print0 | pview -0 -
 pview
@@ -18,7 +19,8 @@ pview
 
 With no path, click the prompt to choose a file or drop a file or directory
 onto the window. In a directory, press Right or Enter for the next image
-and Left for the previous one. Press `q` to quit.
+and Left for the previous one. Press `g` to toggle the
+[thumbnail gallery](docs/usage.md#thumbnail-gallery). Press `q` to quit.
 
 PureViewer opens JPEG, PNG, WebP, BMP, TIFF, ICO, the first frame of a GIF,
 and HEIC/HEIF photos with an HEVC decoder.

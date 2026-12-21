@@ -3,6 +3,7 @@ mod empty;
 mod file_info;
 #[cfg(target_os = "macos")]
 mod finder;
+mod gallery;
 mod loader;
 mod loading;
 #[cfg(target_os = "macos")]
@@ -29,9 +30,10 @@ use std::{path::PathBuf, time::Instant};
 const PRODUCT_NAME: &str = "PureViewer";
 const LOADING_SIZE: [f32; 2] = [480., 280.];
 
-const USAGE: &str = "Usage: pureviewer [-r|--recursive] [image-or-directory ...]
-       pureviewer [-0] -
+const USAGE: &str = "Usage: pureviewer [-g|--gallery] [-r|--recursive] [image-or-directory ...]
+       pureviewer [-g|--gallery] [-0] -
 
+Use -g or --gallery to start with thumbnails. Combine with recursion as -rg.
 Use -r or --recursive to browse nested images in the supplied directories.
 Use - to read paths from standard input, one per line. Use -0 with - for NUL separators.
 Use ./- for a file named -.";
@@ -40,8 +42,8 @@ Use ./- for a file named -.";
 enum Launch {
     Empty,
     Help,
-    Stdin(u8),
-    Open(Depth, PathBuf, Vec<PathBuf>),
+    Stdin(bool, u8),
+    Open(bool, Depth, PathBuf, Vec<PathBuf>),
 }
 
 fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, &'static str> {
@@ -56,52 +58,60 @@ fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, 
             Err(USAGE)
         };
     }
-    if first == "-" || first == "-0" {
-        let separator = if first == "-" {
-            b'\n'
-        } else if args.next().is_some_and(|arg| arg == "-") {
-            0
-        } else {
-            return Err(USAGE);
-        };
-        return if args.next().is_none() {
-            Ok(Launch::Stdin(separator))
-        } else {
-            Err(USAGE)
-        };
-    }
-
+    let mut gallery = false;
     let mut depth = Depth::Shallow;
     let mut paths = Vec::new();
-    for arg in std::iter::once(first).chain(args) {
+    let mut args = std::iter::once(first).chain(args);
+    while let Some(arg) = args.next() {
         match arg.as_encoded_bytes() {
             b"-r" | b"--recursive" => depth = Depth::Recursive,
+            b"-g" | b"--gallery" => gallery = true,
+            b"-rg" | b"-gr" => {
+                gallery = true;
+                depth = Depth::Recursive;
+            }
+            b"-" | b"-0" if paths.is_empty() && depth == Depth::Shallow => {
+                let separator = if arg == "-" {
+                    b'\n'
+                } else if args.next().is_some_and(|a| a == "-") {
+                    0
+                } else {
+                    return Err(USAGE);
+                };
+                return args
+                    .next()
+                    .is_none()
+                    .then_some(Launch::Stdin(gallery, separator))
+                    .ok_or(USAGE);
+            }
             bytes if bytes.starts_with(b"-") => return Err(USAGE),
             _ => paths.push(PathBuf::from(arg)),
         }
     }
     let mut paths = paths.into_iter();
     let first = paths.next().ok_or(USAGE)?;
-    Ok(Launch::Open(depth, first, paths.collect()))
+    Ok(Launch::Open(gallery, depth, first, paths.collect()))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (session, initial_selection, stdin_separator) = match launch(std::env::args_os().skip(1))? {
-        Launch::Help => {
-            println!("{USAGE}");
-            return Ok(());
-        }
-        Launch::Open(Depth::Shallow, first, remaining) if remaining.is_empty() => {
-            (session::Session::open(first).map(Some), None, None)
-        }
-        Launch::Open(depth, first, remaining) => (
-            Ok(None),
-            Some(OpenPaths::new(first, remaining, depth)),
-            None,
-        ),
-        Launch::Empty => (Ok(None), None, None),
-        Launch::Stdin(separator) => (Ok(None), None, Some(separator)),
-    };
+    let (session, initial_selection, stdin_separator, gallery) =
+        match launch(std::env::args_os().skip(1))? {
+            Launch::Help => {
+                println!("{USAGE}");
+                return Ok(());
+            }
+            Launch::Open(false, Depth::Shallow, first, remaining) if remaining.is_empty() => {
+                (session::Session::open(first).map(Some), None, None, false)
+            }
+            Launch::Open(gallery, depth, first, remaining) => (
+                Ok(None),
+                Some(OpenPaths::new(first, remaining, depth)),
+                None,
+                gallery,
+            ),
+            Launch::Empty => (Ok(None), None, None, false),
+            Launch::Stdin(gallery, separator) => (Ok(None), None, Some(separator), gallery),
+        };
     // winit builds About, Hide and Quit labels from the process name.
     #[cfg(target_os = "macos")]
     {
@@ -128,7 +138,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_transparent(true)
         .with_mouse_passthrough(false)
         .with_resizable(true)
-        .with_inner_size(LOADING_SIZE);
+        .with_inner_size(if gallery { [960., 640.] } else { LOADING_SIZE });
     #[cfg(target_os = "macos")]
     let viewport = viewport
         .with_fullsize_content_view(true)
@@ -168,6 +178,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             alpha: cc.gl.as_deref().is_some_and(background::has_alpha),
         };
         let mut viewer = config.viewer(&cc.egui_ctx, egui::ViewportId::ROOT);
+        viewer.gallery.visible = gallery;
+        viewer.requested_size = gallery;
         viewer.session = session;
         viewer.startup = initial_selection;
         viewer.stdin = stdin_separator
@@ -216,6 +228,7 @@ impl ViewerConfig {
         Viewer {
             #[cfg(target_os = "linux")]
             drops: None,
+            gallery: gallery::Gallery::new(self.store.clone(), self.budget.clone()),
             menu: Default::default(),
             session: Ok(None),
             startup: None,
@@ -228,6 +241,7 @@ impl ViewerConfig {
             picker: Default::default(),
             recent: recent::Recent::new(ctx, viewport, self.budget.clone(), self.store.clone()),
             initial_load: true,
+            retry_after_gallery: false,
             requested_size: false,
             background: background::Canvas::new(self.alpha, background, custom),
         }
@@ -238,6 +252,7 @@ struct Viewer {
     startup: Option<OpenPaths>,
     #[cfg(target_os = "linux")]
     drops: Option<wayland::Listener>,
+    gallery: gallery::Gallery,
     menu: menu::Menu,
     session: Result<Option<session::Session>, loading::LoadError>,
     opening: opening::Opening,
@@ -249,6 +264,7 @@ struct Viewer {
     picker: empty::Picker,
     recent: recent::Recent,
     initial_load: bool,
+    retry_after_gallery: bool,
     requested_size: bool,
     background: background::Canvas,
 }
@@ -276,6 +292,7 @@ impl eframe::App for Viewer {
 
 impl Viewer {
     fn draw(&mut self, ctx: &egui::Context, frame: Option<&mut eframe::Frame>) {
+        self.gallery.begin_frame(ctx);
         if let Some(paths) = self.startup.take() {
             self.opening.submit(paths, ctx);
         }
@@ -284,6 +301,7 @@ impl Viewer {
         let base = painter.rect_filled(ctx.content_rect(), 0., Color32::BLACK);
         let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
         if let Some(paths) = OpenPaths::from_drop(&files) {
+            self.gallery.close(ctx);
             self.stdin = None;
             self.opening.submit(paths, ctx);
             self.menu = Default::default();
@@ -418,6 +436,28 @@ impl Viewer {
                 return placeholder::show(ctx, error);
             }
         };
+        if !self.gallery.visible && !menu_was_open && !self.menu.is_open() && gallery::toggle(ctx) {
+            let retiring = self.loader.showing_image();
+            self.loader.clear(ctx);
+            self.recent.no_current_image();
+            session.view.cancel_pan();
+            self.initial_load = true;
+            self.requested_size = true;
+            self.gallery.visible = true;
+            self.gallery.reveal();
+            if retiring {
+                ctx.request_repaint();
+                return;
+            }
+        } else if self.gallery.visible && gallery::toggle(ctx) {
+            self.gallery.close(ctx);
+            return;
+        }
+        if self.gallery.visible {
+            self.loader.poll(ctx, Instant::now());
+            self.gallery.draw(ctx, session, self.loader.draining());
+            return;
+        }
         let mut changed = std::mem::take(&mut self.initial_load);
         changed |= session.handle_navigation(ctx);
         if changed {
@@ -432,6 +472,7 @@ impl Viewer {
         }
         if changed {
             let [backward, forward] = self.prefetch;
+            self.retry_after_gallery = self.gallery.draining();
             self.loader.request_window(
                 ctx,
                 session.order_id,
@@ -449,6 +490,15 @@ impl Viewer {
         }
         let texture = match self.loader.poll(ctx, Instant::now()) {
             Content::Image(texture) => texture,
+            Content::Error(error)
+                if error.budget_shortfall.is_some()
+                    && self.retry_after_gallery
+                    && !self.gallery.draining() =>
+            {
+                self.initial_load = true;
+                ctx.request_repaint();
+                return;
+            }
             Content::Error(error) => return placeholder::show(ctx, error),
             Content::Waiting(delay) => {
                 ctx.request_repaint_after(*delay);
@@ -552,7 +602,12 @@ fn launch_without_a_path_is_empty_and_dot_slash_escapes_help() {
     assert_eq!(launch([]), Ok(Launch::Empty));
     assert_eq!(
         launch(["./--help".into()]),
-        Ok(Launch::Open(Depth::Shallow, "./--help".into(), vec![]))
+        Ok(Launch::Open(
+            false,
+            Depth::Shallow,
+            "./--help".into(),
+            vec![]
+        ))
     );
 }
 
@@ -568,6 +623,7 @@ fn launch_preserves_the_order_and_repeated_occurrences_of_explicit_paths() {
     assert_eq!(
         invocation,
         Ok(Launch::Open(
+            false,
             Depth::Shallow,
             names[0].into(),
             names[1..].iter().map(PathBuf::from).collect()
@@ -578,11 +634,14 @@ fn launch_preserves_the_order_and_repeated_occurrences_of_explicit_paths() {
 
 #[test]
 fn stdin_is_an_explicit_and_exclusive_path_source() {
-    assert_eq!(launch(["-".into()]), Ok(Launch::Stdin(b'\n')));
-    assert_eq!(launch(["-0".into(), "-".into()]), Ok(Launch::Stdin(0)));
+    assert_eq!(launch(["-".into()]), Ok(Launch::Stdin(false, b'\n')));
+    assert_eq!(
+        launch(["-0".into(), "-".into()]),
+        Ok(Launch::Stdin(false, 0))
+    );
     assert_eq!(
         launch(["./-".into()]),
-        Ok(Launch::Open(Depth::Shallow, "./-".into(), vec![]))
+        Ok(Launch::Open(false, Depth::Shallow, "./-".into(), vec![]))
     );
     for args in [
         vec!["-0"],
@@ -604,6 +663,7 @@ fn explicit_recursive_flags_accept_mixed_paths() {
     assert_eq!(
         short,
         Ok(Launch::Open(
+            false,
             Depth::Recursive,
             "photos".into(),
             vec!["favorite.png".into(), "vacation".into()],
@@ -612,3 +672,24 @@ fn explicit_recursive_flags_accept_mixed_paths() {
     assert_eq!(short, long);
     assert!(launch(["--recursive".into()]).is_err());
 }
+
+#[test]
+fn gallery_accepts_recursive_and_streamed_sources() {
+    assert_eq!(
+        launch(["-rg", "photos"].map(Into::into)),
+        Ok(Launch::Open(
+            true,
+            Depth::Recursive,
+            "photos".into(),
+            vec![]
+        ))
+    );
+    assert_eq!(
+        launch(["--gallery", "-0", "-"].map(Into::into)),
+        Ok(Launch::Stdin(true, 0))
+    );
+    assert!(launch(["-g", "photo.png", "-"].map(Into::into)).is_err());
+}
+
+#[cfg(test)]
+mod gallery_tests;

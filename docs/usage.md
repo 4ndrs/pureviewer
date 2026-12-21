@@ -89,6 +89,35 @@ can close the viewer while the producer is still paused.
 Use `./-` to open a file named `-` directly. Paths read from the pipe are
 literal, including paths starting with a dash.
 
+## Thumbnail gallery
+
+Start with `-g` or `--gallery`, or press `g` while viewing an image.
+A single file gets one cell. Directories and selections keep their usual
+order, including repeated paths. Combine the flags as `-rg` for recursive
+browsing. The grid appears after directory discovery finishes. Piped paths
+appear as they arrive, even while the producer pauses.
+
+```sh
+pview -g cats/ favorite.jpg dogs/
+pview -rg ~/Pictures
+find . -type f -iname '*.jpg' -print0 | pview -g -0 -
+```
+
+- Scroll with the mouse wheel or trackpad. Use the arrow keys to move the
+  outline. Click a cell or press Enter to open the full framing with normal
+  image controls. A cross marks unavailable thumbnails. Open one to try
+  the regular viewer, which may display a reduced image or an explanation.
+- Press `g` to switch back. The grid highlights the current image and
+  scrolls only as needed to show it. Viewing thumbnails alone leaves
+  recent image history unchanged.
+- To move the gallery window, hold Command on macOS or Alt on Linux and
+  left-drag anywhere, including over a thumbnail. An ordinary left drag
+  leaves the window in place.
+- Use `+` and `-`, Ctrl+scroll on Linux or Command+scroll on macOS to change
+  the square cell size. PureViewer saves `thumbnail_size` in preferences.
+  Choose 128, 192, 256 (default), 320, 384 or 512 logical pixels. A narrow
+  window can fit a smaller cell without changing the saved size.
+
 ## Rotate the current image
 
 Press `r` to turn the image clockwise or Shift+R to turn it

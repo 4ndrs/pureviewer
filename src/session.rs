@@ -164,6 +164,19 @@ impl Session {
         }
     }
 
+    pub fn images(&self) -> &[PathBuf] {
+        &self.images
+    }
+    pub fn index(&self) -> usize {
+        self.index
+    }
+    pub fn select(&mut self, index: usize) {
+        if self.index != index {
+            self.index = index;
+            self.view.reset_for_image_change();
+        }
+    }
+
     pub fn current(&self) -> &Path {
         &self.images[self.index]
     }

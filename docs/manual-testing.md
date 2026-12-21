@@ -91,6 +91,36 @@ for release-candidate results.
 2. Repeat the paused pipeline and drop a different image before the second path arrives. Verify the drop opens a single image and late input leaves it unchanged. Repeat and close during the pause. The viewer should close immediately even if the shell still waits for the producer.
 3. Run `find /path/to/fixtures -type f -name '*.png' -print0 | pview -0 -` on a directory that includes a PNG with a newline in its filename. Check that the entire name opens as one image and no spurious entries appear.
 
+## Thumbnail gallery
+
+1. Open a single file with `pview -g` and check for exactly one cell. Repeat
+   with a mixed selection containing duplicate paths, portraits, landscapes
+   and corrupt files. Verify a black background, still center crops, no
+   filenames, a subtle outline and crosses in failed cells.
+2. Use arrow keys, wheel and trackpad. Click and press Enter to open images
+   with uncropped framing and normal controls. Navigate in image view and
+   return with `g`. Check the highlighted occurrence and minimal scrolling,
+   including in a window shorter or narrower than a cell.
+3. Try every [size and shortcut](usage.md#thumbnail-gallery). Check detail
+   at different display scales, both size limits, persistence on restart
+   and selection through rapid resizing. Confirm the empty launch history
+   contains only images actually opened.
+4. Repeat the paused pipeline above with `-g -`. Confirm the first thumbnail
+   appears before the next record, and that appending preserves position.
+   Try `-rg` on a nested directory and compare the order with image view.
+5. Scroll rapidly through large local and Samba collections including
+   oversized images. Record peak memory and responsiveness. Toggle views,
+   replace the session by dropping a file, and quit while work is pending.
+   Scroll back one page and check for immediate reuse of nearby thumbnails.
+   Compare time to the first visible cells and to a complete grid. Check for
+   stale results, missing retries and delays after a share recovers. With
+   multiple windows, record combined peak memory and repeat after closing one.
+6. In a floating gallery window, hold Command on macOS or Alt on Linux
+   and left-drag from a thumbnail, then from blank space. The window should
+   move both times. Release the modifier before the button and verify the
+   gallery stays open with the same selection. Ordinary drags in both areas
+   should leave the window in place. A plain click should open a thumbnail.
+
 ## Window, zoom, and context menu
 
 1. Open a bright, opaque image against a dark desktop. Compare initial

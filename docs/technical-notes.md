@@ -30,8 +30,9 @@ placeholder. See [build dependencies](install.md#build-from-source).
 ## Preferences storage
 
 The preferences store also validates `remember_recent_images` (defaults
-to `true`) and `thumbnail_size` (defaults to 256 and accepts 128, 192, 256,
-320, 384, or 512 logical pixels). The latter is reserved for the gallery.
+to `true`) and the [gallery size](usage.md#thumbnail-gallery). A background
+worker saves size changes and keeps only the latest pending size. Closing
+a window waits for outstanding saves, including any preferences lock wait.
 Store API writes take a lock in the preferences directory, validate the
 current preferences, and atomically replace the TOML file. Invalid preferences
 block API writes and history recording until corrected.
@@ -129,7 +130,41 @@ OS read or native codec call may finish later. In that case the job keeps
 its reservation until its resources are released, and obsolete results are
 discarded. The cache writes no image data to disk.
 
-When launched with a path, the viewer requests a size based on one
+Gallery launches request 960 × 640 logical pixels and keep the window size
+when switching views. Each window starts up to four visible thumbnail
+decodes at a time. All windows share the same process-wide image budget.
+Workers take a square center crop after EXIF orientation, up to 1024 physical
+pixels per side. Scrolling cancels obsolete loads. A read or codec call that
+cannot stop immediately occupies its slot until it returns. Each window
+allows only one outstanding thumbnail read per path, even across a resize
+or session replacement. Repeated paths keep separate cells. Other paths
+can still use the remaining slots.
+
+Scrolling back can reuse up to 256 nearby offscreen thumbnails per window.
+Their reservations total at most one eighth of the shared budget or 64 MiB,
+whichever is smaller. On a budget miss the window releases its offscreen
+textures and retries the visible image after those textures retire, even
+if an unrelated read is blocked. Further attempts wait for an event that
+can free memory, such as a competing decode finishing. Other windows may
+still hold memory. Leaving the gallery, replacing the session or changing
+the thumbnail pixel size clears the cache.
+A failed thumbnail keeps its position. Returning to the gallery retries it.
+
+Gallery cells use the requested physical edge and the shorter source dimension
+to choose a decode size before center cropping. For supported single-scan
+JPEGs, MozJPEG streams at full, half, quarter or eighth resolution. The
+gallery uses the smallest raster that preserves the requested crop detail
+when texture and memory limits permit. Progressive, other multiscan and
+four-component JPEGs use the standard decoder and its full-image limits.
+
+For static, noninterlaced PNGs of at least 1,048,576 pixels that shrink by
+at least half on each axis, the gallery averages rows with alpha-weighted
+color. It also tries this path for PNGs above full-image limits. The
+decoder still reads the entire stream. Interlaced PNGs, APNGs and other
+formats use the standard decoder. Decoding at a smaller size saves raster
+memory but does not guarantee fewer bytes read from a network share.
+
+When launched in image view with a path, the viewer requests a size based on one
 physical display pixel per image pixel, capped at 90% of the monitor's
 width and height. On Wayland, an ordinary single-path launch probes the
 first advertised output and waits up to 100 ms for image dimensions and

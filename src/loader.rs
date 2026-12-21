@@ -246,6 +246,11 @@ pub struct Loader {
 }
 
 impl Loader {
+    /// After clear, canceled work and the last texture may still hold memory.
+    pub fn draining(&self) -> bool {
+        self.active.is_some() || self.prefetch.active.is_some() || !self.retired.is_empty()
+    }
+
     pub fn showing_image(&self) -> bool {
         matches!(self.content, Content::Image(_))
     }
