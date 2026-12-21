@@ -97,7 +97,7 @@ impl Gallery {
             tiles: Tiles {
                 budget,
                 edge: 0,
-                active: None,
+                active: Vec::new(),
                 loaded: Default::default(),
                 retired: Vec::new(),
             },
@@ -125,7 +125,7 @@ impl Gallery {
     }
 
     pub fn draining(&self) -> bool {
-        self.tiles.active.is_some() || !self.tiles.retired.is_empty()
+        !self.tiles.active.is_empty() || !self.tiles.retired.is_empty()
     }
 
     pub fn close(&mut self, ctx: &egui::Context) {
@@ -361,12 +361,12 @@ impl Tiles {
                     Color32::WHITE,
                 );
             }
-            Some(Tile::Failed | Tile::Retry) => {
+            Some(Tile::Failed) => {
                 let r = Rect::from_center_size(rect.center(), Vec2::splat(18.));
                 painter.line_segment([r.left_top(), r.right_bottom()], (2., Color32::GRAY));
                 painter.line_segment([r.left_bottom(), r.right_top()], (2., Color32::GRAY));
             }
-            None => {
+            None | Some(Tile::Retry) => {
                 painter.rect_filled(rect, 0., Color32::from_gray(22));
             }
         }
@@ -387,8 +387,10 @@ enum Tile {
     Retry,
 }
 
+const MAX_THUMBNAIL_JOBS: usize = 4;
+
 struct Active {
-    draining: bool,
+    retry: bool,
     index: usize,
     cancelled: Arc<AtomicBool>,
     result: mpsc::Receiver<Result<(egui::ColorImage, Reservation), crate::loading::LoadError>>,
@@ -403,17 +405,17 @@ impl Drop for Active {
 struct Tiles {
     budget: Budget,
     edge: u32,
-    active: Option<Active>,
+    active: Vec<Active>,
     loaded: HashMap<usize, Tile>,
     retired: Vec<(u64, Reservation)>,
 }
 
 impl Tiles {
     fn keep(&mut self, ctx: &egui::Context, visible: Range<usize>) {
-        if let Some(job) = &self.active
-            && !visible.contains(&job.index)
-        {
-            job.cancelled.store(true, Ordering::Relaxed);
+        for job in &self.active {
+            if !visible.contains(&job.index) {
+                job.cancelled.store(true, Ordering::Relaxed);
+            }
         }
         self.loaded.retain(|index, entry| {
             if visible.contains(index) {
@@ -429,35 +431,34 @@ impl Tiles {
     }
 
     fn poll(&mut self, ctx: &egui::Context) {
-        let Some(job) = &self.active else { return };
-        let result = match job.result.try_recv() {
-            Ok(result) => result,
-            Err(mpsc::TryRecvError::Disconnected) => {
-                self.loaded.insert(job.index, Tile::Failed);
-                self.active = None;
-                return;
-            }
-            Err(mpsc::TryRecvError::Empty) => return,
-        };
-        if !job.cancelled.load(Ordering::Relaxed) {
-            let tile = match result {
-                Ok((pixels, hold)) => Tile::Image(
-                    ctx.load_texture("gallery", pixels, egui::TextureOptions::LINEAR),
-                    hold,
-                ),
-                Err(error) if job.draining && error.budget_shortfall.is_some() => Tile::Retry,
-                Err(_) => Tile::Failed,
+        self.active.retain(|job| {
+            let result = match job.result.try_recv() {
+                Ok(result) => Some(result),
+                Err(mpsc::TryRecvError::Disconnected) => None,
+                Err(mpsc::TryRecvError::Empty) => return true,
             };
-            self.loaded.insert(job.index, tile);
-        }
-        self.active = None;
+            if !job.cancelled.load(Ordering::Relaxed) {
+                let tile = match result {
+                    Some(Ok((pixels, hold))) => Tile::Image(
+                        ctx.load_texture("gallery", pixels, egui::TextureOptions::LINEAR),
+                        hold,
+                    ),
+                    Some(Err(error)) if !job.retry && error.budget_shortfall.is_some() => {
+                        Tile::Retry
+                    }
+                    _ => Tile::Failed,
+                };
+                self.loaded.insert(job.index, tile);
+            }
+            false
+        });
     }
 
     fn update(
         &mut self,
         ctx: &egui::Context,
         session: &Session,
-        mut visible: Range<usize>,
+        visible: Range<usize>,
         edge: u32,
         draining: bool,
     ) {
@@ -469,24 +470,58 @@ impl Tiles {
         }
         self.keep(ctx, visible.clone());
         self.poll(ctx);
-        // Keep one decode slot even when cancellation is delayed by a blocked read.
-        if self.active.is_some() || !self.retired.is_empty() {
+        // A canceled read can stay in the kernel. Count it until the worker exits.
+        if self.active.len() >= MAX_THUMBNAIL_JOBS
+            || !self.retired.is_empty()
+            || self
+                .active
+                .iter()
+                .any(|j| j.retry && !j.cancelled.load(Ordering::Relaxed))
+        {
             return;
         }
-        let Some(index) = visible.find(|i| match self.loaded.get(i) {
-            None => true,
-            Some(Tile::Retry) => !draining,
-            _ => false,
-        }) else {
+        // Retry each budget miss once without competition from sibling decodes.
+        if self.active.is_empty()
+            && !draining
+            && let Some(index) = visible
+                .clone()
+                .find(|i| matches!(self.loaded.get(i), Some(Tile::Retry)))
+        {
+            self.start(ctx, session, index, max_side, true);
             return;
-        };
+        }
+        for index in visible {
+            if self.loaded.contains_key(&index)
+                || self
+                    .active
+                    .iter()
+                    .any(|job| job.index == index && !job.cancelled.load(Ordering::Relaxed))
+            {
+                continue;
+            }
+            self.start(ctx, session, index, max_side, false);
+            if self.active.len() >= MAX_THUMBNAIL_JOBS {
+                break;
+            }
+        }
+    }
+
+    fn start(
+        &mut self,
+        ctx: &egui::Context,
+        session: &Session,
+        index: usize,
+        max_side: usize,
+        retry: bool,
+    ) {
+        let edge = self.edge;
         let path = session.images()[index].clone();
         let wake = Repaint::current(ctx);
         let budget = self.budget.clone();
         let (send, result) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
-        self.active = Some(Active {
-            draining,
+        self.active.push(Active {
+            retry,
             index,
             cancelled: cancelled.clone(),
             result,
@@ -513,18 +548,21 @@ fn thumbnail(
     budget: &Budget,
     cancelled: &AtomicBool,
 ) -> Result<(egui::ColorImage, Reservation), crate::loading::LoadError> {
-    let mut hold = budget
-        .try_reserve(12 * u64::from(edge).pow(2))
-        .map_err(|shortfall| crate::loading::LoadError::budget(path, shortfall))?;
-    let (source, _memory, _) = crate::loading::load_cancelable(path, max_side, budget, cancelled)?;
+    let (source, mut hold, _) = crate::loading::load_cancelable(path, max_side, budget, cancelled)?;
     let (w, h) = source.dimensions();
     let side = w.min(h);
     let crop = image::imageops::crop_imm(&source, (w - side) / 2, (h - side) / 2, side, side);
     let edge = edge.min(side);
+    // The full decoder has finished. Replace its scratch estimate with the
+    // live source buffer and room for both the crop and egui conversion.
+    let bytes = 8 * u64::from(edge).pow(2);
+    hold.try_resize(source.as_raw().len() as u64 + bytes)
+        .map_err(|shortfall| crate::loading::LoadError::budget(path, shortfall))?;
     let pixels = image::imageops::thumbnail(&*crop, edge, edge);
     let image = egui::ColorImage::from_rgba_unmultiplied([edge as usize; 2], &pixels);
     drop(pixels);
-    hold.resize(8 * u64::from(edge).pow(2));
+    drop(source);
+    hold.resize(bytes);
     Ok((image, hold))
 }
 

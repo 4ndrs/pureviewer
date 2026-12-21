@@ -480,3 +480,52 @@ fn gallery_moves_window_only_on_platform_modified_press_and_never_opens_on_relea
     assert!(!v.gallery.visible);
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
 }
+
+#[test]
+fn gallery_loads_other_visible_images_while_a_read_is_blocked() {
+    let dir = tempfile::tempdir().unwrap();
+    let slow = dir.path().join("slow.png");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&slow)
+            .status()
+            .unwrap()
+            .success()
+    );
+    // Hold a writer open without sending any bytes so the first header read blocks.
+    let writer = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&slow)
+        .unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = OpenPaths::new(
+        slow,
+        vec!["tests/images/corners-rotate.png".into()],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
+    draw(&ctx, &mut v, &[Key::G]);
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    loop {
+        let out = ctx.run(Default::default(), |ctx| v.draw(ctx, None));
+        if out
+            .textures_delta
+            .set
+            .iter()
+            .any(|(_, delta)| delta.image.size() == [2, 2])
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the blocked read stalled the entire gallery"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    draw(&ctx, &mut v, &[Key::ArrowRight, Key::Enter]);
+    assert!(!v.gallery.visible);
+    drop(writer);
+}
