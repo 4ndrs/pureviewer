@@ -286,12 +286,13 @@ impl eframe::App for Viewer {
         let session = match &mut self.session {
             Ok(Some(session)) => session,
             Ok(None) => {
-                if let Some(path) = self.recent.show(ctx, menu_was_open || self.menu.is_open()) {
+                let menu_active = menu_was_open || self.menu.is_open();
+                if let Some(path) = self.recent.show(ctx, menu_active) {
                     self.session = Ok(Some(session::Session::single_file(path)));
                     self.initial_load = true;
                     self.requested_size = true;
                     ctx.request_repaint();
-                } else if let Some(path) = self.picker.show(ctx, || {
+                } else if let Some(path) = self.picker.show(ctx, menu_active, || {
                     let selection = rfd::AsyncFileDialog::new().set_parent(frame).pick_file();
                     async move { selection.await.map(|file| file.path().to_owned()) }
                 }) {

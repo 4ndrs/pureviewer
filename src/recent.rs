@@ -351,6 +351,9 @@ impl Thumbnails {
     fn reset(&mut self, frame: u64) {
         if let Some(pending) = &self.pending {
             pending.cancelled.store(true, Ordering::Relaxed);
+            // Keep the receiver until disconnection so a blocked worker stays
+            // the only worker. Each viewing frame also discards late results.
+            pending.updates.try_iter().for_each(drop);
         }
         self.started = false;
         // Keep uploaded pixels in the budget for the frame that frees them.
@@ -569,6 +572,61 @@ mod tests {
     }
 
     #[test]
+    fn only_unused_empty_window_space_starts_a_drag() {
+        use egui::{Event, PointerButton, RawInput, Rect, pos2, vec2};
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("preferences.toml"));
+        for (pos, menu_active, drag) in [
+            (pos2(32., 360.), false, false),
+            (pos2(32., 32.), true, false),
+            (pos2(32., 32.), false, true),
+            (pos2(250., 150.), false, false),
+        ] {
+            let ctx = egui::Context::default();
+            let mut recent = Recent::new(&ctx, Budget::new(1024), Ok(store.clone()));
+            recent.thumbnails.entries.push(Entry {
+                path: "/recent.png".into(),
+                image: None,
+            });
+            let mut picker = crate::empty::Picker::default();
+            let mut opened = None;
+            for pressed in [None, Some(true), Some(false)] {
+                let event = match pressed {
+                    None => Event::PointerMoved(pos),
+                    Some(pressed) => Event::PointerButton {
+                        pos,
+                        pressed,
+                        button: PointerButton::Primary,
+                        modifiers: Default::default(),
+                    },
+                };
+                let output = ctx.run(
+                    RawInput {
+                        screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(500., 400.))),
+                        events: vec![event],
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        opened = recent.show(ctx, menu_active);
+                        picker.show(ctx, menu_active, || std::future::ready(None));
+                    },
+                );
+                let dragging = output.viewport_output[&egui::ViewportId::ROOT]
+                    .commands
+                    .contains(&egui::ViewportCommand::StartDrag);
+                assert_eq!(
+                    dragging,
+                    drag && pressed == Some(true),
+                    "{pos:?}, menu {menu_active}"
+                );
+            }
+            if pos.y == 360. {
+                assert_eq!(opened, Some("/recent.png".into()));
+            }
+        }
+    }
+
+    #[test]
     fn retired_thumbnail_remains_reserved_for_every_pass_of_its_frame() {
         let ctx = egui::Context::default();
         let budget = Budget::new(4);
@@ -592,6 +650,34 @@ mod tests {
             recent.update(ctx, false);
             assert!(budget.try_reserve(4).is_ok());
         });
+    }
+
+    #[test]
+    fn opening_an_image_releases_queued_thumbnail_memory() {
+        let ctx = egui::Context::default();
+        let budget = Budget::new(4);
+        let mut recent = Recent::new(&ctx, budget.clone(), Err(std::io::Error::other("test")));
+        let (sender, updates) = mpsc::channel();
+        recent.thumbnails.pending = Some(Pending {
+            cancelled: Arc::new(AtomicBool::new(false)),
+            updates,
+        });
+        let send = || {
+            sender.send(Thumbnail {
+                path: "/queued.png".into(),
+                image: Some((
+                    egui::ColorImage::filled([1, 1], egui::Color32::WHITE),
+                    budget.try_reserve(4).unwrap(),
+                )),
+            })
+        };
+        send().unwrap();
+        recent.update(&ctx, false);
+        assert!(budget.try_reserve(4).is_ok());
+        // A worker can still be publishing when the window changes.
+        drop(send());
+        recent.update(&ctx, false);
+        assert!(budget.try_reserve(4).is_ok());
     }
 
     #[test]
