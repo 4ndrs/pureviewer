@@ -30,8 +30,9 @@ placeholder. See [build dependencies](install.md#build-from-source).
 ## Preferences storage
 
 The preferences store also validates `remember_recent_images` (defaults
-to `true`) and `thumbnail_size` (defaults to 256 and accepts 128, 192, 256,
-320, 384, or 512 logical pixels). The latter is reserved for the gallery.
+to `true`) and the [gallery size](usage.md#thumbnail-gallery). A background
+worker saves size changes and keeps only the latest pending size. Closing
+a window waits for outstanding saves, including any preferences lock wait.
 Store API writes take a lock in the preferences directory, validate the
 current preferences, and atomically replace the TOML file. Invalid preferences
 block API writes and history recording until corrected.
@@ -129,7 +130,16 @@ OS read or native codec call may finish later. In that case the job keeps
 its reservation until its resources are released, and obsolete results are
 discarded. The cache writes no image data to disk.
 
-When launched with a path, the viewer requests a size based on one
+Gallery launches request 960 × 640 logical pixels and keep the window size
+when switching views. Each window decodes one visible thumbnail at a time
+under the shared image budget. The worker takes a square center crop after
+EXIF orientation, up to 1024 physical pixels per side. Scrolling discards
+offscreen textures and cancels obsolete loads. A blocked read or codec can
+delay later thumbnails. The grid remains interactive. Gallery thumbnails
+stay in memory and skip the reduced decoder available in image view.
+A failed thumbnail keeps its position. Returning to the gallery retries it.
+
+When launched in image view with a path, the viewer requests a size based on one
 physical display pixel per image pixel, capped at 90% of the monitor's
 width and height. On Wayland, an ordinary single-path launch probes the
 first advertised output and waits up to 100 ms for image dimensions and

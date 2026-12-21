@@ -351,3 +351,72 @@ fn gallery_resizing_can_finish_before_preferences_lock_is_released() {
     drop(v);
     assert_eq!(store.read().unwrap().thumbnail_size, 384);
 }
+
+#[test]
+fn gallery_discards_a_pending_crop_when_the_user_scrolls_to_an_error() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = OpenPaths::new(
+        "tests/images/corners-rotate.png".into(),
+        vec!["tests/images/corrupt.png".into(), "missing".into()],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
+    draw(&ctx, &mut v, &[Key::G]);
+    let mut events = vec![Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Page,
+        delta: egui::vec2(0., -1.),
+        modifiers: Default::default(),
+    }];
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let out = ctx.run(
+            egui::RawInput {
+                events: std::mem::take(&mut events),
+                ..Default::default()
+            },
+            |ctx| v.draw(ctx, None),
+        );
+        assert!(
+            !out.textures_delta
+                .set
+                .iter()
+                .any(|(_, delta)| delta.image.size() == [2, 2])
+        );
+        if out
+            .shapes
+            .iter()
+            .any(|s| matches!(s.shape, egui::Shape::LineSegment { .. }))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::yield_now();
+    }
+    draw(&ctx, &mut v, &[Key::ArrowDown, Key::Enter]);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 2);
+}
+
+#[test]
+fn gallery_platform_scroll_shortcut_changes_the_saved_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    draw(&ctx, &mut v, &[Key::G]);
+    let events = vec![Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Line,
+        delta: egui::vec2(0., -1.),
+        modifiers: egui::Modifiers::COMMAND,
+    }];
+    let _ = ctx.run(
+        egui::RawInput {
+            events,
+            ..Default::default()
+        },
+        |ctx| v.draw(ctx, None),
+    );
+    drop(v);
+    assert_eq!(store.read().unwrap().thumbnail_size, 192);
+}
