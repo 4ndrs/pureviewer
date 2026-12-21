@@ -154,8 +154,14 @@ for release-candidate results.
 6. In a floating gallery window, hold Command on macOS or Alt on Linux
    and left-drag from a thumbnail, then from blank space. The window should
    move both times. Release the modifier before the button and verify the
-   gallery stays open with the same selection. Ordinary drags in both areas
-   should leave the window in place. A plain click should open a thumbnail.
+   gallery stays open with the same selection.
+7. Without modifiers, drag from a margin, a gap between cells, an empty
+   slot in a partial row and below the grid. Check that the window moves
+   and releasing over a thumbnail leaves the selection unchanged. Repeat
+   after scrolling and resizing. Clicking empty space should do nothing.
+8. Drag from loaded, loading and failed cells. The window should stay put.
+   Dismiss Sort by on blank space and on a cell. Neither should move the
+   window or open an image. A subsequent click on a cell should open it.
 
 ## Window, zoom, and context menu
 

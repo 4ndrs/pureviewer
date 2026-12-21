@@ -602,7 +602,7 @@ fn gallery_platform_scroll_shortcut_changes_the_saved_size() {
 }
 
 #[test]
-fn gallery_moves_window_only_on_platform_modified_press_and_never_opens_on_release() {
+fn gallery_moves_window_on_background_or_modified_press_and_never_opens_on_release() {
     use egui::{Modifiers, PointerButton};
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
@@ -639,7 +639,10 @@ fn gallery_moves_window_only_on_platform_modified_press_and_never_opens_on_relea
         assert!(!frame(&mut v, vec![button(pos, false, Modifiers::NONE)]));
         assert!(v.gallery.visible);
         let end = pos + egui::vec2(20., 0.);
-        assert!(!frame(&mut v, vec![button(pos, true, Modifiers::NONE)]));
+        assert_eq!(
+            frame(&mut v, vec![button(pos, true, Modifiers::NONE)]),
+            pos == blank
+        );
         assert!(!frame(
             &mut v,
             vec![
@@ -1316,4 +1319,159 @@ fn closing_a_directory_viewer_does_not_wait_indefinitely_for_preferences() {
         release.join().unwrap(),
         "window close waited for preferences"
     );
+}
+
+#[test]
+fn gallery_drag_respects_scrolled_partial_rows_gaps_and_menu_dismissal() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    let frame = |v: &mut Viewer, events| {
+        let out = ctx.run(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(800., 356.),
+                )),
+                events,
+                ..Default::default()
+            },
+            |ctx| v.draw(ctx, None),
+        );
+        out.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::StartDrag)
+    };
+    let primary = |pos, pressed| Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: Default::default(),
+    };
+    frame(
+        &mut v,
+        vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Page,
+            delta: egui::vec2(0., -1.),
+            modifiers: Default::default(),
+        }],
+    );
+    // Three columns start at x=16. After scrolling, only the first slot
+    // below y=100 is occupied.
+    let empty = egui::pos2(700., 200.);
+    let gap = egui::pos2(272., 50.);
+    let tile = egui::pos2(275., 50.);
+    let page = |y| Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Page,
+        delta: egui::vec2(0., y),
+        modifiers: Default::default(),
+    };
+    assert!(!frame(
+        &mut v,
+        vec![primary(empty, true), page(1.), primary(empty, false)]
+    ));
+    assert!(v.gallery.visible);
+    frame(&mut v, vec![page(-1.)]);
+    for (start, end) in [(empty, empty), (gap, tile)] {
+        assert!(frame(&mut v, vec![primary(start, true)]));
+        assert!(!frame(&mut v, vec![primary(end, false)]));
+        assert!(v.gallery.visible);
+    }
+    // A short drag across the gutter can still count as a click in egui.
+    assert!(!frame(&mut v, vec![primary(egui::pos2(270., 50.), true)]));
+    assert!(!frame(&mut v, vec![primary(tile, false)]));
+    assert!(v.gallery.visible);
+    for pos in [empty, tile] {
+        frame(
+            &mut v,
+            vec![Event::PointerButton {
+                pos: egui::pos2(40., 130.),
+                pressed: true,
+                button: egui::PointerButton::Secondary,
+                modifiers: Default::default(),
+            }],
+        );
+        assert!(v.menu.is_open());
+        assert!(!frame(&mut v, vec![primary(pos, true)]));
+        assert!(!frame(&mut v, vec![primary(pos, false)]));
+        assert!(!v.menu.is_open());
+        assert!(v.gallery.visible);
+    }
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
+    let last = egui::pos2(100., 200.);
+    assert!(!frame(
+        &mut v,
+        vec![primary(last, true), primary(last, false)]
+    ));
+    assert!(!v.gallery.visible);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 3);
+}
+
+#[test]
+fn gallery_matches_each_release_to_its_press_before_processing_later_events() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    let frame = |v: &mut Viewer, events| {
+        let out = ctx.run(
+            egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(512., 256.),
+                )),
+                ..Default::default()
+            },
+            |ctx| v.draw(ctx, None),
+        );
+        out.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::StartDrag)
+    };
+    let primary = |pos, pressed| Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: Default::default(),
+    };
+    let gap = egui::pos2(256., 100.);
+    let tile = egui::pos2(350., 100.);
+    // A native move must belong to a press still held at dispatch.
+    assert!(!frame(
+        &mut v,
+        vec![primary(gap, true), primary(gap, false), primary(tile, true)]
+    ));
+    assert!(frame(
+        &mut v,
+        vec![
+            Event::PointerMoved(gap),
+            primary(gap, false),
+            primary(gap, true)
+        ]
+    ));
+    assert!(!frame(&mut v, vec![primary(gap, false)]));
+    assert!(!frame(
+        &mut v,
+        vec![primary(gap, true), primary(gap, false)]
+    ));
+    // A background click must not make a subsequent drag count as a click.
+    frame(
+        &mut v,
+        vec![
+            primary(gap, true),
+            primary(gap, false),
+            primary(tile, true),
+            Event::PointerMoved(gap),
+            Event::PointerMoved(tile),
+            primary(tile, false),
+        ],
+    );
+    assert!(v.gallery.visible);
+    frame(&mut v, vec![primary(gap, true)]);
+    frame(&mut v, vec![primary(gap, false), primary(tile, true)]);
+    assert!(v.gallery.visible);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
+    frame(&mut v, vec![primary(tile, false), Event::PointerMoved(gap)]);
+    assert!(!v.gallery.visible);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
 }
