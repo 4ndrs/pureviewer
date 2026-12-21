@@ -24,6 +24,11 @@ _Avoid_: File mode
 Viewing an ordered collection of images directly inside an explicitly opened directory, one **current image** at a time.
 _Avoid_: Gallery mode, slideshow
 
+**Selection**:
+An ordered collection made from multiple explicitly opened files or
+directories. Directories contribute eligible images in place and repeated
+paths remain separate occurrences.
+
 **Fit mode**:
 A view in which the entire **current image** is centered at the largest size that fits the window while preserving its aspect ratio. The image may be enlarged or reduced.
 _Avoid_: Auto zoom

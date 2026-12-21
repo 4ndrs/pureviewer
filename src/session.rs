@@ -4,7 +4,7 @@ use eframe::egui::{self, Key};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::atomic::{AtomicU64, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
 static NEXT_ORDER: AtomicU64 = AtomicU64::new(0);
@@ -22,75 +22,132 @@ fn parts(name: &[u8]) -> impl Iterator<Item = (u8, usize, &[u8])> {
         })
 }
 
+fn check_discovery(path: &Path, cancelled: &AtomicBool) -> Result<(), LoadError> {
+    if cancelled.load(Ordering::Relaxed) {
+        return Err(LoadError::new(path, "Selection cancelled"));
+    }
+    Ok(())
+}
+
+fn directory_images(path: &Path, cancelled: &AtomicBool) -> Result<Vec<PathBuf>, LoadError> {
+    let unreadable = |_| LoadError::new(path, "Could not read directory");
+    check_discovery(path, cancelled)?;
+    let mut entries = std::fs::read_dir(path).map_err(unreadable)?;
+    let mut images = Vec::new();
+    loop {
+        check_discovery(path, cancelled)?;
+        let Some(entry) = entries.next() else {
+            break;
+        };
+        let file = entry.map_err(unreadable)?.path();
+        check_discovery(path, cancelled)?;
+        if !file
+            .file_name()
+            .unwrap()
+            .as_encoded_bytes()
+            .starts_with(b".")
+            && file.is_file()
+            && crate::loading::is_candidate(&file, cancelled)
+        {
+            images.push(file);
+        }
+    }
+    images.sort_unstable_by(|a, b| {
+        let left = a.file_name().unwrap().as_encoded_bytes();
+        let right = b.file_name().unwrap().as_encoded_bytes();
+        parts(left).cmp(parts(right)).then_with(|| left.cmp(right))
+    });
+    Ok(images)
+}
+
 pub struct Session {
     images: Vec<PathBuf>,
     index: usize,
     pub order_id: u64,
     pub view: crate::view::View,
     rotations: HashMap<PathBuf, Rotation>,
+    unreadable_directories: HashMap<PathBuf, LoadError>,
 }
 
-pub fn replace_from_drop(
+pub struct OpenPaths {
+    pub first: PathBuf,
+    pub remaining: Vec<PathBuf>,
+}
+
+impl OpenPaths {
+    pub fn from_drop(files: &[egui::DroppedFile]) -> Option<Self> {
+        let mut paths = files.iter().map(|file| file.path.clone());
+        let first = paths.next().flatten()?;
+        let remaining = paths.collect::<Option<_>>()?;
+        Some(Self { first, remaining })
+    }
+
+    pub fn open(self, cancelled: &AtomicBool) -> Result<Session, LoadError> {
+        Session::open_paths(self.first, self.remaining, cancelled)
+    }
+}
+
+#[cfg(test)]
+fn replace_from_drop(
     session: &mut Result<Option<Session>, LoadError>,
-    files: &[eframe::egui::DroppedFile],
+    files: &[egui::DroppedFile],
 ) -> bool {
-    let [
-        eframe::egui::DroppedFile {
-            path: Some(path), ..
-        },
-    ] = files
-    else {
+    let Some(paths) = OpenPaths::from_drop(files) else {
         return false;
     };
-    *session = Session::open(path.clone()).map(Some);
+    *session = paths.open(&AtomicBool::new(false)).map(Some);
     true
 }
 
 impl Session {
     pub fn open(path: PathBuf) -> Result<Self, LoadError> {
-        if !path.is_dir() {
-            return Ok(Self {
-                images: vec![path],
-                index: 0,
-                order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),
-                view: Default::default(),
-                rotations: HashMap::new(),
-            });
-        }
-        let unreadable = |_| LoadError::new(&path, "Could not read directory");
+        Self::open_paths(path, Vec::new(), &AtomicBool::new(false))
+    }
+
+    fn open_paths(
+        first: PathBuf,
+        remaining: Vec<PathBuf>,
+        cancelled: &AtomicBool,
+    ) -> Result<Self, LoadError> {
+        let selection = !remaining.is_empty();
         let mut images = Vec::new();
-        for entry in std::fs::read_dir(&path).map_err(unreadable)? {
-            let file = entry.map_err(unreadable)?.path();
-            if !file
-                .file_name()
-                .unwrap()
-                .as_encoded_bytes()
-                .starts_with(b".")
-                && file.is_file()
-                && crate::loading::is_candidate(&file)
-            {
-                images.push(file);
+        let mut unreadable_directories = HashMap::new();
+        for path in std::iter::once(first.clone()).chain(remaining) {
+            check_discovery(&path, cancelled)?;
+            if path.is_dir() {
+                let files = directory_images(&path, cancelled);
+                check_discovery(&path, cancelled)?;
+                match files {
+                    Ok(files) => images.extend(files),
+                    Err(error) if selection => {
+                        unreadable_directories.insert(path.clone(), error);
+                        images.push(path);
+                    }
+                    Err(error) => return Err(error),
+                }
+            } else {
+                images.push(path);
             }
         }
         if images.is_empty() {
-            return Err(LoadError::new(&path, "No supported images in directory"));
+            return Err(LoadError::new(&first, "No supported images in directory"));
         }
-        images.sort_unstable_by(|a, b| {
-            let left = a.file_name().unwrap().as_encoded_bytes();
-            let right = b.file_name().unwrap().as_encoded_bytes();
-            parts(left).cmp(parts(right)).then_with(|| left.cmp(right))
-        });
         Ok(Self {
             images,
             index: 0,
             order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),
             view: Default::default(),
             rotations: HashMap::new(),
+            unreadable_directories,
         })
     }
     pub fn current(&self) -> &Path {
         &self.images[self.index]
     }
+    pub fn current_open_error(&self) -> Option<&LoadError> {
+        self.unreadable_directories.get(self.current())
+    }
+
     pub fn rotation(&self) -> Rotation {
         self.rotations
             .get(self.current())
@@ -150,7 +207,10 @@ impl Session {
             indices = [(indices[0] + 1) % count, (indices[1] + count - 1) % count];
             for (index, available) in indices.into_iter().zip(&mut remaining) {
                 let path = self.images[index].as_path();
-                if *available > 0 && seen.insert(path) {
+                if *available > 0
+                    && !self.unreadable_directories.contains_key(path)
+                    && seen.insert(path)
+                {
                     paths.push(path.to_owned());
                     *available -= 1;
                 }
@@ -474,16 +534,141 @@ mod tests {
     }
 
     #[test]
-    fn dropping_multiple_files_preserves_the_directory_and_current_image() {
-        let dir = Directory::new(&["a.png", "b.png"]);
-        let mut session = Session::open(dir.0.clone());
-        assert!(session.as_mut().unwrap().navigate(Key::Enter));
-        let mut session = session.map(Some);
-        let files = [dropped(dir.0.join("a.png")), dropped(dir.0.join("b.png"))];
-        assert!(!replace_from_drop(&mut session, &files));
-        let mut directory = session.unwrap().unwrap();
-        assert_eq!(directory.current(), dir.0.join("b.png"));
-        assert!(directory.navigate(Key::Enter));
+    fn dropping_a_mixed_selection_replaces_the_view_and_preserves_occurrences() {
+        use egui::{Event, Rect, pos2, vec2};
+
+        let dir = Directory::new(&["favorite image.png", "neighbor.png"]);
+        let favorite = dir.0.join("favorite image.png");
+        let cats = dir.0.join("cats");
+        let dogs = dir.0.join("dogs");
+        let empty = dir.0.join("empty");
+        fs::create_dir_all(cats.join("nested")).unwrap();
+        fs::create_dir(&dogs).unwrap();
+        fs::create_dir(&empty).unwrap();
+        for path in [
+            cats.join("cat10.png"),
+            cats.join("cat2.png"),
+            cats.join("nested/skip.png"),
+            dogs.join("dog.png"),
+        ] {
+            fs::write(path, b"bad").unwrap();
+        }
+
+        let mut original = Session::open(dir.0.clone()).unwrap();
+        let image = vec2(200., 200.);
+        let window = Rect::from_min_size(pos2(0., 0.), vec2(100., 100.));
+        assert_ne!(
+            original.view.update(image, window, 1., &[Event::Zoom(2.)]),
+            window
+        );
+        let old_order = original.order_id;
+        let mut session = Ok(Some(original));
+        let files = [
+            dropped(cats.clone()),
+            dropped(favorite.clone()),
+            dropped(empty),
+            dropped(dogs.clone()),
+            dropped(favorite.clone()),
+        ];
+        assert!(replace_from_drop(&mut session, &files));
+        let mut selected = session.unwrap().unwrap();
+        assert_ne!(selected.order_id, old_order);
+        assert_eq!(selected.view.update(image, window, 1., &[]), window);
+        assert_eq!(selected.current(), cats.join("cat2.png"));
+        assert_eq!(
+            selected.neighbors(10, 10),
+            [
+                cats.join("cat10.png"),
+                favorite.clone(),
+                dogs.join("dog.png")
+            ]
+        );
+        for (key, path) in [
+            (Key::ArrowLeft, favorite.clone()),
+            (Key::Enter, cats.join("cat2.png")),
+            (Key::ArrowRight, cats.join("cat10.png")),
+            (Key::ArrowRight, favorite.clone()),
+            (Key::ArrowRight, dogs.join("dog.png")),
+            (Key::ArrowRight, favorite),
+            (Key::ArrowRight, cats.join("cat2.png")),
+        ] {
+            assert!(selected.navigate(key));
+            assert_eq!(selected.current(), path);
+        }
+    }
+
+    #[test]
+    fn mixed_selection_keeps_missing_and_corrupt_files_and_skips_empty_directories() {
+        let dir = Directory::new(&["corrupt.png", "valid.png"]);
+        let empty = dir.0.join("empty");
+        let also_empty = dir.0.join("also empty");
+        let missing = dir.0.join("unavailable mount");
+        let corrupt = dir.0.join("corrupt.png");
+        let valid = dir.0.join("valid.png");
+        fs::create_dir(&empty).unwrap();
+        fs::create_dir(&also_empty).unwrap();
+        fs::copy("tests/images/red.png", &valid).unwrap();
+
+        let error = OpenPaths {
+            first: empty.clone(),
+            remaining: vec![also_empty],
+        }
+        .open(&AtomicBool::new(false))
+        .err()
+        .unwrap();
+        assert_eq!(error.reason, "No supported images in directory");
+
+        let mut session = OpenPaths {
+            first: empty,
+            remaining: vec![missing.clone(), corrupt.clone(), valid.clone()],
+        }
+        .open(&AtomicBool::new(false))
+        .unwrap();
+        assert_eq!(session.current(), missing);
+        assert_eq!(
+            crate::loading::load(session.current(), 8192)
+                .unwrap_err()
+                .reason,
+            "File not found"
+        );
+        assert!(session.navigate(Key::Enter));
+        assert_eq!(session.current(), corrupt);
+        assert!(crate::loading::load(session.current(), 8192).is_err());
+        assert!(session.navigate(Key::Enter));
+        assert_eq!(session.current(), valid);
+        assert!(crate::loading::load(session.current(), 8192).is_ok());
+    }
+
+    #[test]
+    fn unreadable_directory_keeps_its_position_and_has_a_directory_error() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = Directory::new(&["next.png"]);
+        let blocked = dir.0.join("unreadable");
+        fs::create_dir(&blocked).unwrap();
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
+        let next = dir.0.join("next.png");
+        let result = OpenPaths {
+            first: blocked.clone(),
+            remaining: vec![next.clone()],
+        }
+        .open(&AtomicBool::new(false));
+        let can_read = fs::read_dir(&blocked).is_ok();
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).unwrap();
+        let mut session = result.unwrap();
+        if can_read {
+            // Privileged runs can read the empty directory despite its mode.
+            assert_eq!(session.current(), next);
+            return;
+        }
+        assert_eq!(session.current(), blocked);
+        assert_eq!(
+            session.current_open_error().unwrap().reason,
+            "Could not read directory"
+        );
+        assert!(session.navigate(Key::ArrowRight));
+        assert_eq!(session.current(), next);
+        assert!(session.neighbors(10, 10).is_empty());
     }
 
     #[test]

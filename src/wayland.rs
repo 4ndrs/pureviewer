@@ -70,7 +70,7 @@ fn listen(
 }
 
 pub struct Listener {
-    paths: mpsc::Receiver<PathBuf>,
+    paths: mpsc::Receiver<Vec<PathBuf>>,
     stop: channel::Sender<()>,
     worker: Option<thread::JoinHandle<()>>,
     _display: OwnedDisplayHandle,
@@ -101,11 +101,13 @@ impl Receiver {
 
 impl Listener {
     pub fn forward(&self, input: &mut egui::RawInput) {
-        if let Some(path) = self.paths.try_iter().last() {
-            input.dropped_files.push(egui::DroppedFile {
-                path: Some(path),
-                ..Default::default()
-            });
+        if let Some(paths) = self.paths.try_iter().last() {
+            input
+                .dropped_files
+                .extend(paths.into_iter().map(|path| egui::DroppedFile {
+                    path: Some(path),
+                    ..Default::default()
+                }));
         }
     }
 }
@@ -120,7 +122,7 @@ impl Drop for Listener {
 }
 
 struct State {
-    send: mpsc::Sender<PathBuf>,
+    send: mpsc::Sender<Vec<PathBuf>>,
     ctx: egui::Context,
     drag: Option<WlDataOffer>,
 }
@@ -236,13 +238,13 @@ impl Dispatch<WlDataDevice, ()> for State {
                 let confirmed = data.action == Some(WEnum::Value(DndAction::Copy));
                 if data.supports_copy != Some(false)
                     && (confirmed || data.action.is_none())
-                    && let Some(path) = receive(conn, &offer)
+                    && let Some(paths) = receive(conn, &offer)
                 {
                     // Never acknowledge an unconfirmed action as a successful move.
                     if confirmed {
                         offer.finish();
                     }
-                    let _ = state.send.send(path);
+                    let _ = state.send.send(paths);
                     state.ctx.request_repaint();
                 }
                 offer.destroy();
@@ -252,7 +254,7 @@ impl Dispatch<WlDataDevice, ()> for State {
     }
 }
 
-fn receive(conn: &Connection, offer: &WlDataOffer) -> Option<PathBuf> {
+fn receive(conn: &Connection, offer: &WlDataOffer) -> Option<Vec<PathBuf>> {
     let (mut reader, writer) = UnixStream::pair().ok()?;
     offer.receive(MIME.into(), writer.as_fd());
     drop(writer);
@@ -274,39 +276,47 @@ fn receive(conn: &Connection, offer: &WlDataOffer) -> Option<PathBuf> {
             return None;
         }
     }
-    single_file(&bytes)
+    local_paths(&bytes)
 }
 
-fn single_file(bytes: &[u8]) -> Option<PathBuf> {
-    let mut entries = std::str::from_utf8(bytes)
+fn local_paths(bytes: &[u8]) -> Option<Vec<PathBuf>> {
+    let paths = std::str::from_utf8(bytes)
         .ok()?
         .lines()
-        .filter(|line| !line.is_empty() && !line.starts_with('#'));
-    let uri = entries.next()?;
-    if entries.next().is_some() || !uri.get(..6)?.eq_ignore_ascii_case("file:/") {
-        return None;
-    }
-    let url = url::Url::parse(uri).ok()?;
-    if url.query().is_some() || url.fragment().is_some() {
-        return None;
-    }
-    url.to_file_path().ok()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(|uri| {
+            if !uri.get(..6)?.eq_ignore_ascii_case("file:/") {
+                return None;
+            }
+            let url = url::Url::parse(uri).ok()?;
+            if url.query().is_some() || url.fragment().is_some() {
+                return None;
+            }
+            url.to_file_path().ok()
+        })
+        .collect::<Option<Vec<_>>>()?;
+    (!paths.is_empty()).then_some(paths)
 }
 
 #[test]
-fn wayland_drop_requires_one_local_file_uri() {
+fn wayland_drop_keeps_local_paths_in_offer_order() {
     assert_eq!(
-        single_file(b"# comment\r\nfile:///tmp/one%20image.png\r\n"),
-        Some(PathBuf::from("/tmp/one image.png"))
+        local_paths(b"# comment\r\nfile:///tmp/one%20image.png\r\nfile:///tmp/album\r\nfile:///tmp/one%20image.png\r\n"),
+        Some(vec![
+            "/tmp/one image.png".into(),
+            "/tmp/album".into(),
+            "/tmp/one image.png".into(),
+        ])
     );
     for list in [
-        "file:///tmp/a.png\r\nfile:///tmp/b.png\r\n",
+        "",
+        "# comment only\r\n",
         "file:///tmp/a.png\ninvalid",
         "file://remote/tmp/a.png",
         "https://localhost/tmp/a.png",
         "file:relative.png",
     ] {
-        assert_eq!(single_file(list.as_bytes()), None, "{list}");
+        assert_eq!(local_paths(list.as_bytes()), None, "{list}");
     }
 }
 
