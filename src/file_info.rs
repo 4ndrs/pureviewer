@@ -58,8 +58,13 @@ impl Hud {
         );
     }
 
-    pub fn show_error(&mut self, ctx: &Context, path: &std::path::Path) -> egui::Rect {
-        self.panel(ctx, Some(path), None, false)
+    pub fn show_error(
+        &mut self,
+        ctx: &Context,
+        path: &std::path::Path,
+        menu_active: bool,
+    ) -> egui::Rect {
+        self.panel(ctx, Some(path), None, menu_active)
     }
 
     fn panel(

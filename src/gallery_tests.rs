@@ -1060,6 +1060,38 @@ fn clicking_abbreviated_missing_path_copies_without_dragging() {
         pressed,
         modifiers: Default::default(),
     };
+    let menu = |pressed| Event::PointerButton {
+        pos: egui::pos2(5., 5.),
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame(vec![menu(true)]);
+    frame(vec![menu(false)]);
+    frame(vec![Event::Key {
+        key: Key::ArrowRight,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    }]);
+    let opened = frame(vec![]);
+    assert!(
+        opened
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Shuffle"))
+    );
+    frame(vec![Event::PointerMoved(pos), click(true)]);
+    let dismissed = frame(vec![click(false)]);
+    assert!(
+        !dismissed
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::CopyText(_)))
+    );
+    frame(vec![]);
     frame(vec![Event::PointerMoved(pos)]);
     let press = frame(vec![click(true)]);
     assert!(
@@ -1156,5 +1188,51 @@ fn short_window_keeps_error_filename_above_file_info() {
             assert_eq!(layout(&hidden), (3, false));
         }
         assert!(centered.bottom() > panel.top());
+    }
+}
+
+#[test]
+fn sorting_the_current_image_leaves_cleared_history_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let file = PathBuf::from("tests/images/red.png");
+    v.session = OpenPaths::new(file.clone(), vec!["a.png".into()], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    while store.history().unwrap().paths.is_empty() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+    }
+    v.recent.clear(&ctx);
+    while v.recent.has_pending_writes() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+    }
+    assert!(store.history().unwrap().paths.is_empty());
+    for sort in [Sort::Name, Sort::Shuffle, Sort::Original] {
+        v.session
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .request_sort(sort);
+        loop {
+            draw(&ctx, &mut v, &[]);
+            let session = v.session.as_ref().unwrap().as_ref().unwrap();
+            assert_eq!(session.current(), file);
+            assert!(Instant::now() < deadline);
+            if session.pending_since().is_none() && !v.recent.has_pending_writes() {
+                break;
+            }
+        }
+        assert!(store.history().unwrap().paths.is_empty());
+    }
+    draw(&ctx, &mut v, &[Key::ArrowRight, Key::ArrowLeft]);
+    while store.history().unwrap().paths.is_empty() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
     }
 }

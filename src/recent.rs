@@ -185,15 +185,17 @@ impl Recent {
         ctx.request_repaint();
     }
 
-    pub fn present(&mut self, order: u64, path: &Path) {
+    pub fn present(&mut self, session_id: u64, path: &Path) {
         if self
             .presented
             .as_ref()
-            .is_some_and(|(previous_order, previous)| *previous_order == order && previous == path)
+            .is_some_and(|(previous_session_id, previous)| {
+                *previous_session_id == session_id && previous == path
+            })
         {
             return;
         }
-        self.presented = Some((order, path.to_owned()));
+        self.presented = Some((session_id, path.to_owned()));
         if !self.closing && (self.enabled() || self.pending_privacy) {
             let generation = (!self.pending_privacy).then_some(self.history.generation);
             if self

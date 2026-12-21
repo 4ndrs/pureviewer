@@ -27,6 +27,7 @@ pub struct Session {
     directory_store: Option<Store>,
     pending: Option<order::Pending>,
     index: usize,
+    pub session_id: u64,
     pub order_id: u64,
     pub view: crate::view::View,
     rotations: HashMap<PathBuf, Rotation>,
@@ -105,13 +106,15 @@ impl SelectionEntries {
         if self.items.is_empty() {
             return None;
         }
+        let session_id = NEXT_ORDER.fetch_add(1, Ordering::Relaxed);
         let mut session = Session {
             images: Arc::new(Vec::with_capacity(self.items.len())),
             order: Order::default(),
             directory_store: self.directory_store.take(),
             pending: None,
             index: 0,
-            order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),
+            session_id,
+            order_id: session_id,
             view: Default::default(),
             rotations: HashMap::new(),
             unreadable_directories: HashMap::new(),
@@ -277,13 +280,15 @@ impl Session {
     }
 
     pub fn single_file(path: PathBuf) -> Self {
+        let session_id = NEXT_ORDER.fetch_add(1, Ordering::Relaxed);
         Self {
             images: Arc::new(vec![path]),
             order: Order::default(),
             directory_store: None,
             pending: None,
             index: 0,
-            order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),
+            session_id,
+            order_id: session_id,
             view: Default::default(),
             rotations: HashMap::new(),
             unreadable_directories: HashMap::new(),
@@ -1073,5 +1078,22 @@ mod sort_tests {
         assert_eq!(open(vec![folder.clone()], None).current(), z);
         assert_eq!(open(vec![folder], Some(Sort::Name)).current(), a);
         assert_eq!(store.read().unwrap().directory_sort, Sort::Name);
+    }
+
+    #[test]
+    fn cancelling_a_pending_sort_keeps_the_current_original_order_and_caches() {
+        let ctx = egui::Context::default();
+        let mut session = OpenPaths::new("z".into(), vec!["a".into()], Depth::Shallow)
+            .open(&Default::default())
+            .unwrap();
+        let original = session.order_id;
+        for discovering in [true, false] {
+            session.choose_sort(Sort::Name);
+            assert!(!session.update_sort(&ctx, discovering));
+            session.choose_sort(Sort::Original);
+            assert!(!session.update_sort(&ctx, discovering));
+            assert_eq!(session.order_id, original);
+            assert!(session.pending_since().is_none());
+        }
     }
 }

@@ -92,6 +92,10 @@ impl Session {
     }
 
     pub fn request_sort(&mut self, sort: Sort) {
+        if sort == self.order.sort && sort != Sort::Shuffle {
+            self.pending = None;
+            return;
+        }
         self.pending = Some(Pending {
             sort,
             started: Instant::now(),

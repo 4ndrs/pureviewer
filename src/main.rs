@@ -523,7 +523,11 @@ impl Viewer {
             if self.show_file_info
                 && let Some(path) = &error.absolute_path
             {
-                available.set_bottom(self.file_info_hud.show_error(ctx, path).top());
+                available.set_bottom(
+                    self.file_info_hud
+                        .show_error(ctx, path, menu_was_open || self.menu.is_open())
+                        .top(),
+                );
             }
             placeholder::show(ctx, error, available);
         };
@@ -606,7 +610,7 @@ impl Viewer {
             && let Some(info) = self.loader.file_info()
             && let Some(path) = &info.source.absolute_path
         {
-            self.recent.present(session.order_id, path);
+            self.recent.present(session.session_id, path);
         }
     }
 }
