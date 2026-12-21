@@ -1,0 +1,368 @@
+use crate::{
+    loading::LoadError,
+    session::{SelectionEntries, Session},
+};
+use eframe::egui;
+use pureviewer::discovery::Depth;
+use std::{
+    ffi::OsString,
+    io::{self, BufRead},
+    os::unix::ffi::OsStringExt,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{self, TryRecvError},
+    },
+    time::Instant,
+};
+
+const MAX_PENDING_BATCHES: usize = 128;
+const MAX_PATHS_PER_BATCH: usize = 32;
+const PATHS_PER_FRAME: usize = 128;
+
+pub struct PathStream {
+    records: mpsc::Receiver<Message>,
+    cancelled: Arc<AtomicBool>,
+    started_at: Instant,
+    finished: bool,
+}
+
+enum Message {
+    Entries(SelectionEntries),
+    End(io::Result<()>),
+}
+
+impl PathStream {
+    pub fn from_stdin(ctx: &egui::Context, separator: u8) -> Self {
+        Self::start(ctx, separator, || io::stdin().lock())
+    }
+
+    pub(super) fn start<R: BufRead>(
+        ctx: &egui::Context,
+        separator: u8,
+        reader: impl FnOnce() -> R + Send + 'static,
+    ) -> Self {
+        let (sender, records) = mpsc::sync_channel(MAX_PENDING_BATCHES);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker_cancelled = Arc::clone(&cancelled);
+        let repaint = crate::window::Repaint::current(ctx);
+        std::thread::spawn(move || {
+            let publish = |message| {
+                let sent = sender.send(message).is_ok();
+                if sent {
+                    repaint.request();
+                }
+                sent
+            };
+            let end = read_paths(reader(), separator, &worker_cancelled, |entries| {
+                publish(Message::Entries(entries))
+            });
+            if !worker_cancelled.load(Ordering::Relaxed) {
+                publish(Message::End(end));
+            }
+        });
+        Self {
+            records,
+            cancelled,
+            started_at: Instant::now(),
+            finished: false,
+        }
+    }
+
+    pub fn update(
+        &mut self,
+        ctx: &egui::Context,
+        session: &mut Result<Option<Session>, LoadError>,
+    ) -> bool {
+        let mut appended = false;
+        let mut received = 0;
+        // Finish the last batch, then give input and rendering a turn.
+        while received < PATHS_PER_FRAME {
+            let end = match self.records.try_recv() {
+                Ok(Message::Entries(entries)) => {
+                    received += entries.len();
+                    if let Ok(current) = session {
+                        if let Some(current) = current {
+                            current.append(entries);
+                        } else {
+                            *current = entries.into_session();
+                        }
+                        appended = true;
+                    }
+                    continue;
+                }
+                Ok(Message::End(end)) => end,
+                Err(TryRecvError::Empty) => return appended,
+                Err(TryRecvError::Disconnected) => Err(io::Error::other("stdin reader stopped")),
+            };
+            self.finished = true;
+            let source = Path::new("standard input");
+            if let Err(error) = end {
+                eprintln!("Cannot read PureViewer paths from standard input: {error}");
+                if matches!(session, Ok(None)) {
+                    *session = Err(LoadError::new(
+                        source,
+                        "Could not read paths from standard input",
+                    ));
+                }
+            } else if matches!(session, Ok(None)) {
+                *session = Err(LoadError::new(source, "No images in standard input"));
+            }
+            return appended;
+        }
+        ctx.request_repaint();
+        appended
+    }
+
+    pub fn finished(&self) -> bool {
+        self.finished
+    }
+
+    pub fn started_at(&self) -> Instant {
+        self.started_at
+    }
+}
+
+impl Drop for PathStream {
+    fn drop(&mut self) {
+        // A pipe or mount may be blocked in the kernel. Discard its receiver
+        // immediately and leave the detached worker to drain without the UI.
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+}
+
+fn read_paths(
+    mut reader: impl BufRead,
+    separator: u8,
+    cancelled: &AtomicBool,
+    mut publish: impl FnMut(SelectionEntries) -> bool,
+) -> io::Result<()> {
+    while !cancelled.load(Ordering::Relaxed) {
+        let mut record = Vec::new();
+        if reader.read_until(separator, &mut record)? == 0 || cancelled.load(Ordering::Relaxed) {
+            break;
+        }
+        if record.last() == Some(&separator) {
+            record.pop();
+        }
+        if record.is_empty() {
+            continue;
+        }
+        let path = OsString::from_vec(record).into();
+        let Ok(entries) = SelectionEntries::expand(path, Depth::Shallow, true, cancelled) else {
+            break; // The selection was cancelled.
+        };
+        for batch in entries.into_batches(MAX_PATHS_PER_BATCH) {
+            if cancelled.load(Ordering::Relaxed) || !publish(batch) {
+                return Ok(());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::Session;
+    use std::{io::Cursor, path::PathBuf, time::Duration};
+
+    fn receive(
+        stream: &mut PathStream,
+        ctx: &egui::Context,
+        session: &mut Result<Option<Session>, LoadError>,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !stream.update(ctx, session) && !stream.finished() {
+            assert!(
+                Instant::now() < deadline,
+                "stdin worker did not report progress"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn lf_stream_keeps_original_path_bytes_and_final_record() {
+        let ctx = egui::Context::default();
+        let mut stream = PathStream::start(&ctx, b'\n', || {
+            Cursor::new(b"\n   a\t'\\\xff.jpg\n\n-last[0].png")
+        });
+        let mut session = Ok(None);
+        while !stream.finished() {
+            receive(&mut stream, &ctx, &mut session);
+        }
+        let mut session = session.unwrap().unwrap();
+        assert_eq!(
+            session.current().as_os_str().as_encoded_bytes(),
+            b"   a\t'\\\xff.jpg"
+        );
+        assert!(advance(&ctx, &mut session));
+        assert_eq!(session.current(), Path::new("-last[0].png"));
+    }
+
+    #[test]
+    fn stdin_nul_mode_appends_after_a_paused_producer_and_preserves_selection() {
+        use std::{
+            io::{BufReader, Write},
+            os::unix::net::UnixStream,
+        };
+        let (reader, mut producer) = UnixStream::pair().unwrap();
+        let ctx = egui::Context::default();
+        let mut stream = PathStream::start(&ctx, 0, move || BufReader::new(reader));
+        let mut session = Ok(None);
+
+        producer.write_all(b"z-last.png\0").unwrap();
+        receive(&mut stream, &ctx, &mut session);
+        assert!(!stream.finished());
+        assert_eq!(
+            session.as_ref().unwrap().as_ref().unwrap().current(),
+            Path::new("z-last.png")
+        );
+
+        producer.write_all(b"a\nfirst.png\0").unwrap();
+        receive(&mut stream, &ctx, &mut session);
+        assert!(advance(&ctx, session.as_mut().unwrap().as_mut().unwrap()));
+        assert!(!stream.finished());
+
+        producer.write_all(b"z-last.png\0").unwrap();
+        drop(producer);
+        while !stream.finished() {
+            receive(&mut stream, &ctx, &mut session);
+        }
+        let mut session = session.unwrap().unwrap();
+        assert_eq!(session.current(), Path::new("a\nfirst.png"));
+        assert!(advance(&ctx, &mut session));
+        assert_eq!(session.current(), Path::new("z-last.png"));
+        assert!(advance(&ctx, &mut session));
+        assert_eq!(session.current(), Path::new("z-last.png"));
+        assert!(advance(&ctx, &mut session));
+        assert_eq!(session.current(), Path::new("a\nfirst.png"));
+    }
+
+    #[test]
+    fn large_stream_retains_every_record_in_producer_order() {
+        let ctx = egui::Context::default();
+        let names = (0..4096)
+            .rev()
+            .map(|number| format!("img{number}.png"))
+            .collect::<Vec<_>>();
+        let bytes = names.join("\n").into_bytes();
+        let mut stream = PathStream::start(&ctx, b'\n', move || Cursor::new(bytes));
+        let mut session = Ok(None);
+        while !stream.finished() {
+            receive(&mut stream, &ctx, &mut session);
+        }
+        let mut session = session.unwrap().unwrap();
+        for name in &names {
+            assert_eq!(session.current(), Path::new(name));
+            assert!(advance(&ctx, &mut session));
+        }
+        assert_eq!(session.current(), Path::new(&names[0]));
+    }
+
+    #[test]
+    fn large_directory_record_is_delivered_progressively_in_natural_order() {
+        let ctx = egui::Context::default();
+        let directory = tempfile::tempdir().unwrap();
+        let images = (0..256)
+            .map(|number| directory.path().join(format!("image{number}.png")))
+            .collect::<Vec<_>>();
+        for path in images.iter().rev() {
+            std::fs::write(path, b"corrupt").unwrap();
+        }
+        let record = directory.path().as_os_str().as_encoded_bytes().to_vec();
+        let mut stream = PathStream::start(&ctx, b'\n', move || Cursor::new(record));
+        let mut session = Ok(None);
+        receive(&mut stream, &ctx, &mut session);
+        let viewing = session.as_mut().unwrap().as_mut().unwrap();
+        assert_eq!(viewing.current(), images[0]);
+        assert_ne!(viewing.neighbors(1, 0), vec![images[255].clone()]);
+        assert!(advance(&ctx, viewing));
+        while !stream.finished() {
+            receive(&mut stream, &ctx, &mut session);
+        }
+        let mut viewing = session.unwrap().unwrap();
+        for path in &images[1..] {
+            assert_eq!(viewing.current(), path);
+            assert!(advance(&ctx, &mut viewing));
+        }
+        assert_eq!(viewing.current(), images[0]);
+    }
+
+    fn advance(ctx: &egui::Context, session: &mut Session) -> bool {
+        let mut changed = false;
+        let _ = ctx.run(
+            egui::RawInput {
+                events: vec![egui::Event::Key {
+                    key: egui::Key::ArrowRight,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                }],
+                ..Default::default()
+            },
+            |ctx| changed = session.handle_navigation(ctx),
+        );
+        changed
+    }
+
+    #[test]
+    fn folder_records_expand_in_place_and_empty_input_has_an_explanation() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("z10.png"), b"corrupt").unwrap();
+        std::fs::write(dir.path().join("z2.png"), b"corrupt").unwrap();
+        std::fs::create_dir(dir.path().join("nested")).unwrap();
+        std::fs::write(dir.path().join("nested/skip.png"), b"corrupt").unwrap();
+        let mut bytes = b"before.png\n".to_vec();
+        bytes.extend(dir.path().as_os_str().as_encoded_bytes());
+        bytes.extend(b"\nafter.png");
+        let mut stream = PathStream::start(&ctx, b'\n', move || Cursor::new(bytes));
+        let mut session = Ok(None);
+        while !stream.finished() {
+            receive(&mut stream, &ctx, &mut session);
+        }
+        let mut session = session.unwrap().unwrap();
+        for path in [
+            PathBuf::from("before.png"),
+            dir.path().join("z2.png"),
+            dir.path().join("z10.png"),
+            PathBuf::from("after.png"),
+        ] {
+            assert_eq!(session.current(), path);
+            assert!(advance(&ctx, &mut session));
+        }
+        let mut stream = PathStream::start(&ctx, b'\n', || Cursor::new(b"\n\n"));
+        let mut empty = Ok(None);
+        receive(&mut stream, &ctx, &mut empty);
+        assert!(stream.finished());
+        assert!(matches!(empty, Err(error) if error.reason == "No images in standard input"));
+    }
+
+    #[test]
+    fn replacing_a_paused_stream_never_waits_for_or_displays_its_late_input() {
+        use std::{
+            io::{BufReader, Write},
+            os::unix::net::UnixStream,
+        };
+        let (reader, mut producer) = UnixStream::pair().unwrap();
+        let ctx = egui::Context::default();
+        let mut stream = PathStream::start(&ctx, b'\n', move || BufReader::new(reader));
+        let mut initial = Ok(None);
+        producer.write_all(b"initial.png\n").unwrap();
+        receive(&mut stream, &ctx, &mut initial);
+        drop(stream);
+        // If a kernel read is already in progress, let the worker finish it.
+        // The worker must close its input without asking for more data.
+        let _ = producer.write_all(b"late.png\n");
+        producer
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut eof = [0];
+        use std::io::Read;
+        assert_eq!(producer.read(&mut eof).unwrap(), 0);
+    }
+}

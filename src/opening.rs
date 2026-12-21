@@ -10,7 +10,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
         mpsc::{self, TryRecvError},
     },
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 const MAX_DISCOVERIES: usize = 2;
@@ -94,16 +94,12 @@ impl Opening {
     pub fn started_at(&self) -> Option<Instant> {
         self.started_at
     }
-
-    pub fn remaining_delay(&self) -> Option<Duration> {
-        self.started_at
-            .map(|start| Duration::from_millis(150).saturating_sub(start.elapsed()))
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     #[test]
     fn closing_a_window_cancels_outstanding_directory_discovery() {
@@ -209,6 +205,6 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         };
         assert_eq!(selected.current(), std::path::Path::new("newest.png"));
-        assert!(opening.remaining_delay().is_none());
+        assert!(opening.started_at().is_none());
     }
 }

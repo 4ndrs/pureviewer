@@ -85,6 +85,12 @@ for release-candidate results.
    discovery is pending. Late discovery results should leave the replacement
    image alone.
 
+## Progressive stdin selections
+
+1. Run `{ printf '%s\n' '/path/to/first.png'; sleep 10; printf '%s\n' '/path/to/second.png'; } | pview -` with two distinct test files. The first appears during the pause. Zoom or pan before the second arrives and verify the view stays put. Press Right after the second arrives and verify the second image appears.
+2. Repeat the paused pipeline and drop a different image before the second path arrives. Verify the drop opens a single image and late input leaves it unchanged. Repeat and close during the pause. The viewer should close immediately even if the shell still waits for the producer.
+3. Run `find /path/to/fixtures -type f -name '*.png' -print0 | pview -0 -` on a directory that includes a PNG with a newline in its filename. Check that the entire name opens as one image and no spurious entries appear.
+
 ## Window, zoom, and context menu
 
 1. Open a bright, opaque image against a dark desktop. Compare initial

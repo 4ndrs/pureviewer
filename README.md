@@ -12,6 +12,7 @@ to inspect details, and switch between fit, actual size, and fullscreen.
 pview "path/to/my image.png"
 pview path/to/directory
 pview "path/to/my image.png" path/to/directory
+find . -type f -iname '*.jpg' -print0 | pview -0 -
 pview
 ```
 

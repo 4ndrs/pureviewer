@@ -150,10 +150,12 @@ window and uses the app ID `pureviewer`.
 
 The app handles Open Documents Apple events while winit retains its
 AppKit delegate and native Quit menu. A launch-time request uses the
-first window when there are no command-line paths. Later requests each
-create a separate egui viewport. Windows share the process image budget
-and have their own discovery, loader, navigation and view state. Worker
-completions request a repaint of the originating window.
+first window only on a launch without arguments. A command-line selection
+or stdin stream keeps that window even while waiting for the first path.
+Each other request creates a separate egui viewport. Windows share the
+process image budget and have their own discovery, loader, navigation
+and view state. Worker completions request a repaint of the originating
+window.
 
 Closing the first viewer releases its session. If other windows remain,
 the root viewport stays hidden to keep the event loop running until
@@ -183,3 +185,11 @@ The **Transparent** background asks the compositor to show what is behind
 the viewer. A framebuffer without alpha displays black and preserves the
 saved setting. Wayland compositor rules for blur and fullscreen can change
 what shows through. PureViewer leaves those rules to the compositor.
+
+## Progressive stdin
+
+Stdin path reads and shallow directory expansion run on a worker. A directory
+is sorted before its paths are emitted in bounded batches. The viewer drains
+batches within a per-frame path budget, then repaints to continue. With
+neighbor prefetch enabled, the existing neighbor lookup can scan past many
+repeated paths while looking for distinct neighbors in a large selection.

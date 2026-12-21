@@ -7,6 +7,16 @@ pub fn drag_window(ctx: &egui::Context) {
     }
 }
 
+pub fn waiting(ctx: &egui::Context, started_at: std::time::Instant) {
+    let delay = std::time::Duration::from_millis(150).saturating_sub(started_at.elapsed());
+    if delay.is_zero() {
+        loading(ctx);
+    } else {
+        ctx.request_repaint_after(delay);
+        drag_window(ctx);
+    }
+}
+
 pub fn loading(ctx: &egui::Context) {
     drag_window(ctx);
     ctx.layer_painter(egui::LayerId::background()).text(

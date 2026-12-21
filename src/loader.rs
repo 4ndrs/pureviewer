@@ -326,6 +326,12 @@ impl Loader {
         self.start_foreground();
     }
 
+    pub fn update_neighbors(&mut self, order: u64, current: &Path, neighbors: Vec<PathBuf>) {
+        if self.prefetch.neighbors != neighbors {
+            self.prefetch.move_window(order, current, neighbors);
+        }
+    }
+
     fn retire_display(&mut self, ctx: &egui::Context, same_order: bool) {
         let Some(mut previous) = self.displayed.take() else {
             return;

@@ -19,7 +19,9 @@ pub struct Windows {
 impl Windows {
     pub fn new(root: Viewer, config: ViewerConfig, viewport: egui::ViewportBuilder) -> Self {
         Self {
-            bare: matches!(root.session, Ok(None)) && root.startup.is_none(),
+            bare: matches!(root.session, Ok(None))
+                && root.startup.is_none()
+                && root.stdin.is_none(),
             root: Some(root),
             children: Vec::new(),
             config,
@@ -104,13 +106,15 @@ impl eframe::App for Windows {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Depth, OpenPaths, ViewerConfig, memory, session::Session};
+    use crate::{
+        Depth, OpenPaths, ViewerConfig, memory, path_stream::PathStream, session::Session,
+    };
     use eframe::{
         App,
         egui::{self, ViewportCommand, ViewportId},
     };
 
-    fn app(ctx: &egui::Context, session: Option<Session>) -> Windows {
+    fn app(ctx: &egui::Context, session: Option<Session>, stdin: Option<PathStream>) -> Windows {
         ctx.set_embed_viewports(false);
         let config = ViewerConfig {
             store: None,
@@ -121,6 +125,7 @@ mod tests {
         };
         let mut viewer = config.viewer(ctx, ViewportId::ROOT);
         viewer.session = Ok(session);
+        viewer.stdin = stdin;
         Windows::new(viewer, config, Default::default())
     }
 
@@ -147,7 +152,7 @@ mod tests {
     fn cold_open_uses_the_initial_window_and_running_opens_leave_it_in_place() {
         let ctx = egui::Context::default();
         open("tests/images/corners-rotate.png");
-        let mut app = app(&ctx, None);
+        let mut app = app(&ctx, None, None);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         let image = |output: &egui::FullOutput| {
             output.shapes.iter().find_map(|s| match &s.shape {
@@ -227,10 +232,66 @@ mod tests {
     }
 
     #[test]
+    fn waiting_for_stdin_does_not_open_the_empty_window_menu() {
+        let ctx = egui::Context::default();
+        let (reader, _producer) = std::os::unix::net::UnixStream::pair().unwrap();
+        let stream = PathStream::start(&ctx, b'\n', move || std::io::BufReader::new(reader));
+        let mut app = app(&ctx, None, Some(stream));
+        let mut input = egui::RawInput::default();
+        input.events.push(egui::Event::PointerButton {
+            pos: egui::pos2(40., 40.),
+            button: egui::PointerButton::Secondary,
+            pressed: true,
+            modifiers: Default::default(),
+        });
+        let _ = ctx.run(input, |ctx| {
+            app.update(ctx, &mut eframe::Frame::_new_kittest())
+        });
+        assert!(!app.root.as_ref().unwrap().menu.is_open());
+    }
+
+    #[test]
+    fn finder_opens_separately_while_stdin_waits_for_its_first_path() {
+        use std::{
+            io::{BufReader, Write},
+            os::unix::net::UnixStream,
+        };
+
+        let ctx = egui::Context::default();
+        let (reader, mut producer) = UnixStream::pair().unwrap();
+        let stream = PathStream::start(&ctx, b'\n', move || BufReader::new(reader));
+        let mut app = app(&ctx, None, Some(stream));
+        open("missing.jpg");
+        let initial = draw(&ctx, &mut app, false);
+        assert_eq!(initial.viewport_output.len(), 2);
+
+        producer
+            .write_all(b"tests/images/corners-rotate.png\n")
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let root = draw(&ctx, &mut app, false);
+            if root
+                .shapes
+                .iter()
+                .any(|s| matches!(s.shape, egui::Shape::Mesh(_)))
+            {
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline, "stdin image missing");
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+
+    #[test]
     fn closing_the_initial_cli_window_keeps_finder_alive_until_the_last_close() {
         let ctx = egui::Context::default();
         open("missing.jpg");
-        let mut app = app(&ctx, Some(Session::open("pureviewer.png".into()).unwrap()));
+        let mut app = app(
+            &ctx,
+            Some(Session::open("pureviewer.png".into()).unwrap()),
+            None,
+        );
         let initial = draw(&ctx, &mut app, false);
         assert_eq!(initial.viewport_output.len(), 2);
         let child = *initial
@@ -258,7 +319,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
         let ctx = egui::Context::default();
-        let mut app = app(&ctx, Some(Session::open("missing.jpg".into()).unwrap()));
+        let mut app = app(
+            &ctx,
+            Some(Session::open("missing.jpg".into()).unwrap()),
+            None,
+        );
         app.config.store = Some(store.clone());
         let path = std::path::absolute("tests/images/corners-rotate.png").unwrap();
         open(path.to_str().unwrap());
@@ -330,7 +395,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
         let ctx = egui::Context::default();
-        let mut app = app(&ctx, None);
+        let mut app = app(&ctx, None, None);
         app.config.store = Some(store.clone());
         app.root = Some(app.config.viewer(&ctx, ViewportId::ROOT));
         let root_path = std::path::absolute("tests/images/corners-rotate.png").unwrap();
@@ -390,7 +455,7 @@ mod tests {
     #[test]
     fn command_w_still_closes_a_fullscreen_window_with_background_choices_open() {
         let ctx = egui::Context::default();
-        let mut app = app(&ctx, None);
+        let mut app = app(&ctx, None, None);
         let mut input = egui::RawInput::default();
         input
             .viewports
