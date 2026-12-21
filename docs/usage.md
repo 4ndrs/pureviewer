@@ -53,8 +53,9 @@ selection expands in place. PureViewer visits entries in natural order and
 finishes each subdirectory before moving to the next sibling. It skips hidden
 descendants, descendant directory symlinks and unreadable subdirectories. Explicit files and roots keep their normal behavior, so
 `pview -r cats/ "favorite image.jpg" dogs/` still keeps the explicit image between
-the two trees. Discovery runs in the background. The first image appears when
-discovery finishes.
+the two trees. In Original order, images can appear while discovery continues
+in the background. Each directory is read in full before its entries appear
+in natural order.
 
 In directory or selection mode, press unmodified Right or Enter to advance and Left to
 go back. Navigation wraps at either end. Space and Backspace leave the
@@ -115,8 +116,8 @@ literal, including paths starting with a dash.
 Start with `-g` or `--gallery`, or press `g` while viewing an image.
 A single file gets one cell. Directories and selections keep their usual
 order, including repeated paths. Combine the flags as `-rg` for recursive
-browsing. The grid appears after directory discovery finishes. In Original order,
-piped paths appear as they arrive, even while the producer pauses.
+browsing. In Original order, cells appear during discovery and piped paths
+appear as they arrive, even while the producer pauses.
 
 ```sh
 pview -g cats/ favorite.jpg dogs/

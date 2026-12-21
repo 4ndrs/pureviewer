@@ -125,6 +125,65 @@ fn gallery_only_uploads_visible_cells_and_releases_textures_on_exit() {
 }
 
 #[test]
+fn gallery_keeps_selection_as_sort_requests_change_during_discovery() {
+    use std::{
+        io::{BufReader, Write},
+        os::unix::net::UnixStream,
+    };
+    let (read, mut send) = UnixStream::pair().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(None);
+    v.stdin = Some(path_stream::PathStream::start(&ctx, 0, move || {
+        BufReader::new(read)
+    }));
+    let ready = |v: &mut Viewer, count, sort| {
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            draw(&ctx, v, &[]);
+            if let Ok(Some(s)) = &v.session
+                && s.len() == count
+                && s.sort() == sort
+                && s.pending_since().is_none()
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "order did not settle");
+            std::thread::yield_now();
+        }
+    };
+    send.write_all(b"z\0z\0").unwrap();
+    ready(&mut v, 2, Sort::Original);
+    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    let current = |v: &mut Viewer, sort| {
+        v.session
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .request_sort(sort);
+        draw(&ctx, v, &[]);
+        let s = v.session.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!(s.index(), 1);
+        assert_eq!(s.current(), std::path::Path::new("z"));
+        assert_eq!(s.sort(), sort);
+        assert_eq!(s.pending_since().is_some(), sort != Sort::Original);
+    };
+    current(&mut v, Sort::Shuffle);
+    current(&mut v, Sort::Original);
+    send.write_all(b"b\0").unwrap();
+    ready(&mut v, 3, Sort::Original);
+    current(&mut v, Sort::Oldest);
+    current(&mut v, Sort::Name);
+    send.write_all(b"a\0").unwrap();
+    drop(send);
+    ready(&mut v, 4, Sort::Name);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 3);
+    current(&mut v, Sort::Original);
+}
+
+#[test]
 fn gallery_keeps_position_while_stdin_appends_and_opens_clicked_occurrence() {
     use std::{
         io::{BufReader, Write},
@@ -781,63 +840,4 @@ fn gallery_budget_misses_settle_without_retrying_one_another() {
     }
     draw(&ctx, &mut v, &[Key::ArrowRight, Key::Enter]);
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
-}
-
-#[test]
-fn gallery_keeps_selection_as_sort_requests_change_during_discovery() {
-    use std::{
-        io::{BufReader, Write},
-        os::unix::net::UnixStream,
-    };
-    let (read, mut send) = UnixStream::pair().unwrap();
-    let ctx = egui::Context::default();
-    let mut v = viewer(&ctx, None);
-    v.gallery.visible = true;
-    v.session = Ok(None);
-    v.stdin = Some(path_stream::PathStream::start(&ctx, 0, move || {
-        BufReader::new(read)
-    }));
-    let ready = |v: &mut Viewer, count, sort| {
-        let deadline = Instant::now() + std::time::Duration::from_secs(3);
-        loop {
-            draw(&ctx, v, &[]);
-            if let Ok(Some(s)) = &v.session
-                && s.len() == count
-                && s.sort() == sort
-                && s.pending_since().is_none()
-            {
-                break;
-            }
-            assert!(Instant::now() < deadline, "order did not settle");
-            std::thread::yield_now();
-        }
-    };
-    send.write_all(b"z\0z\0").unwrap();
-    ready(&mut v, 2, Sort::Original);
-    draw(&ctx, &mut v, &[Key::ArrowRight]);
-    let current = |v: &mut Viewer, sort| {
-        v.session
-            .as_mut()
-            .unwrap()
-            .as_mut()
-            .unwrap()
-            .request_sort(sort);
-        draw(&ctx, v, &[]);
-        let s = v.session.as_ref().unwrap().as_ref().unwrap();
-        assert_eq!(s.index(), 1);
-        assert_eq!(s.current(), std::path::Path::new("z"));
-        assert_eq!(s.sort(), sort);
-        assert_eq!(s.pending_since().is_some(), sort != Sort::Original);
-    };
-    current(&mut v, Sort::Shuffle);
-    current(&mut v, Sort::Original);
-    send.write_all(b"b\0").unwrap();
-    ready(&mut v, 3, Sort::Original);
-    current(&mut v, Sort::Oldest);
-    current(&mut v, Sort::Name);
-    send.write_all(b"a\0").unwrap();
-    drop(send);
-    ready(&mut v, 4, Sort::Name);
-    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 3);
-    current(&mut v, Sort::Original);
 }

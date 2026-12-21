@@ -166,12 +166,12 @@ memory but does not guarantee fewer bytes read from a network share.
 
 When launched in image view with a path, the viewer requests a size based on one
 physical display pixel per image pixel, capped at 90% of the monitor's
-width and height. On Wayland, an ordinary single-path launch probes the
+width and height. On Wayland, an ordinary single-file launch probes the
 first advertised output and waits up to 100 ms for image dimensions and
 orientation. If metadata or output information is unavailable in time,
-PureViewer starts with a 480 × 280 logical-pixel fallback. Recursive
-launches open at the fallback size while discovery runs, including when
-the sole input is a file. After the first successful decode, the viewer
+PureViewer starts with a 480 × 280 logical-pixel fallback. Directories,
+selections and recursive launches open at the fallback size while discovery
+runs, including recursive launches where the sole input is a file. After the first successful decode, the viewer
 requests a size for the actual monitor when its size is known. The
 compositor controls the final size and may retain the initial one.
 
@@ -198,7 +198,7 @@ the final window closes.
 
 ### Selection discovery
 
-Finder requests, recursive CLI launches, multiple CLI paths and drops resolve
+Finder requests, CLI paths and drops resolve
 off the UI thread, with up to two discovery workers and one pending request
 per window.
 A replacement can start while one older scan waits on the filesystem. If
@@ -207,8 +207,17 @@ superseded scan stops at its next filesystem boundary and its result is
 discarded. Calls already blocked in the operating system may still delay a
 queued selection until a worker frees up.
 
-Each discovery worker returns one ordered result. It retains discovered
-paths and entries waiting on the traversal stack, with no fixed entry cap.
+In Original order, workers publish the first occurrence immediately and
+then deliver bounded batches. Each directory must be read and naturally
+ordered before traversal can continue through its children. The session
+retains source paths and the worker retains pending entries on the
+traversal stack, with no fixed entry cap.
+
+Global orders wait for discovery to finish. Workers build a permutation of
+source positions and its inverse so returning to Original never revisits the
+filesystem. Time sorting checks modification times once per occurrence,
+including duplicate paths. Original, Name and Shuffle skip those checks.
+
 Recursive traversal rechecks a child directory's type before opening it.
 The walk reflects the filesystem as it reads it, so filtering and opening
 can see different states during concurrent changes. Native Wayland drops
@@ -225,6 +234,8 @@ what shows through. PureViewer leaves those rules to the compositor.
 
 Stdin path reads and shallow directory expansion run on a worker. A directory
 is sorted before its paths are emitted in bounded batches. The viewer drains
-batches within a per-frame path budget, then repaints to continue. With
+batches within a per-frame path budget, then repaints to continue. Only
+Original exposes intermediate results. Other modes buffer the collection
+and start a sorting worker after EOF. With
 neighbor prefetch enabled, the existing neighbor lookup can scan past many
 repeated paths while looking for distinct neighbors in a large selection.

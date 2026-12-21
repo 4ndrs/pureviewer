@@ -131,12 +131,26 @@ pub fn directory_images(
     cancelled: &AtomicBool,
     is_candidate: impl Fn(&Path) -> bool,
 ) -> io::Result<Vec<PathBuf>> {
-    let mut directories = vec![read_entries(root, depth, cancelled, &is_candidate)?.into_iter()];
     let mut images = Vec::new();
+    visit_directory_images(root, depth, cancelled, is_candidate, |path| {
+        images.push(path)
+    })?;
+    Ok(images)
+}
+
+/// Visit images as each naturally ordered directory becomes available.
+pub fn visit_directory_images(
+    root: &Path,
+    depth: Depth,
+    cancelled: &AtomicBool,
+    is_candidate: impl Fn(&Path) -> bool,
+    mut visit: impl FnMut(PathBuf),
+) -> io::Result<()> {
+    let mut directories = vec![read_entries(root, depth, cancelled, &is_candidate)?.into_iter()];
     while let Some(entries) = directories.last_mut() {
         check_cancelled(cancelled)?;
         match entries.next() {
-            Some(Entry::Image(path)) => images.push(path),
+            Some(Entry::Image(path)) => visit(path),
             Some(Entry::Directory(path)) => {
                 // Recheck because a listed directory can be replaced before descent.
                 if fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir())
@@ -150,7 +164,7 @@ pub fn directory_images(
             }
         }
     }
-    Ok(images)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -280,5 +294,47 @@ mod tests {
             vec![sibling]
         };
         assert_eq!(images.unwrap(), expected);
+    }
+
+    #[test]
+    fn original_order_can_display_the_first_image_before_a_slow_subtree() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("1.png");
+        let later = root.path().join("2");
+        fs::create_dir(&later).unwrap();
+        let last = later.join("3.png");
+        fs::write(&first, []).unwrap();
+        fs::write(&last, []).unwrap();
+        let (sender, received) = std::sync::mpsc::channel();
+        let (release, stalled) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            visit_directory_images(
+                root.path(),
+                Depth::Recursive,
+                &AtomicBool::new(false),
+                |path| {
+                    if path.starts_with(&later) {
+                        stalled.recv().unwrap();
+                    }
+                    true
+                },
+                |path| sender.send(path).unwrap(),
+            )
+            .unwrap();
+        });
+        assert_eq!(
+            received
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .unwrap(),
+            first
+        );
+        release.send(()).unwrap();
+        assert_eq!(
+            received
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .unwrap(),
+            last
+        );
+        worker.join().unwrap();
     }
 }

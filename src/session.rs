@@ -21,18 +21,6 @@ fn check_discovery(path: &Path, cancelled: &AtomicBool) -> Result<(), LoadError>
     Ok(())
 }
 
-fn directory_images(
-    path: &Path,
-    depth: Depth,
-    cancelled: &AtomicBool,
-) -> Result<Vec<PathBuf>, LoadError> {
-    let discovered = pureviewer::discovery::directory_images(path, depth, cancelled, |file| {
-        crate::loading::is_candidate(file, cancelled)
-    });
-    check_discovery(path, cancelled)?;
-    discovered.map_err(|_| LoadError::new(path, "Could not read directory"))
-}
-
 pub struct Session {
     images: Arc<Vec<PathBuf>>,
     order: Order,
@@ -59,22 +47,36 @@ impl SelectionEntries {
         if !path.is_dir() {
             return Ok(Self(vec![(path, None)]));
         }
-        Self::directory(path, depth, keep_directory_errors, cancelled)
+        let mut entries = Self::default();
+        Self::visit_directory(path, depth, keep_directory_errors, cancelled, |entry| {
+            entries.0.push(entry)
+        })?;
+        Ok(entries)
     }
 
-    fn directory(
+    fn visit_directory(
         path: PathBuf,
         depth: Depth,
         keep_directory_errors: bool,
         cancelled: &AtomicBool,
-    ) -> Result<Self, LoadError> {
-        let images = directory_images(&path, depth, cancelled);
+        mut visit: impl FnMut((PathBuf, Option<LoadError>)),
+    ) -> Result<(), LoadError> {
+        let discovery = pureviewer::discovery::visit_directory_images(
+            &path,
+            depth,
+            cancelled,
+            |file| crate::loading::is_candidate(file, cancelled),
+            |image| visit((image, None)),
+        );
         check_discovery(&path, cancelled)?;
-        match images {
-            Ok(images) => Ok(Self(images.into_iter().map(|path| (path, None)).collect())),
-            Err(error) if keep_directory_errors => Ok(Self(vec![(path, Some(error))])),
-            Err(error) => Err(error),
+        if discovery.is_err() {
+            let error = LoadError::new(&path, "Could not read directory");
+            if !keep_directory_errors {
+                return Err(error);
+            }
+            visit((path, Some(error)));
         }
+        Ok(())
     }
 
     pub fn len(&self) -> usize {
@@ -148,35 +150,63 @@ impl OpenPaths {
         self.open_with_store(cancelled, None)
     }
 
-    pub fn open_with_store(
+    #[cfg(test)]
+    fn open_with_store(
         self,
         cancelled: &AtomicBool,
         store: Option<&Store>,
     ) -> Result<Session, LoadError> {
+        self.discover(cancelled, store, None).map(Option::unwrap)
+    }
+
+    /// Original can publish batches as we walk. Global orders return one complete session.
+    pub fn discover(
+        self,
+        cancelled: &AtomicBool,
+        store: Option<&Store>,
+        mut publish: Option<&mut dyn FnMut(SelectionEntries)>,
+    ) -> Result<Option<Session>, LoadError> {
         let selection = !self.remaining.is_empty();
         let mut entries = SelectionEntries::default();
         let mut sort = self.sort.unwrap_or_default();
+        let mut published = false;
         for path in std::iter::once(self.first.clone()).chain(self.remaining) {
             check_discovery(&path, cancelled)?;
-            if !path.is_dir() {
-                entries.0.push((path, None));
-                continue;
-            }
-            if !selection
+            let directory = path.is_dir();
+            if directory
+                && !selection
                 && self.sort.is_none()
                 && let Some(prefs) = store.and_then(|store| store.read().ok())
             {
                 sort = prefs.directory_sort;
             }
-            entries
-                .0
-                .extend(SelectionEntries::directory(path, self.depth, selection, cancelled)?.0);
+            let mut add = |entry| {
+                entries.0.push(entry);
+                if sort == Sort::Original
+                    && let Some(send) = &mut publish
+                    && (!published || entries.len() >= 32)
+                {
+                    send(std::mem::take(&mut entries));
+                    published = true;
+                }
+            };
+            if directory {
+                SelectionEntries::visit_directory(path, self.depth, selection, cancelled, add)?;
+            } else {
+                add((path, None));
+            }
+        }
+        if published {
+            if entries.len() > 0 {
+                publish.unwrap()(entries);
+            }
+            return Ok(None);
         }
         let mut session = entries
             .into_session()
             .ok_or_else(|| LoadError::new(&self.first, "No supported images in directory"))?;
         session.order = Order::build(&session.images, sort, cancelled);
-        Ok(session)
+        Ok(Some(session))
     }
 }
 

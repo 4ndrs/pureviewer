@@ -39,7 +39,7 @@ chooses a random order. All four wait for the full input.
 | --- | --- |
 | `find . -type f -print0` &#124; `pview -g -0 -` | Append results in input order as they arrive. |
 | `find . -type f -print0` &#124; `pview -g -0 --sort newest -` | Wait for EOF and modification times. |
-| `pview -rg --sort original .` | Follow the normal traversal order. |
+| `pview -rg --sort original .` | Show results during traversal in the original order. |
 | `pview -rg --sort newest .` | Wait for the full tree and modification times. |
 | `pview --sort newest cats/ dogs/ birds/` | Sort all three folders together before displaying the first image. |
 

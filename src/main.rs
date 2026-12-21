@@ -309,6 +309,7 @@ impl Viewer {
         if let Some(paths) = OpenPaths::from_drop(&files) {
             self.gallery.close(ctx);
             self.stdin = None;
+            self.session = Ok(None);
             self.opening.submit(paths, ctx);
             self.menu = Default::default();
             self.background.dismiss();
@@ -392,7 +393,7 @@ impl Viewer {
             }
         }
 
-        let mut requested_at = self.opening.started_at();
+        let mut requested_at = self.opening.started_at().filter(|_| self.initial_load);
         let mut appended = false;
         if let Some(stdin) = &mut self.stdin {
             if self.initial_load {
@@ -405,10 +406,10 @@ impl Viewer {
                 return placeholder::waiting(ctx, stdin.started_at());
             }
         }
-        if let Some(result) = self.opening.poll(ctx) {
-            self.session = result.map(Some);
-        }
-        if let Some(started_at) = self.opening.started_at() {
+        appended |= self.opening.update(ctx, &mut self.session);
+        if matches!(self.session, Ok(None))
+            && let Some(started_at) = self.opening.started_at()
+        {
             self.loader.poll(ctx, Instant::now());
             return placeholder::waiting(ctx, started_at);
         }
@@ -442,7 +443,10 @@ impl Viewer {
                 return placeholder::show(ctx, error);
             }
         };
-        if session.update_sort(ctx, self.stdin.is_some()) {
+        if session.update_sort(
+            ctx,
+            self.stdin.is_some() || self.opening.started_at().is_some(),
+        ) {
             self.gallery.reveal();
             appended = true;
         }
