@@ -113,14 +113,20 @@ impl Hud {
                                     ui.add(label)
                                 };
                                 if shortened && interactive {
-                                    response.clone().on_hover_ui(|ui| {
-                                        ui.set_max_width(360.);
-                                        ui.add(
-                                            egui::Label::new(full.as_ref())
-                                                .wrap()
-                                                .selectable(false),
-                                        );
-                                    });
+                                    let margins =
+                                        egui::Frame::popup(&ctx.style()).total_margin().sum();
+                                    let width = (ctx.content_rect().width() - margins.x - 2.)
+                                        .clamp(1., 360.);
+                                    egui::Tooltip::for_enabled(&response)
+                                        .width(width)
+                                        .show(|ui| {
+                                            ui.set_max_width(width);
+                                            ui.add(
+                                                egui::Label::new(full.as_ref())
+                                                    .wrap()
+                                                    .selectable(false),
+                                            );
+                                        });
                                 }
                                 if let Some(path) = clipboard {
                                     if response.clicked() {
@@ -171,7 +177,7 @@ mod tests {
 
     #[test]
     fn hud_wraps_at_window_corner_and_copies_without_changing_view() {
-        let path = "/Volumes/Pictures/album of summer images/a holiday with long directory names/another even longer nested folder/été avec des amis.png";
+        let path = "/Volumes/Pictures/album of summer images/averylongdirectorysegmentwithoutanyspacesthatmustwrapinsidethedesktopwindow/another even longer nested folder/été avec des amis.png";
         let info = ImageMetadata {
             absolute_path: Some(path.into()),
             format: Some("PNG"),
@@ -183,14 +189,18 @@ mod tests {
         };
         let window = Rect::from_min_size(Pos2::ZERO, vec2(200., 370.));
         let ctx = Context::default();
+        ctx.style_mut(|style| style.interaction.tooltip_delay = 0.);
+        let mut time = 0.;
         let mut hud = Hud::default();
         let mut menu = crate::menu::Menu::default();
         let mut view = crate::view::View::default();
         let mut draw = |events| {
+            time += 0.1;
             let mut view_rect = Rect::NOTHING;
             let output = ctx.run(
                 RawInput {
                     screen_rect: Some(window),
+                    time: Some(time),
                     events,
                     ..Default::default()
                 },
@@ -226,6 +236,21 @@ mod tests {
         assert!(window.contains_rect(bounds));
         assert!(bounds.left() < 24. && bounds.bottom() > window.bottom() - 45.);
         let pointer = bounds.left_top() + vec2(12., 3.);
+        draw(vec![Event::PointerMoved(pointer)]);
+        draw(vec![]);
+        draw(vec![]);
+        let tooltip = draw(vec![])
+            .0
+            .shapes
+            .into_iter()
+            .find_map(|s| match s.shape {
+                Shape::Text(text) if text.galley.text() == path => Some(text),
+                _ => None,
+            })
+            .expect("full path tooltip");
+        let tooltip_bounds = tooltip.visual_bounding_rect();
+        assert!(window.contains_rect(tooltip_bounds), "{tooltip_bounds:?}");
+        assert!(tooltip.galley.rows.len() > 2);
         let click = |pressed| Event::PointerButton {
             pos: pointer,
             button: PointerButton::Primary,
