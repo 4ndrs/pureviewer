@@ -40,7 +40,7 @@ version=$(cd "$repo" && cargo metadata --locked --no-deps --format-version 1 | p
 expect CFBundleShortVersionString "$version"
 expect CFBundleVersion "$version"
 test -x "$executable"
-lipo -verify_arch "$(uname -m)" "$executable"
+lipo "$executable" -verify_arch "$(uname -m)"
 "$executable" --help > "$scratch/help.txt"
 grep -q '^Usage: pureviewer' "$scratch/help.txt"
 iconutil -c iconset "$bundle/Contents/Resources/PureViewer.icns" -o "$scratch/check.iconset"
