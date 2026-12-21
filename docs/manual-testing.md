@@ -112,6 +112,11 @@ for release-candidate results.
    oversized images. Record peak memory and responsiveness. Toggle views,
    replace the session by dropping a file, and quit while work is pending.
    Check for stale results, missing retries and delays after a share recovers.
+6. In a floating gallery window, hold Command on macOS or Alt on Linux
+   and left-drag from a thumbnail, then from blank space. The window should
+   move both times. Release the modifier before the button and verify the
+   gallery stays open with the same selection. Ordinary drags in both areas
+   should leave the window in place. A plain click should open a thumbnail.
 
 ## Window, zoom, and context menu
 

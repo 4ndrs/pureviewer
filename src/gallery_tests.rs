@@ -420,3 +420,63 @@ fn gallery_platform_scroll_shortcut_changes_the_saved_size() {
     drop(v);
     assert_eq!(store.read().unwrap().thumbnail_size, 192);
 }
+
+#[test]
+fn gallery_moves_window_only_on_platform_modified_press_and_never_opens_on_release() {
+    use egui::{Modifiers, PointerButton};
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    let modifier = if cfg!(target_os = "macos") {
+        Modifiers::MAC_CMD | Modifiers::COMMAND
+    } else {
+        Modifiers::ALT
+    };
+    let tile = egui::pos2(350., 120.);
+    let blank = egui::pos2(10., 120.);
+    let button = |pos, pressed, modifiers| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers,
+    };
+    let frame = |v: &mut Viewer, events| {
+        let input = egui::RawInput {
+            events,
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(600., 256.),
+            )),
+            ..Default::default()
+        };
+        let out = ctx.run(input, |ctx| v.draw(ctx, None));
+        out.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::StartDrag)
+    };
+    for pos in [tile, blank] {
+        assert!(frame(&mut v, vec![button(pos, true, modifier)]));
+        assert!(!frame(&mut v, vec![button(pos, false, Modifiers::NONE)]));
+        assert!(v.gallery.visible);
+        let end = pos + egui::vec2(20., 0.);
+        assert!(!frame(&mut v, vec![button(pos, true, Modifiers::NONE)]));
+        assert!(!frame(
+            &mut v,
+            vec![
+                Event::PointerMoved(end),
+                button(end, false, Modifiers::NONE)
+            ]
+        ));
+        assert!(v.gallery.visible);
+    }
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
+    assert!(!frame(
+        &mut v,
+        vec![
+            button(tile, true, Modifiers::NONE),
+            button(tile, false, Modifiers::NONE)
+        ]
+    ));
+    assert!(!v.gallery.visible);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
+}

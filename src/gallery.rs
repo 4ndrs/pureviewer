@@ -83,6 +83,7 @@ pub struct Gallery {
     wheel: f32,
     offset: f32,
     viewport: Vec2,
+    window_drag: bool,
 }
 
 impl Gallery {
@@ -110,6 +111,7 @@ impl Gallery {
             wheel: 0.,
             offset: 0.,
             viewport: Vec2::ZERO,
+            window_drag: false,
         }
     }
 
@@ -230,6 +232,39 @@ impl Gallery {
         reveal
     }
 
+    fn click(&mut self, ctx: &egui::Context) -> Option<egui::Pos2> {
+        // Native window moves need the original press. Remember its modifier even
+        // if the user lets go of the key first or the OS consumes the release.
+        let mut start_drag = false;
+        let click = ctx.input(|input| {
+            for event in &input.events {
+                if let Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } = event
+                {
+                    self.window_drag = if cfg!(target_os = "macos") {
+                        modifiers.mac_cmd
+                    } else {
+                        modifiers.alt
+                    };
+                    start_drag |= self.window_drag;
+                }
+            }
+            if input.pointer.primary_clicked() && !self.window_drag {
+                input.pointer.interact_pos()
+            } else {
+                None
+            }
+        });
+        if start_drag {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        click
+    }
+
     pub fn draw(&mut self, ctx: &egui::Context, session: &mut Session, draining: bool) {
         self.resize(ctx);
         let window = ctx.content_rect();
@@ -240,13 +275,7 @@ impl Gallery {
             return;
         }
         let visible = grid.rows(session, &mut self.offset, reveal);
-        let click = ctx.input(|i| {
-            i.pointer
-                .primary_clicked()
-                .then(|| i.pointer.interact_pos())
-                .flatten()
-        });
-        if let Some(pos) = click
+        if let Some(pos) = self.click(ctx)
             && let Some(n) = visible
                 .clone()
                 .find(|&n| grid.cell(n, self.offset).contains(pos))
