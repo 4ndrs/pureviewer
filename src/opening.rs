@@ -133,10 +133,11 @@ mod tests {
             }],
             ..Opening::default()
         };
-        let latest = OpenPaths {
-            first: "local.png".into(),
-            remaining: vec![],
-        };
+        let latest = OpenPaths::new(
+            "local.png".into(),
+            vec![],
+            pureviewer::discovery::Depth::Shallow,
+        );
         opening.submit(latest, &ctx);
 
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -154,6 +155,36 @@ mod tests {
 
         stalled.send(Session::open("stale.png".into())).unwrap();
         assert!(opening.poll(&ctx).is_none());
+    }
+
+    #[test]
+    fn one_recursive_root_discovers_its_nested_images_in_the_opening_worker() {
+        let root = tempfile::tempdir().unwrap();
+        let nested = root.path().join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        let image = nested.join("image.png");
+        std::fs::copy("tests/images/red.png", &image).unwrap();
+
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        opening.submit(
+            OpenPaths::new(
+                root.path().to_owned(),
+                vec![],
+                pureviewer::discovery::Depth::Recursive,
+            ),
+            &ctx,
+        );
+        assert!(opening.started_at().is_some());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let selected = loop {
+            if let Some(result) = opening.poll(&ctx) {
+                break result.unwrap();
+            }
+            assert!(Instant::now() < deadline, "recursive discovery stalled");
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert_eq!(selected.current(), image);
     }
 
     #[test]

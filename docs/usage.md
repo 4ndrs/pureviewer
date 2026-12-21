@@ -47,6 +47,15 @@ keep each occurrence. Empty directories are skipped. Unavailable entries keep
 their place with an error placeholder. If every selected directory is empty,
 the viewer shows the empty-directory explanation.
 
+Use `pview -r ~/Pictures` or `pview --recursive ~/Pictures` to include nested
+images. A single directory still opens in directory mode. Each directory in a
+selection expands in place. PureViewer visits entries in natural order and
+finishes each subdirectory before moving to the next sibling. It skips hidden
+descendants, descendant directory symlinks and unreadable subdirectories. Explicit files and roots keep their normal behavior, so
+`pview -r cats/ "favorite image.jpg" dogs/` still keeps the explicit image between
+the two trees. Discovery runs in the background. The first image appears when
+discovery finishes.
+
 In directory or selection mode, press unmodified Right or Enter to advance and Left to
 go back. Navigation wraps at either end. Space and Backspace leave the
 current image in place. Changing images resets manual zoom and pan.
@@ -110,6 +119,11 @@ A missing, unreadable, unsupported, corrupt, or oversized image shows an
 error placeholder with a broken-image symbol, a reason, and the filename.
 Empty or unreadable directories also report a reason. Window controls stay
 available, and you can navigate past failed entries in a directory or selection.
+
+When a supported JPEG or PNG exceeds the memory budget or texture size limit,
+PureViewer can display a reduced image. File Info labels the result and shows
+its displayed and original dimensions. The reduced image is the final result
+for that open.
 
 ## About PureViewer
 

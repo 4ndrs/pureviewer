@@ -1,6 +1,7 @@
 use crate::loading::LoadError;
 use crate::rotation::{Rotation, Turn};
 use eframe::egui::{self, Key};
+use pureviewer::discovery::Depth;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -9,19 +10,6 @@ use std::{
 
 static NEXT_ORDER: AtomicU64 = AtomicU64::new(0);
 
-// Compare digit runs by significant length and digits without parsing an integer.
-fn parts(name: &[u8]) -> impl Iterator<Item = (u8, usize, &[u8])> {
-    name.chunk_by(|a, b| a.is_ascii_digit() && b.is_ascii_digit())
-        .map(|part| {
-            if part[0].is_ascii_digit() {
-                let start = part.iter().position(|b| *b != b'0').unwrap_or(part.len());
-                (b'0', part.len() - start, &part[start..])
-            } else {
-                (part[0], 0, part)
-            }
-        })
-}
-
 fn check_discovery(path: &Path, cancelled: &AtomicBool) -> Result<(), LoadError> {
     if cancelled.load(Ordering::Relaxed) {
         return Err(LoadError::new(path, "Selection cancelled"));
@@ -29,35 +17,16 @@ fn check_discovery(path: &Path, cancelled: &AtomicBool) -> Result<(), LoadError>
     Ok(())
 }
 
-fn directory_images(path: &Path, cancelled: &AtomicBool) -> Result<Vec<PathBuf>, LoadError> {
-    let unreadable = |_| LoadError::new(path, "Could not read directory");
-    check_discovery(path, cancelled)?;
-    let mut entries = std::fs::read_dir(path).map_err(unreadable)?;
-    let mut images = Vec::new();
-    loop {
-        check_discovery(path, cancelled)?;
-        let Some(entry) = entries.next() else {
-            break;
-        };
-        let file = entry.map_err(unreadable)?.path();
-        check_discovery(path, cancelled)?;
-        if !file
-            .file_name()
-            .unwrap()
-            .as_encoded_bytes()
-            .starts_with(b".")
-            && file.is_file()
-            && crate::loading::is_candidate(&file, cancelled)
-        {
-            images.push(file);
-        }
-    }
-    images.sort_unstable_by(|a, b| {
-        let left = a.file_name().unwrap().as_encoded_bytes();
-        let right = b.file_name().unwrap().as_encoded_bytes();
-        parts(left).cmp(parts(right)).then_with(|| left.cmp(right))
+fn directory_images(
+    path: &Path,
+    depth: Depth,
+    cancelled: &AtomicBool,
+) -> Result<Vec<PathBuf>, LoadError> {
+    let discovered = pureviewer::discovery::directory_images(path, depth, cancelled, |file| {
+        crate::loading::is_candidate(file, cancelled)
     });
-    Ok(images)
+    check_discovery(path, cancelled)?;
+    discovered.map_err(|_| LoadError::new(path, "Could not read directory"))
 }
 
 pub struct Session {
@@ -69,21 +38,31 @@ pub struct Session {
     unreadable_directories: HashMap<PathBuf, LoadError>,
 }
 
+#[derive(Debug, PartialEq)]
 pub struct OpenPaths {
     pub first: PathBuf,
-    pub remaining: Vec<PathBuf>,
+    remaining: Vec<PathBuf>,
+    depth: Depth,
 }
 
 impl OpenPaths {
+    pub fn new(first: PathBuf, remaining: Vec<PathBuf>, depth: Depth) -> Self {
+        Self {
+            first,
+            remaining,
+            depth,
+        }
+    }
+
     pub fn from_drop(files: &[egui::DroppedFile]) -> Option<Self> {
         let mut paths = files.iter().map(|file| file.path.clone());
         let first = paths.next().flatten()?;
         let remaining = paths.collect::<Option<_>>()?;
-        Some(Self { first, remaining })
+        Some(Self::new(first, remaining, Depth::Shallow))
     }
 
     pub fn open(self, cancelled: &AtomicBool) -> Result<Session, LoadError> {
-        Session::open_paths(self.first, self.remaining, cancelled)
+        Session::open_paths(self.first, self.remaining, self.depth, cancelled)
     }
 }
 
@@ -101,12 +80,13 @@ fn replace_from_drop(
 
 impl Session {
     pub fn open(path: PathBuf) -> Result<Self, LoadError> {
-        Self::open_paths(path, Vec::new(), &AtomicBool::new(false))
+        Self::open_paths(path, Vec::new(), Depth::Shallow, &AtomicBool::new(false))
     }
 
     fn open_paths(
         first: PathBuf,
         remaining: Vec<PathBuf>,
+        depth: Depth,
         cancelled: &AtomicBool,
     ) -> Result<Self, LoadError> {
         let selection = !remaining.is_empty();
@@ -115,7 +95,7 @@ impl Session {
         for path in std::iter::once(first.clone()).chain(remaining) {
             check_discovery(&path, cancelled)?;
             if path.is_dir() {
-                let files = directory_images(&path, cancelled);
+                let files = directory_images(&path, depth, cancelled);
                 check_discovery(&path, cancelled)?;
                 match files {
                     Ok(files) => images.extend(files),
@@ -621,19 +601,17 @@ mod tests {
         fs::create_dir(&also_empty).unwrap();
         fs::copy("tests/images/red.png", &valid).unwrap();
 
-        let error = OpenPaths {
-            first: empty.clone(),
-            remaining: vec![also_empty],
-        }
-        .open(&AtomicBool::new(false))
-        .err()
-        .unwrap();
+        let error = OpenPaths::new(empty.clone(), vec![also_empty], Depth::Shallow)
+            .open(&AtomicBool::new(false))
+            .err()
+            .unwrap();
         assert_eq!(error.reason, "No supported images in directory");
 
-        let mut session = OpenPaths {
-            first: empty,
-            remaining: vec![missing.clone(), corrupt.clone(), valid.clone()],
-        }
+        let mut session = OpenPaths::new(
+            empty,
+            vec![missing.clone(), corrupt.clone(), valid.clone()],
+            Depth::Shallow,
+        )
         .open(&AtomicBool::new(false))
         .unwrap();
         assert_eq!(session.current(), missing);
@@ -652,6 +630,64 @@ mod tests {
     }
 
     #[test]
+    fn recursive_selection_expands_each_root_in_place_and_keeps_explicit_files() {
+        let dir = Directory::new(&[]);
+        let a = dir.0.join("a");
+        let b = dir.0.join("b");
+        let empty = dir.0.join("empty");
+        for folder in [&a, &b, &empty] {
+            fs::create_dir(folder).unwrap();
+        }
+        let nested = a.join("2");
+        fs::create_dir(&nested).unwrap();
+        let explicit = dir.0.join(".explicit.png");
+        let a_nested = nested.join("3.png");
+        let a_shallow = a.join("10.png");
+        let b_image = b.join("1.png");
+        for image in [&a_nested, &a_shallow, &b_image, &explicit] {
+            fs::copy("tests/images/red.png", image).unwrap();
+        }
+
+        let paths = OpenPaths::new(
+            a.clone(),
+            vec![explicit.clone(), empty, b, explicit.clone()],
+            Depth::Recursive,
+        );
+        let mut session = paths.open(&AtomicBool::new(false)).unwrap();
+        for path in [
+            &a_nested, &a_shallow, &explicit, &b_image, &explicit, &a_nested,
+        ] {
+            assert_eq!(session.current(), path);
+            assert!(session.navigate(Key::ArrowRight));
+        }
+
+        let mut shallow = Session::open(a).unwrap();
+        assert_eq!(shallow.current(), a_shallow);
+        assert!(!shallow.navigate(Key::ArrowRight));
+        let mut one_image = OpenPaths::new(explicit.clone(), vec![], Depth::Recursive)
+            .open(&AtomicBool::new(false))
+            .unwrap();
+        assert_eq!(one_image.current(), explicit);
+        assert!(!one_image.navigate(Key::ArrowRight));
+    }
+
+    #[test]
+    fn recursive_selection_reports_empty_when_no_eligible_images_are_found() {
+        let dir = Directory::new(&[]);
+        let nested = dir.0.join("nested");
+        fs::create_dir(&nested).unwrap();
+        fs::write(nested.join("notes.txt"), "not an image").unwrap();
+        fs::copy("tests/images/red.png", nested.join(".hidden.png")).unwrap();
+
+        let result =
+            OpenPaths::new(dir.0.clone(), vec![], Depth::Recursive).open(&AtomicBool::new(false));
+        assert_eq!(
+            result.err().unwrap().reason,
+            "No supported images in directory"
+        );
+    }
+
+    #[test]
     fn unreadable_directory_keeps_its_position_and_has_a_directory_error() {
         use std::os::unix::fs::PermissionsExt;
 
@@ -660,11 +696,8 @@ mod tests {
         fs::create_dir(&blocked).unwrap();
         fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
         let next = dir.0.join("next.png");
-        let result = OpenPaths {
-            first: blocked.clone(),
-            remaining: vec![next.clone()],
-        }
-        .open(&AtomicBool::new(false));
+        let result = OpenPaths::new(blocked.clone(), vec![next.clone()], Depth::Shallow)
+            .open(&AtomicBool::new(false));
         let can_read = fs::read_dir(&blocked).is_ok();
         fs::set_permissions(&blocked, fs::Permissions::from_mode(0o700)).unwrap();
         let mut session = result.unwrap();

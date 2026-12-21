@@ -104,7 +104,7 @@ impl eframe::App for Windows {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{OpenPaths, ViewerConfig, memory, session::Session};
+    use crate::{Depth, OpenPaths, ViewerConfig, memory, session::Session};
     use eframe::{
         App,
         egui::{self, ViewportCommand, ViewportId},
@@ -114,7 +114,8 @@ mod tests {
         ctx.set_embed_viewports(false);
         let config = ViewerConfig {
             store: None,
-            budget: memory::Budget::new(1024 * 1024),
+            // PNG decoder scratch alone requires over 1 MiB.
+            budget: memory::Budget::new(2 << 20),
             prefetch: [0; 2],
             alpha: false,
         };
@@ -139,10 +140,7 @@ mod tests {
     }
 
     fn open(path: &str) {
-        crate::finder::enqueue(OpenPaths {
-            first: path.into(),
-            remaining: vec![],
-        });
+        crate::finder::enqueue(OpenPaths::new(path.into(), vec![], Depth::Shallow));
     }
 
     #[test]

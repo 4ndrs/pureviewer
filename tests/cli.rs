@@ -7,15 +7,19 @@ fn explicit_help_prints_usage_and_exits() {
         .output()
         .unwrap();
     assert!(output.status.success());
-    assert_eq!(
-        output.stdout,
-        b"Usage: pureviewer [image-or-directory ...]\n"
-    );
+    let help = String::from_utf8_lossy(&output.stdout);
+    assert!(help.contains("Usage: pureviewer"));
+    assert!(help.contains("-r|--recursive"));
 }
 
 #[test]
 fn invalid_arguments_report_usage() {
-    for args in [vec!["a", "--help"], vec!["--invalid"]] {
+    for args in [
+        vec!["a", "--help"],
+        vec!["--invalid"],
+        vec!["-r"],
+        vec!["--recursive"],
+    ] {
         let output = Command::new(env!("CARGO_BIN_EXE_pureviewer"))
             .args(args)
             .output()

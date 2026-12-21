@@ -76,6 +76,13 @@ for release-candidate results.
    yellow comes before or after the two images from the directory.
    Repeat the drop onto a fresh empty window.
 
+9. Open a directory with `pview -r path/to/directory` containing `2/photo.png`
+   and `10.png`. Confirm that `2/photo.png` is first and that a plain launch of
+   the same directory opens only its directly contained images. On a slow
+   mounted share, drop a local file or close the viewer while recursive
+   discovery is pending. Late discovery results should leave the replacement
+   image alone.
+
 ## Window, zoom, and context menu
 
 1. Open a bright, opaque image against a dark desktop. Compare initial
@@ -199,6 +206,21 @@ distinct fixtures, including a corrupt image.
    and misses, loading cues, process memory, and I/O where observable.
    Report local and mounted fixtures on each host and first and repeat
    passes separately.
+
+## Reduced images
+
+1. In a separate test profile, set `memory_budget_mib = 32` in
+   [preferences](usage.md#preferences). Prepare a directory containing a
+   4096 × 3072 baseline JPEG, a noninterlaced PNG of the same size, and a
+   small reference image. Use distinct corners to make orientation visible.
+2. Open the directory and press `i` if File Info is hidden. For each large
+   file, expect **Reduced**, smaller displayed dimensions and the original
+   4096 × 3072 dimensions. Check that the corners stay in place as you zoom
+   and pan. The small image should have no reduction label.
+3. Navigate quickly to the small image during loading. It should remain
+   current. Restart with the default 512 MiB budget on a device that can
+   display 4096 × 3072 textures. Both large images should now appear at full
+   resolution without a reduction label.
 
 ## HEIC and HEIF
 
