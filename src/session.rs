@@ -121,11 +121,23 @@ impl Session {
             unreadable_directories,
         })
     }
+
     pub fn current(&self) -> &Path {
         &self.images[self.index]
     }
     pub fn current_open_error(&self) -> Option<&LoadError> {
         self.unreadable_directories.get(self.current())
+    }
+
+    pub fn single_file(path: PathBuf) -> Self {
+        Self {
+            images: vec![path],
+            index: 0,
+            order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),
+            view: Default::default(),
+            rotations: HashMap::new(),
+            unreadable_directories: HashMap::new(),
+        }
     }
 
     pub fn rotation(&self) -> Rotation {

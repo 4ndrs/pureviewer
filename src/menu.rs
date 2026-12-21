@@ -7,6 +7,7 @@ pub struct Menu {
     position: Option<egui::Pos2>,
     selected: usize,
     options_open: bool,
+    option_selected: usize,
     about: Option<about::About>,
 }
 
@@ -18,6 +19,8 @@ pub enum Action {
     Fullscreen,
     Background,
     ToggleFileInfo,
+    ToggleHistory,
+    ClearHistory,
     About,
     Close,
 }
@@ -38,7 +41,18 @@ impl Menu {
         self.about = Some(about::About::new(ctx));
         ctx.request_repaint();
     }
+    #[cfg(test)]
     pub fn show(&mut self, ctx: &Context, show_file_info: bool) -> Option<Action> {
+        self.show_with_history(ctx, show_file_info, true, false)
+    }
+
+    pub fn show_with_history(
+        &mut self,
+        ctx: &Context,
+        show_file_info: bool,
+        history_enabled: bool,
+        empty: bool,
+    ) -> Option<Action> {
         if let Some(about) = &self.about {
             if !about.show(ctx) {
                 self.about = None;
@@ -77,6 +91,21 @@ impl Menu {
                 true,
             ),
         ];
+        let items = if empty { &items[6..] } else { &items[..] };
+        let options = [
+            (
+                Action::ToggleFileInfo,
+                "Show File Info",
+                Some(show_file_info),
+            ),
+            (
+                Action::ToggleHistory,
+                "Remember Recent Images",
+                Some(history_enabled),
+            ),
+            (Action::ClearHistory, "Clear Recent Images", None),
+        ];
+        let options = if empty { &options[1..] } else { &options[..] };
         if let Some(pos) = ctx.input(|i| {
             i.events.iter().find_map(|e| match e {
                 egui::Event::PointerButton {
@@ -88,12 +117,18 @@ impl Menu {
                 _ => None,
             })
         }) {
+            // A secondary click can arrive before the window receives focus.
+            if !ctx.input(|i| i.focused) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
             self.position = Some(pos);
             self.selected = 0;
             self.options_open = false;
+            self.option_selected = 0;
         }
         let Some(pos) = self.position else {
-            return (!ctx.wants_keyboard_input()
+            return (!empty
+                && !ctx.wants_keyboard_input()
                 && !egui::Popup::is_any_open(ctx)
                 && ctx.memory(|m| m.top_modal_layer().is_none())
                 && ctx.input(|i| {
@@ -105,11 +140,15 @@ impl Menu {
                 }))
             .then_some(Action::ToggleFileInfo);
         };
+        self.selected = self.selected.min(items.len() - 1);
+        self.option_selected = self.option_selected.min(options.len() - 1);
         let mut action = None;
         let mut moved = false;
         let was_in_options = self.options_open;
-        let mut dismiss =
-            ctx.input(|i| !i.focused || (!was_in_options && i.key_pressed(Key::Escape)));
+        let mut dismiss = ctx.input(|i| {
+            i.events.contains(&egui::Event::WindowFocused(false))
+                || (!was_in_options && i.key_pressed(Key::Escape))
+        });
         // The viewer reads raw events after this, including on the dismissal frame.
         ctx.input_mut(|i| {
             for event in &i.events {
@@ -120,9 +159,17 @@ impl Menu {
                     if self.options_open {
                         match key {
                             Key::Escape | Key::ArrowLeft => self.options_open = false,
-                            Key::Enter => action = Some(Action::ToggleFileInfo),
+                            Key::ArrowUp => {
+                                self.option_selected =
+                                    (self.option_selected + options.len() - 1) % options.len();
+                            }
+                            Key::ArrowDown => {
+                                self.option_selected = (self.option_selected + 1) % options.len();
+                            }
+                            Key::Enter => action = Some(options[self.option_selected].0),
                             _ => continue,
                         }
+                        moved = true;
                         break;
                     }
                     match key {
@@ -132,6 +179,7 @@ impl Menu {
                         Key::ArrowDown => self.selected = (self.selected + 1) % items.len(),
                         Key::Enter | Key::ArrowRight if items[self.selected].0.is_none() => {
                             self.options_open = true;
+                            self.option_selected = 0;
                             break;
                         }
                         Key::Enter => {
@@ -191,6 +239,7 @@ impl Menu {
                                     if item.is_none() {
                                         self.selected = n;
                                         self.options_open = !self.options_open;
+                                        self.option_selected = 0;
                                     } else {
                                         action = item;
                                     }
@@ -209,27 +258,66 @@ impl Menu {
             } else {
                 area.response.rect.left() - width - 16.
             };
-            let options = egui::Area::new("viewer options submenu".into())
+            let submenu = egui::Area::new("viewer options submenu".into())
                 .order(egui::Order::Foreground)
                 .fixed_pos(egui::pos2(popup_left, anchor.top()))
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
-                        let mut checked = show_file_info;
-                        ui.visuals_mut().widgets.inactive.weak_bg_fill =
-                            ui.visuals().selection.bg_fill;
-                        if ui
-                            .add_sized(
-                                [width, 22.],
-                                egui::Checkbox::new(&mut checked, "Show File Info"),
-                            )
-                            .on_hover_text("I")
-                            .changed()
-                        {
-                            action = Some(Action::ToggleFileInfo);
-                        }
+                        ui.set_width(width);
+                        ui.set_max_height(size.y);
+                        egui::ScrollArea::vertical()
+                            .min_scrolled_height(1.)
+                            .show(ui, |ui| {
+                                for (index, (choice, label, check)) in
+                                    options.iter().copied().enumerate()
+                                {
+                                    let row = [ui.available_width(), 22.];
+                                    let selected = self.option_selected == index;
+                                    let (response, clicked) = match check {
+                                        Some(mut checked) => {
+                                            let response = ui
+                                                .scope(|ui| {
+                                                    if selected {
+                                                        ui.visuals_mut()
+                                                            .widgets
+                                                            .inactive
+                                                            .weak_bg_fill =
+                                                            ui.visuals().selection.bg_fill;
+                                                    }
+                                                    ui.add_sized(
+                                                        row,
+                                                        egui::Checkbox::new(&mut checked, label),
+                                                    )
+                                                })
+                                                .inner;
+                                            let changed = response.changed();
+                                            (response, changed)
+                                        }
+                                        None => {
+                                            let response = ui.add_sized(
+                                                row,
+                                                egui::Button::new(label).wrap().selected(selected),
+                                            );
+                                            let clicked = response.clicked();
+                                            (response, clicked)
+                                        }
+                                    };
+                                    if response.hovered()
+                                        && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO)
+                                    {
+                                        self.option_selected = index;
+                                    }
+                                    if moved && selected {
+                                        response.scroll_to_me(None);
+                                    }
+                                    if clicked {
+                                        action = Some(choice);
+                                    }
+                                }
+                            });
                     });
                 });
-            options_rect = Some(options.response.rect);
+            options_rect = Some(submenu.response.rect);
         }
         if was_in_options != self.options_open {
             ctx.request_repaint();
@@ -431,12 +519,34 @@ mod tests {
 
     #[test]
     fn pointer_opens_options_and_clicks_its_checkbox() {
+        assert_eq!(
+            click_option("Show File Info", false, true),
+            Some(Action::ToggleFileInfo)
+        );
+    }
+
+    #[test]
+    fn right_click_on_an_inactive_window_keeps_history_options_clickable() {
+        for empty in [true, false] {
+            assert_eq!(
+                click_option("Clear Recent Images", empty, false),
+                Some(Action::ClearHistory)
+            );
+            assert_eq!(
+                click_option("Remember Recent Images", empty, false),
+                Some(Action::ToggleHistory)
+            );
+        }
+    }
+
+    fn click_option(label: &str, empty: bool, focused: bool) -> Option<Action> {
         let ctx = Context::default();
         let mut menu = Menu::default();
         let mut draw = |events| {
             let mut action = None;
             let output = ctx.run(
                 RawInput {
+                    focused,
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
                         egui::vec2(540., 430.),
@@ -444,7 +554,7 @@ mod tests {
                     events,
                     ..Default::default()
                 },
-                |ctx| action = menu.show(ctx, true),
+                |ctx| action = menu.show_with_history(ctx, true, true, empty),
             );
             (output, action)
         };
@@ -462,25 +572,30 @@ mod tests {
             button: PointerButton::Primary,
             modifiers: Modifiers::NONE,
         };
-        draw(vec![open()]);
+        let opened = draw(vec![open()]).0;
+        if !focused {
+            assert!(
+                opened.viewport_output[&egui::ViewportId::ROOT]
+                    .commands
+                    .contains(&egui::ViewportCommand::Focus)
+            );
+        }
         draw(vec![]);
         let output = draw(vec![]).0;
-        assert!(label_center(draw(vec![]).0, "Show File Info").is_none());
+        assert!(label_center(draw(vec![]).0, label).is_none());
         let options = label_center(output, "Options").unwrap();
         draw(vec![Event::PointerMoved(options), button(options, true)]);
         assert_eq!(draw(vec![button(options, false)]).1, None);
         draw(vec![]);
-        let path = label_center(draw(vec![]).0, "Show File Info").unwrap();
-        draw(vec![Event::PointerMoved(path), button(path, true)]);
-        assert_eq!(
-            draw(vec![button(path, false)]).1,
-            Some(Action::ToggleFileInfo)
-        );
+        let target = label_center(draw(vec![]).0, label).unwrap();
+        draw(vec![Event::PointerMoved(target), button(target, true)]);
+        draw(vec![button(target, false)]).1
     }
 
     #[test]
-    fn dismissal_absorbs_escape_or_outside_press_and_returns_input_to_image() {
+    fn dismissal_returns_input_to_the_image() {
         for event in [
+            Event::WindowFocused(false),
             press(Key::Escape),
             Event::PointerButton {
                 pos: pos2(5., 5.),

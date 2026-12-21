@@ -29,7 +29,24 @@ impl Windows {
     }
 }
 
+// Keep drawing a closing window until Recent acknowledges its queued writes.
+fn ready_to_close(ctx: &egui::Context, viewer: Option<&Viewer>) -> bool {
+    ctx.input(|i| i.viewport().close_requested())
+        && viewer.is_none_or(|viewer| !viewer.recent.has_pending_writes())
+}
+
 impl eframe::App for Windows {
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let Some(root) = &mut self.root {
+            root.on_exit(gl);
+        }
+        for child in &self.children {
+            if let Some(viewer) = child.viewer.lock().unwrap().as_mut() {
+                viewer.on_exit(gl);
+            }
+        }
+    }
+
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
         [0.; 4]
     }
@@ -42,19 +59,20 @@ impl eframe::App for Windows {
             root.startup = requests.next();
         }
         for paths in requests {
-            let mut viewer = self.config.viewer(ctx);
-            viewer.startup = Some(paths);
             self.next_id += 1;
+            let id = ViewportId::from_hash_of(self.next_id);
+            let mut viewer = self.config.viewer(ctx, id);
+            viewer.startup = Some(paths);
             self.children.push(Child {
-                id: ViewportId::from_hash_of(self.next_id),
+                id,
                 viewer: Arc::new(Mutex::new(Some(viewer))),
             });
         }
         self.children
             .retain(|child| child.viewer.lock().unwrap().is_some());
-        // eframe exits when its root closes. Retire that viewer immediately,
-        // keeping only the hidden native host while other viewers are open.
-        if ctx.input(|i| i.viewport().close_requested()) {
+        // eframe exits when its root closes. Keep the hidden native host
+        // while other viewers are open.
+        if ready_to_close(ctx, self.root.as_ref()) {
             self.root = None;
             if !self.children.is_empty() {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -72,7 +90,7 @@ impl eframe::App for Windows {
             ctx.show_viewport_deferred(child.id, self.viewport.clone(), move |ctx, _| {
                 let Some(state) = state.upgrade() else { return };
                 let mut state = state.lock().unwrap();
-                if ctx.input(|i| i.viewport().close_requested()) {
+                if ready_to_close(ctx, state.as_ref()) {
                     *state = None;
                     ctx.request_repaint_of(ViewportId::ROOT);
                 } else if let Some(viewer) = state.as_mut() {
@@ -95,12 +113,13 @@ mod tests {
     fn app(ctx: &egui::Context, session: Option<Session>) -> Windows {
         ctx.set_embed_viewports(false);
         let config = ViewerConfig {
-            // PNG decoder scratch alone requires over 1 MiB.
-            budget: memory::Budget::new(2 << 20),
+            store: None,
+            // Root and Finder windows can each need over 1 MiB of PNG scratch at once.
+            budget: memory::Budget::new(4 << 20),
             prefetch: [0; 2],
             alpha: false,
         };
-        let mut viewer = config.viewer(ctx);
+        let mut viewer = config.viewer(ctx, ViewportId::ROOT);
         viewer.session = Ok(session);
         Windows::new(viewer, config, Default::default())
     }
@@ -232,6 +251,140 @@ mod tests {
                 .commands
                 .contains(&ViewportCommand::Close)
         );
+    }
+
+    #[test]
+    fn closing_a_finder_window_waits_for_its_displayed_image_to_be_recorded() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx, Some(Session::open("missing.jpg".into()).unwrap()));
+        app.config.store = Some(store.clone());
+        let path = std::path::absolute("tests/images/corners-rotate.png").unwrap();
+        open(path.to_str().unwrap());
+        let initial = draw(&ctx, &mut app, false);
+        let child = *initial
+            .viewport_output
+            .keys()
+            .find(|id| **id != ViewportId::ROOT)
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let (wake, repaint) = std::sync::mpsc::channel();
+        store
+            .with_history_enabled(|| {
+                loop {
+                    let frame = draw_child(&ctx, &initial, child, false);
+                    if frame
+                        .shapes
+                        .iter()
+                        .any(|s| matches!(s.shape, egui::Shape::Mesh(_)))
+                    {
+                        break;
+                    }
+                    assert!(
+                        std::time::Instant::now() < deadline,
+                        "Finder image never displayed"
+                    );
+                    std::thread::sleep(std::time::Duration::from_millis(1));
+                }
+                let closing = draw_child(&ctx, &initial, child, true);
+                assert!(
+                    closing.viewport_output[&child]
+                        .commands
+                        .contains(&ViewportCommand::CancelClose)
+                );
+                // Drain scheduled repaints before allowing the history worker to finish.
+                for _ in 0..3 {
+                    draw_child(&ctx, &initial, child, false);
+                }
+                ctx.set_request_repaint_callback(move |request| {
+                    if request.viewport_id == child {
+                        let _ = wake.send(());
+                    }
+                });
+                Ok(())
+            })
+            .unwrap();
+        repaint
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("history did not wake its Finder window");
+        loop {
+            let frame = draw_child(&ctx, &initial, child, false);
+            if frame.viewport_output[&child]
+                .commands
+                .contains(&ViewportCommand::Close)
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Finder window never closed"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(store.history().unwrap().paths, [path]);
+    }
+
+    #[test]
+    fn application_quit_saves_recent_images_from_root_and_finder_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx, None);
+        app.config.store = Some(store.clone());
+        app.root = Some(app.config.viewer(&ctx, ViewportId::ROOT));
+        let root_path = std::path::absolute("tests/images/corners-rotate.png").unwrap();
+        let child_path = dir.path().join("second.png");
+        std::fs::copy(&root_path, &child_path).unwrap();
+        open(root_path.to_str().unwrap());
+        open(child_path.to_str().unwrap());
+        let initial = draw(&ctx, &mut app, false);
+        let child = *initial
+            .viewport_output
+            .keys()
+            .find(|id| **id != ViewportId::ROOT)
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let displayed = |frame: &egui::FullOutput| {
+            frame
+                .shapes
+                .iter()
+                .any(|s| matches!(s.shape, egui::Shape::Mesh(_)))
+        };
+        // Queue both writes before either worker can publish an update.
+        std::thread::scope(|scope| {
+            let (done, finished) = std::sync::mpsc::channel();
+            store
+                .with_history_enabled(|| {
+                    let mut first = displayed(&initial);
+                    let mut second = false;
+                    while !first || !second {
+                        first |= displayed(&draw(&ctx, &mut app, false));
+                        second |= displayed(&draw_child(&ctx, &initial, child, false));
+                        assert!(
+                            std::time::Instant::now() < deadline,
+                            "images never displayed"
+                        );
+                        std::thread::sleep(std::time::Duration::from_millis(1));
+                    }
+                    scope.spawn(move || {
+                        app.on_exit(None);
+                        let _ = done.send(());
+                    });
+                    assert_eq!(
+                        finished.recv_timeout(std::time::Duration::from_millis(30)),
+                        Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                    );
+                    Ok(())
+                })
+                .unwrap();
+            finished
+                .recv_timeout(std::time::Duration::from_secs(2))
+                .unwrap();
+        });
+        let paths = store.history().unwrap().paths;
+        assert!(paths.contains(&root_path));
+        assert!(paths.contains(&child_path));
     }
 
     #[test]

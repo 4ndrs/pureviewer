@@ -11,6 +11,7 @@ mod memory;
 mod menu;
 mod opening;
 mod placeholder;
+mod recent;
 mod rotation;
 mod session;
 mod view;
@@ -139,11 +140,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         cc.egui_ctx
             .options_mut(|options| options.zoom_with_keyboard = false);
         let config = ViewerConfig {
+            store: Store::for_user().ok(),
             budget,
             prefetch,
             alpha: cc.gl.as_deref().is_some_and(background::has_alpha),
         };
-        let mut viewer = config.viewer(&cc.egui_ctx);
+        let mut viewer = config.viewer(&cc.egui_ctx, egui::ViewportId::ROOT);
         viewer.session = session;
         viewer.startup = initial_selection;
         #[cfg(target_os = "linux")]
@@ -173,15 +175,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 struct ViewerConfig {
+    store: Option<pureviewer::preferences::Store>,
     budget: memory::Budget,
     prefetch: [usize; 2],
     alpha: bool,
 }
 
 impl ViewerConfig {
-    fn viewer(&self, ctx: &egui::Context) -> Viewer {
-        let (show_file_info, background, custom) = pureviewer::preferences::Store::for_user()
-            .and_then(|store| store.read())
+    fn viewer(&self, ctx: &egui::Context, viewport: egui::ViewportId) -> Viewer {
+        let (show_file_info, background, custom) = self
+            .store
+            .as_ref()
+            .and_then(|store| store.read().ok())
             .map(|p| (p.show_file_info, p.background, p.background_color))
             .unwrap_or_default();
         Viewer {
@@ -196,6 +201,7 @@ impl ViewerConfig {
             show_file_info,
             file_info_hud: Default::default(),
             picker: Default::default(),
+            recent: recent::Recent::new(ctx, viewport, self.budget.clone(), self.store.clone()),
             initial_load: true,
             requested_size: false,
             background: background::Canvas::new(self.alpha, background, custom),
@@ -215,6 +221,7 @@ struct Viewer {
     show_file_info: bool,
     file_info_hud: file_info::Hud,
     picker: empty::Picker,
+    recent: recent::Recent,
     initial_load: bool,
     requested_size: bool,
     background: background::Canvas,
@@ -226,6 +233,10 @@ impl eframe::App for Viewer {
         if let Some(drops) = &self.drops {
             drops.forward(input);
         }
+    }
+
+    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+        self.recent.flush_on_exit();
     }
 
     fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
@@ -256,22 +267,42 @@ impl Viewer {
             self.requested_size = true;
         }
 
+        let empty = matches!(self.session, Ok(None)) && self.opening.started_at().is_none();
+        self.recent.update(ctx, empty);
         // Command-W belongs to the window even when a popover consumes keys.
         #[cfg(target_os = "macos")]
         if ctx.input(|i| i.events.iter().any(window::command_w)) {
-            ctx.send_viewport_cmd(ViewportCommand::Close);
+            self.recent.close_window(ctx);
             return;
         }
         self.background.interact(ctx);
         let menu_was_open = self.menu.is_open();
-        if !self.initial_load
+        if empty {
+            match self
+                .menu
+                .show_with_history(ctx, self.show_file_info, self.recent.enabled(), true)
+            {
+                Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
+                Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
+                Some(menu::Action::About) => self.menu.open_about(ctx),
+                Some(menu::Action::Close) => self.recent.close_window(ctx),
+                _ => {}
+            }
+        } else if !self.initial_load
             && self.loader.showing_image()
             && let Ok(Some(session)) = &mut self.session
         {
             if ctx.input(|i| i.pointer.secondary_pressed()) {
                 session.view.cancel_pan();
             }
-            match self.menu.show(ctx, self.show_file_info) {
+            match self.menu.show_with_history(
+                ctx,
+                self.show_file_info,
+                self.recent.enabled(),
+                false,
+            ) {
+                Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
+                Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
                 Some(menu::Action::ToggleFileInfo) => {
                     self.show_file_info = !self.show_file_info;
                     if let Err(error) = pureviewer::preferences::Store::for_user()
@@ -289,7 +320,7 @@ impl Viewer {
                     ))
                 }
                 Some(menu::Action::About) => self.menu.open_about(ctx),
-                Some(menu::Action::Close) => ctx.send_viewport_cmd(ViewportCommand::Close),
+                Some(menu::Action::Close) => self.recent.close_window(ctx),
                 Some(menu::Action::Rotate(turn)) => session.turn(turn),
                 None => session.handle_turns(ctx),
             }
@@ -301,7 +332,11 @@ impl Viewer {
                 .iter()
                 .find_map(|event| window::command(event, fullscreen))
         }) {
-            ctx.send_viewport_cmd(command);
+            if command == ViewportCommand::Close {
+                self.recent.close_window(ctx);
+            } else {
+                ctx.send_viewport_cmd(command);
+            }
         }
 
         let requested_at = self.opening.started_at();
@@ -323,7 +358,13 @@ impl Viewer {
             Ok(None) => {
                 // Only a bare launch can be empty, and its picker belongs to the root frame.
                 let Some(frame) = frame else { return };
-                if let Some(path) = self.picker.show(ctx, || {
+                let menu_active = menu_was_open || self.menu.is_open();
+                if let Some(path) = self.recent.show(ctx, menu_active) {
+                    self.session = Ok(Some(session::Session::single_file(path)));
+                    self.initial_load = true;
+                    self.requested_size = true;
+                    ctx.request_repaint();
+                } else if let Some(path) = self.picker.show(ctx, menu_active, || {
                     let selection = rfd::AsyncFileDialog::new().set_parent(frame).pick_file();
                     async move { selection.await.map(|file| file.path().to_owned()) }
                 }) {
@@ -342,6 +383,9 @@ impl Viewer {
         };
         let mut changed = std::mem::take(&mut self.initial_load);
         changed |= session.handle_navigation(ctx);
+        if changed {
+            self.recent.no_current_image();
+        }
         if let Some(error) = session.current_open_error() {
             if changed {
                 self.loader.clear(ctx);
@@ -399,6 +443,13 @@ impl Viewer {
         }
         ctx.layer_painter(egui::LayerId::background())
             .add(rotation.mesh(texture_id, target));
+        if target.is_positive()
+            && window.intersects(target)
+            && let Some(info) = self.loader.file_info()
+            && let Some(path) = &info.source.absolute_path
+        {
+            self.recent.present(session.order_id, path);
+        }
     }
 }
 

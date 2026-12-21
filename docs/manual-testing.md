@@ -25,6 +25,28 @@ for release-candidate results.
    mode and the directory enables navigation. Quit a fresh empty window
    with lowercase `q`.
 
+## Recent images
+
+1. Open a collection with several valid files and a broken file. View two
+   valid images and visit the broken one. Open an empty window and check
+   that only the viewed images appear, newest first. Click an entry and
+   verify that Right leaves the same file displayed.
+2. Open two empty windows. Right-click the inactive window without first
+   clicking to focus it. Verify the menu opens and closes when you switch
+   windows. Right-click again and choose **Options → Clear Recent Images**.
+   Both rows should disappear. View an image, then turn off **Remember
+   Recent Images** in Options. Check both windows clear. Open more images
+   while disabled and verify that turning the option back on starts empty.
+3. View a test file over Samba. Disconnect and open an empty window. Use
+   the picker and a local file drop while the share is slow or offline.
+   Reconnect and launch empty again. The Samba entry should reappear. If
+   the file disappears after its thumbnail loads, clicking it should show
+   the error placeholder.
+4. On macOS, use Finder to open two different images in separate windows.
+   Close the first as soon as its image appears. Confirm the second remains
+   usable, then quit with Command+Q. Launch empty and check both images appear
+   in the recent list.
+
 ## Directory and selection navigation and drops
 
 1. Run `cargo run -- tests/images`. Browse with Right, Enter, and Left,
