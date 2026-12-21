@@ -13,7 +13,6 @@ pub(in crate::loading) fn jpeg(
     cancelled: &AtomicBool,
     check_full_feasibility: bool,
 ) -> Result<Decoded, LoadError> {
-    use mozjpeg_sys as _;
     use std::{
         ffi::{CString, c_char, c_int, c_uint, c_void},
         os::unix::ffi::OsStrExt,
