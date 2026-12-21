@@ -10,6 +10,39 @@ pub enum Depth {
     Recursive,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Sort {
+    #[default]
+    Original,
+    Name,
+    Newest,
+    Oldest,
+    Shuffle,
+}
+
+impl Sort {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Original => "original",
+            Self::Name => "name",
+            Self::Newest => "newest",
+            Self::Oldest => "oldest",
+            Self::Shuffle => "shuffle",
+        }
+    }
+
+    pub fn parse(name: &str) -> Option<Self> {
+        Some(match name {
+            "original" => Self::Original,
+            "name" => Self::Name,
+            "newest" => Self::Newest,
+            "oldest" => Self::Oldest,
+            "shuffle" => Self::Shuffle,
+            _ => return None,
+        })
+    }
+}
+
 enum Entry {
     Image(PathBuf),
     Directory(PathBuf),
@@ -34,6 +67,19 @@ fn parts(name: &[u8]) -> impl Iterator<Item = (u8, usize, &[u8])> {
                 (part[0], 0, part)
             }
         })
+}
+
+pub fn compare_names(left: &Path, right: &Path) -> std::cmp::Ordering {
+    match (left.file_name(), right.file_name()) {
+        (Some(left), Some(right)) => {
+            let left = left.as_encoded_bytes();
+            let right = right.as_encoded_bytes();
+            parts(left).cmp(parts(right)).then_with(|| left.cmp(right))
+        }
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (Some(_), None) => std::cmp::Ordering::Less,
+        _ => std::cmp::Ordering::Equal,
+    }
 }
 
 fn check_cancelled(cancelled: &AtomicBool) -> io::Result<()> {
@@ -71,11 +117,7 @@ fn read_entries(
             found.push(Entry::Image(path));
         }
     }
-    found.sort_unstable_by(|a, b| {
-        let left = a.path().file_name().unwrap().as_encoded_bytes();
-        let right = b.path().file_name().unwrap().as_encoded_bytes();
-        parts(left).cmp(parts(right)).then_with(|| left.cmp(right))
-    });
+    found.sort_unstable_by(|a, b| compare_names(a.path(), b.path()));
     check_cancelled(cancelled)?;
     Ok(found)
 }
@@ -89,12 +131,26 @@ pub fn directory_images(
     cancelled: &AtomicBool,
     is_candidate: impl Fn(&Path) -> bool,
 ) -> io::Result<Vec<PathBuf>> {
-    let mut directories = vec![read_entries(root, depth, cancelled, &is_candidate)?.into_iter()];
     let mut images = Vec::new();
+    visit_directory_images(root, depth, cancelled, is_candidate, |path| {
+        images.push(path)
+    })?;
+    Ok(images)
+}
+
+/// Visit images as each naturally ordered directory becomes available.
+pub fn visit_directory_images(
+    root: &Path,
+    depth: Depth,
+    cancelled: &AtomicBool,
+    is_candidate: impl Fn(&Path) -> bool,
+    mut visit: impl FnMut(PathBuf),
+) -> io::Result<()> {
+    let mut directories = vec![read_entries(root, depth, cancelled, &is_candidate)?.into_iter()];
     while let Some(entries) = directories.last_mut() {
         check_cancelled(cancelled)?;
         match entries.next() {
-            Some(Entry::Image(path)) => images.push(path),
+            Some(Entry::Image(path)) => visit(path),
             Some(Entry::Directory(path)) => {
                 // Recheck because a listed directory can be replaced before descent.
                 if fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir())
@@ -108,7 +164,7 @@ pub fn directory_images(
             }
         }
     }
-    Ok(images)
+    Ok(())
 }
 
 #[cfg(test)]
@@ -238,5 +294,47 @@ mod tests {
             vec![sibling]
         };
         assert_eq!(images.unwrap(), expected);
+    }
+
+    #[test]
+    fn original_order_can_display_the_first_image_before_a_slow_subtree() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("1.png");
+        let later = root.path().join("2");
+        fs::create_dir(&later).unwrap();
+        let last = later.join("3.png");
+        fs::write(&first, []).unwrap();
+        fs::write(&last, []).unwrap();
+        let (sender, received) = std::sync::mpsc::channel();
+        let (release, stalled) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            visit_directory_images(
+                root.path(),
+                Depth::Recursive,
+                &AtomicBool::new(false),
+                |path| {
+                    if path.starts_with(&later) {
+                        stalled.recv().unwrap();
+                    }
+                    true
+                },
+                |path| sender.send(path).unwrap(),
+            )
+            .unwrap();
+        });
+        assert_eq!(
+            received
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .unwrap(),
+            first
+        );
+        release.send(()).unwrap();
+        assert_eq!(
+            received
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .unwrap(),
+            last
+        );
+        worker.join().unwrap();
     }
 }

@@ -25,6 +25,29 @@ and Left for the previous one. Press `g` to toggle the
 PureViewer opens JPEG, PNG, WebP, BMP, TIFF, ICO, the first frame of a GIF,
 and HEIC/HEIF photos with an HEVC decoder.
 
+## Choose the order
+
+Use `--sort original|name|newest|oldest|shuffle` to override the order for
+one launch. A single directory uses `directory_sort` (default `original`).
+Lists, multiple directories and stdin default to Original order. Only
+Original order allows progressive discovery. Even then an upstream sort
+can delay the first path. Name sorts natural filenames globally, Newest
+first and Oldest first use filesystem modification time, and Shuffle
+chooses a random order. All four wait for the full input.
+
+Right-click and open **Sort by** to change the order while keeping the
+current image. Choose **Original order** to restore the source sequence.
+See [sorting a collection](docs/usage.md#sort-a-collection) for Shuffle,
+Reshuffle and saved preferences.
+
+| Example | When images appear |
+| --- | --- |
+| `find . -type f -print0` &#124; `pview -g -0 -` | Append results in input order as they arrive. |
+| `find . -type f -print0` &#124; `pview -g -0 --sort newest -` | Wait for EOF and modification times. |
+| `pview -rg --sort original .` | Show results during traversal in the original order. |
+| `pview -rg --sort newest .` | Wait for the full tree and modification times. |
+| `pview --sort newest cats/ dogs/ birds/` | Sort all three folders together before displaying the first image. |
+
 ## Documentation
 
 - [Using PureViewer](docs/usage.md) covers controls, browsing, and preferences.

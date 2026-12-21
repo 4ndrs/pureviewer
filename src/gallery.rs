@@ -1,5 +1,6 @@
 use crate::{
     memory::{Budget, Reservation},
+    preference_writer::PreferenceWriter,
     session::Session,
     window::Repaint,
 };
@@ -9,7 +10,7 @@ use std::{
     ops::Range,
     sync::{
         Arc,
-        atomic::{AtomicBool, AtomicU32, Ordering},
+        atomic::{AtomicBool, Ordering},
         mpsc,
     },
 };
@@ -36,49 +37,10 @@ pub fn toggle(ctx: &egui::Context) -> bool {
     })
 }
 
-// Keep at most one pending save while another process holds the preferences lock.
-struct SizeWriter {
-    store: Option<Store>,
-    size: Arc<AtomicU32>,
-    notify: Option<mpsc::SyncSender<()>>,
-    worker: Option<std::thread::JoinHandle<()>>,
-}
-
-impl SizeWriter {
-    fn save(&mut self, value: u32) {
-        self.size.store(value, Ordering::SeqCst);
-        if let Some(store) = self.store.take() {
-            let (notify, requests) = mpsc::sync_channel(1);
-            let size = self.size.clone();
-            self.notify = Some(notify);
-            self.worker = Some(std::thread::spawn(move || {
-                while requests.recv().is_ok() {
-                    let value = size.load(Ordering::SeqCst);
-                    if let Err(error) = store.set_thumbnail_size(value) {
-                        eprintln!("Cannot save gallery thumbnail size: {error}");
-                    }
-                }
-            }));
-        }
-        if let Some(notify) = &self.notify {
-            let _ = notify.try_send(());
-        }
-    }
-}
-
-impl Drop for SizeWriter {
-    fn drop(&mut self) {
-        self.notify.take();
-        if let Some(worker) = self.worker.take() {
-            let _ = worker.join();
-        }
-    }
-}
-
 pub struct Gallery {
     pub visible: bool,
     tiles: Tiles,
-    writer: SizeWriter,
+    writer: PreferenceWriter<u32>,
     size: u32,
     wheel: f32,
     offset: f32,
@@ -105,12 +67,7 @@ impl Gallery {
                 loaded: Default::default(),
                 retired: Vec::new(),
             },
-            writer: SizeWriter {
-                store,
-                size: Default::default(),
-                notify: None,
-                worker: None,
-            },
+            writer: PreferenceWriter::new(store, Store::try_set_thumbnail_size),
             size,
             wheel: 0.,
             offset: 0.,
@@ -190,7 +147,7 @@ impl Gallery {
     }
     fn navigate(&mut self, ctx: &egui::Context, session: &mut Session, columns: usize) -> bool {
         let window = ctx.content_rect();
-        let count = session.images().len();
+        let count = session.len();
         let mut reveal = self.viewport != window.size();
         self.viewport = window.size();
         ctx.input(|i| {
@@ -273,7 +230,13 @@ impl Gallery {
         click
     }
 
-    pub fn draw(&mut self, ctx: &egui::Context, session: &mut Session, draining: bool) {
+    pub fn draw(
+        &mut self,
+        ctx: &egui::Context,
+        session: &mut Session,
+        draining: bool,
+        menu_active: bool,
+    ) {
         self.resize(ctx);
         let window = ctx.content_rect();
         let grid = Grid::new(window, self.size);
@@ -283,7 +246,10 @@ impl Gallery {
             return;
         }
         let visible = grid.rows(session, &mut self.offset, reveal);
-        if let Some(pos) = self.click(ctx)
+        if menu_active {
+            // Suppress a release following a press that dismissed the menu.
+            self.window_drag = true;
+        } else if let Some(pos) = self.click(ctx)
             && let Some(n) = visible
                 .clone()
                 .find(|&n| grid.cell(n, self.offset).contains(pos))
@@ -330,7 +296,7 @@ impl Grid {
             ..
         } = *self;
         let mut offset = *scroll;
-        let count = session.images().len();
+        let count = session.len();
         let rows = count.div_ceil(columns);
         if reveal {
             let top = (session.index() / columns) as f32 * edge;
@@ -538,7 +504,7 @@ impl Tiles {
             if self
                 .active
                 .iter()
-                .any(|job| job.path == session.images()[index])
+                .any(|job| job.path == session.image(index))
             {
                 continue;
             }
@@ -572,7 +538,7 @@ impl Tiles {
         retry: bool,
     ) {
         let edge = self.edge;
-        let path = session.images()[index].clone();
+        let path = session.image(index).to_owned();
         let wake = Repaint::current(ctx);
         let budget = self.budget.clone();
         let (send, result) = mpsc::channel();

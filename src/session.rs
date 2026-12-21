@@ -1,7 +1,12 @@
 use crate::loading::LoadError;
 use crate::rotation::{Rotation, Turn};
 use eframe::egui::{self, Key};
-use pureviewer::discovery::Depth;
+use pureviewer::discovery::{Depth, Sort};
+use pureviewer::preferences::Store;
+use std::sync::Arc;
+mod order;
+use order::Order;
+pub use order::SortWorkers;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
@@ -17,21 +22,13 @@ fn check_discovery(path: &Path, cancelled: &AtomicBool) -> Result<(), LoadError>
     Ok(())
 }
 
-fn directory_images(
-    path: &Path,
-    depth: Depth,
-    cancelled: &AtomicBool,
-) -> Result<Vec<PathBuf>, LoadError> {
-    let discovered = pureviewer::discovery::directory_images(path, depth, cancelled, |file| {
-        crate::loading::is_candidate(file, cancelled)
-    });
-    check_discovery(path, cancelled)?;
-    discovered.map_err(|_| LoadError::new(path, "Could not read directory"))
-}
-
 pub struct Session {
-    images: Vec<PathBuf>,
+    images: Arc<Vec<PathBuf>>,
+    order: Order,
+    directory: bool,
+    pending: Option<order::Pending>,
     index: usize,
+    pub session_id: u64,
     pub order_id: u64,
     pub view: crate::view::View,
     rotations: HashMap<PathBuf, Rotation>,
@@ -40,7 +37,10 @@ pub struct Session {
 
 /// A group of paths expanded in place, with errors tied to individual occurrences.
 #[derive(Default)]
-pub struct SelectionEntries(Vec<(PathBuf, Option<LoadError>)>);
+pub struct SelectionEntries {
+    items: Vec<(PathBuf, Option<LoadError>)>,
+    directory: bool,
+}
 
 impl SelectionEntries {
     pub fn expand(
@@ -51,37 +51,71 @@ impl SelectionEntries {
     ) -> Result<Self, LoadError> {
         check_discovery(&path, cancelled)?;
         if !path.is_dir() {
-            return Ok(Self(vec![(path, None)]));
+            return Ok(Self {
+                items: vec![(path, None)],
+                ..Self::default()
+            });
         }
-        let images = directory_images(&path, depth, cancelled);
+        let mut entries = Self::default();
+        Self::visit_directory(path, depth, keep_directory_errors, cancelled, |entry| {
+            entries.items.push(entry)
+        })?;
+        Ok(entries)
+    }
+
+    fn visit_directory(
+        path: PathBuf,
+        depth: Depth,
+        keep_directory_errors: bool,
+        cancelled: &AtomicBool,
+        mut visit: impl FnMut((PathBuf, Option<LoadError>)),
+    ) -> Result<(), LoadError> {
+        let discovery = pureviewer::discovery::visit_directory_images(
+            &path,
+            depth,
+            cancelled,
+            |file| crate::loading::is_candidate(file, cancelled),
+            |image| visit((image, None)),
+        );
         check_discovery(&path, cancelled)?;
-        match images {
-            Ok(images) => Ok(Self(images.into_iter().map(|path| (path, None)).collect())),
-            Err(error) if keep_directory_errors => Ok(Self(vec![(path, Some(error))])),
-            Err(error) => Err(error),
+        if discovery.is_err() {
+            let error = LoadError::new(&path, "Could not read directory");
+            if !keep_directory_errors {
+                return Err(error);
+            }
+            visit((path, Some(error)));
         }
+        Ok(())
     }
 
     pub fn len(&self) -> usize {
-        self.0.len()
+        self.items.len()
     }
 
     pub fn into_batches(self, max_size: usize) -> impl Iterator<Item = Self> {
-        let mut entries = self.0.into_iter();
+        let mut entries = self.items.into_iter();
         std::iter::from_fn(move || {
             let batch = entries.by_ref().take(max_size).collect::<Vec<_>>();
-            (!batch.is_empty()).then_some(Self(batch))
+            (!batch.is_empty()).then_some(Self {
+                items: batch,
+                ..Self::default()
+            })
         })
     }
 
     pub fn into_session(self) -> Option<Session> {
-        if self.0.is_empty() {
+        if self.items.is_empty() {
             return None;
         }
+        let session_id = NEXT_ORDER.fetch_add(1, Ordering::Relaxed);
         let mut session = Session {
-            images: Vec::with_capacity(self.0.len()),
+            images: Arc::new(Vec::with_capacity(self.items.len())),
+            order: Order::default(),
+            directory: self.directory,
+            pending: None,
             index: 0,
-            order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),
+            session_id,
+            order_id: session_id,
             view: Default::default(),
             rotations: HashMap::new(),
             unreadable_directories: HashMap::new(),
@@ -96,6 +130,7 @@ pub struct OpenPaths {
     pub first: PathBuf,
     remaining: Vec<PathBuf>,
     depth: Depth,
+    sort: Option<Sort>,
 }
 
 impl OpenPaths {
@@ -104,7 +139,18 @@ impl OpenPaths {
             first,
             remaining,
             depth,
+            sort: None,
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    pub fn single_shallow_path(&self) -> bool {
+        self.depth == Depth::Shallow && self.remaining.is_empty()
+    }
+
+    pub fn sorted(mut self, sort: Option<Sort>) -> Self {
+        self.sort = sort;
+        self
     }
 
     pub fn from_drop(files: &[egui::DroppedFile]) -> Option<Self> {
@@ -114,8 +160,70 @@ impl OpenPaths {
         Some(Self::new(first, remaining, Depth::Shallow))
     }
 
+    #[cfg(test)]
     pub fn open(self, cancelled: &AtomicBool) -> Result<Session, LoadError> {
-        Session::open_paths(self.first, self.remaining, self.depth, cancelled)
+        self.open_with_store(cancelled, None)
+    }
+
+    #[cfg(test)]
+    fn open_with_store(
+        self,
+        cancelled: &AtomicBool,
+        store: Option<&Store>,
+    ) -> Result<Session, LoadError> {
+        self.discover(cancelled, store, None).map(Option::unwrap)
+    }
+
+    /// Original can publish batches as we walk. Global orders return one complete session.
+    pub fn discover(
+        self,
+        cancelled: &AtomicBool,
+        store: Option<&Store>,
+        mut publish: Option<&mut dyn FnMut(SelectionEntries)>,
+    ) -> Result<Option<Session>, LoadError> {
+        let selection = !self.remaining.is_empty();
+        let mut entries = SelectionEntries::default();
+        let mut sort = self.sort.unwrap_or_default();
+        let mut published = false;
+        for path in std::iter::once(self.first.clone()).chain(self.remaining) {
+            check_discovery(&path, cancelled)?;
+            let directory = path.is_dir();
+            if directory && !selection {
+                entries.directory = true;
+                if self.sort.is_none()
+                    && let Some(prefs) = store.and_then(|store| store.read().ok())
+                {
+                    sort = prefs.directory_sort;
+                }
+            }
+            let mut add = |entry| {
+                entries.items.push(entry);
+                if sort == Sort::Original
+                    && let Some(send) = &mut publish
+                    && (!published || entries.len() >= 32)
+                {
+                    send(std::mem::take(&mut entries));
+                    published = true;
+                }
+            };
+            if directory {
+                SelectionEntries::visit_directory(path, self.depth, selection, cancelled, add)?;
+            } else {
+                add((path, None));
+            }
+        }
+        if published {
+            if entries.len() > 0 {
+                publish.unwrap()(entries);
+            }
+            return Ok(None);
+        }
+        let mut session = entries
+            .into_session()
+            .ok_or_else(|| LoadError::new(&self.first, "No supported images in directory"))?;
+        session.order = Order::build(&session.images, sort, cancelled)
+            .ok_or_else(|| LoadError::new(&self.first, "Selection cancelled"))?;
+        Ok(Some(session))
     }
 }
 
@@ -132,41 +240,29 @@ fn replace_from_drop(
 }
 
 impl Session {
+    #[cfg(test)]
     pub fn open(path: PathBuf) -> Result<Self, LoadError> {
-        Self::open_paths(path, Vec::new(), Depth::Shallow, &AtomicBool::new(false))
-    }
-
-    fn open_paths(
-        first: PathBuf,
-        remaining: Vec<PathBuf>,
-        depth: Depth,
-        cancelled: &AtomicBool,
-    ) -> Result<Self, LoadError> {
-        let selection = !remaining.is_empty();
-        let mut entries = SelectionEntries::default();
-        for path in std::iter::once(first.clone()).chain(remaining) {
-            entries
-                .0
-                .extend(SelectionEntries::expand(path, depth, selection, cancelled)?.0);
-        }
-        entries
-            .into_session()
-            .ok_or_else(|| LoadError::new(&first, "No supported images in directory"))
+        OpenPaths::new(path, Vec::new(), Depth::Shallow).open(&AtomicBool::new(false))
     }
 
     pub fn append(&mut self, entries: SelectionEntries) {
-        self.images.reserve(entries.0.len());
-        for (path, error) in entries.0 {
+        let images = Arc::get_mut(&mut self.images).expect("no sort during discovery");
+        images.reserve(entries.items.len());
+        for (path, error) in entries.items {
             if let Some(error) = error {
-                self.unreadable_directories.insert(self.images.len(), error);
+                self.unreadable_directories.insert(images.len(), error);
             }
-            self.images.push(path);
+            images.push(path);
         }
     }
 
-    pub fn images(&self) -> &[PathBuf] {
-        &self.images
+    pub fn len(&self) -> usize {
+        self.images.len()
     }
+    pub fn image(&self, index: usize) -> &Path {
+        &self.images[self.order.source(index)]
+    }
+
     pub fn index(&self) -> usize {
         self.index
     }
@@ -178,17 +274,23 @@ impl Session {
     }
 
     pub fn current(&self) -> &Path {
-        &self.images[self.index]
+        self.image(self.index)
     }
     pub fn current_open_error(&self) -> Option<&LoadError> {
-        self.unreadable_directories.get(&self.index)
+        self.unreadable_directories
+            .get(&self.order.source(self.index))
     }
 
     pub fn single_file(path: PathBuf) -> Self {
+        let session_id = NEXT_ORDER.fetch_add(1, Ordering::Relaxed);
         Self {
-            images: vec![path],
+            images: Arc::new(vec![path]),
+            order: Order::default(),
+            directory: false,
+            pending: None,
             index: 0,
-            order_id: NEXT_ORDER.fetch_add(1, Ordering::Relaxed),
+            session_id,
+            order_id: session_id,
             view: Default::default(),
             rotations: HashMap::new(),
             unreadable_directories: HashMap::new(),
@@ -253,9 +355,11 @@ impl Session {
             }
             indices = [(indices[0] + 1) % count, (indices[1] + count - 1) % count];
             for (index, available) in indices.into_iter().zip(&mut remaining) {
-                let path = self.images[index].as_path();
+                let path = self.image(index);
                 if *available > 0
-                    && !self.unreadable_directories.contains_key(&index)
+                    && !self
+                        .unreadable_directories
+                        .contains_key(&self.order.source(index))
                     && seen.insert(path)
                 {
                     paths.push(path.to_owned());
@@ -863,5 +967,230 @@ mod tests {
             );
             assert_eq!(session.rotation(), expected);
         }
+    }
+}
+
+#[cfg(test)]
+mod sort_tests {
+    use super::*;
+    use pureviewer::discovery::Sort;
+    #[test]
+    fn global_name_order_is_natural_stable_and_restores_the_selected_duplicate() {
+        let paths = ["z/2.png", "b/10.png", "a/2.png", "z/2.png"].map(PathBuf::from);
+        let mut session = OpenPaths::new(paths[0].clone(), paths[1..].to_vec(), Depth::Shallow)
+            .sorted(Some(Sort::Name))
+            .open(&Default::default())
+            .unwrap();
+        assert_eq!(session.current(), paths[0]);
+        session.select(1);
+        assert_eq!(session.current(), paths[2]);
+        session.select(2);
+        assert_eq!(session.current(), paths[3]);
+        assert_eq!(session.neighbors(0, 1), vec![paths[1].clone()]);
+        settle(&mut session, Sort::Original);
+        assert_eq!(session.index(), 3);
+        assert_eq!(session.current(), paths[3]);
+        assert_eq!(session.neighbors(1, 0), vec![paths[2].clone()]);
+    }
+
+    #[test]
+    fn modification_times_keep_equal_and_unavailable_keys_in_source_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let paths = ["missing", "old", "new", "gone", "same"].map(|name| dir.path().join(name));
+        for (index, seconds) in [(1, 1000), (2, 2000), (4, 1000)] {
+            std::fs::File::create(&paths[index])
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+                .unwrap();
+        }
+        for (sort, expected) in [
+            (Sort::Newest, [2, 1, 4, 0, 3]),
+            (Sort::Oldest, [1, 4, 2, 0, 3]),
+        ] {
+            let session = OpenPaths::new(paths[0].clone(), paths[1..].to_vec(), Depth::Shallow)
+                .sorted(Some(sort))
+                .open(&Default::default())
+                .unwrap();
+            for (index, original) in expected.into_iter().enumerate() {
+                assert_eq!(session.image(index), paths[original]);
+            }
+        }
+    }
+
+    fn settle(session: &mut Session, sort: Sort) {
+        let ctx = egui::Context::default();
+        let workers = SortWorkers::default();
+        session.request_sort(sort);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while !session.update_sort(&ctx, false, &workers) {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
+    fn shuffle_keeps_current_duplicate_and_navigation_uses_one_permutation() {
+        let paths = ["z", "b", "a", "z", "c"].map(PathBuf::from);
+        let mut session = OpenPaths::new(paths[0].clone(), paths[1..].to_vec(), Depth::Shallow)
+            .open(&Default::default())
+            .unwrap();
+        session.select(3);
+        for _ in 0..2 {
+            settle(&mut session, Sort::Shuffle);
+            assert_eq!(session.index(), 0);
+            assert_eq!(session.current(), paths[3]);
+            let mut observed = vec![];
+            for _ in 0..paths.len() {
+                observed.push(session.current().to_owned());
+                session.navigate(Key::ArrowRight);
+            }
+            assert_eq!(session.index(), 0);
+            session.navigate(Key::ArrowLeft);
+            assert_eq!(session.current(), observed.last().unwrap());
+            session.navigate(Key::ArrowRight);
+            assert_eq!(session.index(), 0);
+            observed.sort();
+            assert_eq!(observed, ["a", "b", "c", "z", "z"].map(PathBuf::from));
+        }
+        settle(&mut session, Sort::Name);
+        assert_eq!(session.index(), 4);
+        settle(&mut session, Sort::Original);
+        assert_eq!(session.index(), 3);
+    }
+
+    #[test]
+    fn only_a_single_directory_uses_the_saved_order_and_cli_overrides_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("b");
+        std::fs::create_dir(&folder).unwrap();
+        let z = folder.join("z.png");
+        let a = dir.path().join("c.png");
+        for file in [&z, &a] {
+            std::fs::write(file, b"failed").unwrap();
+        }
+        let store = pureviewer::preferences::Store::new(dir.path().join("prefs.toml"));
+        store.set_directory_sort(Sort::Name).unwrap();
+        let open = |remaining, sort| {
+            OpenPaths::new(dir.path().into(), remaining, Depth::Recursive)
+                .sorted(sort)
+                .open_with_store(&Default::default(), Some(&store))
+                .unwrap()
+        };
+        assert_eq!(open(vec![], None).current(), a);
+        assert_eq!(open(vec![], Some(Sort::Original)).current(), z);
+        assert_eq!(open(vec![folder.clone()], None).current(), z);
+        assert_eq!(open(vec![folder], Some(Sort::Name)).current(), a);
+        assert_eq!(store.read().unwrap().directory_sort, Sort::Name);
+    }
+
+    #[test]
+    fn cancelling_a_pending_sort_keeps_the_current_original_order_and_caches() {
+        let ctx = egui::Context::default();
+        let mut session = OpenPaths::new("z".into(), vec!["a".into()], Depth::Shallow)
+            .open(&Default::default())
+            .unwrap();
+        let original = session.order_id;
+        let workers = SortWorkers::default();
+        for discovering in [true, false] {
+            session.request_sort(Sort::Name);
+            assert!(!session.update_sort(&ctx, discovering, &workers));
+            session.request_sort(Sort::Original);
+            assert!(!session.update_sort(&ctx, discovering, &workers));
+            assert_eq!(session.order_id, original);
+            assert!(session.pending_since().is_none());
+        }
+    }
+
+    #[test]
+    fn large_interleaved_name_groups_keep_source_order_across_the_whole_selection() {
+        let paths = (0..4097)
+            .map(|i| PathBuf::from(format!("{i}/photo{}.png", i % 13)))
+            .collect::<Vec<_>>();
+        let mut session = SelectionEntries {
+            items: paths.iter().map(|p| (p.clone(), None)).collect(),
+            ..Default::default()
+        }
+        .into_session()
+        .unwrap();
+        session.select(4096);
+        settle(&mut session, Sort::Name);
+        for (index, source) in (0..13).flat_map(|i| (i..4097).step_by(13)).enumerate() {
+            assert_eq!(session.image(index), paths[source]);
+        }
+        assert_eq!(session.current(), paths[4096]);
+        settle(&mut session, Sort::Original);
+        assert_eq!(session.index(), 4096);
+    }
+
+    #[test]
+    fn two_stalled_metadata_reads_hold_only_the_latest_request_and_wake_it_on_release() {
+        use std::{
+            sync::mpsc,
+            time::{Duration, Instant},
+        };
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            let _ = ctx.run(Default::default(), |_| {});
+        }
+        let (wake, repaint) = mpsc::channel();
+        ctx.set_request_repaint_callback(move |_| {
+            let _ = wake.send(());
+        });
+        let (started, requests) = mpsc::channel();
+        let workers = SortWorkers::new(move |_| {
+            let (release, wait) = mpsc::channel::<()>();
+            started.send(release).unwrap();
+            let _ = wait.recv_timeout(Duration::from_secs(5));
+            None
+        });
+        let open = || {
+            OpenPaths::new("z".into(), vec!["a".into()], Depth::Shallow)
+                .open(&Default::default())
+                .unwrap()
+        };
+        let mut session = open();
+        let timeout = Duration::from_secs(3);
+        session.request_sort(Sort::Newest);
+        assert!(!session.update_sort(&ctx, false, &workers));
+        let first = requests.recv_timeout(timeout).unwrap();
+        session.request_sort(Sort::Oldest);
+        assert!(!session.update_sort(&ctx, false, &workers));
+        let second = requests.recv_timeout(timeout).unwrap();
+
+        // Dropping the old session must not reset the window's worker budget.
+        session = open();
+        for sort in [
+            Sort::Name,
+            Sort::Newest,
+            Sort::Oldest,
+            Sort::Shuffle,
+            Sort::Original,
+            Sort::Newest,
+            Sort::Name,
+        ] {
+            session.request_sort(sort);
+            assert!(!session.update_sort(&ctx, false, &workers));
+            if sort == Sort::Original {
+                assert!(session.pending_since().is_none());
+            }
+        }
+        assert!(requests.recv_timeout(Duration::from_millis(50)).is_err());
+        assert!(repaint.try_recv().is_err());
+        first.send(()).unwrap();
+        repaint
+            .recv_timeout(timeout)
+            .expect("a cancelled worker must wake the next sort");
+        let deadline = Instant::now() + timeout;
+        while !session.update_sort(&ctx, false, &workers) {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        assert_eq!(session.sort(), Sort::Name);
+        assert_eq!(session.index(), 1);
+        assert_eq!(session.current(), Path::new("z"));
+        second.send(()).unwrap();
+        assert!(requests.recv_timeout(Duration::from_millis(50)).is_err());
+        assert!(!session.update_sort(&ctx, false, &workers));
+        assert_eq!(session.sort(), Sort::Name);
     }
 }

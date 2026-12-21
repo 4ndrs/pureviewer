@@ -13,6 +13,7 @@ mod menu;
 mod opening;
 mod path_stream;
 mod placeholder;
+mod preference_writer;
 mod recent;
 mod rotation;
 mod session;
@@ -23,7 +24,7 @@ mod window;
 
 use eframe::egui::{self, Color32, ViewportCommand};
 use loader::{Content, Loader};
-use pureviewer::discovery::Depth;
+use pureviewer::discovery::{Depth, Sort};
 use session::OpenPaths;
 use std::{path::PathBuf, time::Instant};
 
@@ -36,14 +37,20 @@ const USAGE: &str = "Usage: pureviewer [-g|--gallery] [-r|--recursive] [image-or
 Use -g or --gallery to start with thumbnails. Combine with recursion as -rg.
 Use -r or --recursive to browse nested images in the supplied directories.
 Use - to read paths from standard input, one per line. Use -0 with - for NUL separators.
-Use ./- for a file named -.";
+Use ./- for a file named -.
+
+Use --sort original|name|newest|oldest|shuffle before the paths or -.
+One directory uses directory_sort (default original). Lists and stdin default to
+original. --sort overrides the default for this launch only.
+Only original can show images during discovery. Natural filename order (name),
+modification time (newest or oldest) and shuffle wait for the full input or EOF.";
 
 #[derive(Debug, PartialEq)]
 enum Launch {
     Empty,
     Help,
-    Stdin(bool, u8),
-    Open(bool, Depth, PathBuf, Vec<PathBuf>),
+    Stdin(bool, u8, Sort),
+    Open(bool, Depth, PathBuf, Vec<PathBuf>, Option<Sort>),
 }
 
 fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, &'static str> {
@@ -60,6 +67,8 @@ fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, 
     }
     let mut gallery = false;
     let mut depth = Depth::Shallow;
+    let mut sort = None;
+    let mut nul = false;
     let mut paths = Vec::new();
     let mut args = std::iter::once(first).chain(args);
     while let Some(arg) = args.next() {
@@ -70,48 +79,45 @@ fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, 
                 gallery = true;
                 depth = Depth::Recursive;
             }
-            b"-" | b"-0" if paths.is_empty() && depth == Depth::Shallow => {
-                let separator = if arg == "-" {
-                    b'\n'
-                } else if args.next().is_some_and(|a| a == "-") {
-                    0
-                } else {
-                    return Err(USAGE);
-                };
-                return args
-                    .next()
-                    .is_none()
-                    .then_some(Launch::Stdin(gallery, separator))
-                    .ok_or(USAGE);
+            b"--sort" if sort.is_none() => {
+                sort = Some(
+                    Sort::parse(args.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?).ok_or(USAGE)?,
+                );
+            }
+            b"-0" if !nul => nul = true,
+            b"-" if paths.is_empty() && depth == Depth::Shallow && args.next().is_none() => {
+                return Ok(Launch::Stdin(
+                    gallery,
+                    if nul { 0 } else { b'\n' },
+                    sort.unwrap_or_default(),
+                ));
             }
             bytes if bytes.starts_with(b"-") => return Err(USAGE),
             _ => paths.push(PathBuf::from(arg)),
         }
     }
+    if nul {
+        return Err(USAGE);
+    }
     let mut paths = paths.into_iter();
     let first = paths.next().ok_or(USAGE)?;
-    Ok(Launch::Open(gallery, depth, first, paths.collect()))
+    Ok(Launch::Open(gallery, depth, first, paths.collect(), sort))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (session, initial_selection, stdin_separator, gallery) =
-        match launch(std::env::args_os().skip(1))? {
-            Launch::Help => {
-                println!("{USAGE}");
-                return Ok(());
-            }
-            Launch::Open(false, Depth::Shallow, first, remaining) if remaining.is_empty() => {
-                (session::Session::open(first).map(Some), None, None, false)
-            }
-            Launch::Open(gallery, depth, first, remaining) => (
-                Ok(None),
-                Some(OpenPaths::new(first, remaining, depth)),
-                None,
-                gallery,
-            ),
-            Launch::Empty => (Ok(None), None, None, false),
-            Launch::Stdin(gallery, separator) => (Ok(None), None, Some(separator), gallery),
-        };
+    let (initial_selection, stdin, gallery) = match launch(std::env::args_os().skip(1))? {
+        Launch::Help => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        Launch::Open(gallery, depth, first, remaining, sort) => (
+            Some(OpenPaths::new(first, remaining, depth).sorted(sort)),
+            None,
+            gallery,
+        ),
+        Launch::Empty => (None, None, false),
+        Launch::Stdin(gallery, separator, sort) => (None, Some((separator, sort)), gallery),
+    };
     // winit builds About, Hide and Quit labels from the process name.
     #[cfg(target_os = "macos")]
     {
@@ -153,13 +159,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     let (output, drops) = wayland::setup(event_loop.owned_display_handle()).unwrap_or_default();
     #[cfg(target_os = "linux")]
-    let viewport = match (&session, output) {
-        (Ok(Some(session)), Some(output)) => viewport.with_inner_size(startup_size(
-            session.current(),
-            output.display,
-            output.scale,
-            budget.clone(),
-        )),
+    let viewport = match (&initial_selection, output) {
+        (Some(paths), Some(output)) if !gallery && paths.single_shallow_path() => viewport
+            .with_inner_size(startup_size(
+                &paths.first,
+                output.display,
+                output.scale,
+                budget.clone(),
+            )),
         _ => viewport,
     };
     #[cfg(target_os = "macos")]
@@ -180,10 +187,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut viewer = config.viewer(&cc.egui_ctx, egui::ViewportId::ROOT);
         viewer.gallery.visible = gallery;
         viewer.requested_size = gallery;
-        viewer.session = session;
         viewer.startup = initial_selection;
-        viewer.stdin = stdin_separator
-            .map(|separator| path_stream::PathStream::from_stdin(&cc.egui_ctx, separator));
+        viewer.stdin = stdin.map(|(separator, sort)| {
+            path_stream::PathStream::from_stdin(&cc.egui_ctx, separator).sorted(sort)
+        });
         #[cfg(target_os = "linux")]
         {
             viewer.drops = drops.map(|listener| listener.attach(cc.egui_ctx.clone()));
@@ -233,10 +240,15 @@ impl ViewerConfig {
             session: Ok(None),
             startup: None,
             stdin: None,
-            opening: Default::default(),
+            opening: opening::Opening::new(self.store.clone()),
             loader: Loader::new(ctx.clone(), self.budget.clone()),
             prefetch: self.prefetch,
             store: self.store.clone(),
+            sort_workers: Default::default(),
+            directory_sort: preference_writer::PreferenceWriter::new(
+                self.store.clone(),
+                pureviewer::preferences::Store::try_set_directory_sort,
+            ),
             show_file_info,
             file_info_hud: Default::default(),
             picker: Default::default(),
@@ -261,6 +273,8 @@ struct Viewer {
     loader: Loader,
     prefetch: [usize; 2],
     store: Option<pureviewer::preferences::Store>,
+    sort_workers: session::SortWorkers,
+    directory_sort: preference_writer::PreferenceWriter<Sort>,
     show_file_info: bool,
     file_info_hud: file_info::Hud,
     picker: empty::Picker,
@@ -305,6 +319,7 @@ impl Viewer {
         if let Some(paths) = OpenPaths::from_drop(&files) {
             self.gallery.close(ctx);
             self.stdin = None;
+            self.session = Ok(None);
             self.opening.submit(paths, ctx);
             self.menu = Default::default();
             self.background.dismiss();
@@ -340,7 +355,7 @@ impl Viewer {
                 ctx,
                 self.show_file_info,
                 self.recent.enabled(),
-                true,
+                menu::Mode::Empty,
                 self.background.settings(),
             ) {
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
@@ -357,7 +372,7 @@ impl Viewer {
                 ctx,
                 self.show_file_info,
                 self.recent.enabled(),
-                false,
+                menu::Mode::Image(session.sort()),
                 self.background.settings(),
             ) {
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
@@ -367,6 +382,10 @@ impl Viewer {
                 }
                 Some(menu::Action::SetBackground(choice)) => self.background.apply(ctx, choice),
                 Some(menu::Action::CustomColor) => self.background.open(ctx),
+                Some(menu::Action::Sort(sort)) => {
+                    session.choose_sort(sort, &mut self.directory_sort)
+                }
+                Some(menu::Action::Reshuffle) => session.request_sort(Sort::Shuffle),
                 Some(menu::Action::Fit) => session.view.fit_to_window(),
                 Some(menu::Action::Actual) => session.view.actual_size(),
                 Some(menu::Action::Fullscreen) => {
@@ -378,6 +397,24 @@ impl Viewer {
                 Some(menu::Action::Close) => self.recent.close_window(ctx),
                 Some(menu::Action::Rotate(turn)) => session.turn(turn),
                 None => session.handle_turns(ctx),
+            }
+        } else if let Ok(Some(session)) = &mut self.session
+            && (self.gallery.visible
+                || self.loader.showing_error()
+                || session.current_open_error().is_some())
+        {
+            match self.menu.show_with_history(
+                ctx,
+                self.show_file_info,
+                self.recent.enabled(),
+                menu::Mode::Collection(session.sort()),
+                self.background.settings(),
+            ) {
+                Some(menu::Action::Sort(sort)) => {
+                    session.choose_sort(sort, &mut self.directory_sort)
+                }
+                Some(menu::Action::Reshuffle) => session.request_sort(Sort::Shuffle),
+                _ => {}
             }
         }
         if let Some(command) = ctx.input(|input| {
@@ -394,23 +431,23 @@ impl Viewer {
             }
         }
 
-        let mut requested_at = self.opening.started_at();
+        let mut requested_at = self.opening.started_at().filter(|_| self.initial_load);
         let mut appended = false;
         if let Some(stdin) = &mut self.stdin {
             if self.initial_load {
                 requested_at = Some(stdin.started_at());
             }
-            appended = stdin.update(ctx, &mut self.session);
+            appended = stdin.update(ctx, &mut self.session, &self.sort_workers);
             if stdin.finished() {
                 self.stdin = None;
             } else if matches!(self.session, Ok(None)) {
                 return placeholder::waiting(ctx, stdin.started_at());
             }
         }
-        if let Some(result) = self.opening.poll(ctx) {
-            self.session = result.map(Some);
-        }
-        if let Some(started_at) = self.opening.started_at() {
+        appended |= self.opening.update(ctx, &mut self.session);
+        if matches!(self.session, Ok(None))
+            && let Some(started_at) = self.opening.started_at()
+        {
             self.loader.poll(ctx, Instant::now());
             return placeholder::waiting(ctx, started_at);
         }
@@ -431,7 +468,7 @@ impl Viewer {
                     let selection = rfd::AsyncFileDialog::new().set_parent(frame).pick_file();
                     async move { selection.await.map(|file| file.path().to_owned()) }
                 }) {
-                    self.session = session::Session::open(path).map(Some);
+                    self.session = Ok(Some(session::Session::single_file(path)));
                     self.initial_load = true;
                     self.requested_size = true;
                     ctx.request_repaint();
@@ -444,6 +481,17 @@ impl Viewer {
                 return placeholder::show(ctx, error, ctx.content_rect());
             }
         };
+        if session.update_sort(
+            ctx,
+            self.stdin.is_some() || self.opening.started_at().is_some(),
+            &self.sort_workers,
+        ) {
+            self.gallery.reveal();
+            appended = true;
+        }
+        if let Some(started) = session.pending_since() {
+            placeholder::sorting(ctx, started, session.sort());
+        }
         if !self.gallery.visible && !menu_was_open && !self.menu.is_open() && gallery::toggle(ctx) {
             let retiring = self.loader.showing_image();
             self.loader.clear(ctx);
@@ -463,7 +511,12 @@ impl Viewer {
         }
         if self.gallery.visible {
             self.loader.poll(ctx, Instant::now());
-            self.gallery.draw(ctx, session, self.loader.draining());
+            self.gallery.draw(
+                ctx,
+                session,
+                self.loader.draining(),
+                menu_was_open || self.menu.is_open(),
+            );
             return;
         }
         let mut changed = std::mem::take(&mut self.initial_load);
@@ -483,7 +536,11 @@ impl Viewer {
             if self.show_file_info
                 && let Some(path) = &error.absolute_path
             {
-                available.set_bottom(self.file_info_hud.show_error(ctx, path).top());
+                available.set_bottom(
+                    self.file_info_hud
+                        .show_error(ctx, path, menu_was_open || self.menu.is_open())
+                        .top(),
+                );
             }
             placeholder::show(ctx, error, available);
         };
@@ -566,7 +623,7 @@ impl Viewer {
             && let Some(info) = self.loader.file_info()
             && let Some(path) = &info.source.absolute_path
         {
-            self.recent.present(session.order_id, path);
+            self.recent.present(session.session_id, path);
         }
     }
 }
@@ -630,7 +687,8 @@ fn launch_without_a_path_is_empty_and_dot_slash_escapes_help() {
             false,
             Depth::Shallow,
             "./--help".into(),
-            vec![]
+            vec![],
+            None
         ))
     );
 }
@@ -650,7 +708,8 @@ fn launch_preserves_the_order_and_repeated_occurrences_of_explicit_paths() {
             false,
             Depth::Shallow,
             names[0].into(),
-            names[1..].iter().map(PathBuf::from).collect()
+            names[1..].iter().map(PathBuf::from).collect(),
+            None
         ))
     );
     assert!(launch(["photo 2.jpg".into(), "--help".into()]).is_err());
@@ -658,14 +717,23 @@ fn launch_preserves_the_order_and_repeated_occurrences_of_explicit_paths() {
 
 #[test]
 fn stdin_is_an_explicit_and_exclusive_path_source() {
-    assert_eq!(launch(["-".into()]), Ok(Launch::Stdin(false, b'\n')));
+    assert_eq!(
+        launch(["-".into()]),
+        Ok(Launch::Stdin(false, b'\n', Sort::Original))
+    );
     assert_eq!(
         launch(["-0".into(), "-".into()]),
-        Ok(Launch::Stdin(false, 0))
+        Ok(Launch::Stdin(false, 0, Sort::Original))
     );
     assert_eq!(
         launch(["./-".into()]),
-        Ok(Launch::Open(false, Depth::Shallow, "./-".into(), vec![]))
+        Ok(Launch::Open(
+            false,
+            Depth::Shallow,
+            "./-".into(),
+            vec![],
+            None
+        ))
     );
     for args in [
         vec!["-0"],
@@ -691,6 +759,7 @@ fn explicit_recursive_flags_accept_mixed_paths() {
             Depth::Recursive,
             "photos".into(),
             vec!["favorite.png".into(), "vacation".into()],
+            None,
         ))
     );
     assert_eq!(short, long);
@@ -705,15 +774,35 @@ fn gallery_accepts_recursive_and_streamed_sources() {
             true,
             Depth::Recursive,
             "photos".into(),
-            vec![]
+            vec![],
+            None
         ))
     );
     assert_eq!(
         launch(["--gallery", "-0", "-"].map(Into::into)),
-        Ok(Launch::Stdin(true, 0))
+        Ok(Launch::Stdin(true, 0, Sort::Original))
     );
     assert!(launch(["-g", "photo.png", "-"].map(Into::into)).is_err());
 }
 
 #[cfg(test)]
 mod gallery_tests;
+
+#[test]
+fn sort_accepts_gallery_pipelines_and_recursive_selections() {
+    assert_eq!(
+        launch(["-g", "-0", "--sort", "newest", "-"].map(Into::into)),
+        Ok(Launch::Stdin(true, 0, Sort::Newest))
+    );
+    assert_eq!(
+        launch(["-rg", "--sort", "original", "."].map(Into::into)),
+        Ok(Launch::Open(
+            true,
+            Depth::Recursive,
+            ".".into(),
+            vec![],
+            Some(Sort::Original)
+        ))
+    );
+    assert!(launch(["--sort", "size", "."].map(Into::into)).is_err());
+}

@@ -1,9 +1,9 @@
 use crate::{
     loading::LoadError,
-    session::{SelectionEntries, Session},
+    session::{SelectionEntries, Session, SortWorkers},
 };
 use eframe::egui;
-use pureviewer::discovery::Depth;
+use pureviewer::discovery::{Depth, Sort};
 use std::{
     ffi::OsString,
     io::{self, BufRead},
@@ -26,6 +26,8 @@ pub struct PathStream {
     cancelled: Arc<AtomicBool>,
     started_at: Instant,
     finished: bool,
+    sort: Sort,
+    buffered: Result<Option<Session>, LoadError>,
 }
 
 enum Message {
@@ -67,10 +69,46 @@ impl PathStream {
             cancelled,
             started_at: Instant::now(),
             finished: false,
+            sort: Sort::Original,
+            buffered: Ok(None),
         }
     }
 
+    pub fn sorted(mut self, sort: Sort) -> Self {
+        self.sort = sort;
+        self
+    }
+
     pub fn update(
+        &mut self,
+        ctx: &egui::Context,
+        session: &mut Result<Option<Session>, LoadError>,
+        workers: &SortWorkers,
+    ) -> bool {
+        if self.sort == Sort::Original {
+            return self.receive(ctx, session);
+        }
+        let mut buffered = std::mem::replace(&mut self.buffered, Ok(None));
+        let progress = !self.finished && self.receive(ctx, &mut buffered);
+        if self.finished {
+            if let Ok(Some(current)) = &mut buffered {
+                if current.pending_since().is_none() {
+                    current.request_sort(self.sort);
+                }
+                current.poll_initial_sort(ctx, workers);
+                if current.pending_since().is_some() {
+                    self.buffered = buffered;
+                    return progress;
+                }
+            }
+            *session = buffered;
+            return true;
+        }
+        self.buffered = buffered;
+        progress
+    }
+
+    fn receive(
         &mut self,
         ctx: &egui::Context,
         session: &mut Result<Option<Session>, LoadError>,
@@ -116,7 +154,7 @@ impl PathStream {
     }
 
     pub fn finished(&self) -> bool {
-        self.finished
+        self.finished && matches!(self.buffered, Ok(None))
     }
 
     pub fn started_at(&self) -> Instant {
@@ -174,7 +212,8 @@ mod tests {
         session: &mut Result<Option<Session>, LoadError>,
     ) {
         let deadline = Instant::now() + Duration::from_secs(5);
-        while !stream.update(ctx, session) && !stream.finished() {
+        let workers = SortWorkers::default();
+        while !stream.update(ctx, session, &workers) && !stream.finished() {
             assert!(
                 Instant::now() < deadline,
                 "stdin worker did not report progress"
@@ -364,5 +403,31 @@ mod tests {
         let mut eof = [0];
         use std::io::Read;
         assert_eq!(producer.read(&mut eof).unwrap(), 0);
+    }
+
+    #[test]
+    fn global_name_order_waits_for_eof_from_a_paused_producer() {
+        use std::{
+            io::{BufReader, Write},
+            os::unix::net::UnixStream,
+        };
+        let (reader, mut producer) = UnixStream::pair().unwrap();
+        let ctx = egui::Context::default();
+        let mut stream =
+            PathStream::start(&ctx, 0, move || BufReader::new(reader)).sorted(Sort::Name);
+        let mut session = Ok(None);
+        producer.write_all(b"z.png\0").unwrap();
+        receive(&mut stream, &ctx, &mut session);
+        assert!(matches!(session, Ok(None)));
+        producer.write_all(b"a.png\0").unwrap();
+        drop(producer);
+        while !stream.finished() {
+            receive(&mut stream, &ctx, &mut session);
+        }
+        let mut session = session.unwrap().unwrap();
+        assert_eq!(session.current(), Path::new("a.png"));
+        session.request_sort(Sort::Original);
+        assert!(session.update_sort(&ctx, false, &SortWorkers::default()));
+        assert_eq!(session.index(), 1);
     }
 }

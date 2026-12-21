@@ -255,6 +255,10 @@ impl Loader {
         matches!(self.content, Content::Image(_))
     }
 
+    pub fn showing_error(&self) -> bool {
+        matches!(self.content, Content::Error(_))
+    }
+
     pub fn file_info(&self) -> Option<FileInfo<'_>> {
         let displayed = self.displayed.as_ref()?;
         Some(FileInfo {
@@ -332,7 +336,7 @@ impl Loader {
     }
 
     pub fn update_neighbors(&mut self, order: u64, current: &Path, neighbors: Vec<PathBuf>) {
-        if self.prefetch.neighbors != neighbors {
+        if self.prefetch.order != order || self.prefetch.neighbors != neighbors {
             self.prefetch.move_window(order, current, neighbors);
         }
     }

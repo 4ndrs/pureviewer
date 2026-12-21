@@ -1,6 +1,6 @@
 use crate::{
     loading::LoadError,
-    session::{OpenPaths, Session},
+    session::{OpenPaths, SelectionEntries, Session},
 };
 use eframe::egui;
 use std::{
@@ -15,10 +15,15 @@ use std::{
 
 const MAX_DISCOVERIES: usize = 2;
 
+enum Message {
+    Batch(SelectionEntries),
+    Done(Result<Option<Box<Session>>, LoadError>),
+}
+
 struct Discovery {
     first: PathBuf,
     cancelled: Arc<AtomicBool>,
-    result: mpsc::Receiver<Result<Session, LoadError>>,
+    result: mpsc::Receiver<Message>,
 }
 
 impl Drop for Discovery {
@@ -29,12 +34,20 @@ impl Drop for Discovery {
 
 #[derive(Default)]
 pub struct Opening {
+    store: Option<pureviewer::preferences::Store>,
     active: Vec<Discovery>,
     latest: Option<OpenPaths>,
     started_at: Option<Instant>,
 }
 
 impl Opening {
+    pub fn new(store: Option<pureviewer::preferences::Store>) -> Self {
+        Self {
+            store,
+            ..Self::default()
+        }
+    }
+
     pub fn submit(&mut self, paths: OpenPaths, ctx: &egui::Context) {
         self.started_at = Some(Instant::now());
         for discovery in &self.active {
@@ -51,16 +64,24 @@ impl Opening {
         let Some(paths) = self.latest.take() else {
             return;
         };
-        let (sender, result) = mpsc::channel();
+        let (sender, result) = mpsc::sync_channel(16);
         let first = paths.first.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let repaint = crate::window::Repaint::current(ctx);
+        let store = self.store.clone();
         std::thread::spawn(move || {
-            let opened = paths.open(&worker_cancelled);
-            if sender.send(opened).is_ok() {
-                repaint.request();
-            }
+            let send = |message| {
+                if sender.send(message).is_ok() {
+                    repaint.request();
+                }
+            };
+            let opened = paths.discover(
+                &worker_cancelled,
+                store.as_ref(),
+                Some(&mut |batch| send(Message::Batch(batch))),
+            );
+            send(Message::Done(opened.map(|s| s.map(Box::new))));
         });
         self.active.push(Discovery {
             first,
@@ -69,26 +90,54 @@ impl Opening {
         });
     }
 
-    pub fn poll(&mut self, ctx: &egui::Context) -> Option<Result<Session, LoadError>> {
-        let mut completed = None;
+    pub fn update(
+        &mut self,
+        ctx: &egui::Context,
+        session: &mut Result<Option<Session>, LoadError>,
+    ) -> bool {
+        let mut appended = false;
         self.active.retain(|discovery| {
-            let result = match discovery.result.try_recv() {
-                Ok(result) => result,
-                Err(TryRecvError::Disconnected) => {
-                    Err(LoadError::new(&discovery.first, "Could not open selection"))
+            let cancelled = discovery.cancelled.load(Ordering::Relaxed);
+            // Yield between batches to keep rendering responsive during large walks.
+            for _ in 0..4 {
+                match discovery.result.try_recv() {
+                    Ok(Message::Batch(entries)) => {
+                        if !cancelled && let Ok(current) = session {
+                            if let Some(current) = current {
+                                current.append(entries);
+                            } else {
+                                *current = entries.into_session();
+                            }
+                            appended = true;
+                        }
+                    }
+                    Ok(Message::Done(result)) => {
+                        if !cancelled {
+                            match result {
+                                Ok(Some(complete)) => *session = Ok(Some(*complete)),
+                                Err(error) => *session = Err(error),
+                                Ok(None) => {}
+                            }
+                            self.started_at = None;
+                        }
+                        return false;
+                    }
+                    Err(TryRecvError::Disconnected) => {
+                        if !cancelled {
+                            *session =
+                                Err(LoadError::new(&discovery.first, "Could not open selection"));
+                            self.started_at = None;
+                        }
+                        return false;
+                    }
+                    Err(TryRecvError::Empty) => return true,
                 }
-                Err(TryRecvError::Empty) => return true,
-            };
-            if !discovery.cancelled.load(Ordering::Relaxed) {
-                completed = Some(result);
             }
-            false
+            ctx.request_repaint();
+            true
         });
         self.start_latest(ctx);
-        if completed.is_some() {
-            self.started_at = None;
-        }
-        completed
+        appended
     }
 
     pub fn started_at(&self) -> Option<Instant> {
@@ -137,9 +186,11 @@ mod tests {
         opening.submit(latest, &ctx);
 
         let deadline = Instant::now() + Duration::from_secs(2);
+        let mut session = Ok(None);
         let opened = loop {
-            if let Some(result) = opening.poll(&ctx) {
-                break result.unwrap();
+            opening.update(&ctx, &mut session);
+            if opening.started_at().is_none() {
+                break session.unwrap().unwrap();
             }
             assert!(
                 Instant::now() < deadline,
@@ -149,8 +200,17 @@ mod tests {
         };
         assert_eq!(opened.current(), std::path::Path::new("local.png"));
 
-        stalled.send(Session::open("stale.png".into())).unwrap();
-        assert!(opening.poll(&ctx).is_none());
+        stalled
+            .send(Message::Done(Ok(Some(Box::new(Session::single_file(
+                "stale.png".into(),
+            ))))))
+            .unwrap();
+        let mut session = Ok(Some(opened));
+        opening.update(&ctx, &mut session);
+        assert_eq!(
+            session.unwrap().unwrap().current(),
+            std::path::Path::new("local.png")
+        );
     }
 
     #[test]
@@ -173,9 +233,11 @@ mod tests {
         );
         assert!(opening.started_at().is_some());
         let deadline = Instant::now() + Duration::from_secs(5);
+        let mut session = Ok(None);
         let selected = loop {
-            if let Some(result) = opening.poll(&ctx) {
-                break result.unwrap();
+            opening.update(&ctx, &mut session);
+            if opening.started_at().is_none() {
+                break session.unwrap().unwrap();
             }
             assert!(Instant::now() < deadline, "recursive discovery stalled");
             std::thread::sleep(Duration::from_millis(1));
@@ -197,14 +259,60 @@ mod tests {
         }
 
         let deadline = Instant::now() + Duration::from_secs(5);
+        let mut session = Ok(None);
         let selected = loop {
-            if let Some(result) = opening.poll(&ctx) {
-                break result.unwrap();
+            opening.update(&ctx, &mut session);
+            if opening.started_at().is_none() {
+                break session.unwrap().unwrap();
             }
             assert!(Instant::now() < deadline, "selection discovery stalled");
             std::thread::sleep(Duration::from_millis(1));
         };
         assert_eq!(selected.current(), std::path::Path::new("newest.png"));
         assert!(opening.started_at().is_none());
+    }
+
+    #[test]
+    fn original_order_is_progressive_while_global_order_waits_for_the_entire_tree() {
+        use pureviewer::discovery::{Depth, Sort};
+        let root = tempfile::tempdir().unwrap();
+        let nested = root.path().join("b");
+        std::fs::create_dir(&nested).unwrap();
+        for n in 0..300 {
+            std::fs::write(nested.join(format!("z{n}.png")), []).unwrap();
+        }
+        let last = root.path().join("c.png");
+        std::fs::write(&last, []).unwrap();
+        for sort in [Sort::Original, Sort::Name] {
+            let ctx = egui::Context::default();
+            let mut opening = Opening::default();
+            opening.submit(
+                OpenPaths::new(root.path().to_owned(), vec![], Depth::Recursive).sorted(Some(sort)),
+                &ctx,
+            );
+            let mut session = Ok(None);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            let mut partial = false;
+            while opening.started_at().is_some() {
+                opening.update(&ctx, &mut session);
+                if let Ok(Some(current)) = &mut session
+                    && current.len() < 301
+                {
+                    assert_eq!(sort, Sort::Original);
+                    current.select(1.min(current.len() - 1));
+                    partial = true;
+                }
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            let session = session.unwrap().unwrap();
+            assert_eq!(session.len(), 301);
+            if sort == Sort::Original {
+                assert!(partial);
+                assert_eq!(session.current(), nested.join("z1.png"));
+            } else {
+                assert_eq!(session.current(), last);
+            }
+        }
     }
 }

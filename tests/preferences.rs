@@ -162,3 +162,27 @@ fn show_file_info_defaults_off_and_persists_without_changing_other_preferences()
         assert_eq!(preferences.prefetch_forward, 3);
     }
 }
+
+#[test]
+fn directory_sort_defaults_to_original_and_rejects_bad_values_without_overwriting() {
+    use pureviewer::{discovery::Sort, preferences::Store};
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    assert_eq!(store.read().unwrap().directory_sort, Sort::Original);
+    for sort in [
+        Sort::Shuffle,
+        Sort::Oldest,
+        Sort::Name,
+        Sort::Newest,
+        Sort::Original,
+    ] {
+        store.set_directory_sort(sort).unwrap();
+        assert_eq!(store.read().unwrap().directory_sort, sort);
+    }
+    let invalid = "directory_sort = 'size'";
+    std::fs::write(&path, invalid).unwrap();
+    assert!(store.read().is_err());
+    assert!(store.set_directory_sort(Sort::Name).is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), invalid);
+}

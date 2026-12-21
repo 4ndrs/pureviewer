@@ -91,6 +91,42 @@ for release-candidate results.
 2. Repeat the paused pipeline and drop a different image before the second path arrives. Verify the drop opens a single image and late input leaves it unchanged. Repeat and close during the pause. The viewer should close immediately even if the shell still waits for the producer.
 3. Run `find /path/to/fixtures -type f -name '*.png' -print0 | pview -0 -` on a directory that includes a PNG with a newline in its filename. Check that the entire name opens as one image and no spurious entries appear.
 
+## Collection order
+
+1. Open a recursive tree with `pview -rg --sort original path/to/tree`.
+   Use a slow mounted subtree after an early local image where available.
+   Verify the early image is usable while later results arrive.
+2. Repeat with `--sort name` and check that all filenames are ordered
+   together, including `photo2` before `photo10`. Use matching names in
+   different folders to check source order for ties.
+3. Pass several folders, duplicate files and a missing path. Compare
+   `--sort newest` with `--sort oldest`. Check the first and last
+   modification times, tied entries and the missing path at the end in
+   both directions. Check that failed images remain navigable.
+4. Repeat the paused pipeline with `pview -g --sort newest -`. Expect a
+   delayed loading message and no thumbnails before EOF. Verify that
+   dropping a replacement or quitting still works during the pause.
+5. Launch with `--sort shuffle`, note a complete pass, wrap and step
+   backwards and forwards. Confirm the same sequence and one visit per
+   occurrence. Check the same order in the gallery.
+6. Set `directory_sort = "newest"` in an isolated preferences file.
+   Confirm that one directory follows the preference and `--sort original`
+   overrides it once. Multiple paths and stdin should keep source order.
+7. In a gallery with repeated paths, highlight the second occurrence.
+   Right-click and choose **Sort by → Shuffle**. It should move to the
+   first cell. Move to a different cell, then choose **Reshuffle** and
+   check that this occurrence moves to the start. Choose **Original order**
+   and check its source position. Confirm the menu clicks leave the gallery
+   open. Repeat with keyboard navigation and a short window.
+8. During a paused pipe, choose **Name** and then **Newest first**. Verify
+   the current image stays visible and only the last choice applies after
+   EOF. Repeat and cancel with **Original order** during the pause. Confirm
+   that additional paths still appear.
+9. Choose **Shuffle** while browsing one directory and relaunch. Check
+   that the method persists with a fresh sequence. Change the order while
+   browsing a list or pipe, then reopen the directory. It should still use
+   Shuffle. Restore Original order in the directory.
+
 ## Thumbnail gallery
 
 1. Open a single file with `pview -g` and check for exactly one cell. Repeat

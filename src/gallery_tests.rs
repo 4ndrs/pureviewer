@@ -124,6 +124,186 @@ fn gallery_only_uploads_visible_cells_and_releases_textures_on_exit() {
     assert!(out.textures_delta.free.contains(&uploads[0]));
 }
 
+fn gallery_sort(ctx: &egui::Context, v: &mut Viewer, row: usize) {
+    let _ = ctx.run(
+        egui::RawInput {
+            events: vec![Event::PointerButton {
+                pos: egui::pos2(100., 100.),
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        },
+        |ctx| v.draw(ctx, None),
+    );
+    assert!(v.menu.is_open());
+    draw(ctx, v, &[Key::ArrowRight]);
+    for _ in 0..row {
+        draw(ctx, v, &[Key::ArrowDown]);
+    }
+    draw(ctx, v, &[Key::Enter]);
+    assert!(!v.menu.is_open());
+    assert!(v.gallery.visible);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while v
+        .session
+        .as_ref()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .pending_since()
+        .is_some()
+    {
+        assert!(Instant::now() < deadline);
+        draw(ctx, v, &[]);
+    }
+}
+
+#[test]
+fn gallery_menu_preserves_duplicate_occurrences_across_shuffle_and_reshuffle() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G, Key::ArrowDown, Key::ArrowRight]);
+    let index = |v: &Viewer| v.session.as_ref().unwrap().as_ref().unwrap().index();
+    assert_eq!(index(&v), 3);
+    gallery_sort(&ctx, &mut v, 4);
+    assert_eq!(index(&v), 0);
+    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    gallery_sort(&ctx, &mut v, 4);
+    assert_eq!(index(&v), 1);
+    draw(&ctx, &mut v, &[Key::ArrowLeft]);
+    gallery_sort(&ctx, &mut v, 5);
+    assert_eq!(index(&v), 0);
+    gallery_sort(&ctx, &mut v, 0);
+    assert_eq!(index(&v), 3);
+}
+
+#[test]
+fn only_directory_menu_choices_persist_and_cli_overrides_last_one_launch() {
+    use pureviewer::preferences::Store;
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().join("directory");
+    std::fs::create_dir(&dir).unwrap();
+    for name in ["z.png", "a.png"] {
+        std::fs::write(dir.join(name), []).unwrap();
+    }
+    let store = Store::new(temp.path().join("settings.toml"));
+    let ctx = egui::Context::default();
+    let launch = |sort| {
+        let mut v = viewer(&ctx, Some(store.clone()));
+        v.session = Ok(None);
+        v.startup = Some(OpenPaths::new(dir.clone(), vec![], Depth::Shallow).sorted(sort));
+        v.gallery.visible = true;
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            draw(&ctx, &mut v, &[]);
+            if v.opening.started_at().is_none() {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+        }
+        v
+    };
+    let mut directory = launch(None);
+    gallery_sort(&ctx, &mut directory, 4);
+    drop(directory);
+    assert_eq!(store.read().unwrap().directory_sort, Sort::Shuffle);
+    let mut selection = viewer(&ctx, Some(store.clone()));
+    selection.gallery.visible = true;
+    gallery_sort(&ctx, &mut selection, 1);
+    drop(selection);
+    let mut stream = viewer(&ctx, Some(store.clone()));
+    stream.session = Ok(None);
+    stream.gallery.visible = true;
+    stream.stdin = Some(path_stream::PathStream::start(&ctx, 0, || {
+        std::io::Cursor::new(b"b.png\0a.png")
+    }));
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while stream.stdin.is_some() {
+        draw(&ctx, &mut stream, &[]);
+        assert!(Instant::now() < deadline);
+    }
+    assert_eq!(
+        stream.session.as_ref().unwrap().as_ref().unwrap().sort(),
+        Sort::Original
+    );
+    gallery_sort(&ctx, &mut stream, 1);
+    drop(stream);
+    let override_once = launch(Some(Sort::Original));
+    assert_eq!(
+        override_once.session.unwrap().unwrap().sort(),
+        Sort::Original
+    );
+    let mut next = launch(None);
+    assert_eq!(
+        next.session.as_ref().unwrap().as_ref().unwrap().sort(),
+        Sort::Shuffle
+    );
+    gallery_sort(&ctx, &mut next, 0);
+    drop(next);
+    assert_eq!(store.read().unwrap().directory_sort, Sort::Original);
+}
+
+#[test]
+fn gallery_keeps_selection_as_sort_requests_change_during_discovery() {
+    use std::{
+        io::{BufReader, Write},
+        os::unix::net::UnixStream,
+    };
+    let (read, mut send) = UnixStream::pair().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(None);
+    v.stdin = Some(path_stream::PathStream::start(&ctx, 0, move || {
+        BufReader::new(read)
+    }));
+    let ready = |v: &mut Viewer, count, sort| {
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            draw(&ctx, v, &[]);
+            if let Ok(Some(s)) = &v.session
+                && s.len() == count
+                && s.sort() == sort
+                && s.pending_since().is_none()
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline, "order did not settle");
+            std::thread::yield_now();
+        }
+    };
+    send.write_all(b"z\0z\0").unwrap();
+    ready(&mut v, 2, Sort::Original);
+    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    let current = |v: &mut Viewer, sort| {
+        v.session
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .request_sort(sort);
+        draw(&ctx, v, &[]);
+        let s = v.session.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!(s.index(), 1);
+        assert_eq!(s.current(), std::path::Path::new("z"));
+        assert_eq!(s.sort(), sort);
+        assert_eq!(s.pending_since().is_some(), sort != Sort::Original);
+    };
+    current(&mut v, Sort::Shuffle);
+    current(&mut v, Sort::Original);
+    send.write_all(b"b\0").unwrap();
+    ready(&mut v, 3, Sort::Original);
+    current(&mut v, Sort::Oldest);
+    current(&mut v, Sort::Name);
+    send.write_all(b"a\0").unwrap();
+    drop(send);
+    ready(&mut v, 4, Sort::Name);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 3);
+    current(&mut v, Sort::Original);
+}
+
 #[test]
 fn gallery_keeps_position_while_stdin_appends_and_opens_clicked_occurrence() {
     use std::{
@@ -143,7 +323,7 @@ fn gallery_keeps_position_while_stdin_appends_and_opens_clicked_occurrence() {
         loop {
             draw(&ctx, v, &[]);
             if let Ok(Some(s)) = &v.session
-                && s.images().len() == n
+                && s.len() == n
             {
                 break;
             }
@@ -880,6 +1060,38 @@ fn clicking_abbreviated_missing_path_copies_without_dragging() {
         pressed,
         modifiers: Default::default(),
     };
+    let menu = |pressed| Event::PointerButton {
+        pos: egui::pos2(5., 5.),
+        button: egui::PointerButton::Secondary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame(vec![menu(true)]);
+    frame(vec![menu(false)]);
+    frame(vec![Event::Key {
+        key: Key::ArrowRight,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    }]);
+    let opened = frame(vec![]);
+    assert!(
+        opened
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Shuffle"))
+    );
+    frame(vec![Event::PointerMoved(pos), click(true)]);
+    let dismissed = frame(vec![click(false)]);
+    assert!(
+        !dismissed
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c, egui::OutputCommand::CopyText(_)))
+    );
+    frame(vec![]);
     frame(vec![Event::PointerMoved(pos)]);
     let press = frame(vec![click(true)]);
     assert!(
@@ -977,4 +1189,131 @@ fn short_window_keeps_error_filename_above_file_info() {
         }
         assert!(centered.bottom() > panel.top());
     }
+}
+
+#[test]
+fn sorting_the_current_image_leaves_cleared_history_empty() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let file = PathBuf::from("tests/images/red.png");
+    v.session = OpenPaths::new(file.clone(), vec!["a.png".into()], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    while store.history().unwrap().paths.is_empty() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+    }
+    v.recent.clear(&ctx);
+    while v.recent.has_pending_writes() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+    }
+    assert!(store.history().unwrap().paths.is_empty());
+    for sort in [Sort::Name, Sort::Shuffle, Sort::Original] {
+        v.session
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .request_sort(sort);
+        loop {
+            draw(&ctx, &mut v, &[]);
+            let session = v.session.as_ref().unwrap().as_ref().unwrap();
+            assert_eq!(session.current(), file);
+            assert!(Instant::now() < deadline);
+            if session.pending_since().is_none() && !v.recent.has_pending_writes() {
+                break;
+            }
+        }
+        assert!(store.history().unwrap().paths.is_empty());
+    }
+    draw(&ctx, &mut v, &[Key::ArrowRight, Key::ArrowLeft]);
+    while store.history().unwrap().paths.is_empty() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+    }
+}
+
+#[test]
+fn changing_and_replacing_directory_order_never_waits_for_the_preferences_lock() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    std::fs::write(dir.path().join("1.png"), []).unwrap();
+    std::fs::write(dir.path().join("2.png"), []).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    v.session = Ok(None);
+    v.startup = Some(OpenPaths::new(
+        dir.path().to_owned(),
+        vec![],
+        Depth::Shallow,
+    ));
+    v.gallery.visible = true;
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while matches!(v.session, Ok(None)) || v.opening.started_at().is_some() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+    }
+    let lock = std::fs::File::create(dir.path().join(".preferences.lock")).unwrap();
+    lock.lock().unwrap();
+    let (done, wait) = std::sync::mpsc::channel();
+    let release = std::thread::spawn(move || {
+        let finished = wait.recv_timeout(std::time::Duration::from_secs(2)).is_ok();
+        drop(lock);
+        finished
+    });
+    for row in [1, 4, 0, 2] {
+        gallery_sort(&ctx, &mut v, row);
+    }
+    assert_eq!(
+        v.session.as_ref().unwrap().as_ref().unwrap().sort(),
+        Sort::Newest
+    );
+    v.session = Ok(None);
+    let _ = done.send(());
+    assert!(
+        release.join().unwrap(),
+        "menu or replacement waited for preferences"
+    );
+    drop(v);
+    assert_eq!(store.read().unwrap().directory_sort, Sort::Newest);
+}
+
+#[test]
+fn closing_a_directory_viewer_does_not_wait_indefinitely_for_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    std::fs::write(dir.path().join("1.png"), []).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store));
+    v.session = Ok(None);
+    v.startup = Some(OpenPaths::new(
+        dir.path().to_owned(),
+        vec![],
+        Depth::Shallow,
+    ));
+    v.gallery.visible = true;
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while matches!(v.session, Ok(None)) || v.opening.started_at().is_some() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+    }
+    let lock = std::fs::File::create(dir.path().join(".preferences.lock")).unwrap();
+    lock.lock().unwrap();
+    let (done, wait) = std::sync::mpsc::channel();
+    let release = std::thread::spawn(move || {
+        let finished = wait.recv_timeout(std::time::Duration::from_secs(2)).is_ok();
+        drop(lock);
+        finished
+    });
+    gallery_sort(&ctx, &mut v, 1);
+    drop(v);
+    let _ = done.send(());
+    assert!(
+        release.join().unwrap(),
+        "window close waited for preferences"
+    );
 }

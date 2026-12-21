@@ -53,8 +53,9 @@ selection expands in place. PureViewer visits entries in natural order and
 finishes each subdirectory before moving to the next sibling. It skips hidden
 descendants, descendant directory symlinks and unreadable subdirectories. Explicit files and roots keep their normal behavior, so
 `pview -r cats/ "favorite image.jpg" dogs/` still keeps the explicit image between
-the two trees. Discovery runs in the background. The first image appears when
-discovery finishes.
+the two trees. In Original order, images can appear while discovery continues
+in the background. Each directory is read in full before its entries appear
+in natural order.
 
 In directory or selection mode, press unmodified Right or Enter to advance and Left to
 go back. Navigation wraps at either end. Space and Backspace leave the
@@ -65,6 +66,48 @@ actual size.
 Drop local files or directories onto the viewer to replace the session
 and reset zoom, pan, and fit mode. The window keeps its size. A multi-item
 drop uses the order supplied by your file manager.
+
+## Sort a collection
+
+Pass `--sort` before the paths or the final `-`. The choice overrides the
+saved order for this launch only. For a single directory, the
+[preferences file](#preferences) accepts `directory_sort = "original"`
+or any other method listed below. Explicit lists, multiple directories
+and pipelines default to Original order.
+
+| Method | Order |
+| --- | --- |
+| `original` | Follow directory traversal, argument or pipe order. |
+| `name` | Compare filenames in natural order across the whole collection. |
+| `newest` | Use most recently modified files first. |
+| `oldest` | Use least recently modified files first. |
+| `shuffle` | Choose one random sequence for this session. Navigation wraps through that same sequence. |
+
+Time comes from the filesystem, independent of EXIF. Ties keep their
+source order. Missing keys come last, also in source order. Failed images
+and duplicate paths remain separate entries. Every method except Original
+order waits for the full collection, including EOF for pipes.
+
+Right-click an image, a gallery cell or an error placeholder in the
+collection and open **Sort by**. Switching methods keeps the current
+occurrence selected, including when a path appears more than once.
+Choose **Original order** to return to the exact source sequence without
+rescanning folders or reading stdin again.
+
+Choosing **Shuffle** while browsing puts the current occurrence first.
+Choose **Reshuffle** in the same submenu for a fresh sequence with the
+current occurrence first. Only the method is remembered. A new launch
+in Shuffle starts with a new random order.
+
+If discovery is still running, the current image stays visible and a
+small status message appears after a delay. You can continue browsing.
+The last choice takes effect once discovery finishes. Choose **Original
+order** to cancel a pending sort and continue discovery.
+
+Only a menu choice made while browsing one directory changes
+`directory_sort`. It applies to future single-directory sessions,
+including recursive launches. Opening a selection or reading a pipe
+leaves this preference alone.
 
 ## Browse paths from a pipeline
 
@@ -78,7 +121,7 @@ find ~/Pictures -type f -iname '*.jpg' | pview -
 find ~/Pictures -type f -iname '*.jpg' -print0 | pview -0 -
 ```
 
-PureViewer keeps the input order, including repeated paths, and expands each
+By default PureViewer keeps the input order, including repeated paths, and expands each
 folder in shallow natural order at its position. The viewer can display the
 first image while the pipe stays open. New paths extend the selection without
 resetting the current image, zoom, or pan. Navigation wraps through the paths
@@ -94,7 +137,7 @@ literal, including paths starting with a dash.
 Start with `-g` or `--gallery`, or press `g` while viewing an image.
 A single file gets one cell. Directories and selections keep their usual
 order, including repeated paths. Combine the flags as `-rg` for recursive
-browsing. The grid appears after directory discovery finishes. Piped paths
+browsing. In Original order, cells appear during discovery and piped paths
 appear as they arrive, even while the producer pauses.
 
 ```sh
