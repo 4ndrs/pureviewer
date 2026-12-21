@@ -28,6 +28,22 @@ repeat the build and executable install commands. The existing `pview` link
 points to the replacement. For development, run from the repository root
 with `cargo run -- path/to/image.png`.
 
+## Build the macOS app bundle
+
+From the repository root on macOS, run:
+
+```sh
+./scripts/package-macos.sh target/bundle
+```
+
+This builds the locked release executable for the Rust toolchain's host
+architecture and assembles `target/bundle/PureViewer.app`. Choose a new
+output directory for subsequent builds if it already contains that bundle.
+The source installation above remains available for terminal use.
+
+This development bundle has the app name, icon and document registration.
+Finder document delivery and independent Finder windows are still pending.
+
 ## Register with a Linux file manager
 
 Install the command line viewer above and install `desktop-file-utils`.
