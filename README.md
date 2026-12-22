@@ -4,6 +4,10 @@ PureViewer is a lightweight viewer for local images on macOS and Linux
 with native Wayland. Open a single image or browse a directory, zoom and pan
 to inspect details, and switch between fit, actual size, and fullscreen.
 
+![PureViewer adds rows of thumbnails as a stream of image paths arrives](assets/gallery.webp)
+
+_The gallery fills as `pview -g -` receives 178 image paths in timed batches._ [View still](assets/gallery-still.png) · [Watch the full gallery demo](assets/gallery-full.webp)
+
 ## Get started
 
 [Build and install PureViewer](docs/install.md), then run one of these commands.
@@ -27,6 +31,12 @@ the gallery and `q` to quit.
 PureViewer opens JPEG, PNG, GIF, WebP, BMP, TIFF and ICO files, plus
 HEIC/HEIF photos with an HEVC decoder. It plays
 [GIF, WebP and APNG animations](docs/usage.md#animation-controls).
+
+## Zoom and pan
+
+![PureViewer zooms in on the guidebook, pans up to the reader on the right and returns to the full autumn scene](assets/zoom-pan.webp)
+
+_Scroll or pinch to zoom in, then drag to pan across the image._ [View still](assets/autumn-still.png)
 
 ## Choose the order
 

@@ -120,6 +120,10 @@ occurrence selected, including when a path appears more than once.
 Choose **Original order** to return to the exact source sequence without
 rescanning folders or reading stdin again.
 
+![The Sort by submenu in the gallery, showing Original order, Name, Newest first, Oldest first, and Shuffle](../assets/Sort.png)
+
+_Open **Sort by** from a gallery cell or the current image._
+
 Choosing **Shuffle** while browsing puts the current occurrence first.
 Choose **Reshuffle** in the same submenu for a fresh sequence with the
 current occurrence first. Only the method is remembered. A new launch
@@ -175,6 +179,10 @@ show the count while waiting for the full input before displaying cells.
 The count floats over the thumbnails. Click or scroll through it as usual.
 When loading ends, the count disappears without moving the grid. Replacing
 the selection also clears the count.
+
+![A translucent loading count floats over the first of eight thumbnails](../assets/Loading.png)
+
+_In Original order, the gallery can display thumbnails while discovery continues._
 
 ```sh
 pview -g cats/ favorite.jpg dogs/
@@ -242,11 +250,23 @@ applied before sizing and fitting.
 The window manager controls window movement, especially in tiled layouts.
 Escape in a window with no menu open leaves it in place.
 
+![The full image fitted to the viewer window](../assets/Fit.png)
+
+_Fit to Window shows the full image._
+
+![A zoomed view of the same image, with the edges outside the window](../assets/Zoom.png)
+
+_Zoom in to inspect details and drag to pan._
+
 Right-click in the window while an image is displayed to open the context
 menu. Actions include **Fit to Window**, **Actual Size**, **Fullscreen**, and
 **Close**. Select an action by clicking or using Up and Down followed by
 Enter. In a short window, scroll to see more items. Dismiss the menu with
 Escape or a click outside.
+
+![The image context menu with Fit to Window highlighted](../assets/Controls.png)
+
+_The image context menu includes Fit to Window, Actual Size and Fullscreen._
 
 ## Loading and errors
 
@@ -278,6 +298,8 @@ It stays at the same window corner when you zoom, pan, rotate, or go
 fullscreen. Click the path to copy its complete text, including when
 a narrow window abbreviates the directories. Hover to see the full path.
 Clipboard copy requires a UTF-8 path.
+
+![File Info at the lower left showing the path, dimensions, size and PNG format](../assets/File-info.png)
 
 If an image fails to open, the panel shows only its requested absolute
 path, even for a missing file. Press `i` on the error placeholder to
@@ -325,6 +347,10 @@ Select **Black**,
 **White**, **Checkerboard**, **Transparent**, or **Custom Color…**.
 For a custom color, use the color picker or enter a hex value such as
 `#2659BE` and choose **Apply**. Press Escape to cancel.
+
+![The Background submenu showing Black, White, Checkerboard, Transparent, and Custom Color](../assets/Background.png)
+
+_Choose a background from the image context menu._
 
 The background fills the margins and shows through transparent pixels.
 Switching backgrounds preserves the image, zoom, and pan. The empty
