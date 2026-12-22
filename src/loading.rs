@@ -23,6 +23,7 @@ pub fn is_candidate(path: &Path, cancelled: &AtomicBool) -> bool {
 
 enum Format {
     Image(image::ImageFormat),
+    AnimatedWebP,
     NoninterlacedPng { width: u32, height: u32 },
     Heic,
 }
@@ -46,6 +47,12 @@ fn detect(path: &Path, cancelled: &AtomicBool) -> std::io::Result<Option<Format>
     if let Ok(format) = image::guess_format(&bytes)
         && format.reading_enabled()
     {
+        if format == image::ImageFormat::WebP
+            && bytes.get(12..16) == Some(b"VP8X")
+            && bytes.get(20).is_some_and(|flags| flags & 2 != 0)
+        {
+            return Ok(Some(Format::AnimatedWebP));
+        }
         // Use the IHDR already in the format probe as a routing hint only.
         // The PNG decoder validates the real dimensions before allocation.
         if format == image::ImageFormat::Png && bytes.get(28) == Some(&0) {
@@ -345,6 +352,7 @@ pub fn display_dimensions(path: &Path, budget: &Budget) -> Option<[f32; 2]> {
     }
     let cancelled = AtomicBool::new(false);
     let format = match format_for(path, &cancelled) {
+        Some(Format::AnimatedWebP) => Some(image::ImageFormat::WebP),
         Some(Format::NoninterlacedPng { .. }) => Some(image::ImageFormat::Png),
         Some(Format::Image(format)) => Some(format),
         None => None,
@@ -455,7 +463,13 @@ fn load_animation(
             match error {
                 Failure::Large => LoadError::too_large(path),
                 Failure::Busy(bytes) => LoadError::budget(path, bytes),
-                Failure::Invalid => LoadError::new(path, "Invalid GIF data"),
+                Failure::Invalid => LoadError::new(
+                    path,
+                    match format {
+                        crate::animation::Format::Gif => "Invalid GIF data",
+                        crate::animation::Format::WebP => "Invalid WebP data",
+                    },
+                ),
             }
         })?;
     check()?;
@@ -504,6 +518,15 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
                 }
             }
             Some(image::ImageFormat::Png)
+        }
+        Some(Format::AnimatedWebP) => {
+            return load_animation(
+                path,
+                max_side,
+                budget,
+                cancelled,
+                crate::animation::Format::WebP,
+            );
         }
         Some(Format::Image(image::ImageFormat::Gif)) => {
             return load_animation(

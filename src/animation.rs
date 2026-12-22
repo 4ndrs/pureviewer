@@ -1,3 +1,4 @@
+mod webp;
 use crate::memory::{Budget, Reservation};
 use image::RgbaImage;
 use std::{io::Read, time::Duration};
@@ -109,36 +110,45 @@ enum Repeat {
 #[derive(Clone, Copy)]
 pub enum Format {
     Gif,
+    WebP,
 }
 impl Format {
     pub fn name(self) -> &'static str {
         match self {
             Self::Gif => "GIF",
+            Self::WebP => "WebP",
         }
     }
     fn workspace(self, size: [usize; 2]) -> u64 {
         match self {
+            Self::WebP => webp::workspace(size),
             Self::Gif => workspace(size[0] * size[1]),
         }
     }
 }
 
 enum Frames<R: Read + Seek> {
-    Gif(GifFrames<R>),
+    Gif(Box<GifFrames<R>>),
+    WebP(webp::Frames<R>),
 }
 impl<R: Read + Seek> Frames<R> {
     fn open(format: Format, reader: R, max_side: usize, budget: &Budget) -> Result<Self, Failure> {
         match format {
-            Format::Gif => GifFrames::open(reader, max_side, budget).map(Self::Gif),
+            Format::WebP => webp::Frames::open(reader, max_side, budget).map(Self::WebP),
+            Format::Gif => GifFrames::open(reader, max_side, budget)
+                .map(Box::new)
+                .map(Self::Gif),
         }
     }
     fn next(&mut self) -> Result<Frame, Failure> {
         match self {
             Self::Gif(f) => f.next(),
+            Self::WebP(f) => f.next(),
         }
     }
     fn finish(self) -> (Reservation, Repeat) {
         match self {
+            Self::WebP(f) => (f.hold, f.repeat),
             Self::Gif(f) => {
                 let repeat = match f.repeat() {
                     gif::Repeat::Finite(n) => Repeat::Finite(n.into()),

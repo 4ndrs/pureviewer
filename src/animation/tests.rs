@@ -536,3 +536,4 @@ fn gif_missing_and_short_delays_use_100ms_without_changing_longer_frames() {
     let delays = std::array::from_fn(|_| frames.next().unwrap().delay.as_millis());
     assert_eq!(delays, [100, 450, 100, 100, 100, 20, 70]);
 }
+mod webp;

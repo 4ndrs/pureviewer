@@ -413,9 +413,9 @@ distinct fixtures, including a corrupt image.
    separately launched terminal viewer stays open and Finder defaults
    are unchanged.
 
-## Animated GIFs
+## Animation controls
 
-Repeat on macOS and Gentoo with Hyprland. Use a still GIF, a finite
+Repeat on macOS and Gentoo with Hyprland. For GIF and WebP, use a still, a finite
 animation, a looping animation with partial transparent frames and a file
 damaged after the first frame.
 
@@ -425,13 +425,15 @@ damaged after the first frame.
 2. Open each valid animation. Check timing, disposal, transparency and
    the final frame after the encoded number of plays. Compare GIFs with
    missing, zero, 10 ms and 20 ms delays against the
-   [GIF timing rules](technical-notes.md#gif-playback). Zoom, pan and rotate
-   while playing. Check that the view stays in place.
-3. Exercise the [animation keys](usage.md#animated-gifs) and context menu.
+   [GIF timing rules](technical-notes.md#animation-playback). Zoom, pan and rotate
+   while playing. Check that the view stays in place. For WebP, check a
+   two-play file and verify that a disposed rectangle returns to the
+   encoded background color.
+3. Exercise the [animation keys](usage.md#animation-controls) and context menu.
    Hold Comma and Period separately through a wrap. Release each key and
    confirm the frame stays paused, even after slow backward seeks. Check
    that opening and dismissing the menu, changing focus or navigating
-   ends the hold. Hold Space and Home to verify each acts only once. The still GIF
+   ends the hold. Hold Space and Home to verify each acts only once. The still image
    should have no playback menu items.
 4. Open two windows, pause one and minimize the other. Check independent
    playback and suspension where reported. Navigate with arrows and Enter,
