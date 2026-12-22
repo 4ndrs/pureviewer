@@ -32,16 +32,18 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Create an empty release directory
+        run: mkdir "$RUNNER_TEMP/pureviewer-release"
       - uses: actions/download-artifact@v8
         with:
           name: release-${{ inputs.sha }}
           run-id: ${{ inputs.run_id }}
           github-token: ${{ github.token }}
-          path: assets
+          path: ${{ runner.temp }}/pureviewer-release
       - name: Verify the run, release files and live tag before publication
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_SHA: ${{ inputs.sha }}
           RUN_ID: ${{ inputs.run_id }}
           RELEASE_TAG: ${{ inputs.tag }}
-        run: python3 scripts/release.py publish assets
+        run: python3 scripts/release.py publish "$RUNNER_TEMP/pureviewer-release"

@@ -156,8 +156,9 @@ from the checked commit, omits its heading and appends a full history link
 for the tag. A missing, empty or duplicate entry stops publication.
 The publisher checks the successful owner run, Cargo version, files,
 checksums and current tag commit. It refuses existing releases, including
-drafts. It uses the retained files without rebuilding. Keep the tag fixed
-throughout publication.
+drafts. The workflow downloads the six retained files into a fresh runner
+temporary directory, separate from the documentation images in `assets/`.
+It publishes without rebuilding. Keep the tag fixed throughout publication.
 GitHub uploads and publication happen in stages. Inspect any partial draft
 after failure before considering a retry. If artifacts expire, prepare and
 review a new run.

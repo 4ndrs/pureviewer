@@ -88,6 +88,40 @@ esac
         return subprocess.run([sys.executable, SCRIPT, "publish", self.assets],
                               env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
 
+    def test_workflow_isolates_release_from_documentation(self):
+        self.assertEqual(self.prepare().returncode, 0)
+        checkout = self.root / "checkout"
+        docs = checkout / "assets"
+        docs.mkdir(parents=True)
+        (docs / "Fit.webp").write_bytes(b"documentation")
+        runner = self.root / "runner"
+        runner.mkdir()
+
+        # Simulate the workflow paths without executing workflow code.
+        workflow = Path(".github/workflows/publish.yml").read_text()
+        destination = workflow.split("path: ", 1)[1].splitlines()[0]
+        source = workflow.split("scripts/release.py publish ", 1)[1].splitlines()[0]
+        download = checkout / destination.replace("${{ runner.temp }}", str(runner))
+        self.assertEqual(download.parent, runner)
+        self.assertIn(f'run: mkdir "$RUNNER_TEMP/{download.name}"', workflow)
+        download.mkdir()
+        shutil.copytree(self.assets, download, dirs_exist_ok=True)
+        self.assets = checkout / source.strip('"').replace("$RUNNER_TEMP", str(runner))
+        self.assertEqual(self.assets, download)
+        result = self.publish()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = self.root / "created"
+        command = record.read_text()
+        self.assertNotIn("Fit.webp", command)
+        self.assertEqual(command.count(str(download) + "/"), 6)
+        for asset in download.iterdir():
+            self.assertIn(str(asset), command)
+
+        record.unlink()
+        shutil.copy(docs / "Fit.webp", download)
+        self.assertIn("Unexpected release files", self.publish().stderr)
+        self.assertFalse(record.exists())
+
     def test_publication(self):
         self.assertEqual(self.prepare().returncode, 0)
         result = self.publish()
