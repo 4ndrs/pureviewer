@@ -63,9 +63,10 @@ for release-candidate results.
    use Thunar if checking its file-manager integration.
 5. Drag the directory over the red image and release outside the window.
    The red image should remain visible.
-6. Manually zoom and pan the red image. Drop the directory by itself,
-   then press Right. Either image can appear first at the initial zoom
-   and position. Right should advance to the other image. Press `0`, drop the yellow PNG alone,
+6. Manually zoom and pan the red image. Drop the directory by itself
+   and check that the gallery opens with two cells. Press Enter. Either
+   image can appear first at the initial zoom and position. Right should
+   advance to the other image. Press `0`, drop the yellow PNG alone,
    and verify the new session returns to initial zoom. Right should leave
    the yellow image in place. Check window size and verify the source
    files are unchanged.
@@ -186,6 +187,14 @@ for release-candidate results.
 8. Drag from loaded, loading and failed cells. The window should stay put.
    Dismiss Sort by on blank space and on a cell. Neither should move the
    window or open an image. A subsequent click on a cell should open it.
+9. Open a slow folder without `-g`, then repeat with `-r`. Look for a
+   top-left loading count starting at zero, clear of the grid. Try a
+   paused pipeline with `-g -` and check that the count follows the paths
+   received. Open a cell before the next path arrives and check that the
+   image stays open. Repeat with `--sort name` and expect the count to
+   advance while cells wait for completion. Check that the count clears
+   when discovery ends, a file replaces the folder, or an empty or
+   unreadable folder shows its explanation.
 
 ## Window, zoom, and context menu
 

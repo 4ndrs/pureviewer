@@ -1535,3 +1535,5 @@ fn gallery_matches_each_release_to_its_press_before_processing_later_events() {
     assert!(!v.gallery.visible);
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
 }
+
+mod discovery;

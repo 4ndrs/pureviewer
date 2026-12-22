@@ -1,13 +1,13 @@
 use crate::{
     loading::LoadError,
-    session::{OpenPaths, SelectionBatch, Session},
+    session::{DiscoveryProgress, OpenPaths, SelectionBatch, Session},
 };
 use eframe::egui;
 use std::{
     path::PathBuf,
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc::{self, TryRecvError},
     },
     time::Instant,
@@ -15,7 +15,14 @@ use std::{
 
 const MAX_DISCOVERIES: usize = 2;
 
+#[derive(Default)]
+pub struct Update {
+    pub folder: bool,
+    pub appended: bool,
+}
+
 enum Message {
+    Folder,
     Batch(SelectionBatch),
     Done(Result<Option<Box<Session>>, LoadError>),
 }
@@ -37,6 +44,7 @@ pub struct Opening {
     store: Option<pureviewer::preferences::Store>,
     active: Vec<Discovery>,
     latest: Option<OpenPaths>,
+    buffered_images: Arc<AtomicUsize>,
     started_at: Option<Instant>,
 }
 
@@ -53,6 +61,8 @@ impl Opening {
         for discovery in &self.active {
             discovery.cancelled.store(true, Ordering::Relaxed);
         }
+        // Each request owns its count so cancelled walks cannot affect a replacement.
+        self.buffered_images = Arc::default();
         self.latest = Some(paths);
         self.start_latest(ctx);
     }
@@ -70,6 +80,7 @@ impl Opening {
         let worker_cancelled = Arc::clone(&cancelled);
         let repaint = crate::window::Repaint::current(ctx);
         let store = self.store.clone();
+        let buffered_images = self.buffered_images.clone();
         std::thread::spawn(move || {
             let send = |message| {
                 if sender.send(message).is_ok() {
@@ -80,6 +91,12 @@ impl Opening {
                 &worker_cancelled,
                 store.as_ref(),
                 Some(&mut |batch| send(Message::Batch(batch))),
+                |progress| match progress {
+                    DiscoveryProgress::Folder => send(Message::Folder),
+                    DiscoveryProgress::BufferedImage => {
+                        buffered_images.fetch_add(1, Ordering::Relaxed);
+                    }
+                },
             );
             send(Message::Done(opened.map(|s| s.map(Box::new))));
         });
@@ -94,13 +111,14 @@ impl Opening {
         &mut self,
         ctx: &egui::Context,
         session: &mut Result<Option<Session>, LoadError>,
-    ) -> bool {
-        let mut appended = false;
+    ) -> Update {
+        let mut update = Update::default();
         self.active.retain(|discovery| {
             let cancelled = discovery.cancelled.load(Ordering::Relaxed);
             // Yield between batches to keep rendering responsive during large walks.
             for _ in 0..4 {
                 match discovery.result.try_recv() {
+                    Ok(Message::Folder) => update.folder |= !cancelled,
                     Ok(Message::Batch(entries)) => {
                         let entries = entries.take();
                         if !cancelled && let Ok(current) = session {
@@ -109,7 +127,7 @@ impl Opening {
                             } else {
                                 *current = entries.into_session();
                             }
-                            appended = true;
+                            update.appended = true;
                         }
                     }
                     Ok(Message::Done(result)) => {
@@ -138,7 +156,11 @@ impl Opening {
             true
         });
         self.start_latest(ctx);
-        appended
+        update
+    }
+
+    pub fn buffered_images(&self) -> usize {
+        self.buffered_images.load(Ordering::Relaxed)
     }
 
     pub fn started_at(&self) -> Option<Instant> {
@@ -150,6 +172,29 @@ impl Opening {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn globally_sorted_folder_reports_each_image_before_releasing_the_grid() {
+        use pureviewer::discovery::{Depth, Sort};
+        let root = tempfile::tempdir().unwrap();
+        for entry in ["z.png", "a.png", "ignored.txt"] {
+            std::fs::write(root.path().join(entry), []).unwrap();
+        }
+        let mut updates = vec![];
+        let session = OpenPaths::new(root.path().into(), vec![], Depth::Shallow)
+            .sorted(Some(Sort::Name))
+            .discover(
+                &AtomicBool::new(false),
+                None,
+                Some(&mut |_| panic!("global sort released a partial grid")),
+                |progress| updates.push(progress),
+            )
+            .unwrap()
+            .unwrap();
+        use DiscoveryProgress::{BufferedImage, Folder};
+        assert_eq!(updates, [Folder, BufferedImage, BufferedImage]);
+        assert_eq!(session.current(), root.path().join("a.png"));
+    }
 
     #[test]
     fn closing_a_window_cancels_outstanding_directory_discovery() {

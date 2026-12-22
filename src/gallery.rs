@@ -17,6 +17,20 @@ use std::{
 
 use pureviewer::preferences::{Store, THUMBNAIL_SIZES};
 
+pub fn progress(ctx: &egui::Context, count: usize) -> Rect {
+    let noun = if count == 1 { "image" } else { "images" };
+    let mut window = ctx.content_rect();
+    let label = ctx.layer_painter(egui::LayerId::background()).text(
+        window.left_top() + egui::vec2(10., 6.),
+        egui::Align2::LEFT_TOP,
+        format!("Loading… {count} {noun}"),
+        egui::FontId::proportional(14.),
+        Color32::WHITE,
+    );
+    window.min.y = (label.bottom() + 6.).min(window.bottom());
+    window
+}
+
 pub fn toggle(ctx: &egui::Context) -> bool {
     if ctx.wants_keyboard_input()
         || egui::Popup::is_any_open(ctx)
@@ -318,10 +332,15 @@ impl Gallery {
         ctx: &egui::Context,
         session: &mut Session,
         draining: bool,
+        discovering: bool,
         menu_active: bool,
     ) {
         self.resize(ctx);
-        let window = ctx.content_rect();
+        let window = if discovering {
+            progress(ctx, session.image_count())
+        } else {
+            ctx.content_rect()
+        };
         let grid = Grid::new(window, self.size);
         let reveal = self.navigate(ctx, session, grid.columns);
         if !self.visible {
@@ -334,6 +353,9 @@ impl Gallery {
             // Suppress a release following a press that dismissed the menu.
             self.pressed_cell = None;
         } else if let Some(n) = self.click(ctx, |pos| {
+            if !window.contains(pos) {
+                return None;
+            }
             visible
                 .clone()
                 .find(|&n| thumbnail_rect(grid.cell(n, offset)).contains(pos))
@@ -346,7 +368,9 @@ impl Gallery {
 
         self.tiles
             .update(ctx, session, visible.clone(), pixels, draining);
-        let painter = ctx.layer_painter(egui::LayerId::background());
+        let painter = ctx
+            .layer_painter(egui::LayerId::background())
+            .with_clip_rect(window);
         for n in visible {
             self.tiles
                 .paint(&painter, grid.cell(n, self.offset), n, session.index() == n);
