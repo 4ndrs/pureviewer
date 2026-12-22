@@ -54,9 +54,7 @@ pub struct Gallery {
     offset: f32,
     viewport: Vec2,
     pressed_cell: Option<CellPress>,
-    grab: Option<f32>,
-    last_scroll: Option<f64>,
-    defer_until: f64,
+    scrollbar: ScrollState,
 }
 
 impl Gallery {
@@ -86,9 +84,7 @@ impl Gallery {
             offset: 0.,
             viewport: Vec2::ZERO,
             pressed_cell: None,
-            grab: None,
-            last_scroll: None,
-            defer_until: 0.,
+            scrollbar: ScrollState::default(),
         }
     }
 
@@ -163,8 +159,7 @@ impl Gallery {
     }
 
     pub fn close(&mut self, ctx: &egui::Context) {
-        self.grab = None;
-        self.last_scroll = None;
+        self.scrollbar = ScrollState::default();
         self.pressed_cell = None;
         self.was_empty = false;
         self.visible = false;
@@ -225,21 +220,7 @@ impl Gallery {
         self.viewport = window.size();
         ctx.input(|i| {
             for event in &i.events {
-                // Applying egui's smoothed remainder on later frames would move
-                // a selection just revealed by keyboard navigation or resize.
-                if let Event::MouseWheel {
-                    unit,
-                    delta,
-                    modifiers,
-                } = event
-                    && !modifiers.command
-                {
-                    self.offset -= delta.y
-                        * match unit {
-                            egui::MouseWheelUnit::Point => 1.,
-                            egui::MouseWheelUnit::Line => 48.,
-                            egui::MouseWheelUnit::Page => window.height(),
-                        };
+                if matches!(event, Event::MouseWheel { modifiers, .. } if !modifiers.command) {
                     reveal = false;
                 }
                 if let Event::Key {
@@ -270,108 +251,117 @@ impl Gallery {
         reveal
     }
 
-    fn click(
+    fn pointer_input(
         &mut self,
         ctx: &egui::Context,
         bar: &Scrollbar,
+        reveal: bool,
+        allow_click: bool,
         cell_at: impl Fn(egui::Pos2, f32) -> Option<usize>,
     ) -> Option<usize> {
         // A frame can contain several releases. Apply egui's click limits to
         // each gesture since primary_clicked() describes the whole frame.
         let limits = ctx.options(|o| o.input_options);
         let mut start_drag = false;
-        let click =
-            ctx.input(|input| {
-                // The grid already reflects all wheel events in this frame.
-                // Earlier presses cannot safely target that layout.
-                let events = match input
-                    .events
-                    .iter()
-                    .rposition(|e| matches!(e, Event::MouseWheel { .. }))
-                {
-                    Some(wheel) if self.grab.is_none() => {
-                        self.pressed_cell = None;
-                        &input.events[wheel + 1..]
+        let click = ctx.input(|input| {
+            // Wheel input invalidates cell targets, but a scrollbar gesture
+            // can start before the last wheel event in the same frame.
+            let last_wheel = input
+                .events
+                .iter()
+                .rposition(|e| matches!(e, Event::MouseWheel { .. }));
+            if last_wheel.is_some() {
+                self.pressed_cell = None;
+            }
+            for (index, event) in input.events.iter().enumerate() {
+                match *event {
+                    // Apply raw deltas in pointer order unless keyboard reveal
+                    // or a captured thumb owns the offset.
+                    Event::MouseWheel {
+                        unit,
+                        delta,
+                        modifiers,
+                    } if !reveal && !modifiers.command && self.scrollbar.grab.is_none() => {
+                        let scale = match unit {
+                            egui::MouseWheelUnit::Point => 1.,
+                            egui::MouseWheelUnit::Line => 48.,
+                            egui::MouseWheelUnit::Page => bar.track.height(),
+                        };
+                        self.offset = (self.offset - delta.y * scale).clamp(0., bar.max_offset);
                     }
-                    _ => &input.events[..],
-                };
-                for event in events {
-                    match *event {
-                        Event::PointerButton {
-                            button: egui::PointerButton::Primary,
-                            pressed: true,
-                            modifiers,
-                            pos,
-                        } => {
-                            if bar.contains(pos) {
-                                self.pressed_cell = None;
-                                start_drag = false;
-                                let fraction = (pos.y - bar.top(self.offset)) / bar.length;
-                                let grab = if (0.0..=1.0).contains(&fraction) {
-                                    fraction
-                                } else {
-                                    0.5
-                                };
-                                self.grab = Some(grab);
-                                self.defer_until = input.time + 0.1;
-                                self.offset = bar.offset(pos.y, grab);
-                                continue;
-                            }
-                            let modified = if cfg!(target_os = "macos") {
-                                modifiers.mac_cmd
-                            } else {
-                                modifiers.alt
-                            };
-                            self.pressed_cell = cell_at(pos, self.offset)
+                    _ if !allow_click => continue,
+                    Event::PointerButton {
+                        button: egui::PointerButton::Primary,
+                        pressed: true,
+                        modifiers,
+                        pos,
+                    } => {
+                        if bar.contains(pos) {
+                            self.pressed_cell = None;
+                            start_drag = false;
+                            self.offset = self.scrollbar.press(bar, pos.y, self.offset, input.time);
+                            continue;
+                        }
+                        if last_wheel.is_some_and(|wheel| index < wheel) {
+                            continue;
+                        }
+                        let modified = if cfg!(target_os = "macos") {
+                            modifiers.mac_cmd
+                        } else {
+                            modifiers.alt
+                        };
+                        self.pressed_cell =
+                            cell_at(pos, self.offset)
                                 .filter(|_| !modified)
                                 .map(|index| CellPress {
                                     index,
                                     origin: pos,
                                     time: input.time,
                                 });
-                            start_drag = self.pressed_cell.is_none();
-                        }
-                        Event::PointerGone | Event::WindowFocused(false) => {
-                            self.grab = None;
-                            self.pressed_cell = None;
-                            start_drag = false;
-                        }
-                        Event::PointerMoved(pos)
-                            if self.pressed_cell.as_ref().is_some_and(|p| {
-                                p.origin.distance(pos) > limits.max_click_dist
-                            }) =>
-                        {
-                            self.pressed_cell = None;
-                        }
-                        Event::PointerButton {
-                            button: egui::PointerButton::Primary,
-                            pressed: false,
-                            pos,
-                            ..
-                        } => {
-                            // Native commands run after the whole input batch.
-                            start_drag = false;
-                            if let Some(grab) = self.grab.take() {
-                                self.offset = bar.offset(pos.y, grab);
-                                continue;
-                            }
-                            if let Some(press) = self.pressed_cell.take()
-                                && input.time - press.time <= limits.max_click_duration
-                                && press.origin.distance(pos) <= limits.max_click_dist
-                                && cell_at(pos, self.offset) == Some(press.index)
-                            {
-                                return Some(press.index);
-                            }
-                        }
-                        _ => {}
+                        start_drag = self.pressed_cell.is_none();
                     }
+                    Event::PointerGone | Event::WindowFocused(false) => {
+                        self.scrollbar.grab = None;
+                        self.pressed_cell = None;
+                        start_drag = false;
+                    }
+                    Event::PointerMoved(pos)
+                        if self
+                            .pressed_cell
+                            .as_ref()
+                            .is_some_and(|p| p.origin.distance(pos) > limits.max_click_dist) =>
+                    {
+                        self.pressed_cell = None;
+                    }
+                    Event::PointerButton {
+                        button: egui::PointerButton::Primary,
+                        pressed: false,
+                        pos,
+                        ..
+                    } => {
+                        // Native commands run after the whole input batch.
+                        start_drag = false;
+                        if let Some(grab) = self.scrollbar.grab.take() {
+                            self.offset = bar.offset(pos.y, grab);
+                            continue;
+                        }
+                        if let Some(press) = self.pressed_cell.take()
+                            && input.time - press.time <= limits.max_click_duration
+                            && press.origin.distance(pos) <= limits.max_click_dist
+                            && cell_at(pos, self.offset) == Some(press.index)
+                        {
+                            return Some(press.index);
+                        }
+                    }
+                    _ => {}
                 }
-                if let (Some(grab), Some(pos)) = (self.grab, input.pointer.latest_pos()) {
-                    // Recompute even with a stationary pointer as new rows arrive.
-                    self.offset = bar.offset(pos.y, grab);
-                }
-                None
-            });
+            }
+            if let (Some(grab), Some(pos)) = (self.scrollbar.grab, input.pointer.latest_pos()) {
+                // Recompute even with a stationary pointer as new rows arrive.
+                self.offset = bar.offset(pos.y, grab);
+            }
+            None
+        });
         if start_drag {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
@@ -395,14 +385,16 @@ impl Gallery {
             self.open_current(ctx, session);
             return;
         }
-        grid.clamp_offset(session, &mut self.offset, reveal);
         let bar = Scrollbar::new(ctx, &grid, session.len());
+        grid.clamp_offset(session.index(), &mut self.offset, reveal, bar.max_offset);
         // A click queued before the first cells arrived has no target.
         let was_empty = std::mem::take(&mut self.was_empty);
-        if menu_active || was_empty {
+        let allow_click = !menu_active && !was_empty;
+        if !allow_click {
             self.pressed_cell = None;
-            self.grab = None;
-        } else if let Some(n) = self.click(ctx, &bar, |pos, offset| {
+            self.scrollbar.grab = None;
+        }
+        if let Some(n) = self.pointer_input(ctx, &bar, reveal, allow_click, |pos, offset| {
             if !window.contains(pos) {
                 return None;
             }
@@ -417,13 +409,8 @@ impl Gallery {
         let pixels = (grid.edge * ctx.pixels_per_point()).ceil().clamp(1., 1024.) as u32;
 
         let now = ctx.input(|i| i.time);
-        if self.grab.is_some() && self.offset != old_offset {
-            self.defer_until = now + 0.1;
-        }
-        let scrubbing = self.grab.is_some() && now < self.defer_until;
-        if scrubbing {
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(self.defer_until - now));
-        }
+        let moved = self.offset != old_offset;
+        let scrubbing = self.scrollbar.scrubbing(ctx, moved, now);
         self.tiles
             .update(ctx, session, visible.clone(), pixels, draining, scrubbing);
         let painter = ctx
@@ -433,12 +420,12 @@ impl Gallery {
             self.tiles
                 .paint(&painter, grid.cell(n, self.offset), n, session.index() == n);
         }
-        let expanded = self.grab.is_some()
+        let expanded = self.scrollbar.grab.is_some()
             || ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| bar.contains(p)));
-        if expanded || self.offset != old_offset {
-            self.last_scroll = Some(now);
+        if expanded || moved {
+            self.scrollbar.last_scroll = Some(now);
         }
-        if let Some(last) = self.last_scroll {
+        if let Some(last) = self.scrollbar.last_scroll {
             bar.paint(ctx, &painter, self.offset, expanded, now - last);
         }
         if discovering {
@@ -448,6 +435,44 @@ impl Gallery {
                 .unwrap_or("Loading…");
             Self::progress(ctx, session.image_count(), cue);
         }
+    }
+}
+
+#[derive(Default)]
+struct ScrollState {
+    grab: Option<f32>,
+    last_scroll: Option<f64>,
+    defer_until: f64,
+}
+
+impl ScrollState {
+    const SETTLE_SECONDS: f64 = 0.1;
+
+    fn press(&mut self, bar: &Scrollbar, y: f32, offset: f32, now: f64) -> f32 {
+        // Keep the grab point proportional across resizes. Track clicks center the thumb.
+        let fraction = (y - bar.top(offset)) / bar.length;
+        let grab = if (0.0..=1.0).contains(&fraction) {
+            fraction
+        } else {
+            0.5
+        };
+        self.grab = Some(grab);
+        self.defer_until = now + Self::SETTLE_SECONDS;
+        bar.offset(y, grab)
+    }
+
+    fn scrubbing(&mut self, ctx: &egui::Context, moved: bool, now: f64) -> bool {
+        if self.grab.is_none() {
+            return false;
+        }
+        if moved {
+            self.defer_until = now + Self::SETTLE_SECONDS;
+        }
+        if now >= self.defer_until {
+            return false;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(self.defer_until - now));
+        true
     }
 }
 
@@ -560,7 +585,7 @@ impl Grid {
             left,
         }
     }
-    fn clamp_offset(&self, session: &Session, scroll: &mut f32, reveal: bool) {
+    fn clamp_offset(&self, index: usize, scroll: &mut f32, reveal: bool, max_offset: f32) {
         let Self {
             window,
             columns,
@@ -568,14 +593,13 @@ impl Grid {
             ..
         } = *self;
         let mut offset = *scroll;
-        let count = session.len();
-        let rows = count.div_ceil(columns);
+
         if reveal {
-            let top = (session.index() / columns) as f32 * edge;
+            let top = (index / columns) as f32 * edge;
             let bottom_aligned = top + edge - window.height();
             offset = offset.clamp(top.min(bottom_aligned), top.max(bottom_aligned));
         }
-        *scroll = offset.clamp(0., (rows as f32 * edge - window.height()).max(0.));
+        *scroll = offset.clamp(0., max_offset);
     }
 
     fn rows(&self, count: usize, offset: f32) -> Range<usize> {

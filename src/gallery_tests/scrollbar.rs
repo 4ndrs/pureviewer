@@ -181,7 +181,7 @@ fn release_before_wheel_in_one_frame_ends_drag() {
             button(511., 255., false),
             Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0., -5.),
+                delta: egui::vec2(0., 64.),
                 modifiers: Default::default(),
             },
         ],
@@ -192,7 +192,7 @@ fn release_before_wheel_in_one_frame_ends_drag() {
         512.,
         vec![Event::PointerMoved(egui::pos2(100., 8.))],
     );
-    assert_eq!(thumb(&out).unwrap().bottom(), 256.);
+    assert_eq!(thumb(&out).unwrap().bottom(), 224.);
 }
 
 #[test]
@@ -234,4 +234,49 @@ fn thumb_fades_after_wheel_scroll_and_hides_when_rows_fit() {
         vec![Event::PointerMoved(egui::pos2(1023., 8.))],
     );
     assert!(thumb(&out).is_none());
+}
+
+#[test]
+fn wheel_momentum_does_not_drop_a_scrollbar_press() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    let out = frame(
+        &ctx,
+        &mut v,
+        512.,
+        vec![
+            button(511., 8., true),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., -50.),
+                modifiers: Default::default(),
+            },
+            Event::PointerMoved(egui::pos2(100., 140.)),
+        ],
+    );
+    assert_eq!(thumb(&out).unwrap().bottom(), 256.);
+}
+
+#[test]
+fn wheel_invalidates_a_cell_press_before_release() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    frame(
+        &ctx,
+        &mut v,
+        512.,
+        vec![
+            button(350., 120., true),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., -50.),
+                modifiers: Default::default(),
+            },
+            button(350., 120., false),
+        ],
+    );
+    assert!(v.gallery.visible);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
 }
