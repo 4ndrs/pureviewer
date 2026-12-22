@@ -486,7 +486,7 @@ impl Viewer {
                     ctx.request_repaint_after(std::time::Duration::from_millis(100));
                     self.opening.buffered_images()
                 };
-                self.gallery.progress(ctx, count, "Loading…");
+                self.gallery.waiting(ctx, count);
                 return placeholder::drag_window(ctx);
             }
             return placeholder::waiting(ctx, started_at);

@@ -143,30 +143,92 @@ fn click(ctx: &egui::Context, v: &mut Viewer, y: f32) -> egui::FullOutput {
 }
 
 #[test]
-fn a_click_queued_on_the_progress_label_cannot_open_an_image_at_completion() {
+fn a_click_queued_on_an_empty_gallery_cannot_open_an_image_at_completion() {
     use std::io::Write;
-    for sort in [Sort::Original, Sort::Name] {
-        let ctx = egui::Context::default();
-        let (mut v, mut producer) = piped_gallery(&ctx, sort);
-        producer.write_all(b"one.png\0two.png\0").unwrap();
-        wait_for_label(&ctx, &mut v, "Loading… 2 images");
-        drop(producer);
-        let deadline = Instant::now() + std::time::Duration::from_secs(3);
-        while v.stdin.is_some() {
-            let frame = click(&ctx, &mut v, 12.);
-            if v.stdin.is_none() {
-                assert!(
-                    !frame.viewport_output[&egui::ViewportId::ROOT]
-                        .commands
-                        .contains(&ViewportCommand::StartDrag)
-                );
-            }
-            assert!(v.gallery.visible);
-            assert!(Instant::now() < deadline);
+    let ctx = egui::Context::default();
+    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Name);
+    producer.write_all(b"one.png\0two.png\0").unwrap();
+    wait_for_label(&ctx, &mut v, "Loading… 2 images");
+    drop(producer);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while v.stdin.is_some() {
+        let frame = click(&ctx, &mut v, 12.);
+        if v.stdin.is_none() {
+            assert!(
+                !frame.viewport_output[&egui::ViewportId::ROOT]
+                    .commands
+                    .contains(&ViewportCommand::StartDrag)
+            );
         }
-        click(&ctx, &mut v, 12.);
-        assert!(!v.gallery.visible);
+        assert!(v.gallery.visible);
+        assert!(Instant::now() < deadline);
     }
+    click(&ctx, &mut v, 12.);
+    assert!(!v.gallery.visible);
+}
+
+#[test]
+fn discovery_preserves_the_full_selected_cell_and_keeps_progress_below_the_menu() {
+    use std::io::Write;
+    let ctx = egui::Context::default();
+    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Original);
+    producer.write_all(b"one.png\0two.png\0").unwrap();
+    wait_for_label(&ctx, &mut v, "Loading… 2 images");
+    let selection = |frame: &egui::FullOutput| {
+        frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.stroke.color == egui::Color32::LIGHT_GRAY => Some(r.rect),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let before = selection(&gallery_frame(&ctx, &mut v));
+    assert_eq!(before, ctx.content_rect().shrink(1.));
+    let _ = ctx.run(
+        egui::RawInput {
+            events: vec![Event::PointerButton {
+                pos: egui::pos2(45., 20.),
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        },
+        |ctx| v.draw(ctx, None),
+    );
+    let menu = gallery_frame(&ctx, &mut v);
+    let order = |text| {
+        menu.shapes
+            .iter()
+            .position(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == text))
+            .unwrap()
+    };
+    assert!(order("Loading… 2 images") < order("Sort by"));
+    drop(producer);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while v.stdin.is_some() {
+        let frame = gallery_frame(&ctx, &mut v);
+        assert_eq!(selection(&frame), before);
+        assert!(Instant::now() < deadline);
+    }
+}
+
+#[test]
+fn progress_wraps_inside_a_narrow_empty_gallery() {
+    let ctx = egui::Context::default();
+    let (mut v, _producer) = piped_gallery(&ctx, Sort::Original);
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(96., 160.));
+    let frame = ctx.run(
+        egui::RawInput {
+            screen_rect: Some(window),
+            ..Default::default()
+        },
+        |ctx| v.draw(ctx, None),
+    );
+    assert!(frame.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+        if t.galley.text() == "Loading… 0 images" && window.contains_rect(t.visual_bounding_rect()))));
 }
 
 #[test]
@@ -206,12 +268,7 @@ fn arriving_paths_preserve_gallery_scroll_and_the_open_image() {
     gallery_page(&ctx, &mut v, -1.);
     producer.write_all(b"four.png\0").unwrap();
     wait_for_label(&ctx, &mut v, "Loading… 4 images");
-    click(&ctx, &mut v, 12.);
-    assert!(
-        v.gallery.visible,
-        "the count must not be a thumbnail target"
-    );
-    click(&ctx, &mut v, 100.);
+    click(&ctx, &mut v, 20.);
     assert!(!v.gallery.visible);
     producer.write_all(b"five.png\0").unwrap();
     drop(producer);

@@ -3,6 +3,13 @@ mod fonts;
 use crate::loading::ImageMetadata;
 use eframe::egui::{self, Color32, Context, Event, PointerButton, Sense};
 
+pub fn overlay_frame() -> egui::Frame {
+    egui::Frame::new()
+        .fill(Color32::from_black_alpha(204))
+        .stroke(egui::Stroke::new(1.0_f32, Color32::from_white_alpha(48)))
+        .corner_radius(6)
+}
+
 pub struct FileInfo<'a> {
     pub dimensions: [usize; 2],
     pub source: &'a ImageMetadata,
@@ -84,10 +91,7 @@ impl Hud {
             .movable(false)
             .show(ctx, |ui| {
                 ui.set_max_width(max_width);
-                egui::Frame::new()
-                    .fill(Color32::from_black_alpha(204))
-                    .stroke(egui::Stroke::new(1.0_f32, Color32::from_white_alpha(48)))
-                    .corner_radius(6)
+                overlay_frame()
                     .inner_margin(egui::Margin::symmetric(8, 5))
                     .show(ui, |ui| {
                         let font = egui::FontId::proportional(11.);

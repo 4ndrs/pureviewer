@@ -172,7 +172,9 @@ including repeated paths, regardless of thumbnail loading. In Original
 order, scroll or open a cell as soon as it appears. Later results preserve
 your position and any image you opened. Other [sort methods](#sort-a-collection)
 show the count while waiting for the full input before displaying cells.
-The count disappears when loading ends or you replace the selection.
+The count floats over the thumbnails. Click or scroll through it as usual.
+When loading ends, the count disappears without moving the grid. Replacing
+the selection also clears the count.
 
 ```sh
 pview -g cats/ favorite.jpg dogs/
