@@ -100,14 +100,78 @@ fn apng_many_frames_fit_in_the_same_workspace() {
     let path = dir.path().join("wide.png");
     let mut encoder = png::Encoder::new(std::fs::File::create(&path).unwrap(), 1024, 8);
     encoder.set_color(png::ColorType::Rgba);
-    encoder.set_animated(100, 1).unwrap();
+    encoder.set_animated(600, 1).unwrap();
     let mut out = encoder.write_header().unwrap();
-    for _ in 0..100 {
+    for _ in 0..600 {
         out.write_image_data(&[0; 1024 * 8 * 4]).unwrap();
     }
     out.finish().unwrap();
     let budget = Budget::new(4 << 20);
     let cancelled = false.into();
-    let mut stream = Stream::new(&path, Format::Apng, [1024, 8], &budget, &cancelled).unwrap();
-    assert_eq!(stream.seek(Target::Last).unwrap().index, 99);
+    let animation = crate::loading::load_foreground(&path, 4096, &budget, &cancelled)
+        .unwrap()
+        .2
+        .animation
+        .unwrap();
+    let mut stream = Stream::new(&path, animation.format, [1024, 8], &budget, &cancelled).unwrap();
+    assert_eq!(stream.seek(Target::Last).unwrap().index, 599);
+}
+
+#[test]
+fn apng_extension_keeps_damaged_images_navigable_and_static_png_still() {
+    use crate::loading::{is_candidate, load_foreground};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.APNG");
+    let budget = Budget::new(4 << 20);
+    let load = || load_foreground(&path, 4096, &budget, &false.into());
+    std::fs::write(&path, b"damaged").unwrap();
+    assert!(is_candidate(&path, &false.into()));
+    assert!(load().is_err());
+    image::RgbaImage::new(2, 1)
+        .save_with_format(&path, image::ImageFormat::Png)
+        .unwrap();
+    assert!(load().unwrap().2.animation.is_none());
+    let bytes = sample(false, 0);
+    let first_data = bytes.windows(4).position(|w| w == b"fdAT").unwrap();
+    std::fs::write(&path, &bytes[..first_data - 4]).unwrap();
+    assert!(load().is_err());
+    std::fs::write(&path, &bytes[..bytes.len() - 12]).unwrap();
+    assert!(load().unwrap().2.animation.is_some());
+    let cancelled = false.into();
+    assert!(
+        Stream::new(
+            &path,
+            Format::Apng { frames: 4 },
+            [2, 1],
+            &budget,
+            &cancelled
+        )
+        .unwrap()
+        .seek(Target::Last)
+        .is_err()
+    );
+    assert!(load_foreground(&path, 1, &budget, &cancelled).is_err());
+    assert!(load_foreground(&path, 4096, &Budget::new(8192), &cancelled).is_err());
+    assert!(budget.reserve(4 << 20).is_some());
+}
+
+#[test]
+fn apng_one_frame_with_a_separate_poster_stays_still() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("one.png");
+    let mut encoder = png::Encoder::new(std::fs::File::create(&path).unwrap(), 2, 1);
+    encoder.set_color(png::ColorType::Grayscale);
+    encoder.set_animated(1, 0).unwrap();
+    encoder.set_sep_def_img(true).unwrap();
+    let mut out = encoder.write_header().unwrap();
+    out.write_image_data(&[255, 255]).unwrap();
+    out.set_frame_dimension(1, 1).unwrap();
+    out.set_frame_position(1, 0).unwrap();
+    out.write_image_data(&[128]).unwrap();
+    out.finish().unwrap();
+    let (pixels, _, metadata) =
+        crate::loading::load_thumbnail(&path, 256, 4096, &Budget::new(4 << 20), &false.into())
+            .unwrap();
+    assert!(metadata.animation.is_none());
+    assert_eq!(pixels.as_raw(), &[0, 0, 0, 0, 128, 128, 128, 255]);
 }

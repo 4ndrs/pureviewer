@@ -30,8 +30,9 @@ expect CFBundleIconFile PureViewer.icns
 expect CFBundleDocumentTypes 1
 expect CFBundleDocumentTypes.0.CFBundleTypeRole Viewer
 expect CFBundleDocumentTypes.0.LSHandlerRank Alternate
-expect CFBundleDocumentTypes.0.LSItemContentTypes 10
-types=(public.jpeg public.png org.webmproject.webp com.microsoft.bmp public.tiff com.microsoft.ico com.compuserve.gif public.heic public.heif public.folder)
+expect CFBundleDocumentTypes.0.LSItemContentTypes 11
+expect UTImportedTypeDeclarations.0.UTTypeIdentifier dev.4ndrs.pureviewer.apng
+types=(public.jpeg public.png dev.4ndrs.pureviewer.apng org.webmproject.webp com.microsoft.bmp public.tiff com.microsoft.ico com.compuserve.gif public.heic public.heif public.folder)
 for index in "${!types[@]}"; do
     expect "CFBundleDocumentTypes.0.LSItemContentTypes.$index" "${types[$index]}"
 done

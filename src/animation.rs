@@ -109,19 +109,19 @@ enum Repeat {
 
 #[derive(Clone, Copy)]
 pub enum Format {
-    Apng,
+    Apng { frames: u32 },
     Gif,
 }
 impl Format {
     pub fn name(self) -> &'static str {
         match self {
-            Self::Apng => "APNG",
+            Self::Apng { .. } => "APNG",
             Self::Gif => "GIF",
         }
     }
     fn workspace(self, size: [usize; 2]) -> u64 {
         match self {
-            Self::Apng => apng::workspace(size),
+            Self::Apng { frames } => apng::workspace(size, frames),
             Self::Gif => workspace(size[0] * size[1]),
         }
     }
@@ -129,15 +129,17 @@ impl Format {
 
 enum Frames<R: Read + Seek> {
     Apng(Box<apng::Frames<R>>),
-    Gif(GifFrames<R>),
+    Gif(Box<GifFrames<R>>),
 }
 impl<R: Read + Seek> Frames<R> {
     fn open(format: Format, reader: R, max_side: usize, budget: &Budget) -> Result<Self, Failure> {
         match format {
-            Format::Apng => apng::Frames::open(reader, max_side, budget)
+            Format::Apng { frames } => apng::Frames::open(reader, max_side, budget, frames)
                 .map(Box::new)
                 .map(Self::Apng),
-            Format::Gif => GifFrames::open(reader, max_side, budget).map(Self::Gif),
+            Format::Gif => GifFrames::open(reader, max_side, budget)
+                .map(Box::new)
+                .map(Self::Gif),
         }
     }
     fn next(&mut self) -> Result<Frame, Failure> {

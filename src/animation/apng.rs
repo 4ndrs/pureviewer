@@ -9,17 +9,18 @@ const METADATA: usize = 256 << 10;
 const BASE: u64 = 4 * METADATA as u64;
 
 // png 0.18 charges a row per decoded frame against its cumulative
-// allocation limit. Allow 512 full-width RGBA rows, capped at 32 MiB.
-// Charge that allowance too because metadata can consume the same pool.
-fn decoder_allowance(width: usize) -> usize {
-    width.saturating_mul(2048).min(32 << 20)
+// allocation limit. Reserve that allowance since metadata can consume it too.
+fn decoder_allowance(width: usize, frames: u32) -> u64 {
+    (width as u64).saturating_mul(4 * u64::from(frames))
 }
 
-pub(super) fn workspace([width, height]: [usize; 2]) -> u64 {
-    let allowance = decoder_allowance(width) as u64;
+pub(super) fn workspace([width, height]: [usize; 2], frames: u32) -> u64 {
+    let allowance = decoder_allowance(width, frames);
     let width = width as u64;
     let pixels = width.saturating_mul(height as u64);
-    (BASE + allowance + 64 * width).saturating_add(pixels.saturating_mul(16))
+    (BASE + 64 * width)
+        .saturating_add(allowance)
+        .saturating_add(pixels.saturating_mul(16))
 }
 
 impl From<png::DecodingError> for Failure {
@@ -41,7 +42,12 @@ pub(super) struct Frames<R: Read + Seek> {
 }
 
 impl<R: Read + Seek> Frames<R> {
-    pub(super) fn open(reader: R, max_side: usize, budget: &Budget) -> Result<Self, Failure> {
+    pub(super) fn open(
+        reader: R,
+        max_side: usize,
+        budget: &Budget,
+        frames: u32,
+    ) -> Result<Self, Failure> {
         if budget.limit() < BASE {
             return Err(Failure::Large);
         }
@@ -50,7 +56,7 @@ impl<R: Read + Seek> Frames<R> {
             png::Decoder::new_with_limits(BufReader::new(reader), png::Limits { bytes: METADATA });
         let header = decoder.read_header_info()?;
         let (w, h) = (header.width, header.height);
-        let bytes = workspace([w as usize, h as usize]);
+        let bytes = workspace([w as usize, h as usize], frames);
         if w.max(h) as usize > max_side || bytes > budget.limit() {
             return Err(Failure::Large);
         }
@@ -59,10 +65,13 @@ impl<R: Read + Seek> Frames<R> {
         decoder.set_ignore_iccp_chunk(true);
         decoder.set_transformations(png::Transformations::normalize_to_color8());
         decoder.set_limits(png::Limits {
-            bytes: METADATA + 8 * w as usize + decoder_allowance(w as usize),
+            bytes: METADATA + 8 * w as usize + decoder_allowance(w as usize, frames) as usize,
         });
         let mut decoder = decoder.read_info()?;
         let control = decoder.info().animation_control.ok_or(Failure::Invalid)?;
+        if control.num_frames != frames || frames == 0 {
+            return Err(Failure::Invalid);
+        }
         let repeat = match control.num_plays {
             0 => Repeat::Infinite,
             plays => Repeat::Finite(plays - 1),
@@ -128,6 +137,9 @@ impl<R: Read + Seek> Frames<R> {
         let last = self.remaining == 0;
         if last {
             self.decoder.finish()?;
+        } else {
+            // Validate the next frame header before advertising playback.
+            self.decoder.next_frame_info()?;
         }
         let denominator = match control.delay_den {
             0 => 100,

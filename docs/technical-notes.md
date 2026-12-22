@@ -3,13 +3,13 @@
 ## Image formats and orientation
 
 PureViewer decodes JPEG, PNG, WebP, BMP, TIFF, ICO, GIF, and HEIC/HEIF stills.
-PureViewer plays animated GIFs. Animated WebP and APNG display a static image.
+PureViewer plays animated GIFs and APNGs. Animated WebP displays a static image.
 Recognized headers take precedence over filename extensions. For example, a
 PNG named `photo.jpg` opens as a PNG. For formats that expose EXIF
 orientation through the decoder, PureViewer applies rotation and mirroring
 once. Missing or invalid orientation leaves the pixels unchanged.
 
-### GIF playback
+### Animation playback
 
 The initial decode checks for a second frame header. Only an animated
 current image starts a playback worker. It opens the file once for playback
@@ -17,7 +17,7 @@ and caches up to 16 MiB of compressed data as it reads, when the shared
 budget allows. Backward steps replay from the beginning. Long animations
 can take time to seek or reread from mounted storage.
 
-In addition to the displayed image, the worker reserves 16 bytes per canvas
+For GIFs, in addition to the displayed image, the worker reserves 16 bytes per canvas
 pixel and 256 KiB for decoding. It composites partial frames on a transparent
 canvas and prepares one frame ahead. Oversized metadata (over 64 KiB per
 ICC or XMP profile) or invalid frames can produce an error placeholder.
@@ -26,6 +26,19 @@ PureViewer preserves delays of 2 centiseconds (20 ms) or longer.
 Slow decoding or painting can extend frame delays.
 Without a loop extension the GIF plays once. A positive repeat count adds
 that many passes and a zero repeat count loops indefinitely.
+
+APNG playback starts on a transparent canvas and skips any separate
+default image. A positive play count includes the first pass. Zero loops
+indefinitely. Frame delays use the encoded fraction of a second, with
+a denominator of 100 when omitted or zero. A zero delay advances as soon
+as the next frame is ready.
+
+APNG requires a full-size canvas. The worker reserves 16 bytes per pixel,
+1 MiB of overhead and 64 bytes per column for row processing. The PNG
+decoder also charges a row per frame against its cumulative allocation
+limit. PureViewer budgets one full-width RGBA row per declared frame.
+Very long sequences can exceed the budget even when individual frames
+fit. Oversized metadata can also produce an error placeholder. Frames are converted to 8-bit RGBA.
 
 Playback suspends when the backend reports a minimized window. Some Wayland
 compositors do not report this state. Navigation cancels playback, although
@@ -183,7 +196,7 @@ Image view uses the original oriented dimensions for zoom and pan. It
 polls the foreground request before painting, so an available final image
 or error takes priority. A preview never adds a decoder or a file read.
 Memory pressure during decoding can trigger a foreground retry after
-texture retirement. If GIF playback needs the preview’s memory after
+texture retirement. If animation playback needs the preview’s memory after
 decoding, the viewer keeps the first frame and retries allocation on
 the next frame without restarting the load or its timer.
 The preview follows its occurrence across sort changes and clears on
@@ -204,7 +217,7 @@ For static, noninterlaced PNGs of at least 1,048,576 pixels that shrink by
 at least half on each axis, the gallery averages rows with alpha-weighted
 color. It also tries this path for PNGs above full-image limits. The
 decoder still reads the entire stream. Interlaced PNGs, APNGs and other
-formats use the standard decoder. Decoding at a smaller size saves raster
+formats require a full-size decode. Decoding at a smaller size saves raster
 memory but does not guarantee fewer bytes read from a network share.
 
 When launched in image view with a path, the viewer requests a size based on one

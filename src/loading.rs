@@ -22,6 +22,7 @@ pub fn is_candidate(path: &Path, cancelled: &AtomicBool) -> bool {
 }
 
 enum Format {
+    Apng { frames: u32 },
     Image(image::ImageFormat),
     NoninterlacedPng { width: u32, height: u32 },
     Heic,
@@ -37,17 +38,25 @@ fn format_for(path: &Path, cancelled: &AtomicBool) -> Option<Format> {
 fn detect(path: &Path, cancelled: &AtomicBool) -> std::io::Result<Option<Format>> {
     use std::io::{Read, Seek, SeekFrom};
     check_cancelled(cancelled)?;
-    let mut bytes = Vec::with_capacity(32);
+    // Include the complete PNG signature and IHDR, including its CRC.
+    const PROBE: usize = 33;
+    let mut bytes = Vec::with_capacity(PROBE);
     let mut file = CancelableFile {
         file: std::fs::File::open(path)?,
         cancelled,
     };
-    file.by_ref().take(32).read_to_end(&mut bytes)?;
+    file.by_ref().take(PROBE as u64).read_to_end(&mut bytes)?;
     if let Ok(format) = image::guess_format(&bytes)
         && format.reading_enabled()
     {
         // Use the IHDR already in the format probe as a routing hint only.
         // The PNG decoder validates the real dimensions before allocation.
+        if format == image::ImageFormat::Png
+            && bytes.len() == PROBE
+            && let Ok(Some(frames)) = animation_frame_count(file)
+        {
+            return Ok(Some(Format::Apng { frames }));
+        }
         if format == image::ImageFormat::Png && bytes.get(28) == Some(&0) {
             return Ok(Some(Format::NoninterlacedPng {
                 width: u32::from_be_bytes(bytes[16..20].try_into().unwrap()),
@@ -345,7 +354,9 @@ pub fn display_dimensions(path: &Path, budget: &Budget) -> Option<[f32; 2]> {
     }
     let cancelled = AtomicBool::new(false);
     let format = match format_for(path, &cancelled) {
-        Some(Format::NoninterlacedPng { .. }) => Some(image::ImageFormat::Png),
+        Some(Format::Apng { .. } | Format::NoninterlacedPng { .. }) => {
+            Some(image::ImageFormat::Png)
+        }
         Some(Format::Image(format)) => Some(format),
         None => None,
         Some(Format::Heic) => {
@@ -440,20 +451,21 @@ pub fn load_thumbnail(
 
 // acTL must precede IDAT. Skip chunk payloads without allocating or
 // scanning image data. The decoder validates the header before allocation.
-fn has_animation_control(path: &Path, cancelled: &AtomicBool) -> std::io::Result<bool> {
+fn animation_frame_count(file: CancelableFile<'_>) -> std::io::Result<Option<u32>> {
     use std::io::{BufReader, Read};
-    let mut reader = BufReader::new(CancelableFile {
-        file: std::fs::File::open(path)?,
-        cancelled,
-    });
-    reader.seek_relative(8)?;
+    let cancelled = file.cancelled;
+    let mut reader = BufReader::new(file);
     loop {
         check_cancelled(cancelled)?;
         let mut header = [0; 8];
         reader.read_exact(&mut header)?;
         match &header[4..] {
-            b"acTL" => return Ok(true),
-            b"IDAT" | b"IEND" => return Ok(false),
+            b"acTL" => {
+                let mut count = [0; 4];
+                reader.read_exact(&mut count)?;
+                return Ok(Some(u32::from_be_bytes(count)));
+            }
+            b"IDAT" | b"IEND" => return Ok(None),
             _ => {
                 let len = u32::from_be_bytes(header[..4].try_into().unwrap());
                 reader.seek_relative(i64::from(len) + 4)?;
@@ -482,7 +494,7 @@ fn load_animation(
                 Failure::Invalid => LoadError::new(
                     path,
                     match format {
-                        crate::animation::Format::Apng => "Invalid APNG data",
+                        crate::animation::Format::Apng { .. } => "Invalid APNG data",
                         crate::animation::Format::Gif => "Invalid GIF data",
                     },
                 ),
@@ -501,6 +513,7 @@ fn load_animation(
         },
     ))
 }
+
 fn load_with_reader<R: std::io::Read + std::io::Seek>(
     path: &Path,
     max_side: usize,
@@ -513,20 +526,16 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
     check()?;
     let detected = format_for(path, cancelled);
     check()?;
-    if matches!(
-        detected,
-        Some(Format::NoninterlacedPng { .. } | Format::Image(image::ImageFormat::Png))
-    ) && has_animation_control(path, cancelled).unwrap_or(false)
-    {
-        return load_animation(
-            path,
-            max_side,
-            budget,
-            cancelled,
-            crate::animation::Format::Apng,
-        );
-    }
     let format = match detected {
+        Some(Format::Apng { frames }) => {
+            return load_animation(
+                path,
+                max_side,
+                budget,
+                cancelled,
+                crate::animation::Format::Apng { frames },
+            );
+        }
         Some(Format::NoninterlacedPng { width, height }) => {
             if let LoadMode::Thumbnail(edge) = mode {
                 // Keep the normal fast path for small images and modest
@@ -540,7 +549,7 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
                         && width.min(height) / 2 >= edge)
                 {
                     match reduced::png(path, max_side, budget, cancelled, Some(edge)) {
-                        // APNG needs the standard first-frame decoder.
+                        // Fall back to the full decoder when reduction is unavailable.
                         Err(error) if error.hard_limit => check()?,
                         result => return result,
                     }

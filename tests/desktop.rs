@@ -18,6 +18,7 @@ fn desktop_entry_advertises_the_supported_image_formats() {
     assert_eq!(
         actual,
         [
+            "image/apng",
             "image/bmp",
             "image/gif",
             "image/heic",

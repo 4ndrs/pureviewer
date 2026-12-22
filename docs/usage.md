@@ -67,12 +67,14 @@ Drop local files or directories onto the viewer to replace the session
 and reset zoom, pan, and fit mode. The window keeps its size. A multi-item
 drop uses the order supplied by your file manager.
 
-## Animated GIFs
+## Animation playback
 
-An animated GIF starts at the beginning each time you open it. Zoom, pan
+An animated GIF or APNG starts at the beginning each time you open it. Zoom, pan
 and rotation stay in place as frames change. Each window plays independently.
 Returning from the gallery starts playback again. The gallery and recent
 images show the first frame with a white play symbol for animations.
+PureViewer recognizes APNG in both `.png` and `.apng` files. If a separate
+default image is present, playback and thumbnails skip it.
 
 | Key | Action |
 | --- | --- |
@@ -87,7 +89,7 @@ Stepping wraps at both ends and playback stays paused on release. Slow
 seeks can limit the stepping rate. The context menu also offers Pause or
 Resume and Restart. Playback follows the file’s loop count and stops on
 the last frame. Space starts a finished animation again.
-See [playback limits](technical-notes.md#gif-playback) for large files and
+See [playback limits](technical-notes.md#animation-playback) for large files and
 minimized windows.
 
 ## Sort a collection
@@ -176,7 +178,7 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
 - If an uncropped thumbnail is ready, you can zoom and pan the preview
   while the image opens. After 150 ms, a small loading message appears
   in the top left until the image opens or fails. Only a completed image
-  can enter recent history. GIF previews stay still until playback starts
+  can enter recent history. Animation previews stay still until playback starts
   and the playback controls become available.
 - Press `g` to switch back. The grid highlights the current image and
   scrolls only as needed to show it. Viewing thumbnails alone leaves
