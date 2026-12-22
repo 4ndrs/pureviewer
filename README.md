@@ -36,7 +36,7 @@ HEIC/HEIF photos with an HEVC decoder. It plays
 
 ![PureViewer zooms in on the guidebook, pans up to the reader on the right and returns to the full autumn scene](assets/zoom-pan.webp)
 
-_Scroll or pinch to zoom in, then drag to pan across the image._ [View still](assets/autumn-still.png)
+_Drag to pan when the image extends beyond the window._ [Zoom controls](docs/usage.md#inspect-an-image) · [View still](assets/autumn-still.png)
 
 ## Choose the order
 
