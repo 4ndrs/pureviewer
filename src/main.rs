@@ -43,8 +43,9 @@ Use ./- for a file named -.
 Use --sort original|name|newest|oldest|shuffle before the paths or -.
 One directory uses directory_sort (default original). Lists and stdin default to
 original. --sort overrides the default for this launch only.
-Only original can show images during discovery. Natural filename order (name),
-modification time (newest or oldest) and shuffle wait for the full input or EOF.";
+Only original streams folders in filesystem order, which can vary between launches.
+Natural filename order (name), modification time (newest or oldest) and shuffle
+wait for the full input or EOF.";
 
 #[derive(Debug, PartialEq)]
 enum Launch {

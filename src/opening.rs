@@ -1,6 +1,6 @@
 use crate::{
     loading::LoadError,
-    session::{OpenPaths, SelectionEntries, Session},
+    session::{OpenPaths, SelectionBatch, Session},
 };
 use eframe::egui;
 use std::{
@@ -16,7 +16,7 @@ use std::{
 const MAX_DISCOVERIES: usize = 2;
 
 enum Message {
-    Batch(SelectionEntries),
+    Batch(SelectionBatch),
     Done(Result<Option<Box<Session>>, LoadError>),
 }
 
@@ -102,6 +102,7 @@ impl Opening {
             for _ in 0..4 {
                 match discovery.result.try_recv() {
                     Ok(Message::Batch(entries)) => {
+                        let entries = entries.take();
                         if !cancelled && let Ok(current) = session {
                             if let Some(current) = current {
                                 current.append(entries);
@@ -292,15 +293,17 @@ mod tests {
             );
             let mut session = Ok(None);
             let deadline = Instant::now() + Duration::from_secs(5);
-            let mut partial = false;
+            let mut selected = None;
             while opening.started_at().is_some() {
                 opening.update(&ctx, &mut session);
                 if let Ok(Some(current)) = &mut session
                     && current.len() < 301
                 {
                     assert_eq!(sort, Sort::Original);
-                    current.select(1.min(current.len() - 1));
-                    partial = true;
+                    if selected.is_none() && current.len() >= 2 {
+                        current.select(1);
+                        selected = Some(current.current_occurrence());
+                    }
                 }
                 assert!(Instant::now() < deadline);
                 std::thread::yield_now();
@@ -308,8 +311,7 @@ mod tests {
             let session = session.unwrap().unwrap();
             assert_eq!(session.len(), 301);
             if sort == Sort::Original {
-                assert!(partial);
-                assert_eq!(session.current(), nested.join("z1.png"));
+                assert_eq!(selected, Some(session.current_occurrence()));
             } else {
                 assert_eq!(session.current(), last);
             }

@@ -1,9 +1,9 @@
 use crate::{
     loading::LoadError,
-    session::{SelectionEntries, Session, SortWorkers},
+    session::{Batches, SelectionBatch, Session, SortWorkers},
 };
 use eframe::egui;
-use pureviewer::discovery::{Depth, Sort};
+use pureviewer::discovery::Sort;
 use std::{
     ffi::OsString,
     io::{self, BufRead},
@@ -18,7 +18,6 @@ use std::{
 };
 
 const MAX_PENDING_BATCHES: usize = 128;
-const MAX_PATHS_PER_BATCH: usize = 32;
 const PATHS_PER_FRAME: usize = 128;
 
 pub struct PathStream {
@@ -31,7 +30,7 @@ pub struct PathStream {
 }
 
 enum Message {
-    Entries(SelectionEntries),
+    Entries(SelectionBatch),
     End(io::Result<()>),
 }
 
@@ -58,7 +57,9 @@ impl PathStream {
                 sent
             };
             let end = read_paths(reader(), separator, &worker_cancelled, |entries| {
-                publish(Message::Entries(entries))
+                if !publish(Message::Entries(entries)) {
+                    worker_cancelled.store(true, Ordering::Relaxed);
+                }
             });
             if !worker_cancelled.load(Ordering::Relaxed) {
                 publish(Message::End(end));
@@ -119,6 +120,7 @@ impl PathStream {
         while received < PATHS_PER_FRAME {
             let end = match self.records.try_recv() {
                 Ok(Message::Entries(entries)) => {
+                    let entries = entries.take();
                     received += entries.len();
                     if let Ok(current) = session {
                         if let Some(current) = current {
@@ -174,8 +176,9 @@ fn read_paths(
     mut reader: impl BufRead,
     separator: u8,
     cancelled: &AtomicBool,
-    mut publish: impl FnMut(SelectionEntries) -> bool,
+    mut publish: impl FnMut(SelectionBatch),
 ) -> io::Result<()> {
+    let mut batches = Batches::default();
     while !cancelled.load(Ordering::Relaxed) {
         let mut record = Vec::new();
         if reader.read_until(separator, &mut record)? == 0 || cancelled.load(Ordering::Relaxed) {
@@ -188,13 +191,8 @@ fn read_paths(
             continue;
         }
         let path = OsString::from_vec(record).into();
-        let Ok(entries) = SelectionEntries::expand(path, Depth::Shallow, true, cancelled) else {
+        if batches.expand(path, cancelled, &mut publish).is_err() {
             break; // The selection was cancelled.
-        };
-        for batch in entries.into_batches(MAX_PATHS_PER_BATCH) {
-            if cancelled.load(Ordering::Relaxed) || !publish(batch) {
-                return Ok(());
-            }
         }
     }
     Ok(())
@@ -302,7 +300,7 @@ mod tests {
     }
 
     #[test]
-    fn large_directory_record_is_delivered_progressively_in_natural_order() {
+    fn large_directory_record_is_delivered_progressively_in_filesystem_order() {
         let ctx = egui::Context::default();
         let directory = tempfile::tempdir().unwrap();
         let images = (0..256)
@@ -311,10 +309,22 @@ mod tests {
         for path in images.iter().rev() {
             std::fs::write(path, b"corrupt").unwrap();
         }
+        let images = std::fs::read_dir(directory.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .collect::<Vec<_>>();
         let record = directory.path().as_os_str().as_encoded_bytes().to_vec();
         let mut stream = PathStream::start(&ctx, b'\n', move || Cursor::new(record));
         let mut session = Ok(None);
-        receive(&mut stream, &ctx, &mut session);
+        while session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .is_none_or(|s: &Session| s.len() < 2)
+        {
+            receive(&mut stream, &ctx, &mut session);
+            assert!(!stream.finished());
+        }
         let viewing = session.as_mut().unwrap().as_mut().unwrap();
         assert_eq!(viewing.current(), images[0]);
         assert_ne!(viewing.neighbors(1, 0), vec![images[255].clone()]);
@@ -365,10 +375,14 @@ mod tests {
             receive(&mut stream, &ctx, &mut session);
         }
         let mut session = session.unwrap().unwrap();
+        let mut files = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|p| p.is_file());
         for path in [
             PathBuf::from("before.png"),
-            dir.path().join("z2.png"),
-            dir.path().join("z10.png"),
+            files.next().unwrap(),
+            files.next().unwrap(),
             PathBuf::from("after.png"),
         ] {
             assert_eq!(session.current(), path);
