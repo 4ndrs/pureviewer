@@ -175,3 +175,63 @@ fn apng_one_frame_with_a_separate_poster_stays_still() {
     assert!(metadata.animation.is_none());
     assert_eq!(pixels.as_raw(), &[0, 0, 0, 0, 128, 128, 128, 255]);
 }
+
+#[test]
+fn apng_uses_encoded_canvas_for_startup_thumbnail_and_replay_despite_exif_rotation() {
+    use crate::loading::{display_dimensions, load_foreground, load_thumbnail};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rotate.png");
+    let budget = Budget::new(4 << 20);
+    let cancelled = false.into();
+    for animated in [false, true] {
+        let mut encoder = png::Encoder::new(std::fs::File::create(&path).unwrap(), 2, 1);
+        encoder.set_color(png::ColorType::Rgb);
+        if animated {
+            encoder.set_animated(2, 0).unwrap();
+        }
+        let mut out = encoder.write_header().unwrap();
+        // Little-endian TIFF orientation 6 (rotate 90 degrees clockwise).
+        out.write_chunk(
+            png::chunk::eXIf,
+            &[
+                73, 73, 42, 0, 8, 0, 0, 0, 1, 0, 18, 1, 3, 0, 1, 0, 0, 0, 6, 0, 0, 0, 0, 0, 0, 0,
+            ],
+        )
+        .unwrap();
+        out.write_image_data(&[255, 0, 0, 0, 0, 255]).unwrap();
+        if animated {
+            out.write_image_data(&[0; 6]).unwrap();
+        }
+        out.finish().unwrap();
+        let size = if animated { [2, 1] } else { [1, 2] };
+        assert_eq!(
+            display_dimensions(&path, &budget),
+            Some(size.map(|x| x as f32))
+        );
+        let (first, _, metadata) = load_foreground(&path, 4096, &budget, &cancelled).unwrap();
+        assert_eq!(first.dimensions(), (size[0] as u32, size[1] as u32));
+        assert_eq!(
+            load_thumbnail(&path, 256, 4096, &budget, &cancelled)
+                .unwrap()
+                .0,
+            first
+        );
+        if animated {
+            let mut stream = Stream::new(
+                &path,
+                metadata.animation.unwrap().format,
+                size,
+                &budget,
+                &cancelled,
+            )
+            .unwrap();
+            stream.seek(Target::Last).unwrap();
+            let replay = stream.seek(Target::Index(0)).unwrap();
+            assert_eq!(replay.image.size, size);
+            assert_eq!(
+                replay.image.pixels,
+                [egui::Color32::RED, egui::Color32::BLUE]
+            );
+        }
+    }
+}

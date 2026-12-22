@@ -22,7 +22,7 @@ pub fn is_candidate(path: &Path, cancelled: &AtomicBool) -> bool {
 }
 
 enum Format {
-    Apng { frames: u32 },
+    Apng { frames: u32, canvas: [u32; 2] },
     Image(image::ImageFormat),
     NoninterlacedPng { width: u32, height: u32 },
     Heic,
@@ -49,19 +49,20 @@ fn detect(path: &Path, cancelled: &AtomicBool) -> std::io::Result<Option<Format>
     if let Ok(format) = image::guess_format(&bytes)
         && format.reading_enabled()
     {
-        // Use the IHDR already in the format probe as a routing hint only.
-        // The PNG decoder validates the real dimensions before allocation.
-        if format == image::ImageFormat::Png
-            && bytes.len() == PROBE
-            && let Ok(Some(frames)) = animation_frame_count(file)
-        {
-            return Ok(Some(Format::Apng { frames }));
-        }
-        if format == image::ImageFormat::Png && bytes.get(28) == Some(&0) {
-            return Ok(Some(Format::NoninterlacedPng {
-                width: u32::from_be_bytes(bytes[16..20].try_into().unwrap()),
-                height: u32::from_be_bytes(bytes[20..24].try_into().unwrap()),
-            }));
+        // Reuse IHDR for startup and routing. The decoder validates the
+        // actual dimensions again before allocating frame buffers.
+        if format == image::ImageFormat::Png && bytes.len() == PROBE {
+            let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
+            let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
+            if let Ok(Some(frames)) = animation_frame_count(file) {
+                return Ok(Some(Format::Apng {
+                    frames,
+                    canvas: [width, height],
+                }));
+            }
+            if bytes[28] == 0 {
+                return Ok(Some(Format::NoninterlacedPng { width, height }));
+            }
         }
         return Ok(Some(Format::Image(format)));
     }
@@ -354,9 +355,9 @@ pub fn display_dimensions(path: &Path, budget: &Budget) -> Option<[f32; 2]> {
     }
     let cancelled = AtomicBool::new(false);
     let format = match format_for(path, &cancelled) {
-        Some(Format::Apng { .. } | Format::NoninterlacedPng { .. }) => {
-            Some(image::ImageFormat::Png)
-        }
+        // APNG playback uses the encoded canvas even when eXIf requests rotation.
+        Some(Format::Apng { canvas, .. }) => return Some(canvas.map(|side| side as f32)),
+        Some(Format::NoninterlacedPng { .. }) => Some(image::ImageFormat::Png),
         Some(Format::Image(format)) => Some(format),
         None => None,
         Some(Format::Heic) => {
@@ -527,7 +528,10 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
     let detected = format_for(path, cancelled);
     check()?;
     let format = match detected {
-        Some(Format::Apng { frames }) => {
+        Some(Format::Apng { frames, canvas }) => {
+            if canvas.iter().any(|&side| side as usize > max_side) {
+                return Err(LoadError::too_large(path));
+            }
             return load_animation(
                 path,
                 max_side,

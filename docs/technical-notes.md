@@ -28,7 +28,9 @@ Without a loop extension the GIF plays once. A positive repeat count adds
 that many passes and a zero repeat count loops indefinitely.
 
 APNG playback starts on a transparent canvas and skips any separate
-default image. A positive play count includes the first pass. Zero loops
+default image. Startup sizing, thumbnails and playback use the encoded
+APNG canvas and ignore EXIF orientation. Still PNGs retain EXIF rotation
+and mirroring. A positive play count includes the first pass. Zero loops
 indefinitely. Frame delays use the encoded fraction of a second, with
 a denominator of 100 when omitted or zero. A zero delay advances as soon
 as the next frame is ready.
