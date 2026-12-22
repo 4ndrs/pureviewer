@@ -481,7 +481,7 @@ impl Viewer {
                     ctx.request_repaint_after(std::time::Duration::from_millis(100));
                     self.opening.buffered_images()
                 };
-                gallery::progress(ctx, count);
+                self.gallery.progress(ctx, count, "Loading…");
                 return placeholder::drag_window(ctx);
             }
             return placeholder::waiting(ctx, started_at);
@@ -518,7 +518,9 @@ impl Viewer {
         };
         let discovering = self.stdin.is_some() || self.opening.started_at().is_some();
         if session.update_sort(ctx, discovering, &self.sort_workers) {
-            self.gallery.reveal();
+            if session.sort() != Sort::Original {
+                self.gallery.reveal();
+            }
             appended = true;
         }
         if !self.gallery.visible && !menu_was_open && !self.menu.is_open() && gallery::toggle(ctx) {

@@ -17,20 +17,6 @@ use std::{
 
 use pureviewer::preferences::{Store, THUMBNAIL_SIZES};
 
-pub fn progress(ctx: &egui::Context, count: usize) -> Rect {
-    let noun = if count == 1 { "image" } else { "images" };
-    let mut window = ctx.content_rect();
-    let label = ctx.layer_painter(egui::LayerId::background()).text(
-        window.left_top() + egui::vec2(10., 6.),
-        egui::Align2::LEFT_TOP,
-        format!("Loading… {count} {noun}"),
-        egui::FontId::proportional(14.),
-        Color32::WHITE,
-    );
-    window.min.y = (label.bottom() + 6.).min(window.bottom());
-    window
-}
-
 pub fn toggle(ctx: &egui::Context) -> bool {
     if ctx.wants_keyboard_input()
         || egui::Popup::is_any_open(ctx)
@@ -59,6 +45,7 @@ struct CellPress {
 
 pub struct Gallery {
     pub visible: bool,
+    showed_progress: bool,
     tiles: Tiles,
     preview: Option<((u64, usize), Preview)>,
     writer: PreferenceWriter<u32>,
@@ -77,6 +64,7 @@ impl Gallery {
             .map_or(256, |p| p.thumbnail_size);
         Self {
             visible: false,
+            showed_progress: false,
             preview: None,
             tiles: Tiles {
                 budget,
@@ -144,7 +132,23 @@ impl Gallery {
         }
     }
 
+    pub fn progress(&mut self, ctx: &egui::Context, count: usize, cue: &str) -> Rect {
+        self.showed_progress = true;
+        let noun = if count == 1 { "image" } else { "images" };
+        let mut window = ctx.content_rect();
+        let label = ctx.layer_painter(egui::LayerId::background()).text(
+            window.left_top() + egui::vec2(10., 6.),
+            egui::Align2::LEFT_TOP,
+            format!("{cue} {count} {noun}"),
+            egui::FontId::proportional(14.),
+            Color32::WHITE,
+        );
+        window.min.y = (label.bottom() + 6.).min(window.bottom());
+        window
+    }
+
     pub fn close(&mut self, ctx: &egui::Context) {
+        self.showed_progress = false;
         self.visible = false;
         self.tiles.keep(ctx, 0..0);
         ctx.request_repaint();
@@ -336,9 +340,15 @@ impl Gallery {
         menu_active: bool,
     ) {
         self.resize(ctx);
+        let header_removed = self.showed_progress && !discovering;
         let window = if discovering {
-            progress(ctx, session.image_count())
+            let cue = session
+                .pending_since()
+                .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
+                .unwrap_or("Loading…");
+            self.progress(ctx, session.image_count(), cue)
         } else {
+            self.showed_progress = false;
             ctx.content_rect()
         };
         let grid = Grid::new(window, self.size);
@@ -349,8 +359,9 @@ impl Gallery {
         }
         let visible = grid.rows(session, &mut self.offset, reveal);
         let offset = self.offset;
-        if menu_active {
-            // Suppress a release following a press that dismissed the menu.
+        if menu_active || header_removed {
+            // Pointer events target the previous frame. Removing the header
+            // moves cells under the pointer, so discard that frame's gestures.
             self.pressed_cell = None;
         } else if let Some(n) = self.click(ctx, |pos| {
             if !window.contains(pos) {

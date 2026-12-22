@@ -31,6 +31,17 @@ fn single_folder_defaults_to_gallery_but_file_and_selection_still_open_directly(
     }
 }
 
+fn gallery_frame(ctx: &egui::Context, v: &mut Viewer) -> egui::FullOutput {
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::Vec2::splat(256.),
+        )),
+        ..Default::default()
+    };
+    ctx.run(input, |ctx| v.draw(ctx, None))
+}
+
 fn discovery_label(frame: &egui::FullOutput) -> Option<&str> {
     frame.shapes.iter().find_map(|s| match &s.shape {
         egui::Shape::Text(t) if t.galley.text().starts_with("Loading… ") => Some(t.galley.text()),
@@ -60,7 +71,7 @@ fn recursive_gallery_shows_zero_before_first_result_and_stops_on_empty_or_unread
         v.startup = Some(OpenPaths::new(folder.clone(), vec![], Depth::Recursive));
         let deadline = Instant::now() + std::time::Duration::from_secs(3);
         loop {
-            let frame = gallery_page(&ctx, &mut v, 0.);
+            let frame = gallery_frame(&ctx, &mut v);
             if v.gallery.visible {
                 assert_eq!(discovery_label(&frame), Some("Loading… 0 images"));
                 break;
@@ -76,7 +87,7 @@ fn recursive_gallery_shows_zero_before_first_result_and_stops_on_empty_or_unread
         // Do not block the test thread if discovery exits unexpectedly.
         std::thread::spawn(move || std::fs::write(prefs, []).unwrap());
         loop {
-            let frame = gallery_page(&ctx, &mut v, 0.);
+            let frame = gallery_frame(&ctx, &mut v);
             if v.opening.started_at().is_none() {
                 assert_eq!(discovery_label(&frame), None);
                 assert!(frame.shapes.iter().any(
@@ -104,7 +115,7 @@ fn piped_gallery(ctx: &egui::Context, sort: Sort) -> (Viewer, std::os::unix::net
 fn wait_for_label(ctx: &egui::Context, v: &mut Viewer, expected: &str) {
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
     loop {
-        let frame = gallery_page(ctx, v, 0.);
+        let frame = gallery_frame(ctx, v);
         if discovery_label(&frame) == Some(expected) {
             break;
         }
@@ -116,7 +127,7 @@ fn wait_for_label(ctx: &egui::Context, v: &mut Viewer, expected: &str) {
     }
 }
 
-fn click(ctx: &egui::Context, v: &mut Viewer, y: f32) {
+fn click(ctx: &egui::Context, v: &mut Viewer, y: f32) -> egui::FullOutput {
     let input = egui::RawInput {
         events: [true, false]
             .map(|pressed| Event::PointerButton {
@@ -128,7 +139,34 @@ fn click(ctx: &egui::Context, v: &mut Viewer, y: f32) {
             .into(),
         ..Default::default()
     };
-    let _ = ctx.run(input, |ctx| v.draw(ctx, None));
+    ctx.run(input, |ctx| v.draw(ctx, None))
+}
+
+#[test]
+fn a_click_queued_on_the_progress_label_cannot_open_an_image_at_completion() {
+    use std::io::Write;
+    for sort in [Sort::Original, Sort::Name] {
+        let ctx = egui::Context::default();
+        let (mut v, mut producer) = piped_gallery(&ctx, sort);
+        producer.write_all(b"one.png\0two.png\0").unwrap();
+        wait_for_label(&ctx, &mut v, "Loading… 2 images");
+        drop(producer);
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while v.stdin.is_some() {
+            let frame = click(&ctx, &mut v, 12.);
+            if v.stdin.is_none() {
+                assert!(
+                    !frame.viewport_output[&egui::ViewportId::ROOT]
+                        .commands
+                        .contains(&ViewportCommand::StartDrag)
+                );
+            }
+            assert!(v.gallery.visible);
+            assert!(Instant::now() < deadline);
+        }
+        click(&ctx, &mut v, 12.);
+        assert!(!v.gallery.visible);
+    }
 }
 
 #[test]
@@ -144,7 +182,7 @@ fn finishing_discovery_keeps_the_scrolled_row_under_the_pointer() {
     drop(producer);
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
     while v.stdin.is_some() {
-        gallery_page(&ctx, &mut v, 0.);
+        gallery_frame(&ctx, &mut v);
         assert!(Instant::now() < deadline);
     }
     click(&ctx, &mut v, 100.);
@@ -202,7 +240,7 @@ fn sorted_gallery_counts_paths_before_eof_but_waits_to_show_cells() {
     drop(producer);
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
     while v.stdin.is_some() {
-        let frame = gallery_page(&ctx, &mut v, 0.);
+        let frame = gallery_frame(&ctx, &mut v);
         if v.stdin.is_none() {
             assert_eq!(discovery_label(&frame), None);
         }
@@ -243,4 +281,70 @@ fn replacing_a_paused_gallery_with_a_file_clears_the_count() {
     let session = v.session.unwrap().unwrap();
     assert_eq!(session.current(), file);
     assert_eq!(session.len(), 1);
+}
+
+#[test]
+fn the_gallery_keeps_the_pending_sort_cue_beside_the_discovery_count() {
+    use std::io::Write;
+    let ctx = egui::Context::default();
+    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Original);
+    producer.write_all(b"a.png\0c.png\0b.png\0").unwrap();
+    wait_for_label(&ctx, &mut v, "Loading… 3 images");
+    gallery_page(&ctx, &mut v, -1.);
+    for (sort, cue) in [(Sort::Name, "Sorting…"), (Sort::Shuffle, "Shuffling…")] {
+        v.session
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .request_sort(sort);
+        std::thread::sleep(std::time::Duration::from_millis(160));
+        let frame = gallery_frame(&ctx, &mut v);
+        assert!(
+            frame
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text().contains(cue) && t.galley.text().contains("3 images")))
+        );
+    }
+    v.session
+        .as_mut()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .request_sort(Sort::Original);
+    wait_for_label(&ctx, &mut v, "Loading… 3 images");
+    click(&ctx, &mut v, 100.);
+    assert_eq!(
+        v.session.unwrap().unwrap().current(),
+        std::path::Path::new("c.png")
+    );
+}
+
+#[test]
+fn restoring_original_keeps_a_scrolled_gallery_away_from_the_selection() {
+    use std::io::Write;
+    let ctx = egui::Context::default();
+    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Name);
+    producer.write_all(b"a.png\0c.png\0b.png\0").unwrap();
+    drop(producer);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while v.stdin.is_some() {
+        gallery_frame(&ctx, &mut v);
+        assert!(Instant::now() < deadline);
+    }
+    gallery_page(&ctx, &mut v, -1.);
+    v.session
+        .as_mut()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .request_sort(Sort::Original);
+    let _ = ctx.run(Default::default(), |ctx| v.draw(ctx, None));
+    click(&ctx, &mut v, 100.);
+    assert_eq!(
+        v.session.unwrap().unwrap().current(),
+        std::path::Path::new("c.png")
+    );
 }

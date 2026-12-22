@@ -123,10 +123,12 @@ Choose **Reshuffle** in the same submenu for a fresh sequence with the
 current occurrence first. Only the method is remembered. A new launch
 in Shuffle starts with a new random order.
 
-You can keep browsing while discovery runs. The gallery shows the
-discovery count. In image view a pending sort message appears after a delay.
-The last choice takes effect once discovery finishes. Choose **Original
-order** to cancel a pending sort and continue discovery.
+You can keep browsing while discovery runs. A pending sort shows
+**Sorting…** or **Shuffling…** after a short delay. In the gallery this
+appears beside the running count. The last choice takes effect once
+discovery finishes. Choose **Original order** to cancel a pending sort
+and continue discovery. Returning to Original preserves the gallery's
+scroll position.
 
 Only a menu choice made while browsing one directory changes
 `directory_sort`. It applies to future single-directory sessions,
