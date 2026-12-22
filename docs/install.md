@@ -131,15 +131,33 @@ to the checked revision, review notices and complete the
 run ID from the Actions URL, full SHA and results in
 [release verification #12](https://github.com/4ndrs/pureviewer/issues/12).
 
+### Maintain release notes
+
+Keep user-visible changes under `## Unreleased` in the
+[changelog](../CHANGELOG.md). When preparing a candidate, move those notes
+under a new heading such as `## [0.1.0]` immediately below Unreleased.
+Match the Cargo version exactly, without a `v` prefix. Add a suffix such as
+` - YYYY-MM-DD` only when the release date is known. Reserve level-two
+headings for version boundaries and use `###` for groups within an entry.
+
+Review the candidate's entry against the verified behavior, downloads and
+platform limits in [#12](https://github.com/4ndrs/pureviewer/issues/12).
+GitHub publishes each version entry outside the repository on its release
+page, so use absolute links within entries. If the notes need changes,
+include them in a new candidate and verify it again.
+
 ### Owner publication
 
 Only after separate authorization and verification, the owner can select
 **Actions → Publish PureViewer → Run workflow** on `main`. Supply the
 reviewed Rust CI run ID, full commit SHA and existing `v<version>` tag.
-This action publishes immediately with generated notes. It checks the
-successful owner run, Cargo version, files, checksums and current tag
-commit and refuses existing releases, including drafts. It uses the
-retained files without rebuilding. Keep the tag fixed throughout publication.
+This action publishes immediately. It takes the matching Markdown section
+from the checked commit, omits its heading and appends a full history link
+for the tag. A missing, empty or duplicate entry stops publication.
+The publisher checks the successful owner run, Cargo version, files,
+checksums and current tag commit. It refuses existing releases, including
+drafts. It uses the retained files without rebuilding. Keep the tag fixed
+throughout publication.
 GitHub uploads and publication happen in stages. Inspect any partial draft
 after failure before considering a retry. If artifacts expire, prepare and
 review a new run.
