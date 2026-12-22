@@ -214,8 +214,11 @@ impl<R: std::io::Seek> std::io::Seek for ChargedInput<R> {
     }
 }
 
+const INPUT_BUFFER: usize = 8192;
+
 fn jpeg_input_charge(len: u64) -> Option<u64> {
-    len.checked_mul(2).and_then(|bytes| bytes.checked_add(8192))
+    len.checked_mul(2)
+        .and_then(|bytes| bytes.checked_add(INPUT_BUFFER as u64))
 }
 
 #[derive(Default)]
@@ -240,6 +243,7 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
     format: Option<image::ImageFormat>,
     max_side: usize,
     budget: &Budget,
+    pixel_request: Option<&LoadMode>,
     read_file: impl Fn(std::fs::File) -> R,
 ) -> Result<OpenImage<impl ImageDecoder + 'reader>, LoadError> {
     let file = std::fs::File::open(path).map_err(|error| decode_error(path, error.into()))?;
@@ -258,11 +262,51 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
         (None, file.metadata().ok().map(|metadata| metadata.len()))
     };
     let limit = bytes.filter(|_| format == Some(image::ImageFormat::Jpeg));
-    let mut input = std::io::BufReader::new(ChargedInput {
-        inner: read_file(file),
-        limit,
-        remaining: limit.unwrap_or_default(),
-    });
+    let mut input = std::io::BufReader::with_capacity(
+        INPUT_BUFFER,
+        ChargedInput {
+            inner: read_file(file),
+            limit,
+            remaining: limit.unwrap_or_default(),
+        },
+    );
+    let compressed = input_reservation.as_ref().map_or(0, Reservation::bytes);
+    let admitted_pixels = |width, height, color| {
+        estimated_bytes(width, height, color)
+            .filter(|&bytes| {
+                bytes
+                    .checked_add(compressed)
+                    .is_some_and(|total| total <= budget.limit())
+            })
+            .ok_or_else(|| LoadError::too_large(path))
+    };
+    // The full decoder buffers its entire input. Try its header parser on
+    // just the charged reader buffer first. Leave those bytes in place for
+    // ordinary opens, including headers too long to recognize here.
+    if matches!(pixel_request, None | Some(LoadMode::Foreground))
+        && limit.is_some_and(|len| len > INPUT_BUFFER as u64)
+    {
+        use std::io::BufRead as _;
+        let prefix = loop {
+            match input.fill_buf() {
+                Ok(bytes) => break bytes,
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(error) => return Err(decode_error(path, error.into())),
+            }
+        };
+        if let Ok(header) = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(prefix)) {
+            let (width, height) = header.dimensions();
+            if width.max(height) as usize > max_side {
+                return Err(LoadError::too_large(path));
+            }
+            admitted_pixels(width, height, header.color_type())?;
+            if pixel_request.is_none() {
+                // Startup sizing uses this same header parser for dimensions
+                // and EXIF. Expose only the already validated buffer to it.
+                input.get_mut().remaining = 0;
+            }
+        }
+    }
     let png_scratch = if format == Some(image::ImageFormat::Png) {
         use std::io::Read as _;
         let mut header = [0; 33];
@@ -313,14 +357,7 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
         .into_decoder()
         .map_err(|error| decode_error(path, error))?;
     let (width, height) = decoder.dimensions();
-    let compressed = input_reservation.as_ref().map_or(0, Reservation::bytes);
-    let estimate = estimated_bytes(width, height, decoder.color_type())
-        .filter(|&bytes| {
-            bytes
-                .checked_add(compressed)
-                .is_some_and(|total| total <= budget.limit())
-        })
-        .ok_or_else(|| LoadError::too_large(path))?;
+    let estimate = admitted_pixels(width, height, decoder.color_type())?;
     limits
         .reserve(decoder.total_bytes())
         .map_err(|error| decode_error(path, error))?;
@@ -381,7 +418,15 @@ pub fn display_dimensions(path: &Path, budget: &Budget) -> Option<[f32; 2]> {
             );
         }
     };
-    let source = open(path, format, usize::MAX, budget, std::convert::identity).ok()?;
+    let source = open(
+        path,
+        format,
+        usize::MAX,
+        budget,
+        None,
+        std::convert::identity,
+    )
+    .ok()?;
     let (width, height) = source.decoder.dimensions();
     let dimensions = match source.orientation {
         Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH => [height, width],
@@ -631,7 +676,7 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
             result => return result,
         }
     }
-    let source = match open(path, format, max_side, budget, &read_file) {
+    let source = match open(path, format, max_side, budget, Some(&mode), &read_file) {
         Ok(source) => source,
         #[cfg(unix)]
         Err(error)
@@ -749,6 +794,98 @@ fn jpeg_input_read_stops_at_the_charged_capture_length() {
     assert_eq!(src.read_to_end(&mut bytes).unwrap(), 8);
     assert_eq!(bytes, b"original");
     assert_eq!(src.read_to_end(&mut bytes).unwrap(), 0);
+}
+
+#[cfg(unix)]
+#[test]
+fn foreground_reduced_jpeg_reads_only_a_header_before_scaled_decode() {
+    use std::{
+        cell::Cell,
+        fs::File,
+        io::{Read, Seek, SeekFrom},
+    };
+
+    struct Counted<'a>(File, &'a Cell<usize>, &'a Cell<Option<ErrorKind>>);
+    impl Read for Counted<'_> {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if let Some(kind) = self.2.take() {
+                return Err(kind.into());
+            }
+            let count = self.0.read(buf)?;
+            self.1.set(self.1.get() + count);
+            Ok(count)
+        }
+    }
+    impl Seek for Counted<'_> {
+        fn seek(&mut self, pos: SeekFrom) -> std::io::Result<u64> {
+            self.0.seek(pos)
+        }
+    }
+
+    let fixture = tempfile::Builder::new().suffix(".jpg").tempfile().unwrap();
+    let path = fixture.path();
+    image::RgbImage::from_fn(800, 600, |x, y| {
+        image::Rgb([(x * y) as u8, (x ^ y) as u8, (x + y) as u8])
+    })
+    .save(path)
+    .unwrap();
+    let len = fixture.as_file().metadata().unwrap().len();
+    assert!(len > 128 * 1024);
+    let read = Cell::new(0);
+    let failure = Cell::new(None);
+    let load = |side, budget: &Budget| {
+        read.set(0);
+        load_with_reader(
+            path,
+            side,
+            budget,
+            &AtomicBool::new(false),
+            LoadMode::Foreground,
+            |file| Counted(file, &read, &failure),
+        )
+    };
+    let full = 800 * 600 * 16 + 2 * len + 8192;
+    failure.set(Some(ErrorKind::PermissionDenied));
+    assert_eq!(
+        load(799, &Budget::new(full)).err().unwrap().reason,
+        "Permission denied"
+    );
+    failure.set(Some(ErrorKind::Interrupted));
+    for (side, limit) in [(799, full), (800, full - 1)] {
+        let (pixels, _, metadata) = load(side, &Budget::new(limit)).unwrap();
+        assert_eq!(pixels.dimensions(), (400, 300));
+        assert_eq!(metadata.bytes, Some(len));
+        assert!(
+            read.get() <= 8192,
+            "read {} bytes before scaled decode",
+            read.get()
+        );
+    }
+    let budget = Budget::new(full);
+    let competing = budget.reserve(1).unwrap();
+    let error = load(800, &budget).err().unwrap();
+    assert_eq!(error.budget_shortfall, Some(1));
+    drop(competing);
+    let (pixels, _, metadata) = load(800, &budget).unwrap();
+    assert_eq!(pixels.dimensions(), (800, 600));
+    assert_eq!(metadata.reduced_from, None);
+    assert_eq!(read.get() as u64, len);
+    read.set(0);
+    let source = open(
+        path,
+        Some(image::ImageFormat::Jpeg),
+        usize::MAX,
+        &budget,
+        None,
+        |file| Counted(file, &read, &failure),
+    )
+    .unwrap();
+    assert_eq!(source.decoder.dimensions(), (800, 600));
+    assert!(
+        read.get() <= 8192,
+        "startup sizing read {} bytes",
+        read.get()
+    );
 }
 
 #[test]
@@ -1035,12 +1172,10 @@ fn loaded_metadata_reports_content_format_and_size_for_a_misleading_name() {
     );
 }
 
-#[cfg(unix)]
-#[test]
-fn gallery_jpeg_decodes_just_enough_detail_for_a_center_crop() {
+#[cfg(all(test, unix))]
+fn rotated_jpeg() -> tempfile::NamedTempFile {
     use image::ImageEncoder as _;
     let fixture = tempfile::Builder::new().suffix(".jpg").tempfile().unwrap();
-    let path = fixture.path();
     let exif = image::ImageReader::open("tests/images/corners-rotate.png")
         .unwrap()
         .into_decoder()
@@ -1053,6 +1188,88 @@ fn gallery_jpeg_decodes_just_enough_detail_for_a_center_crop() {
     encoder
         .encode_image(&image::RgbImage::new(1200, 800))
         .unwrap();
+    fixture
+}
+
+#[cfg(unix)]
+#[test]
+fn jpeg_sizing_and_reduction_keep_orientation_even_with_a_long_header() {
+    let fixture = rotated_jpeg();
+    let path = fixture.path();
+    let mut data = std::fs::read(path).unwrap();
+    assert!(data.len() > 8192);
+    for long_header in [false, true] {
+        if long_header {
+            // A legal APP2 segment pushes the EXIF and frame past the probe.
+            data.splice(
+                2..2,
+                [0xff, 0xe2, 0x40, 0x02]
+                    .into_iter()
+                    .chain(std::iter::repeat_n(0, 16384)),
+            );
+            std::fs::write(path, &data).unwrap();
+        }
+        let budget = Budget::new(BUDGET);
+        assert_eq!(display_dimensions(path, &budget), Some([800., 1200.]));
+        let (pixels, _, metadata) = load_reserved(path, 600, &budget).unwrap();
+        assert_eq!(pixels.dimensions(), (400, 600));
+        assert_eq!(metadata.reduced_from, Some([800, 1200]));
+        assert_eq!(metadata.format, Some("JPEG"));
+        assert_eq!(metadata.bytes, Some(data.len() as u64));
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn foreground_jpeg_keeps_corrupt_input_and_cancellation_errors() {
+    let fixture = rotated_jpeg();
+    let path = fixture.path();
+    let cancelled = AtomicBool::new(false);
+    let budget = Budget::new(BUDGET);
+    let result = load_with_reader(
+        path,
+        600,
+        &budget,
+        &cancelled,
+        LoadMode::Foreground,
+        |file| {
+            cancelled.store(true, Ordering::Relaxed);
+            file
+        },
+    );
+    assert_eq!(result.err().unwrap().reason, "Decode cancelled");
+    fixture.as_file().set_len(9000).unwrap();
+    assert_eq!(
+        load(path, 600).unwrap_err().reason,
+        "Invalid or unsupported reduced JPEG"
+    );
+    let mut invalid = vec![0; 9000];
+    invalid[..4].copy_from_slice(&[0xff, 0xd8, 0xff, 0xe1]);
+    std::fs::write(path, invalid).unwrap();
+    assert_eq!(
+        load(path, 600).unwrap_err().reason,
+        "Invalid or corrupt image"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn progressive_and_cmyk_jpegs_still_require_full_quality() {
+    for name in ["red-progressive.jpg", "red-cmyk.jpg"] {
+        let fixture = tempfile::Builder::new().suffix(".jpg").tempfile().unwrap();
+        let path = fixture.path();
+        std::fs::copy(Path::new("tests/images").join(name), path).unwrap();
+        fixture.as_file().set_len(16384).unwrap();
+        assert_eq!(load(path, 4).unwrap().dimensions(), (4, 4));
+        assert!(load(path, 2).unwrap_err().hard_limit);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn gallery_jpeg_decodes_just_enough_detail_for_a_center_crop() {
+    let fixture = rotated_jpeg();
+    let path = fixture.path();
     let budget = Budget::new(BUDGET);
     let (pixels, reservation, metadata) =
         load_thumbnail(path, 192, 8192, &budget, &AtomicBool::new(false)).unwrap();
