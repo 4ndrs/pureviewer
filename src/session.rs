@@ -3,7 +3,7 @@ use crate::rotation::{Rotation, Turn};
 use eframe::egui::{self, Key};
 use pureviewer::discovery::{Depth, Sort};
 use pureviewer::preferences::Store;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 mod order;
 use order::Order;
 pub use order::SortWorkers;
@@ -42,27 +42,61 @@ pub struct SelectionEntries {
     directory: bool,
 }
 
-impl SelectionEntries {
-    pub fn expand(
-        path: PathBuf,
-        depth: Depth,
-        keep_directory_errors: bool,
-        cancelled: &AtomicBool,
-    ) -> Result<Self, LoadError> {
-        check_discovery(&path, cancelled)?;
-        if !path.is_dir() {
-            return Ok(Self {
-                items: vec![(path, None)],
-                ..Self::default()
-            });
+/// A queued batch is available immediately. The worker can add more paths
+/// until the viewer takes it. Neither side holds the lock during I/O or send.
+pub struct SelectionBatch(Arc<Mutex<SelectionEntries>>);
+
+impl SelectionBatch {
+    pub fn take(self) -> SelectionEntries {
+        std::mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
+#[derive(Default)]
+pub struct Batches {
+    pending: Option<Arc<Mutex<SelectionEntries>>>,
+}
+
+impl Batches {
+    fn push(
+        &mut self,
+        entry: (PathBuf, Option<LoadError>),
+        directory: bool,
+        publish: &mut dyn FnMut(SelectionBatch),
+    ) {
+        if let Some(pending) = &self.pending {
+            let mut batch = pending.lock().unwrap();
+            if !batch.items.is_empty() && batch.len() < 32 {
+                batch.items.push(entry);
+                return;
+            }
         }
-        let mut entries = Self::default();
-        Self::visit_directory(path, depth, keep_directory_errors, cancelled, |entry| {
-            entries.items.push(entry)
-        })?;
-        Ok(entries)
+        let batch = Arc::new(Mutex::new(SelectionEntries {
+            items: vec![entry],
+            directory,
+        }));
+        self.pending = Some(batch.clone());
+        publish(SelectionBatch(batch));
     }
 
+    pub fn expand(
+        &mut self,
+        path: PathBuf,
+        cancelled: &AtomicBool,
+        mut publish: impl FnMut(SelectionBatch),
+    ) -> Result<(), LoadError> {
+        check_discovery(&path, cancelled)?;
+        let mut add = |entry| self.push(entry, false, &mut publish);
+        if path.is_dir() {
+            SelectionEntries::visit_directory(path, Depth::Shallow, true, cancelled, add)
+        } else {
+            add((path, None));
+            Ok(())
+        }
+    }
+}
+
+impl SelectionEntries {
     fn visit_directory(
         path: PathBuf,
         depth: Depth,
@@ -70,17 +104,21 @@ impl SelectionEntries {
         cancelled: &AtomicBool,
         mut visit: impl FnMut((PathBuf, Option<LoadError>)),
     ) -> Result<(), LoadError> {
+        let mut found = false;
         let discovery = pureviewer::discovery::visit_directory_images(
             &path,
             depth,
             cancelled,
             |file| crate::loading::is_candidate(file, cancelled),
-            |image| visit((image, None)),
+            |image| {
+                found = true;
+                visit((image, None));
+            },
         );
         check_discovery(&path, cancelled)?;
         if discovery.is_err() {
             let error = LoadError::new(&path, "Could not read directory");
-            if !keep_directory_errors {
+            if !keep_directory_errors && !found {
                 return Err(error);
             }
             visit((path, Some(error)));
@@ -90,17 +128,6 @@ impl SelectionEntries {
 
     pub fn len(&self) -> usize {
         self.items.len()
-    }
-
-    pub fn into_batches(self, max_size: usize) -> impl Iterator<Item = Self> {
-        let mut entries = self.items.into_iter();
-        std::iter::from_fn(move || {
-            let batch = entries.by_ref().take(max_size).collect::<Vec<_>>();
-            (!batch.is_empty()).then_some(Self {
-                items: batch,
-                ..Self::default()
-            })
-        })
     }
 
     pub fn into_session(self) -> Option<Session> {
@@ -179,12 +206,12 @@ impl OpenPaths {
         self,
         cancelled: &AtomicBool,
         store: Option<&Store>,
-        mut publish: Option<&mut dyn FnMut(SelectionEntries)>,
+        mut publish: Option<&mut dyn FnMut(SelectionBatch)>,
     ) -> Result<Option<Session>, LoadError> {
         let selection = !self.remaining.is_empty();
         let mut entries = SelectionEntries::default();
         let mut sort = self.sort.unwrap_or_default();
-        let mut published = false;
+        let mut batches = Batches::default();
         for path in std::iter::once(self.first.clone()).chain(self.remaining) {
             check_discovery(&path, cancelled)?;
             let directory = path.is_dir();
@@ -197,13 +224,12 @@ impl OpenPaths {
                 }
             }
             let mut add = |entry| {
-                entries.items.push(entry);
                 if sort == Sort::Original
                     && let Some(send) = &mut publish
-                    && (!published || entries.len() >= 32)
                 {
-                    send(std::mem::take(&mut entries));
-                    published = true;
+                    batches.push(entry, entries.directory, send);
+                } else {
+                    entries.items.push(entry);
                 }
             };
             if directory {
@@ -212,10 +238,7 @@ impl OpenPaths {
                 add((path, None));
             }
         }
-        if published {
-            if entries.len() > 0 {
-                publish.unwrap()(entries);
-            }
+        if batches.pending.is_some() {
             return Ok(None);
         }
         let mut session = entries
@@ -419,9 +442,28 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn a_waiting_viewer_can_take_partial_batches_before_the_next_path() {
+        let dir = Directory::new(&["a.png", "b.png", "c.png"]);
+        let cancelled = AtomicBool::new(false);
+        let mut lengths = vec![];
+        let result = OpenPaths::new(dir.0.clone(), vec![], Depth::Shallow).discover(
+            &cancelled,
+            None,
+            Some(&mut |batch| {
+                lengths.push(batch.take().len());
+                if lengths.len() == 2 {
+                    cancelled.store(true, Ordering::Relaxed);
+                }
+            }),
+        );
+        assert_eq!(lengths, [1, 1]);
+        assert!(result.is_err());
+    }
+
+    #[test]
     fn prefetch_neighbors_follow_both_directions_and_wrap_without_duplicates() {
         let dir = Directory::new(&["img3.png", "img15.png", "img2.png", "img11.png"]);
-        let mut session = Session::open(dir.0.clone()).unwrap();
+        let mut session = dir.by_name();
         let paths = |names: &[&str]| {
             names
                 .iter()
@@ -479,6 +521,13 @@ mod tests {
 
     struct Directory(PathBuf);
     impl Directory {
+        fn by_name(&self) -> Session {
+            OpenPaths::new(self.0.clone(), vec![], Depth::Shallow)
+                .sorted(Some(Sort::Name))
+                .open(&AtomicBool::new(false))
+                .unwrap()
+        }
+
         fn new(names: &[&str]) -> Self {
             let path = std::env::temp_dir().join(format!(
                 "pureviewer-{}-{}",
@@ -528,7 +577,7 @@ mod tests {
             fs::copy("tests/images/red.png", dir.0.join(name)).unwrap();
         }
         fs::copy("tests/heic/split.heic", dir.0.join("b.data")).unwrap();
-        let mut session = Session::open(dir.0.clone()).unwrap();
+        let mut session = dir.by_name();
         assert_eq!(session.current(), dir.0.join("--help"));
         assert!(session.navigate(Key::ArrowRight));
         assert_eq!(session.current(), dir.0.join("b.data"));
@@ -547,7 +596,7 @@ mod tests {
         let dir = Directory::new(&[".hidden.png", "a.txt", "photo10.png", "photo2.JPG"]);
         fs::create_dir(dir.0.join("album.png")).unwrap();
         fs::write(dir.0.join("album.png/a.png"), []).unwrap();
-        let session = Session::open(dir.0.clone()).unwrap();
+        let session = dir.by_name();
         assert_eq!(session.current(), dir.0.join("photo2.JPG"));
     }
     #[test]
@@ -555,7 +604,7 @@ mod tests {
         let dir = Directory::new(&["a.HEIF", "b.HeIc"]);
         let file = dir.0.join("b.HeIc");
         fs::copy("tests/heic/split.heic", &file).unwrap();
-        let mut session = Session::open(dir.0.clone()).unwrap();
+        let mut session = dir.by_name();
         assert_eq!(session.current(), dir.0.join("a.HEIF"));
         assert!(crate::loading::load(session.current(), 8192).is_err());
         assert!(session.navigate(Key::ArrowRight));
@@ -581,7 +630,7 @@ mod tests {
     #[test]
     fn all_corrupt_images_remain_navigable_and_wrap_both_ways() {
         let dir = Directory::new(&["img12.jpg", "img1.jpg", "img2.png"]);
-        let mut session = Session::open(dir.0.clone()).unwrap();
+        let mut session = dir.by_name();
         assert!(!session.navigate(Key::Space));
         assert!(!session.navigate(Key::Backspace));
         for (key, name) in [
@@ -670,7 +719,13 @@ mod tests {
         let mut session = Ok(None);
         assert!(replace_from_drop(&mut session, &[dropped(dir.0.clone())]));
         let directory = session.as_mut().unwrap().as_mut().unwrap();
-        assert_eq!(directory.current(), dir.0.join("a.png"));
+        let first = fs::read_dir(&dir.0)
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        assert_eq!(directory.current(), first);
         assert!(directory.navigate(Key::Enter));
 
         let image = vec2(200., 200.);
@@ -730,23 +785,25 @@ mod tests {
         let mut selected = session.unwrap().unwrap();
         assert_ne!(selected.order_id, old_order);
         assert_eq!(selected.view.update(image, window, 1., &[]), window);
-        assert_eq!(selected.current(), cats.join("cat2.png"));
+        let mut files = fs::read_dir(&cats)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .filter(|p| p.is_file());
+        let first = files.next().unwrap();
+        let second = files.next().unwrap();
+        assert_eq!(selected.current(), first);
         assert_eq!(
             selected.neighbors(10, 10),
-            [
-                cats.join("cat10.png"),
-                favorite.clone(),
-                dogs.join("dog.png")
-            ]
+            [second.clone(), favorite.clone(), dogs.join("dog.png")]
         );
         for (key, path) in [
             (Key::ArrowLeft, favorite.clone()),
-            (Key::Enter, cats.join("cat2.png")),
-            (Key::ArrowRight, cats.join("cat10.png")),
+            (Key::Enter, first.clone()),
+            (Key::ArrowRight, second),
             (Key::ArrowRight, favorite.clone()),
             (Key::ArrowRight, dogs.join("dog.png")),
             (Key::ArrowRight, favorite),
-            (Key::ArrowRight, cats.join("cat2.png")),
+            (Key::ArrowRight, first),
         ] {
             assert!(selected.navigate(key));
             assert_eq!(selected.current(), path);
@@ -818,9 +875,13 @@ mod tests {
             Depth::Recursive,
         );
         let mut session = paths.open(&AtomicBool::new(false)).unwrap();
-        for path in [
-            &a_nested, &a_shallow, &explicit, &b_image, &explicit, &a_nested,
-        ] {
+        let (first, second) = if fs::read_dir(&a).unwrap().next().unwrap().unwrap().path() == nested
+        {
+            (&a_nested, &a_shallow)
+        } else {
+            (&a_shallow, &a_nested)
+        };
+        for path in [first, second, &explicit, &b_image, &explicit, first] {
             assert_eq!(session.current(), path);
             assert!(session.navigate(Key::ArrowRight));
         }
@@ -1082,8 +1143,8 @@ mod sort_tests {
                 .unwrap()
         };
         assert_eq!(open(vec![], None).current(), a);
-        assert_eq!(open(vec![], Some(Sort::Original)).current(), z);
-        assert_eq!(open(vec![folder.clone()], None).current(), z);
+        assert_eq!(open(vec![], Some(Sort::Original)).sort(), Sort::Original);
+        assert_eq!(open(vec![folder.clone()], None).sort(), Sort::Original);
         assert_eq!(open(vec![folder], Some(Sort::Name)).current(), a);
         assert_eq!(store.read().unwrap().directory_sort, Sort::Name);
     }

@@ -283,10 +283,12 @@ discarded. Calls already blocked in the operating system may still delay a
 queued selection until a worker frees up.
 
 In Original order, workers publish the first occurrence immediately and
-then deliver bounded batches. Each directory must be read and naturally
-ordered before traversal can continue through its children. The session
-retains source paths and the worker retains pending entries on the
-traversal stack, with no fixed entry cap.
+queue each subsequent batch as soon as it has one path. A worker can
+extend a queued batch up to 32 entries until the viewer takes it. A slow
+read cannot hold back an earlier path. Recursive traversal keeps one open
+directory iterator per depth and follows filesystem order. The session
+retains source paths. If a root read fails after yielding images, a directory
+error placeholder follows the available images.
 
 Global orders wait for discovery to finish. Workers build a permutation of
 source positions and its inverse so returning to Original never revisits the
@@ -312,8 +314,8 @@ what shows through. PureViewer leaves those rules to the compositor.
 
 ## Progressive stdin
 
-Stdin path reads and shallow directory expansion run on a worker. A directory
-is sorted before its paths are emitted in bounded batches. The viewer drains
+Stdin path reads and shallow directory expansion run on a worker. Folders
+use the same bounded batches as other selections. The viewer drains
 batches within a per-frame path budget, then repaints to continue. Only
 Original exposes intermediate results. Other modes buffer the collection
 and start a sorting worker after EOF. With

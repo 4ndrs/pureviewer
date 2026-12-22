@@ -16,6 +16,7 @@ fn explicit_help_prints_usage_and_exits() {
     assert!(help.contains("pureviewer [-g|--gallery] [-0] -"));
     assert!(help.contains("NUL separators"));
     assert!(help.contains("--sort original|name|newest|oldest|shuffle"));
+    assert!(help.contains("filesystem order"));
     assert!(help.contains("full input"));
     assert!(help.contains("directory_sort"));
 }

@@ -43,19 +43,6 @@ impl Sort {
     }
 }
 
-enum Entry {
-    Image(PathBuf),
-    Directory(PathBuf),
-}
-
-impl Entry {
-    fn path(&self) -> &Path {
-        match self {
-            Self::Image(path) | Self::Directory(path) => path,
-        }
-    }
-}
-
 // Compare digit runs by significant length and digits without parsing an integer.
 fn parts(name: &[u8]) -> impl Iterator<Item = (u8, usize, &[u8])> {
     name.chunk_by(|a, b| a.is_ascii_digit() && b.is_ascii_digit())
@@ -92,37 +79,7 @@ fn check_cancelled(cancelled: &AtomicBool) -> io::Result<()> {
     Ok(())
 }
 
-fn read_entries(
-    path: &Path,
-    depth: Depth,
-    cancelled: &AtomicBool,
-    is_candidate: &impl Fn(&Path) -> bool,
-) -> io::Result<Vec<Entry>> {
-    check_cancelled(cancelled)?;
-    let mut entries = fs::read_dir(path)?;
-    let mut found = Vec::new();
-    loop {
-        check_cancelled(cancelled)?;
-        let Some(entry) = entries.next() else {
-            break;
-        };
-        let entry = entry?;
-        if entry.file_name().as_encoded_bytes().starts_with(b".") {
-            continue;
-        }
-        let path = entry.path();
-        if depth == Depth::Recursive && entry.file_type().is_ok_and(|kind| kind.is_dir()) {
-            found.push(Entry::Directory(path));
-        } else if path.is_file() && is_candidate(&path) {
-            found.push(Entry::Image(path));
-        }
-    }
-    found.sort_unstable_by(|a, b| compare_names(a.path(), b.path()));
-    check_cancelled(cancelled)?;
-    Ok(found)
-}
-
-/// Discover candidate images under an explicit root in natural order.
+/// Discover candidate images under an explicit root in filesystem order.
 /// Recursive discovery visits each ordinary child directory in place and skips
 /// unreadable descendants. An unreadable root always returns an error.
 pub fn directory_images(
@@ -138,7 +95,7 @@ pub fn directory_images(
     Ok(images)
 }
 
-/// Visit images as each naturally ordered directory becomes available.
+/// Visit images depth first in filesystem order, without buffering a directory.
 pub fn visit_directory_images(
     root: &Path,
     depth: Depth,
@@ -146,22 +103,41 @@ pub fn visit_directory_images(
     is_candidate: impl Fn(&Path) -> bool,
     mut visit: impl FnMut(PathBuf),
 ) -> io::Result<()> {
-    let mut directories = vec![read_entries(root, depth, cancelled, &is_candidate)?.into_iter()];
+    check_cancelled(cancelled)?;
+    let mut directories = vec![fs::read_dir(root)?];
     while let Some(entries) = directories.last_mut() {
         check_cancelled(cancelled)?;
-        match entries.next() {
-            Some(Entry::Image(path)) => visit(path),
-            Some(Entry::Directory(path)) => {
-                // Recheck because a listed directory can be replaced before descent.
-                if fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir())
-                    && let Ok(entries) = read_entries(&path, depth, cancelled, &is_candidate)
-                {
-                    directories.push(entries.into_iter());
-                }
-            }
-            None => {
+        let entry = match entries.next() {
+            Some(Ok(entry)) => entry,
+            Some(Err(error)) if directories.len() == 1 => return Err(error),
+            Some(Err(_)) | None => {
                 directories.pop();
+                continue;
             }
+        };
+        if entry.file_name().as_encoded_bytes().starts_with(b".") {
+            continue;
+        }
+        check_cancelled(cancelled)?;
+        let path = entry.path();
+        let kind = entry.file_type().ok();
+        if kind.is_some_and(|kind| kind.is_dir()) {
+            // The directory may have been replaced by a symlink since enumeration.
+            if depth == Depth::Recursive
+                && fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir())
+                && let Ok(children) = fs::read_dir(path)
+            {
+                directories.push(children);
+            }
+            continue;
+        }
+        let regular = match kind {
+            Some(kind) if !kind.is_symlink() => kind.is_file(),
+            _ => path.is_file(),
+        };
+        if regular && is_candidate(&path) {
+            check_cancelled(cancelled)?;
+            visit(path);
         }
     }
     Ok(())
@@ -172,8 +148,14 @@ mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
 
+    fn children(root: &Path) -> impl Iterator<Item = PathBuf> {
+        fs::read_dir(root)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+    }
+
     #[test]
-    fn recursive_discovery_interleaves_files_and_subtrees_in_natural_order() {
+    fn recursive_discovery_interleaves_files_and_subtrees_in_filesystem_order() {
         let root = tempfile::tempdir().unwrap();
         for directory in ["2", "2/5", "10", ".hidden"] {
             fs::create_dir(root.path().join(directory)).unwrap();
@@ -198,8 +180,22 @@ mod tests {
             |path| path.extension().is_some_and(|ext| ext == "png"),
         )
         .unwrap();
-        let expected = ["1.png", "2/3.png", "2/5/6.png", "2/10.png", "10/7.png"]
-            .map(|file| root.path().join(file));
+        let mut expected = Vec::new();
+        for path in children(root.path()) {
+            if path.ends_with("2") {
+                for child in children(&path) {
+                    if child.ends_with("5") {
+                        expected.push(child.join("6.png"));
+                    } else if child.extension().is_some_and(|ext| ext == "png") {
+                        expected.push(child);
+                    }
+                }
+            } else if path.ends_with("10") {
+                expected.push(path.join("7.png"));
+            } else if path.ends_with("1.png") {
+                expected.push(path);
+            }
+        }
         assert_eq!(actual, expected);
     }
 
@@ -221,7 +217,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let child = root.path().join("child");
         fs::create_dir(&child).unwrap();
-        fs::write(child.join("nested.png"), []).unwrap();
+
         let image = root.path().join("sibling.png");
         fs::write(&image, []).unwrap();
         let cancelled = AtomicBool::new(false);
@@ -239,10 +235,12 @@ mod tests {
     fn a_listed_directory_replaced_by_a_symlink_is_skipped() {
         let root = tempfile::tempdir().unwrap();
         let outside = tempfile::tempdir().unwrap();
-        let trigger = root.path().join("1");
-        let replaced = root.path().join("2");
-        fs::create_dir(&trigger).unwrap();
-        fs::create_dir(&replaced).unwrap();
+        for name in ["1", "2"] {
+            fs::create_dir(root.path().join(name)).unwrap();
+        }
+        let mut directories = children(root.path());
+        let trigger = directories.next().unwrap();
+        let replaced = directories.next().unwrap();
         let visible = trigger.join("visible.png");
         fs::write(&visible, []).unwrap();
         fs::write(outside.path().join("outside.png"), []).unwrap();
@@ -253,7 +251,6 @@ mod tests {
             &AtomicBool::new(false),
             |path| {
                 if path == visible {
-                    // Both children have already been classified in the root listing.
                     fs::remove_dir(&replaced).unwrap();
                     symlink(outside.path(), &replaced).unwrap();
                 }
@@ -288,32 +285,39 @@ mod tests {
         fs::set_permissions(&blocked, permissions).unwrap();
 
         // Elevated test environments can list a mode-000 directory.
-        let expected = if can_read {
+        let mut expected = if can_read {
             vec![blocked_image, sibling]
         } else {
             vec![sibling]
         };
-        assert_eq!(images.unwrap(), expected);
+        let mut images = images.unwrap();
+        images.sort();
+        expected.sort();
+        assert_eq!(images, expected);
     }
 
     #[test]
-    fn original_order_can_display_the_first_image_before_a_slow_subtree() {
+    fn first_image_is_available_while_a_later_candidate_in_the_same_directory_blocks() {
         let root = tempfile::tempdir().unwrap();
-        let first = root.path().join("1.png");
-        let later = root.path().join("2");
-        fs::create_dir(&later).unwrap();
-        let last = later.join("3.png");
-        fs::write(&first, []).unwrap();
-        fs::write(&last, []).unwrap();
+        for name in ["10.png", "2.png"] {
+            fs::write(root.path().join(name), []).unwrap();
+        }
+        let mut files = children(root.path());
+        let first = files.next().unwrap();
+        let last = files.next().unwrap();
+        drop(files);
+        let later = last.clone();
         let (sender, received) = std::sync::mpsc::channel();
+        let (blocked, waiting) = std::sync::mpsc::channel();
         let (release, stalled) = std::sync::mpsc::channel();
         let worker = std::thread::spawn(move || {
             visit_directory_images(
                 root.path(),
-                Depth::Recursive,
+                Depth::Shallow,
                 &AtomicBool::new(false),
                 |path| {
-                    if path.starts_with(&later) {
+                    if path == later {
+                        blocked.send(()).unwrap();
                         stalled.recv().unwrap();
                     }
                     true
@@ -322,6 +326,9 @@ mod tests {
             )
             .unwrap();
         });
+        waiting
+            .recv_timeout(std::time::Duration::from_secs(3))
+            .unwrap();
         assert_eq!(
             received
                 .recv_timeout(std::time::Duration::from_secs(3))

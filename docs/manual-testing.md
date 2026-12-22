@@ -64,8 +64,8 @@ for release-candidate results.
 5. Drag the directory over the red image and release outside the window.
    The red image should remain visible.
 6. Manually zoom and pan the red image. Drop the directory by itself,
-   then press Right. Blue should appear at the initial zoom and position
-   before Right advances to green. Press `0`, drop the yellow PNG alone,
+   then press Right. Either image can appear first at the initial zoom
+   and position. Right should advance to the other image. Press `0`, drop the yellow PNG alone,
    and verify the new session returns to initial zoom. Right should leave
    the yellow image in place. Check window size and verify the source
    files are unchanged.
@@ -79,7 +79,7 @@ for release-candidate results.
    Repeat the drop onto a fresh empty window.
 
 9. Open a directory with `pview -r path/to/directory` containing `2/photo.png`
-   and `10.png`. Confirm that `2/photo.png` is first and that a plain launch of
+   and `10.png`. Confirm both images are included and a plain launch of
    the same directory opens only its directly contained images. On a slow
    mounted share, drop a local file or close the viewer while recursive
    discovery is pending. Late discovery results should leave the replacement
@@ -95,7 +95,11 @@ for release-candidate results.
 
 1. Open a recursive tree with `pview -rg --sort original path/to/tree`.
    Use a slow mounted subtree after an early local image where available.
-   Verify the early image is usable while later results arrive.
+   Verify the early image is usable while later results arrive. Repeat with
+   one large, shallow folder on a slow share. Scroll, select a later image
+   and check that the view stays put as new paths arrive. Note the sequence,
+   switch to Name and restore Original. Check that the same occurrence stays
+   selected and the sequence matches this launch.
 2. Repeat with `--sort name` and check that all filenames are ordered
    together, including `photo2` before `photo10`. Use matching names in
    different folders to check source order for ties.

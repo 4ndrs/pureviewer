@@ -34,28 +34,27 @@ as independent processes.
 Opening a file directly starts **single-image mode**, even for a hidden
 file. Navigation keys leave that image in place. Opening a directory starts
 **directory mode** and displays the first eligible image. PureViewer skips
-dotfiles and subdirectories. It sorts names by their bytes, comparing digit
-runs numerically so `photo2` comes before `photo10`. A supported extension or
+dotfiles and subdirectories. A supported extension or
 recognized image header makes a file eligible. Corrupt files with supported
 extensions keep their place in the sequence.
 
 Passing several paths starts a **selection** in one window. For example,
 `pview cats/ "favorite image.jpg" dogs/` opens the eligible images in
 `cats/`, then the explicit file, then the eligible images in `dogs/`.
-Each directory is expanded in place in shallow natural order. Repeated paths
+Each directory is expanded in place in shallow filesystem order. Repeated paths
 keep each occurrence. Empty directories are skipped. Unavailable entries keep
 their place with an error placeholder. If every selected directory is empty,
 the viewer shows the empty-directory explanation.
 
 Use `pview -r ~/Pictures` or `pview --recursive ~/Pictures` to include nested
 images. A single directory still opens in directory mode. Each directory in a
-selection expands in place. PureViewer visits entries in natural order and
+selection expands in place. PureViewer follows filesystem order and
 finishes each subdirectory before moving to the next sibling. It skips hidden
 descendants, descendant directory symlinks and unreadable subdirectories. Explicit files and roots keep their normal behavior, so
 `pview -r cats/ "favorite image.jpg" dogs/` still keeps the explicit image between
-the two trees. In Original order, images can appear while discovery continues
-in the background. Each directory is read in full before its entries appear
-in natural order.
+the two trees. In Original order, the first eligible image is available as soon as
+PureViewer finds it. New images follow in the order the filesystem returns
+them. This sequence can differ between launches.
 
 In directory or selection mode, press unmodified Right or Enter to advance and Left to
 go back. Navigation wraps at either end. Space and Backspace leave the
@@ -102,8 +101,8 @@ and pipelines default to Original order.
 
 | Method | Order |
 | --- | --- |
-| `original` | Follow directory traversal, argument or pipe order. |
-| `name` | Compare filenames in natural order across the whole collection. |
+| `original` | Keep argument or pipe order and expand folders in filesystem order. |
+| `name` | Compare filenames across the whole collection by byte, treating digit runs as numbers so `photo2` comes before `photo10`. |
 | `newest` | Use most recently modified files first. |
 | `oldest` | Use least recently modified files first. |
 | `shuffle` | Choose one random sequence for this session. Navigation wraps through that same sequence. |
@@ -147,7 +146,7 @@ find ~/Pictures -type f -iname '*.jpg' -print0 | pview -0 -
 ```
 
 By default PureViewer keeps the input order, including repeated paths, and expands each
-folder in shallow natural order at its position. The viewer can display the
+folder in shallow filesystem order at its position. The viewer can display the
 first image while the pipe stays open. New paths extend the selection without
 resetting the current image, zoom, or pan. Navigation wraps through the paths
 received so far. Empty records are skipped and a final nonempty record can
