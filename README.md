@@ -6,7 +6,7 @@ to inspect details, and switch between fit, actual size, and fullscreen.
 
 ![PureViewer adds rows of thumbnails as a stream of image paths arrives](assets/gallery.webp)
 
-_The gallery fills as `pview -g -` receives 178 image paths in timed batches._ [View still](assets/gallery-still.png) · [Watch the full gallery demo](assets/gallery-full.webp)
+_The gallery fills as `pview -g -` receives 178 image paths in timed batches._ [View still](assets/gallery-still.webp) · [Watch the full gallery demo](assets/gallery-full.webp)
 
 ## Get started
 
@@ -36,7 +36,7 @@ HEIC/HEIF photos with an HEVC decoder. It plays
 
 ![PureViewer zooms in on the guidebook, pans up to the reader on the right and returns to the full autumn scene](assets/zoom-pan.webp)
 
-_Drag to pan when the image extends beyond the window._ [Zoom controls](docs/usage.md#inspect-an-image) · [View still](assets/autumn-still.png)
+_Drag to pan when the image extends beyond the window._ [Zoom controls](docs/usage.md#inspect-an-image) · [View still](assets/autumn-still.webp)
 
 ## Choose the order
 
