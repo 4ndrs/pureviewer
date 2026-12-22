@@ -23,6 +23,7 @@ pub fn is_candidate(path: &Path, cancelled: &AtomicBool) -> bool {
 
 enum Format {
     Image(image::ImageFormat),
+    AnimatedWebP(Option<[u32; 2]>),
     NoninterlacedPng { width: u32, height: u32 },
     Heic,
 }
@@ -46,6 +47,14 @@ fn detect(path: &Path, cancelled: &AtomicBool) -> std::io::Result<Option<Format>
     if let Ok(format) = image::guess_format(&bytes)
         && format.reading_enabled()
     {
+        if format == image::ImageFormat::WebP
+            && bytes.get(12..16) == Some(b"VP8X")
+            && bytes.get(20).is_some_and(|flags| flags & 2 != 0)
+        {
+            return Ok(Some(Format::AnimatedWebP(
+                crate::animation::animated_canvas(&bytes[12..]),
+            )));
+        }
         // Use the IHDR already in the format probe as a routing hint only.
         // The PNG decoder validates the real dimensions before allocation.
         if format == image::ImageFormat::Png && bytes.get(28) == Some(&0) {
@@ -345,6 +354,9 @@ pub fn display_dimensions(path: &Path, budget: &Budget) -> Option<[f32; 2]> {
     }
     let cancelled = AtomicBool::new(false);
     let format = match format_for(path, &cancelled) {
+        // Use the playback canvas directly. The still decoder would scan every
+        // frame and apply EXIF orientation that playback does not use.
+        Some(Format::AnimatedWebP(canvas)) => return Some(canvas?.map(|side| side as f32)),
         Some(Format::NoninterlacedPng { .. }) => Some(image::ImageFormat::Png),
         Some(Format::Image(format)) => Some(format),
         None => None,
@@ -438,6 +450,45 @@ pub fn load_thumbnail(
     )
 }
 
+fn load_animation(
+    path: &Path,
+    max_side: usize,
+    budget: &Budget,
+    cancelled: &AtomicBool,
+    format: crate::animation::Format,
+) -> Result<(image::RgbaImage, Reservation, ImageMetadata), LoadError> {
+    let check = || check_cancelled(cancelled).map_err(|_| LoadError::new(path, "Decode cancelled"));
+    use crate::animation::{Failure, first};
+    let file =
+        std::fs::File::open(path).map_err(|_| LoadError::new(path, "Could not open image"))?;
+    let bytes = file.metadata().ok().map(|m| m.len());
+    let (pixels, hold, animation) =
+        first(format, CancelableFile { file, cancelled }, max_side, budget).map_err(|error| {
+            match error {
+                Failure::Large => LoadError::too_large(path),
+                Failure::Busy(bytes) => LoadError::budget(path, bytes),
+                Failure::Invalid => LoadError::new(
+                    path,
+                    match format {
+                        crate::animation::Format::Gif => "Invalid GIF data",
+                        crate::animation::Format::WebP => "Invalid WebP data",
+                    },
+                ),
+            }
+        })?;
+    check()?;
+    Ok((
+        pixels,
+        hold,
+        ImageMetadata {
+            animation,
+            absolute_path: std::path::absolute(path).ok(),
+            format: Some(format.name()),
+            bytes,
+            reduced_from: None,
+        },
+    ))
+}
 fn load_with_reader<R: std::io::Read + std::io::Seek>(
     path: &Path,
     max_side: usize,
@@ -472,31 +523,24 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
             }
             Some(image::ImageFormat::Png)
         }
+        Some(Format::AnimatedWebP(None)) => return Err(LoadError::new(path, "Invalid WebP data")),
+        Some(Format::AnimatedWebP(Some(_))) => {
+            return load_animation(
+                path,
+                max_side,
+                budget,
+                cancelled,
+                crate::animation::Format::WebP,
+            );
+        }
         Some(Format::Image(image::ImageFormat::Gif)) => {
-            use crate::animation::{Failure, first};
-            let file = std::fs::File::open(path)
-                .map_err(|_| LoadError::new(path, "Could not open image"))?;
-            let bytes = file.metadata().ok().map(|m| m.len());
-            let (pixels, hold, animation) =
-                first(CancelableFile { file, cancelled }, max_side, budget).map_err(|error| {
-                    match error {
-                        Failure::Large => LoadError::too_large(path),
-                        Failure::Busy(bytes) => LoadError::budget(path, bytes),
-                        Failure::Invalid => LoadError::new(path, "Invalid GIF data"),
-                    }
-                })?;
-            check()?;
-            return Ok((
-                pixels,
-                hold,
-                ImageMetadata {
-                    animation,
-                    absolute_path: std::path::absolute(path).ok(),
-                    format: Some("GIF"),
-                    bytes,
-                    reduced_from: None,
-                },
-            ));
+            return load_animation(
+                path,
+                max_side,
+                budget,
+                cancelled,
+                crate::animation::Format::Gif,
+            );
         }
         Some(Format::Image(format)) => Some(format),
         None => None,

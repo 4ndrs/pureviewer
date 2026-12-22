@@ -3,13 +3,13 @@
 ## Image formats and orientation
 
 PureViewer decodes JPEG, PNG, WebP, BMP, TIFF, ICO, GIF, and HEIC/HEIF stills.
-PureViewer plays animated GIFs. Animated WebP and APNG display a static image.
+PureViewer plays animated GIF and WebP files. APNG displays a static image.
 Recognized headers take precedence over filename extensions. For example, a
 PNG named `photo.jpg` opens as a PNG. For formats that expose EXIF
 orientation through the decoder, PureViewer applies rotation and mirroring
 once. Missing or invalid orientation leaves the pixels unchanged.
 
-### GIF playback
+### Animation playback
 
 The initial decode checks for a second frame header. Only an animated
 current image starts a playback worker. It opens the file once for playback
@@ -17,7 +17,7 @@ and caches up to 16 MiB of compressed data as it reads, when the shared
 budget allows. Backward steps replay from the beginning. Long animations
 can take time to seek or reread from mounted storage.
 
-In addition to the displayed image, the worker reserves 16 bytes per canvas
+In addition to the displayed image, the GIF worker reserves 16 bytes per canvas
 pixel and 256 KiB for decoding. It composites partial frames on a transparent
 canvas and prepares one frame ahead. Oversized metadata (over 64 KiB per
 ICC or XMP profile) or invalid frames can produce an error placeholder.
@@ -26,6 +26,15 @@ PureViewer preserves delays of 2 centiseconds (20 ms) or longer.
 Slow decoding or painting can extend frame delays.
 Without a loop extension the GIF plays once. A positive repeat count adds
 that many passes and a zero repeat count loops indefinitely.
+
+WebP uses the encoded millisecond delays, with 100 ms for zero. A positive
+loop count gives the total number of plays. Zero loops indefinitely.
+Partial rectangles blend with or replace the canvas. Disposal restores the
+background color from the animation header. The worker reserves the same
+base workspace as GIF plus 64 KiB and six bytes per canvas pixel for
+compressed data. Each frame payload is limited to 64 KiB plus six bytes
+per rectangle pixel. The animated decoder skips EXIF orientation and
+other metadata. Static WebP uses the ordinary still decoder.
 
 Playback suspends when the backend reports a minimized window. Some Wayland
 compositors do not report this state. Navigation cancels playback, although
@@ -183,7 +192,7 @@ Image view uses the original oriented dimensions for zoom and pan. It
 polls the foreground request before painting, so an available final image
 or error takes priority. A preview never adds a decoder or a file read.
 Memory pressure during decoding can trigger a foreground retry after
-texture retirement. If GIF playback needs the preview’s memory after
+texture retirement. If animation playback needs the preview’s memory after
 decoding, the viewer keeps the first frame and retries allocation on
 the next frame without restarting the load or its timer.
 The preview follows its occurrence across sort changes and clears on

@@ -28,7 +28,7 @@ fn sample(repeat: gif::Repeat) -> Vec<u8> {
 #[test]
 fn partial_frames_restore_previous_and_clear_background() {
     let bytes = sample(gif::Repeat::Finite(2));
-    let mut frames = Frames::open(&bytes[..], 4096, &Budget::new(1 << 20)).unwrap();
+    let mut frames = GifFrames::open(&bytes[..], 4096, &Budget::new(1 << 20)).unwrap();
     assert_eq!(frames.repeat(), gif::Repeat::Finite(2));
     for (index, expected) in [
         [255, 0, 0, 255, 255, 0, 0, 255],
@@ -68,14 +68,17 @@ fn only_multiple_frames_offer_playback_even_with_misleading_names() {
 }
 #[test]
 fn playback_respects_deadlines_suspension_and_encoded_repeats() {
-    for repeat in [
-        gif::Repeat::Finite(0),
-        gif::Repeat::Finite(1),
-        gif::Repeat::Infinite,
-    ] {
+    for repeat in [Repeat::Finite(0), Repeat::Finite(1), Repeat::Infinite] {
         let mut now = Instant::now();
         let delay = Duration::from_millis(50);
-        let mut clock = Clock::new(Animation { delay, repeat }, now);
+        let mut clock = Clock::new(
+            Animation {
+                format: Format::Gif,
+                delay,
+                repeat,
+            },
+            now,
+        );
         for n in 1..=8 {
             assert_eq!(clock.wait(now, false), Some(delay));
             now += delay / 2;
@@ -85,9 +88,7 @@ fn playback_respects_deadlines_suspension_and_encoded_repeats() {
             now += delay / 2;
             assert_eq!(clock.wait(now, false), Some(Duration::ZERO));
             clock.present(n % 4, n % 4 == 3, delay, now);
-            if repeat == gif::Repeat::Finite(0) && n == 3
-                || repeat == gif::Repeat::Finite(1) && n == 7
-            {
+            if repeat == Repeat::Finite(0) && n == 3 || repeat == Repeat::Finite(1) && n == 7 {
                 assert_eq!(clock.wait(now, false), None);
                 break;
             }
@@ -102,7 +103,7 @@ fn one_frame_ahead_supports_backward_seek_and_wrap_without_reading_again() {
     std::io::Write::write_all(&mut file, &bytes).unwrap();
     let budget = Budget::new(1 << 20);
     let cancelled = AtomicBool::new(false);
-    let mut stream = Stream::new(file.path(), [2, 1], &budget, &cancelled).unwrap();
+    let mut stream = Stream::new(file.path(), Format::Gif, [2, 1], &budget, &cancelled).unwrap();
     assert_eq!(stream.seek(Target::Index(1)).unwrap().index, 1);
     file.as_file().set_len(0).unwrap();
     assert_eq!(stream.seek(Target::Last).unwrap().index, 3);
@@ -118,8 +119,9 @@ fn commands_pause_step_wrap_resume_and_restart() {
     let now = Instant::now();
     let mut clock = Clock::new(
         Animation {
+            format: Format::Gif,
             delay: Duration::from_secs(1),
-            repeat: gif::Repeat::Finite(1),
+            repeat: Repeat::Finite(1),
         },
         now,
     );
@@ -195,7 +197,7 @@ fn full_size_pixels_are_independent_of_metadata_limits() {
         gif::Repeat::Infinite,
     ] {
         let bytes = full_size_gif(repeat);
-        let mut frames = Frames::open(&bytes[..], 800, &Budget::new(8 << 20)).unwrap();
+        let mut frames = GifFrames::open(&bytes[..], 800, &Budget::new(8 << 20)).unwrap();
         assert_eq!(frames.repeat(), repeat);
         assert_eq!(
             frames.next().unwrap().pixels[(799, 599)].0,
@@ -403,8 +405,9 @@ fn held_step_keys_wrap_without_queueing_repeats_behind_a_slow_seek() {
         let delay = Duration::from_secs(1);
         let mut clock = Clock::new(
             Animation {
+                format: Format::Gif,
                 delay,
-                repeat: gif::Repeat::Infinite,
+                repeat: Repeat::Infinite,
             },
             now,
         );
@@ -453,8 +456,9 @@ fn menu_or_focus_loss_ends_held_steps_and_repeats_cannot_start_a_new_hold() {
     let now = Instant::now();
     let delay = Duration::from_secs(1);
     let animation = Animation {
+        format: Format::Gif,
         delay,
-        repeat: gif::Repeat::Infinite,
+        repeat: Repeat::Infinite,
     };
     let mut clock = Clock::new(animation, now);
     for menu in [true, false] {
@@ -486,8 +490,9 @@ fn releasing_the_previous_direction_keeps_the_new_hold() {
     let now = Instant::now();
     let mut clock = Clock::new(
         Animation {
+            format: Format::Gif,
             delay: Duration::from_secs(1),
-            repeat: gif::Repeat::Infinite,
+            repeat: Repeat::Infinite,
         },
         now,
     );
@@ -527,7 +532,8 @@ fn gif_missing_and_short_delays_use_100ms_without_changing_longer_frames() {
         bytes.extend_from_slice(&[0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0]);
     }
     bytes.push(0x3b);
-    let mut frames = Frames::open(&bytes[..], 1, &Budget::new(1 << 20)).unwrap();
+    let mut frames = GifFrames::open(&bytes[..], 1, &Budget::new(1 << 20)).unwrap();
     let delays = std::array::from_fn(|_| frames.next().unwrap().delay.as_millis());
     assert_eq!(delays, [100, 450, 100, 100, 100, 20, 70]);
 }
+mod webp;
