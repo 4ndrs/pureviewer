@@ -287,9 +287,13 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
         && limit.is_some_and(|len| len > INPUT_BUFFER as u64)
     {
         use std::io::BufRead as _;
-        let prefix = input
-            .fill_buf()
-            .map_err(|error| decode_error(path, error.into()))?;
+        let prefix = loop {
+            match input.fill_buf() {
+                Ok(bytes) => break bytes,
+                Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+                Err(error) => return Err(decode_error(path, error.into())),
+            }
+        };
         if let Ok(header) = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(prefix)) {
             let (width, height) = header.dimensions();
             if width.max(height) as usize > max_side {
@@ -801,9 +805,12 @@ fn foreground_reduced_jpeg_reads_only_a_header_before_scaled_decode() {
         io::{Read, Seek, SeekFrom},
     };
 
-    struct Counted<'a>(File, &'a Cell<usize>);
+    struct Counted<'a>(File, &'a Cell<usize>, &'a Cell<Option<ErrorKind>>);
     impl Read for Counted<'_> {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if let Some(kind) = self.2.take() {
+                return Err(kind.into());
+            }
             let count = self.0.read(buf)?;
             self.1.set(self.1.get() + count);
             Ok(count)
@@ -825,6 +832,7 @@ fn foreground_reduced_jpeg_reads_only_a_header_before_scaled_decode() {
     let len = fixture.as_file().metadata().unwrap().len();
     assert!(len > 128 * 1024);
     let read = Cell::new(0);
+    let failure = Cell::new(None);
     let load = |side, budget: &Budget| {
         read.set(0);
         load_with_reader(
@@ -833,10 +841,16 @@ fn foreground_reduced_jpeg_reads_only_a_header_before_scaled_decode() {
             budget,
             &AtomicBool::new(false),
             LoadMode::Foreground,
-            |file| Counted(file, &read),
+            |file| Counted(file, &read, &failure),
         )
     };
     let full = 800 * 600 * 16 + 2 * len + 8192;
+    failure.set(Some(ErrorKind::PermissionDenied));
+    assert_eq!(
+        load(799, &Budget::new(full)).err().unwrap().reason,
+        "Permission denied"
+    );
+    failure.set(Some(ErrorKind::Interrupted));
     for (side, limit) in [(799, full), (800, full - 1)] {
         let (pixels, _, metadata) = load(side, &Budget::new(limit)).unwrap();
         assert_eq!(pixels.dimensions(), (400, 300));
@@ -863,7 +877,7 @@ fn foreground_reduced_jpeg_reads_only_a_header_before_scaled_decode() {
         usize::MAX,
         &budget,
         None,
-        |file| Counted(file, &read),
+        |file| Counted(file, &read, &failure),
     )
     .unwrap();
     assert_eq!(source.decoder.dimensions(), (800, 600));
