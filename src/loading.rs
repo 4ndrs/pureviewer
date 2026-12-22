@@ -24,6 +24,7 @@ pub fn is_candidate(path: &Path, cancelled: &AtomicBool) -> bool {
 enum Format {
     Apng { frames: u32, canvas: [u32; 2] },
     Image(image::ImageFormat),
+    AnimatedWebP(Option<[u32; 2]>),
     NoninterlacedPng { width: u32, height: u32 },
     Heic,
 }
@@ -49,6 +50,14 @@ fn detect(path: &Path, cancelled: &AtomicBool) -> std::io::Result<Option<Format>
     if let Ok(format) = image::guess_format(&bytes)
         && format.reading_enabled()
     {
+        if format == image::ImageFormat::WebP
+            && bytes.get(12..16) == Some(b"VP8X")
+            && bytes.get(20).is_some_and(|flags| flags & 2 != 0)
+        {
+            return Ok(Some(Format::AnimatedWebP(
+                crate::animation::animated_canvas(&bytes[12..]),
+            )));
+        }
         // Reuse IHDR for startup and routing. The decoder validates the
         // actual dimensions again before allocating frame buffers.
         if format == image::ImageFormat::Png && bytes.len() == PROBE {
@@ -357,6 +366,9 @@ pub fn display_dimensions(path: &Path, budget: &Budget) -> Option<[f32; 2]> {
     let format = match format_for(path, &cancelled) {
         // APNG playback uses the encoded canvas even when eXIf requests rotation.
         Some(Format::Apng { canvas, .. }) => return Some(canvas.map(|side| side as f32)),
+        // Use the playback canvas directly. The still decoder would scan every
+        // frame and apply EXIF orientation that playback does not use.
+        Some(Format::AnimatedWebP(canvas)) => return Some(canvas?.map(|side| side as f32)),
         Some(Format::NoninterlacedPng { .. }) => Some(image::ImageFormat::Png),
         Some(Format::Image(format)) => Some(format),
         None => None,
@@ -497,6 +509,7 @@ fn load_animation(
                     match format {
                         crate::animation::Format::Apng { .. } => "Invalid APNG data",
                         crate::animation::Format::Gif => "Invalid GIF data",
+                        crate::animation::Format::WebP => "Invalid WebP data",
                     },
                 ),
             }
@@ -560,6 +573,16 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
                 }
             }
             Some(image::ImageFormat::Png)
+        }
+        Some(Format::AnimatedWebP(None)) => return Err(LoadError::new(path, "Invalid WebP data")),
+        Some(Format::AnimatedWebP(Some(_))) => {
+            return load_animation(
+                path,
+                max_side,
+                budget,
+                cancelled,
+                crate::animation::Format::WebP,
+            );
         }
         Some(Format::Image(image::ImageFormat::Gif)) => {
             return load_animation(

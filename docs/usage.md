@@ -67,9 +67,9 @@ Drop local files or directories onto the viewer to replace the session
 and reset zoom, pan, and fit mode. The window keeps its size. A multi-item
 drop uses the order supplied by your file manager.
 
-## Animation playback
+## Animation controls
 
-An animated GIF or APNG starts at the beginning each time you open it. Zoom, pan
+An animated GIF, WebP or APNG starts at the beginning each time you open it. Zoom, pan
 and rotation stay in place as frames change. Each window plays independently.
 Returning from the gallery starts playback again. The gallery and recent
 images show the first frame with a white play symbol for animations.

@@ -124,7 +124,7 @@ impl<R: Read + Seek> Frames<R> {
                 };
                 match control.blend_op {
                     png::BlendOp::Source => pixels[position] = source,
-                    png::BlendOp::Over => pixels[position] = over(source, pixels[position]),
+                    png::BlendOp::Over => super::blend(&mut pixels[position], source),
                 }
                 match control.dispose_op {
                     png::DisposeOp::None => self.canvas[position] = pixels[position],
@@ -151,23 +151,4 @@ impl<R: Read + Seek> Frames<R> {
             last,
         })
     }
-}
-
-// Round once in straight alpha. Truncating floating-point blend results can
-// turn an opaque background translucent after repeated overlays.
-fn over(mut src: Rgba<u8>, dst: Rgba<u8>) -> Rgba<u8> {
-    match src[3] {
-        0 => return dst,
-        255 => return src,
-        _ => {}
-    }
-    let a = u32::from(src[3]);
-    let front = a * 255;
-    let back = (255 - a) * u32::from(dst[3]);
-    let total = front + back;
-    for i in 0..3 {
-        src[i] = ((u32::from(src[i]) * front + u32::from(dst[i]) * back + total / 2) / total) as u8;
-    }
-    src[3] = ((total + 127) / 255) as u8;
-    src
 }

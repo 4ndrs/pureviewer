@@ -22,9 +22,9 @@ onto the window. In a directory, press Right or Enter for the next image
 and Left for the previous one. Press `g` to toggle the
 [thumbnail gallery](docs/usage.md#thumbnail-gallery). Press `q` to quit.
 
-PureViewer opens JPEG, PNG, WebP, BMP, TIFF, ICO, GIF and HEIC/HEIF photos
-with an HEVC decoder for HEIC/HEIF. It plays
-[animated GIFs and APNGs](docs/usage.md#animation-playback).
+PureViewer opens JPEG, PNG, GIF, WebP, BMP, TIFF and ICO files, plus
+HEIC/HEIF photos with an HEVC decoder. It plays
+[GIF, WebP and APNG animations](docs/usage.md#animation-controls).
 
 ## Choose the order
 
