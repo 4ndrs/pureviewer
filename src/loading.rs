@@ -438,6 +438,69 @@ pub fn load_thumbnail(
     )
 }
 
+// acTL must precede IDAT. Skip chunk payloads without allocating or
+// scanning image data. The decoder validates the header before allocation.
+fn has_animation_control(path: &Path, cancelled: &AtomicBool) -> std::io::Result<bool> {
+    use std::io::{BufReader, Read};
+    let mut reader = BufReader::new(CancelableFile {
+        file: std::fs::File::open(path)?,
+        cancelled,
+    });
+    reader.seek_relative(8)?;
+    loop {
+        check_cancelled(cancelled)?;
+        let mut header = [0; 8];
+        reader.read_exact(&mut header)?;
+        match &header[4..] {
+            b"acTL" => return Ok(true),
+            b"IDAT" | b"IEND" => return Ok(false),
+            _ => {
+                let len = u32::from_be_bytes(header[..4].try_into().unwrap());
+                reader.seek_relative(i64::from(len) + 4)?;
+            }
+        }
+    }
+}
+
+fn load_animation(
+    path: &Path,
+    max_side: usize,
+    budget: &Budget,
+    cancelled: &AtomicBool,
+    format: crate::animation::Format,
+) -> Result<(image::RgbaImage, Reservation, ImageMetadata), LoadError> {
+    let check = || check_cancelled(cancelled).map_err(|_| LoadError::new(path, "Decode cancelled"));
+    use crate::animation::{Failure, first};
+    let file =
+        std::fs::File::open(path).map_err(|_| LoadError::new(path, "Could not open image"))?;
+    let bytes = file.metadata().ok().map(|m| m.len());
+    let (pixels, hold, animation) =
+        first(format, CancelableFile { file, cancelled }, max_side, budget).map_err(|error| {
+            match error {
+                Failure::Large => LoadError::too_large(path),
+                Failure::Busy(bytes) => LoadError::budget(path, bytes),
+                Failure::Invalid => LoadError::new(
+                    path,
+                    match format {
+                        crate::animation::Format::Apng => "Invalid APNG data",
+                        crate::animation::Format::Gif => "Invalid GIF data",
+                    },
+                ),
+            }
+        })?;
+    check()?;
+    Ok((
+        pixels,
+        hold,
+        ImageMetadata {
+            animation,
+            absolute_path: std::path::absolute(path).ok(),
+            format: Some(format.name()),
+            bytes,
+            reduced_from: None,
+        },
+    ))
+}
 fn load_with_reader<R: std::io::Read + std::io::Seek>(
     path: &Path,
     max_side: usize,
@@ -450,6 +513,19 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
     check()?;
     let detected = format_for(path, cancelled);
     check()?;
+    if matches!(
+        detected,
+        Some(Format::NoninterlacedPng { .. } | Format::Image(image::ImageFormat::Png))
+    ) && has_animation_control(path, cancelled).unwrap_or(false)
+    {
+        return load_animation(
+            path,
+            max_side,
+            budget,
+            cancelled,
+            crate::animation::Format::Apng,
+        );
+    }
     let format = match detected {
         Some(Format::NoninterlacedPng { width, height }) => {
             if let LoadMode::Thumbnail(edge) = mode {
@@ -473,30 +549,13 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
             Some(image::ImageFormat::Png)
         }
         Some(Format::Image(image::ImageFormat::Gif)) => {
-            use crate::animation::{Failure, first};
-            let file = std::fs::File::open(path)
-                .map_err(|_| LoadError::new(path, "Could not open image"))?;
-            let bytes = file.metadata().ok().map(|m| m.len());
-            let (pixels, hold, animation) =
-                first(CancelableFile { file, cancelled }, max_side, budget).map_err(|error| {
-                    match error {
-                        Failure::Large => LoadError::too_large(path),
-                        Failure::Busy(bytes) => LoadError::budget(path, bytes),
-                        Failure::Invalid => LoadError::new(path, "Invalid GIF data"),
-                    }
-                })?;
-            check()?;
-            return Ok((
-                pixels,
-                hold,
-                ImageMetadata {
-                    animation,
-                    absolute_path: std::path::absolute(path).ok(),
-                    format: Some("GIF"),
-                    bytes,
-                    reduced_from: None,
-                },
-            ));
+            return load_animation(
+                path,
+                max_side,
+                budget,
+                cancelled,
+                crate::animation::Format::Gif,
+            );
         }
         Some(Format::Image(format)) => Some(format),
         None => None,

@@ -1,0 +1,161 @@
+use super::{Budget, Failure, Frame, Repeat, Reservation};
+use image::{Rgba, RgbaImage};
+use std::{
+    io::{BufReader, Read, Seek},
+    time::Duration,
+};
+
+const METADATA: usize = 256 << 10;
+const BASE: u64 = 4 * METADATA as u64;
+
+// png 0.18 charges a row per decoded frame against its cumulative
+// allocation limit. Allow 512 full-width RGBA rows, capped at 32 MiB.
+// Charge that allowance too because metadata can consume the same pool.
+fn decoder_allowance(width: usize) -> usize {
+    width.saturating_mul(2048).min(32 << 20)
+}
+
+pub(super) fn workspace([width, height]: [usize; 2]) -> u64 {
+    let allowance = decoder_allowance(width) as u64;
+    let width = width as u64;
+    let pixels = width.saturating_mul(height as u64);
+    (BASE + allowance + 64 * width).saturating_add(pixels.saturating_mul(16))
+}
+
+impl From<png::DecodingError> for Failure {
+    fn from(error: png::DecodingError) -> Self {
+        match error {
+            png::DecodingError::LimitsExceeded => Self::Large,
+            _ => Self::Invalid,
+        }
+    }
+}
+
+pub(super) struct Frames<R: Read + Seek> {
+    decoder: png::Reader<BufReader<R>>,
+    canvas: RgbaImage,
+    buffer: Vec<u8>,
+    remaining: u32,
+    repeat: Repeat,
+    pub(super) hold: Reservation,
+}
+
+impl<R: Read + Seek> Frames<R> {
+    pub(super) fn open(reader: R, max_side: usize, budget: &Budget) -> Result<Self, Failure> {
+        if budget.limit() < BASE {
+            return Err(Failure::Large);
+        }
+        let mut hold = budget.try_reserve(BASE).map_err(Failure::Busy)?;
+        let mut decoder =
+            png::Decoder::new_with_limits(BufReader::new(reader), png::Limits { bytes: METADATA });
+        let header = decoder.read_header_info()?;
+        let (w, h) = (header.width, header.height);
+        let bytes = workspace([w as usize, h as usize]);
+        if w.max(h) as usize > max_side || bytes > budget.limit() {
+            return Err(Failure::Large);
+        }
+        hold.try_resize(bytes).map_err(Failure::Busy)?;
+        decoder.set_ignore_text_chunk(true);
+        decoder.set_ignore_iccp_chunk(true);
+        decoder.set_transformations(png::Transformations::normalize_to_color8());
+        decoder.set_limits(png::Limits {
+            bytes: METADATA + 8 * w as usize + decoder_allowance(w as usize),
+        });
+        let mut decoder = decoder.read_info()?;
+        let control = decoder.info().animation_control.ok_or(Failure::Invalid)?;
+        let repeat = match control.num_plays {
+            0 => Repeat::Infinite,
+            plays => Repeat::Finite(plays - 1),
+        };
+        let mut buffer = vec![0; decoder.output_buffer_size().ok_or(Failure::Large)?];
+        // Without fcTL before IDAT the default image is a standalone poster.
+        if decoder.info().frame_control.is_none() {
+            decoder.next_frame(&mut buffer)?;
+        }
+        Ok(Self {
+            decoder,
+            canvas: RgbaImage::new(w, h),
+            buffer,
+            remaining: control.num_frames,
+            repeat,
+            hold,
+        })
+    }
+
+    pub(super) fn repeat(&self) -> Repeat {
+        self.repeat
+    }
+
+    pub(super) fn next(&mut self) -> Result<Frame, Failure> {
+        let out = self.decoder.next_frame(&mut self.buffer)?;
+        let control = self.decoder.info().frame_control.ok_or(Failure::Invalid)?;
+        let mut pixels = self.canvas.clone();
+        let stride = if self.decoder.info().interlaced {
+            self.canvas.width() as usize * out.color_type.samples()
+        } else {
+            out.line_size
+        };
+        for (row, line) in self
+            .buffer
+            .chunks_exact(stride)
+            .take(out.height as usize)
+            .enumerate()
+        {
+            for (col, pixel) in line[..out.line_size]
+                .chunks_exact(out.color_type.samples())
+                .enumerate()
+            {
+                let position = (control.x_offset + col as u32, control.y_offset + row as u32);
+                let source = match *pixel {
+                    [r, g, b, a] => Rgba([r, g, b, a]),
+                    [r, g, b] => Rgba([r, g, b, 255]),
+                    [v, a] => Rgba([v, v, v, a]),
+                    [v] => Rgba([v, v, v, 255]),
+                    _ => return Err(Failure::Invalid),
+                };
+                match control.blend_op {
+                    png::BlendOp::Source => pixels[position] = source,
+                    png::BlendOp::Over => pixels[position] = over(source, pixels[position]),
+                }
+                match control.dispose_op {
+                    png::DisposeOp::None => self.canvas[position] = pixels[position],
+                    png::DisposeOp::Previous => {}
+                    png::DisposeOp::Background => self.canvas[position] = Rgba([0; 4]),
+                }
+            }
+        }
+        self.remaining = self.remaining.checked_sub(1).ok_or(Failure::Invalid)?;
+        let last = self.remaining == 0;
+        if last {
+            self.decoder.finish()?;
+        }
+        let denominator = match control.delay_den {
+            0 => 100,
+            n => n,
+        };
+        Ok(Frame {
+            pixels,
+            delay: Duration::from_secs_f64(f64::from(control.delay_num) / f64::from(denominator)),
+            last,
+        })
+    }
+}
+
+// Round once in straight alpha. Truncating floating-point blend results can
+// turn an opaque background translucent after repeated overlays.
+fn over(mut src: Rgba<u8>, dst: Rgba<u8>) -> Rgba<u8> {
+    match src[3] {
+        0 => return dst,
+        255 => return src,
+        _ => {}
+    }
+    let a = u32::from(src[3]);
+    let front = a * 255;
+    let back = (255 - a) * u32::from(dst[3]);
+    let total = front + back;
+    for i in 0..3 {
+        src[i] = ((u32::from(src[i]) * front + u32::from(dst[i]) * back + total / 2) / total) as u8;
+    }
+    src[3] = ((total + 127) / 255) as u8;
+    src
+}

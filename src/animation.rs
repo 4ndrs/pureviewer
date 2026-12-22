@@ -1,3 +1,4 @@
+mod apng;
 use crate::memory::{Budget, Reservation};
 use image::RgbaImage;
 use std::{io::Read, time::Duration};
@@ -14,7 +15,7 @@ impl From<gif::DecodingError> for Failure {
         Self::Invalid
     }
 }
-struct Frames<R: Read> {
+struct GifFrames<R: Read> {
     decoder: gif::Decoder<R>,
     canvas: RgbaImage,
     hold: Reservation,
@@ -29,7 +30,7 @@ const CODEC: u64 = 256 << 10;
 pub fn workspace(pixels: usize) -> u64 {
     CODEC + 16 * pixels as u64
 }
-impl<R: Read> Frames<R> {
+impl<R: Read> GifFrames<R> {
     fn open(reader: R, max_side: usize, budget: &Budget) -> Result<Self, Failure> {
         // Cap each metadata block independently. Pixel indices go into our own buffer.
         let mut hold = budget.try_reserve(CODEC).map_err(Failure::Busy)?;
@@ -100,26 +101,96 @@ impl<R: Read> Frames<R> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Repeat {
+    Infinite,
+    Finite(u32),
+}
+
+#[derive(Clone, Copy)]
+pub enum Format {
+    Apng,
+    Gif,
+}
+impl Format {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Apng => "APNG",
+            Self::Gif => "GIF",
+        }
+    }
+    fn workspace(self, size: [usize; 2]) -> u64 {
+        match self {
+            Self::Apng => apng::workspace(size),
+            Self::Gif => workspace(size[0] * size[1]),
+        }
+    }
+}
+
+enum Frames<R: Read + Seek> {
+    Apng(Box<apng::Frames<R>>),
+    Gif(GifFrames<R>),
+}
+impl<R: Read + Seek> Frames<R> {
+    fn open(format: Format, reader: R, max_side: usize, budget: &Budget) -> Result<Self, Failure> {
+        match format {
+            Format::Apng => apng::Frames::open(reader, max_side, budget)
+                .map(Box::new)
+                .map(Self::Apng),
+            Format::Gif => GifFrames::open(reader, max_side, budget).map(Self::Gif),
+        }
+    }
+    fn next(&mut self) -> Result<Frame, Failure> {
+        match self {
+            Self::Apng(f) => f.next(),
+            Self::Gif(f) => f.next(),
+        }
+    }
+    fn finish(self) -> (Reservation, Repeat) {
+        match self {
+            Self::Apng(f) => {
+                let repeat = f.repeat();
+                (f.hold, repeat)
+            }
+            Self::Gif(f) => {
+                let repeat = match f.repeat() {
+                    gif::Repeat::Finite(n) => Repeat::Finite(n.into()),
+                    gif::Repeat::Infinite => Repeat::Infinite,
+                };
+                (f.hold, repeat)
+            }
+        }
+    }
+}
+impl Animation {
+    pub fn workspace(self, size: [usize; 2]) -> u64 {
+        self.format.workspace(size)
+    }
+}
 #[cfg(test)]
 mod tests;
 
 #[derive(Clone, Copy)]
 pub struct Animation {
+    format: Format,
     delay: Duration,
-    repeat: gif::Repeat,
+    repeat: Repeat,
 }
 pub fn first(
-    reader: impl Read,
+    format: Format,
+    reader: impl Read + Seek,
     max_side: usize,
     budget: &Budget,
 ) -> Result<(RgbaImage, Reservation, Option<Animation>), Failure> {
-    let mut frames = Frames::open(reader, max_side, budget)?;
+    let mut frames = Frames::open(format, reader, max_side, budget)?;
     let frame = frames.next()?;
+    let (hold, repeat) = frames.finish();
     let animation = (!frame.last).then_some(Animation {
         delay: frame.delay,
-        repeat: frames.repeat(),
+        repeat,
+        format,
     });
-    Ok((frame.pixels, frames.hold, animation))
+    Ok((frame.pixels, hold, animation))
 }
 
 use std::time::Instant;
@@ -135,7 +206,7 @@ struct Clock {
     index: usize,
     last: bool,
     playing: bool,
-    repeats: gif::Repeat,
+    repeats: Repeat,
     remaining: Duration,
     since: Option<Instant>,
 }
@@ -172,7 +243,7 @@ impl Clock {
         if self.playing
             && self.last
             && index == 0
-            && let gif::Repeat::Finite(n) = &mut self.repeats
+            && let Repeat::Finite(n) = &mut self.repeats
         {
             *n = n.saturating_sub(1);
         }
@@ -185,7 +256,7 @@ impl Clock {
         self.index = index;
         self.last = last;
         self.remaining = delay;
-        self.playing &= !(last && self.repeats == gif::Repeat::Finite(0));
+        self.playing &= !(last && self.repeats == Repeat::Finite(0));
         self.since = self.playing.then_some(now);
     }
 }
@@ -210,7 +281,7 @@ struct Ready {
     image: egui::ColorImage,
 }
 
-// Cache only a charged prefix as the decoder asks for it. A small GIF
+// Cache only a charged prefix as the decoder asks for it. A small animation
 // can loop without another read, a long one still starts progressively.
 struct Source<'a> {
     file: File,
@@ -230,15 +301,57 @@ impl Read for Source<'_> {
             return Ok(n);
         }
         let n = self.file.read(buffer)?;
-        let keep = n.min(self.prefix.capacity() - self.prefix.len());
+        let keep = if self.offset == self.prefix.len() {
+            n.min(self.prefix.capacity() - self.prefix.len())
+        } else {
+            0
+        };
         self.prefix.extend_from_slice(&buffer[..keep]);
         self.offset += n;
         Ok(n)
     }
 }
 
+// Retain the source across decoder resets even for codecs that own their reader.
+#[derive(Clone)]
+struct Reader<'a>(std::rc::Rc<std::cell::RefCell<Source<'a>>>);
+impl Read for Reader<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.borrow_mut().read(buf)
+    }
+}
+impl Seek for Reader<'_> {
+    fn seek(&mut self, pos: io::SeekFrom) -> io::Result<u64> {
+        let mut source = self.0.borrow_mut();
+        if source.cancelled.load(Ordering::Relaxed) {
+            return Err(io::Error::other("Cancelled"));
+        }
+        let offset = match pos {
+            io::SeekFrom::Start(n) => n,
+            io::SeekFrom::Current(delta) => (source.offset as u64)
+                .checked_add_signed(delta)
+                .ok_or(io::ErrorKind::InvalidInput)?,
+            io::SeekFrom::End(delta) => source
+                .file
+                .metadata()?
+                .len()
+                .checked_add_signed(delta)
+                .ok_or(io::ErrorKind::InvalidInput)?,
+        };
+        let prefix = source.prefix.len() as u64;
+        if offset.max(prefix) != (source.offset as u64).max(prefix) {
+            source.file.seek(io::SeekFrom::Start(offset.max(prefix)))?;
+        }
+        source.offset = offset.try_into().map_err(|_| io::ErrorKind::InvalidInput)?;
+        Ok(offset)
+    }
+}
+
 struct Stream<'a> {
-    frames: Option<Frames<Source<'a>>>,
+    frames: Option<Frames<Reader<'a>>>,
+    reader: Reader<'a>,
+    format: Format,
+    ended: bool,
     size: [usize; 2],
     next: usize,
     budget: &'a Budget,
@@ -247,6 +360,7 @@ struct Stream<'a> {
 impl<'a> Stream<'a> {
     fn new(
         path: &Path,
+        format: Format,
         size: [usize; 2],
         budget: &'a Budget,
         cancelled: &'a AtomicBool,
@@ -256,7 +370,7 @@ impl<'a> Stream<'a> {
             .metadata()
             .map_or(0, |m| m.len())
             .min(16 << 20)
-            .min(budget.limit().saturating_sub(workspace(size[0] * size[1])));
+            .min(budget.limit().saturating_sub(format.workspace(size)));
         let mut prefix = Vec::new();
         let charge = budget
             .try_reserve(length)
@@ -269,9 +383,13 @@ impl<'a> Stream<'a> {
             _charge: charge,
             offset: 0,
         };
-        let frames = Frames::open(source, *size.iter().max().unwrap(), budget)?;
+        let reader = Reader(std::rc::Rc::new(std::cell::RefCell::new(source)));
+        let frames = Frames::open(format, reader.clone(), *size.iter().max().unwrap(), budget)?;
         Ok(Self {
             frames: Some(frames),
+            reader,
+            format,
+            ended: false,
             size,
             next: 0,
             budget,
@@ -282,23 +400,29 @@ impl<'a> Stream<'a> {
         if self.cancelled.load(Ordering::Relaxed) {
             return Err(Failure::Invalid);
         }
-        if matches!(target,Target::Index(i) if i<self.next)
-            || self
-                .frames
-                .as_ref()
-                .is_some_and(|frames| frames.decoder.current_frame_info().is_none())
-        {
-            return self.replay(target);
+        if matches!(target,Target::Index(i) if i<self.next) || self.ended {
+            self.frames.take();
+            self.reader.rewind().map_err(|_| Failure::Invalid)?;
+            self.frames = Some(Frames::open(
+                self.format,
+                self.reader.clone(),
+                *self.size.iter().max().unwrap(),
+                self.budget,
+            )?);
+            self.next = 0;
+            self.ended = false;
         }
         loop {
             let frames = self.frames.as_mut().ok_or(Failure::Invalid)?;
-            if self.cancelled.load(Ordering::Relaxed)
-                || frames.canvas.dimensions() != (self.size[0] as u32, self.size[1] as u32)
-            {
+            if self.cancelled.load(Ordering::Relaxed) {
                 return Err(Failure::Invalid);
             }
             let index = self.next;
             let frame = frames.next()?;
+            if frame.pixels.dimensions() != (self.size[0] as u32, self.size[1] as u32) {
+                return Err(Failure::Invalid);
+            }
+            self.ended = frame.last;
             self.next += 1;
             if target == Target::Index(index) || (frame.last && target == Target::Last) {
                 return Ok(Ready {
@@ -312,29 +436,6 @@ impl<'a> Stream<'a> {
                 return Err(Failure::Invalid);
             }
         }
-    }
-    fn replay(&mut self, target: Target) -> Result<Ready, Failure> {
-        let mut source = self
-            .frames
-            .take()
-            .ok_or(Failure::Invalid)?
-            .decoder
-            .into_inner()
-            .into_inner();
-        if source.offset > source.prefix.len() {
-            source
-                .file
-                .seek(io::SeekFrom::Start(source.prefix.len() as u64))
-                .map_err(|_| Failure::Invalid)?;
-        }
-        source.offset = 0;
-        self.frames = Some(Frames::open(
-            source,
-            *self.size.iter().max().unwrap(),
-            self.budget,
-        )?);
-        self.next = 0;
-        self.seek(target)
     }
 }
 
@@ -395,7 +496,7 @@ impl Clock {
                 }
             }
             Command::EndHold => self.end_hold(),
-            Command::Toggle if !(self.last && self.repeats == gif::Repeat::Finite(0)) => {
+            Command::Toggle if !(self.last && self.repeats == Repeat::Finite(0)) => {
                 self.end_hold();
                 self.wait(now, false);
                 self.playing = !self.playing;
@@ -452,7 +553,8 @@ impl Playback {
         std::thread::spawn(move || {
             let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let budget = Budget::new(hold.bytes());
-                let Ok(mut stream) = Stream::new(&path, size, &budget, &stop) else {
+                let Ok(mut stream) = Stream::new(&path, animation.format, size, &budget, &stop)
+                else {
                     return;
                 };
                 while let Ok(target) = rx.recv() {
@@ -551,3 +653,6 @@ pub fn mark(painter: &egui::Painter, rect: egui::Rect) {
         egui::Stroke::NONE,
     ));
 }
+
+#[cfg(test)]
+mod apng_tests;
