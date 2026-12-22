@@ -182,7 +182,10 @@ budget. Otherwise it keeps a sharp square crop and skips preview reuse.
 Image view uses the original oriented dimensions for zoom and pan. It
 polls the foreground request before painting, so an available final image
 or error takes priority. A preview never adds a decoder or a file read.
-Memory pressure can trigger a foreground retry after texture retirement.
+Memory pressure during decoding can trigger a foreground retry after
+texture retirement. If GIF playback needs the preview’s memory after
+decoding, the viewer keeps the first frame and retries allocation on
+the next frame without restarting the load or its timer.
 The preview follows its occurrence across sort changes and clears on
 navigation, gallery reentry, session replacement or completion. Zoom
 adjusts only when the displayed raster dimensions change. Returning from

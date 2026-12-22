@@ -351,3 +351,47 @@ fn gif_controls_start_only_after_the_still_preview_is_replaced() {
     draw(&ctx, &mut v, &[Key::G]);
     assert_eq!(v.loader.playing(), None);
 }
+
+#[test]
+fn gif_playback_waits_for_preview_memory_without_a_second_decode() {
+    // The 4 × 4 first frame fits beside the thumbnail. Playback needs
+    // the entire budget, including the thumbnail's 128 bytes.
+    let budget = memory::Budget::new((256 << 10) + 24 * 16);
+    let ctx = egui::Context::default();
+    let mut v = ViewerConfig {
+        store: None,
+        budget: budget.clone(),
+        prefetch: [0; 2],
+        alpha: false,
+    }
+    .viewer(&ctx, egui::ViewportId::ROOT);
+    let (loader, requests) = loader::controlled();
+    v.loader = loader;
+    let path = PathBuf::from("tests/images/red.gif");
+    v.session = Ok(Some(session::Session::single_file(path.clone())));
+    v.gallery.visible = true;
+    let id = wait_for_gallery_texture(&ctx, &mut v, 4);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    let first = gallery_page(&ctx, &mut v, 0.);
+    assert_eq!(displayed_mesh(&first).unwrap().texture_id, id);
+    let (_, finish) = requests.try_recv().unwrap();
+    let (pixels, hold, metadata) =
+        loading::load_foreground(&path, 4096, &budget, &Default::default()).unwrap();
+    finish
+        .send(Ok((
+            egui::ColorImage::from_rgba_unmultiplied([4, 4], &pixels),
+            hold,
+            metadata,
+        )))
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(155));
+    let retiring = gallery_page(&ctx, &mut v, 0.);
+    assert_eq!(displayed_mesh(&retiring).unwrap().texture_id, id);
+    assert!(loading_cue(&retiring));
+    assert!(retiring.textures_delta.free.contains(&id));
+    let admitted = gallery_page(&ctx, &mut v, 0.);
+    assert!(requests.try_recv().is_err(), "foreground GIF was reopened");
+    assert_eq!(v.loader.playing(), Some(true));
+    assert!(!loading_cue(&admitted));
+    assert_ne!(displayed_mesh(&admitted).unwrap().texture_id, id);
+}

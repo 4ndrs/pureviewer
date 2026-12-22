@@ -119,11 +119,13 @@ impl Gallery {
             .then_some((preview.texture.id(), preview.original?))
     }
 
+    pub fn take_preview_reservation(&mut self) -> Option<Reservation> {
+        self.preview.take().map(|(_, preview)| preview.hold)
+    }
+
     pub fn clear_preview(&mut self, ctx: &egui::Context) {
-        if let Some((_, preview)) = self.preview.take() {
-            self.tiles
-                .retired
-                .push((ctx.cumulative_frame_nr(), preview.hold));
+        if let Some(hold) = self.take_preview_reservation() {
+            self.tiles.retired.push((ctx.cumulative_frame_nr(), hold));
             ctx.request_repaint();
         }
     }

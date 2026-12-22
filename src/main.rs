@@ -584,8 +584,12 @@ impl Viewer {
                 session.neighbors(backward, forward),
             );
         }
-        let content = self.loader.poll(ctx, Instant::now());
+        // Texture frees run after paint, so the preview remains usable on
+        // the frame that releases its reservation for playback.
         let preview = self.gallery.preview(session);
+        let content = self.loader.poll_with_preview(ctx, Instant::now(), || {
+            self.gallery.take_preview_reservation()
+        });
         if matches!(content, Content::Image(_) | Content::Error(_)) {
             self.gallery.clear_preview(ctx);
         }
