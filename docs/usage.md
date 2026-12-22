@@ -4,7 +4,9 @@
 
 Pass local paths to `pview` or `pureviewer`. Quote paths containing spaces.
 Prefix a relative filename beginning with a dash with `./`, for example
-`pview ./--help`. Run `pview --help` for command usage.
+`pview ./--help`. Run either command with `-h` or `--help` alone to print
+usage without opening a window. Invalid arguments print the same usage
+to standard error and exit with a nonzero status.
 
 With no path, click the prompt or press Command+O on macOS or Ctrl+O on
 Wayland. The picker opens one file in the same window. Cancel to return

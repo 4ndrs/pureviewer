@@ -7,6 +7,12 @@ fn explicit_help_prints_usage_and_exits() {
         .output()
         .unwrap();
     assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let short = Command::new(env!("CARGO_BIN_EXE_pureviewer"))
+        .arg("-h")
+        .output()
+        .unwrap();
+    assert_eq!(short, output);
     let help = String::from_utf8(output.stdout).unwrap();
     assert!(
         help.starts_with(
@@ -14,6 +20,8 @@ fn explicit_help_prints_usage_and_exits() {
         )
     );
     assert!(help.contains("pureviewer [-g|--gallery] [-0] -"));
+    assert!(help.lines().count() > 2);
+    assert!(!help.contains(r"\n"));
     assert!(help.contains("NUL separators"));
     assert!(help.contains("--sort original|name|newest|oldest|shuffle"));
     assert!(help.contains("filesystem order"));
@@ -23,7 +31,14 @@ fn explicit_help_prints_usage_and_exits() {
 
 #[test]
 fn invalid_arguments_report_usage() {
+    let help = Command::new(env!("CARGO_BIN_EXE_pureviewer"))
+        .arg("--help")
+        .output()
+        .unwrap();
     for args in [
+        vec!["-h", "a"],
+        vec!["--help", "a"],
+        vec!["a", "-h"],
         vec!["a", "--help"],
         vec!["--invalid"],
         vec!["--sort"],
@@ -42,6 +57,7 @@ fn invalid_arguments_report_usage() {
             .output()
             .unwrap();
         assert!(!output.status.success());
-        assert!(String::from_utf8_lossy(&output.stderr).contains("Usage: pureviewer"));
+        assert!(output.stdout.is_empty());
+        assert_eq!(output.stderr, help.stdout);
     }
 }
