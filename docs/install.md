@@ -115,6 +115,39 @@ xdg-mime default pureviewer.desktop image/png
 On macOS, the source build runs from the command line and uses the
 PureViewer name in the app menu. The Dock shows the kitten icon while it runs.
 
+## Release assets
+
+Owner manual runs and matching version tag pushes also keep a combined
+`release-<full commit SHA>` artifact for 14 days. Rust CI reuses the two
+verified images, checks each sidecar and adds a Git source archive of the
+checked commit, LICENSE, both macOS dependency inventories in
+THIRD-PARTY-NOTICES.txt and SHA256SUMS. Linux users build from source.
+Reassess Intel builds before hosted Intel runners retire.
+
+Extract the combined artifact into an empty directory and run
+`shasum -a 256 -c SHA256SUMS`. Expect five successes. Compare the archive
+to the checked revision, review notices and complete the
+[desktop checks](manual-testing.md) on both architectures. Record the
+run ID from the Actions URL, full SHA and results in
+[release verification #12](https://github.com/4ndrs/pureviewer/issues/12).
+
+### Owner publication
+
+Only after separate authorization and verification, the owner can select
+**Actions → Publish PureViewer → Run workflow** on `main`. Supply the
+reviewed Rust CI run ID, full commit SHA and existing `v<version>` tag.
+This action publishes immediately with generated notes. It checks the
+successful owner run, Cargo version, files, checksums and current tag
+commit and refuses existing releases, including drafts. It uses the
+retained files without rebuilding. Keep the tag fixed throughout publication.
+GitHub uploads and publication happen in stages. Inspect any partial draft
+after failure before considering a retry. If artifacts expire, prepare and
+review a new run.
+
+Run `python3 scripts/check-release.py` from the checkout with Python 3.11+
+for local fixture checks. The test substitutes a fake GitHub CLI and
+creates no tags or releases.
+
 ## Path fonts
 
 The File Info panel can load a Japanese font from macOS or Fontconfig on
