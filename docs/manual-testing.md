@@ -194,16 +194,21 @@ for release-candidate results.
 9. Open a slow folder without `-g`, then repeat with `-r`. Look for a
    translucent count over the top-left cell. Repeat the paused pipeline
    with `-g -`, adding `sleep 5` before the first `printf`. Check for zero
-   during the first pause and one during the second. Click through the
-   count and check that the image stays open as paths arrive. Repeat
-   with light, dark and busy thumbnails. Narrow the window and check
-   that the count stays readable and the menu opens above it. Scroll
-   through the count and check that the grid and highlight stay in
-   place when the count disappears.
-   Repeat with `--sort name` and expect the count to
-   advance while cells wait for completion. Check that the count clears
-   when discovery ends, a file replaces the folder, or an empty or
-   unreadable folder shows its explanation.
+   during the first pause and one during the second. In the default
+   960-point-wide window, use 192-point cells (press `-` once from 256).
+   Click where the count overlaps the first thumbnail, avoiding the gap
+   around it. Check that the image opens and stays open as paths arrive.
+   Repeat with light, dark and busy thumbnails.
+10. In a separate run with `-g -`, send enough paths before the pause to
+    fill at least two screens. Move the highlight to the second row.
+    Scroll down one row with the pointer over the count. Check that the
+    grid and highlight stay in place when the count disappears. Repeat
+    in a narrow window and check that the count stays readable and the
+    menu opens above it.
+11. Repeat with `--sort name` and expect the count to
+    advance while cells wait for completion. Check that the count clears
+    when discovery ends, a file replaces the folder, or an empty or
+    unreadable folder shows its explanation.
 
 ## Window, zoom, and context menu
 
