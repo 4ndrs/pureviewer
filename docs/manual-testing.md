@@ -210,6 +210,21 @@ for release-candidate results.
     when discovery ends, a file replaces the folder, or an empty or
     unreadable folder shows its explanation.
 
+### Gallery scrollbar
+
+1. Scroll by wheel and check the thin thumb fades after a few seconds.
+   Hover at the right edge to expand it. Confirm the last column stays
+   clickable beside the track and the grid keeps its column count.
+   Resize until all rows fit and check the scrollbar disappears.
+2. Drag to the partial last row and back while paths arrive. Resize during
+   the drag and release over a cell. Check the window stays put and the
+   current image remains unchanged. Click the track to jump to a row.
+3. Compare rapid drags on local and Samba folders with 80,000 images.
+   Record responsiveness, reads for rows passed over and time to the first
+   thumbnail after release. For a repeatable local baseline with one small
+   fixture repeated 80,000 times, run
+   `cargo test --bin pureviewer measure_scrollbar_scrub -- --ignored --nocapture`.
+
 ## Window, zoom, and context menu
 
 1. Open a bright, opaque image against a dark desktop. Compare initial
