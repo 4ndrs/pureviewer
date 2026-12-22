@@ -45,7 +45,19 @@ lipo "$executable" -verify_arch "$(uname -m)"
 "$executable" --help > "$scratch/help.txt"
 grep -q '^Usage: pureviewer' "$scratch/help.txt"
 iconutil -c iconset "$bundle/Contents/Resources/PureViewer.icns" -o "$scratch/check.iconset"
-test -s "$scratch/check.iconset/icon_512x512.png"
+check_icon() {
+    local file="$scratch/check.iconset/$1.png" pixels="$2" dimensions
+    dimensions=$(sips -g pixelWidth -g pixelHeight "$file")
+    if ! grep -Eq "pixelWidth: $pixels$" <<< "$dimensions" ||
+       ! grep -Eq "pixelHeight: $pixels$" <<< "$dimensions"; then
+        printf 'Expected %s.png at %sx%s pixels\n' "$1" "$pixels" "$pixels" >&2
+        exit 1
+    fi
+}
+for size in 16 32 128 256 512; do
+    check_icon "icon_${size}x${size}" "$size"
+    check_icon "icon_${size}x${size}@2x" "$((size * 2))"
+done
 cmp "$repo/LICENSE" "$bundle/Contents/Resources/LICENSE"
 
 notices="$bundle/Contents/Resources/THIRD-PARTY-NOTICES.txt"
