@@ -318,6 +318,7 @@ impl Viewer {
         let base = painter.rect_filled(ctx.content_rect(), 0., Color32::BLACK);
         let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
         if let Some(paths) = OpenPaths::from_drop(&files) {
+            self.gallery.clear_preview(ctx);
             self.gallery.close(ctx);
             self.stdin = None;
             self.session = Ok(None);
@@ -509,6 +510,7 @@ impl Viewer {
             session.view.cancel_pan();
             self.initial_load = true;
             self.requested_size = true;
+            self.gallery.clear_preview(ctx);
             self.gallery.visible = true;
             self.gallery.reveal();
             if retiring {
@@ -516,7 +518,7 @@ impl Viewer {
                 return;
             }
         } else if self.gallery.visible && gallery::toggle(ctx) {
-            self.gallery.close(ctx);
+            self.gallery.open_current(ctx, session);
             return;
         }
         if self.gallery.visible {
@@ -530,7 +532,10 @@ impl Viewer {
             return;
         }
         let mut changed = std::mem::take(&mut self.initial_load);
-        changed |= session.handle_navigation(ctx);
+        if session.handle_navigation(ctx) {
+            self.gallery.clear_preview(ctx);
+            changed = true;
+        }
         if changed {
             self.recent.no_current_image();
         }
@@ -579,12 +584,21 @@ impl Viewer {
                 session.neighbors(backward, forward),
             );
         }
-        let texture = match self.loader.poll(ctx, Instant::now()) {
-            Content::Image(texture) => texture,
+        // Texture frees run after paint, so the preview remains usable on
+        // the frame that releases its reservation for playback.
+        let preview = self.gallery.preview(session);
+        let content = self.loader.poll_with_preview(ctx, Instant::now(), || {
+            self.gallery.take_preview_reservation()
+        });
+        if matches!(content, Content::Image(_) | Content::Error(_)) {
+            self.gallery.clear_preview(ctx);
+        }
+        let (texture_id, image) = match content {
+            Content::Image(texture) => (texture.id(), texture.size_vec2()),
             Content::Error(error)
                 if error.budget_shortfall.is_some()
-                    && self.retry_after_gallery
-                    && !self.gallery.draining() =>
+                    && (preview.is_some()
+                        || (self.retry_after_gallery && !self.gallery.draining())) =>
             {
                 self.initial_load = true;
                 ctx.request_repaint();
@@ -593,12 +607,19 @@ impl Viewer {
             Content::Error(error) => return show_error(error),
             Content::Waiting(delay) => {
                 ctx.request_repaint_after(*delay);
-                return placeholder::drag_window(ctx);
+                let Some(preview) = preview else {
+                    return placeholder::drag_window(ctx);
+                };
+                preview
             }
-            Content::Loading => return placeholder::loading(ctx),
+            Content::Loading => {
+                let Some(preview) = preview else {
+                    return placeholder::loading(ctx);
+                };
+                preview
+            }
         };
-        let image = texture.size_vec2();
-        let texture_id = texture.id();
+        let refining = matches!(content, Content::Loading);
         let scale = ctx.pixels_per_point();
         // Request once so later compositor and user resizes always win.
         if !self.requested_size
@@ -628,6 +649,20 @@ impl Viewer {
         }
         ctx.layer_painter(egui::LayerId::background())
             .add(rotation.mesh(texture_id, target));
+        if refining {
+            let cue = egui::Rect::from_min_size(
+                window.left_top() + egui::Vec2::splat(8.),
+                egui::vec2(88., 26.),
+            );
+            painter.rect_filled(cue, 4., Color32::from_black_alpha(180));
+            painter.text(
+                cue.center(),
+                egui::Align2::CENTER_CENTER,
+                "Loading…",
+                egui::FontId::proportional(14.),
+                Color32::WHITE,
+            );
+        }
         if target.is_positive()
             && window.intersects(target)
             && let Some(info) = self.loader.file_info()

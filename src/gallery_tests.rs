@@ -80,7 +80,7 @@ fn gallery_saves_size_within_bounds() {
 }
 
 #[test]
-fn gallery_only_uploads_visible_cells_and_releases_textures_on_exit() {
+fn gallery_only_uploads_visible_cells_and_retains_the_oriented_selection() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
     let file = PathBuf::from("tests/images/corners-rotate.png");
@@ -102,7 +102,7 @@ fn gallery_only_uploads_visible_cells_and_releases_textures_on_exit() {
             out.textures_delta
                 .set
                 .into_iter()
-                .filter(|(_, d)| d.image.size() == [2, 2])
+                .filter(|(_, d)| d.image.size() == [2, 3])
                 .map(|(id, _)| id),
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
@@ -121,7 +121,7 @@ fn gallery_only_uploads_visible_cells_and_releases_textures_on_exit() {
         },
         |ctx| v.draw(ctx, None),
     );
-    assert!(out.textures_delta.free.contains(&uploads[0]));
+    assert!(!out.textures_delta.free.contains(&uploads[0]));
 }
 
 fn gallery_sort(ctx: &egui::Context, v: &mut Viewer, row: usize) {
@@ -562,7 +562,7 @@ fn gallery_discards_a_pending_crop_when_the_user_scrolls_to_an_error() {
             !out.textures_delta
                 .set
                 .iter()
-                .any(|(_, delta)| delta.image.size() == [2, 2])
+                .any(|(_, delta)| delta.image.size() == [2, 3])
         );
         if out
             .shapes
@@ -698,7 +698,7 @@ fn gallery_loads_other_visible_images_while_a_read_is_blocked() {
             .textures_delta
             .set
             .iter()
-            .any(|(_, delta)| delta.image.size() == [2, 2])
+            .any(|(_, delta)| delta.image.size() == [2, 3])
         {
             break;
         }
@@ -729,6 +729,8 @@ fn gallery_page(ctx: &egui::Context, v: &mut Viewer, pages: f32) -> egui::FullOu
     ctx.run(input, |ctx| v.draw(ctx, None))
 }
 
+mod preview;
+
 fn wait_for_gallery_texture(ctx: &egui::Context, v: &mut Viewer, edge: usize) -> egui::TextureId {
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
     loop {
@@ -737,7 +739,7 @@ fn wait_for_gallery_texture(ctx: &egui::Context, v: &mut Viewer, edge: usize) ->
             .textures_delta
             .set
             .into_iter()
-            .find(|(_, d)| d.image.size() == [edge; 2])
+            .find(|(_, d)| d.image.size().into_iter().min() == Some(edge))
         {
             return id;
         }
@@ -754,7 +756,31 @@ fn gallery_marks_only_animated_gifs_with_a_white_play_triangle() {
     let dir = tempfile::tempdir().unwrap();
     let still = dir.path().join("still.gif");
     image::RgbaImage::new(4, 4).save(&still).unwrap();
-    for (path, animated) in [(still, false), ("tests/images/red.gif".into(), true)] {
+    let panorama = dir.path().join("panorama.gif");
+    {
+        let mut encoder = gif::Encoder::new(
+            std::fs::File::create(&panorama).unwrap(),
+            32,
+            4,
+            &[255, 0, 0, 0, 255, 0],
+        )
+        .unwrap();
+        for index in [0, 1] {
+            encoder
+                .write_frame(&gif::Frame {
+                    width: 32,
+                    height: 4,
+                    buffer: vec![index; 128].into(),
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+    }
+    for (path, animated) in [
+        (still, false),
+        (panorama, true),
+        ("tests/images/red.gif".into(), true),
+    ] {
         let ctx = egui::Context::default();
         let mut v = viewer(&ctx, None);
         v.session = Ok(Some(session::Session::single_file(path)));
@@ -805,9 +831,8 @@ fn gallery_reuses_a_loaded_thumbnail_on_return_and_frees_offscreen_images_on_exi
         },
         |ctx| v.draw(ctx, None),
     );
-    for id in [first, second] {
-        assert!(out.textures_delta.free.contains(&id));
-    }
+    assert!(out.textures_delta.free.contains(&second));
+    assert!(!out.textures_delta.free.contains(&first));
 }
 
 #[test]
@@ -897,6 +922,17 @@ fn gallery_retries_a_budget_miss_while_canceled_read_stays_blocked() {
         .unwrap();
     gallery_page(&ctx, &mut v, -1.);
     wait_for_gallery_texture(&ctx, &mut v, 256);
+    // Opening the last cell needs all 4 MiB, including the preview's share.
+    draw(
+        &ctx,
+        &mut v,
+        &[Key::ArrowRight, Key::ArrowRight, Key::Enter],
+    );
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    while !v.loader.showing_image() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline, "preview blocked the full image");
+    }
     drop(writer);
 }
 
@@ -934,7 +970,7 @@ fn gallery_repeated_blocked_path_cannot_fill_all_slots_across_replacement() {
             .textures_delta
             .set
             .iter()
-            .any(|(_, delta)| delta.image.size() == [2, 2])
+            .any(|(_, delta)| delta.image.size() == [2, 3])
         {
             break;
         }

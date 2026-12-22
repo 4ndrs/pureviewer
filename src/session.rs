@@ -273,6 +273,11 @@ impl Session {
         }
     }
 
+    /// Stable across sorting, even when the same path occurs more than once.
+    pub fn current_occurrence(&self) -> (u64, usize) {
+        (self.session_id, self.order.source(self.index))
+    }
+
     pub fn current(&self) -> &Path {
         self.image(self.index)
     }

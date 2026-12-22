@@ -173,6 +173,11 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   outline. Click a cell or press Enter to open the full framing with normal
   image controls. A cross marks unavailable thumbnails. Open one to try
   the regular viewer, which may display a reduced image or an explanation.
+- If an uncropped thumbnail is ready, you can zoom and pan the preview
+  while the image opens. After 150 ms, a small loading message appears
+  in the top left until the image opens or fails. Only a completed image
+  can enter recent history. GIF previews stay still until playback starts
+  and the playback controls become available.
 - Press `g` to switch back. The grid highlights the current image and
   scrolls only as needed to show it. Viewing thumbnails alone leaves
   recent image history unchanged.
