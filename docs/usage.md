@@ -67,6 +67,29 @@ Drop local files or directories onto the viewer to replace the session
 and reset zoom, pan, and fit mode. The window keeps its size. A multi-item
 drop uses the order supplied by your file manager.
 
+## Animated GIFs
+
+An animated GIF starts at the beginning each time you open it. Zoom, pan
+and rotation stay in place as frames change. Each window plays independently.
+Returning from the gallery starts playback again. The gallery and recent
+images show the first frame with a white play symbol for animations.
+
+| Key | Action |
+| --- | --- |
+| Space | Pause or resume playback |
+| Home | Restart playback |
+| Comma | Pause and step back one frame |
+| Period | Pause and step forward one frame |
+
+With system key repeat enabled, hold Comma or Period to keep stepping
+at the rate set in your keyboard settings.
+Stepping wraps at both ends and playback stays paused on release. Slow
+seeks can limit the stepping rate. The context menu also offers Pause or
+Resume and Restart. Playback follows the file’s loop count and stops on
+the last frame. Space starts a finished animation again.
+See [playback limits](technical-notes.md#gif-playback) for large files and
+minimized windows.
+
 ## Sort a collection
 
 Pass `--sort` before the paths or the final `-`. The choice overrides the
@@ -153,13 +176,14 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
 - If an uncropped thumbnail is ready, you can zoom and pan the preview
   while the image opens. After 150 ms, a small loading message appears
   in the top left until the image opens or fails. Only a completed image
-  can enter recent history.
+  can enter recent history. GIF previews stay still until playback starts
+  and the playback controls become available.
 - Press `g` to switch back. The grid highlights the current image and
   scrolls only as needed to show it. Viewing thumbnails alone leaves
   recent image history unchanged.
-- To move the gallery window, hold Command on macOS or Alt on Linux and
-  left-drag anywhere, including over a thumbnail. An ordinary left drag
-  leaves the window in place.
+- Left-drag empty space around, between or below thumbnails to move the
+  gallery window. To start anywhere, including over a thumbnail, hold
+  Command on macOS or Alt on Linux while starting the drag.
 - Use `+` and `-`, Ctrl+scroll on Linux or Command+scroll on macOS to change
   the square cell size. PureViewer saves `thumbnail_size` in preferences.
   Choose 128, 192, 256 (default), 320, 384 or 512 logical pixels. A narrow

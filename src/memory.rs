@@ -52,6 +52,10 @@ pub struct Reservation {
 }
 
 impl Reservation {
+    pub fn limit(&self) -> u64 {
+        self.budget.limit()
+    }
+
     pub fn bytes(&self) -> u64 {
         self.bytes
     }

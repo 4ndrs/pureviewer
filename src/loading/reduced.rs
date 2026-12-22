@@ -50,6 +50,7 @@ fn metadata(
         format: Some(format),
         bytes,
         reduced_from: Some(original),
+        animation: None,
     }
 }
 

@@ -1,3 +1,4 @@
+mod animation;
 mod background;
 mod empty;
 mod file_info;
@@ -369,13 +370,21 @@ impl Viewer {
             if ctx.input(|i| i.pointer.secondary_pressed()) {
                 session.view.cancel_pan();
             }
-            match self.menu.show_with_history(
+            let action = self.menu.show_with_history(
                 ctx,
                 self.show_file_info,
                 self.recent.enabled(),
-                menu::Mode::Image(session.sort()),
+                match self.loader.playing() {
+                    Some(playing) => menu::Mode::Animated(session.sort(), playing),
+                    None => menu::Mode::Image(session.sort()),
+                },
                 self.background.settings(),
-            ) {
+            );
+            if self.loader.playing().is_some() {
+                let blocked = menu_was_open || self.menu.is_open() || action.is_some();
+                menu::animation_shortcuts(ctx, blocked, |command| self.loader.command(command));
+            }
+            match action {
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
                 Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
                 Some(menu::Action::ToggleFileInfo) => {
@@ -396,6 +405,7 @@ impl Viewer {
                 }
                 Some(menu::Action::About) => self.menu.open_about(ctx),
                 Some(menu::Action::Close) => self.recent.close_window(ctx),
+                Some(menu::Action::Animation(command)) => self.loader.command(command),
                 Some(menu::Action::Rotate(turn)) => session.turn(turn),
                 None => session.handle_turns(ctx),
             }

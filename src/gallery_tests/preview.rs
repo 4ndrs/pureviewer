@@ -306,3 +306,48 @@ fn sorting_keeps_the_pending_preview_with_its_occurrence() {
     assert!(out.textures_delta.free.contains(&id));
     assert!(v.loader.showing_error());
 }
+
+#[test]
+fn gif_controls_start_only_after_the_still_preview_is_replaced() {
+    let path = PathBuf::from("tests/images/red.gif");
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let (loader, requests) = loader::controlled();
+    v.loader = loader;
+    v.session = Ok(Some(session::Session::single_file(path.clone())));
+    v.gallery.visible = true;
+    let id = wait_for_gallery_texture(&ctx, &mut v, 4);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    draw(&ctx, &mut v, &[Key::Space]);
+    let still = gallery_page(&ctx, &mut v, 0.);
+    assert_eq!(displayed_mesh(&still).unwrap().texture_id, id);
+    assert_eq!(v.loader.playing(), None);
+
+    let (_, finish) = requests.try_recv().unwrap();
+    let (pixels, hold, metadata) = loading::load_foreground(
+        &path,
+        4096,
+        &memory::Budget::new(32 << 20),
+        &Default::default(),
+    )
+    .unwrap();
+    finish
+        .send(Ok((
+            egui::ColorImage::from_rgba_unmultiplied([4, 4], &pixels),
+            hold,
+            metadata,
+        )))
+        .unwrap();
+    let animated = gallery_page(&ctx, &mut v, 0.);
+    assert!(animated.textures_delta.free.contains(&id));
+    assert_ne!(displayed_mesh(&animated).unwrap().texture_id, id);
+    assert_eq!(v.loader.playing(), Some(true));
+    draw(&ctx, &mut v, &[Key::Space]);
+    assert_eq!(v.loader.playing(), Some(false));
+    draw(&ctx, &mut v, &[Key::Period]);
+    assert_eq!(v.loader.playing(), Some(false));
+    draw(&ctx, &mut v, &[Key::Home]);
+    assert_eq!(v.loader.playing(), Some(true));
+    draw(&ctx, &mut v, &[Key::G]);
+    assert_eq!(v.loader.playing(), None);
+}
