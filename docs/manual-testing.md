@@ -415,9 +415,12 @@ distinct fixtures, including a corrupt image.
 
 ## Animation controls
 
-Repeat on macOS and Gentoo with Hyprland. For GIF and WebP, use a still, a finite
+Repeat on macOS and Gentoo with Hyprland. For GIF, WebP and APNG, use a still file, a finite
 animation, a looping animation with partial transparent frames and a file
-damaged after the first frame.
+damaged after the first frame. Include both `.png` and `.apng` files, a
+static PNG, and APNGs with and without a separate default image. Try the
+file manager and the file picker. With a distinct poster, confirm the first
+animation frame appears in thumbnails and on opening the image.
 
 1. Open the gallery and check recent images after viewing the files.
    Only animations should have a white play triangle at the top left.

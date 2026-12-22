@@ -16,6 +16,26 @@
     <string>PureViewer.icns</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
+    <key>UTImportedTypeDeclarations</key>
+    <array>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>dev.4ndrs.pureviewer.apng</string>
+            <key>UTTypeDescription</key>
+            <string>Animated PNG image</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.png</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <string>apng</string>
+                <key>public.mime-type</key>
+                <string>image/apng</string>
+            </dict>
+        </dict>
+    </array>
     <key>CFBundleDocumentTypes</key>
     <array>
         <dict>
@@ -29,6 +49,7 @@
             <array>
                 <string>public.jpeg</string>
                 <string>public.png</string>
+                <string>dev.4ndrs.pureviewer.apng</string>
                 <string>org.webmproject.webp</string>
                 <string>com.microsoft.bmp</string>
                 <string>public.tiff</string>

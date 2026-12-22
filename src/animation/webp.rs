@@ -99,7 +99,7 @@ impl<R: Read> Frames<R> {
         let patch = decode(&mut self.input, size as usize, w, h)?;
         if header[15] & 2 == 0 {
             for (i, j, pixel) in patch.enumerate_pixels() {
-                blend(&mut self.canvas[(x + i, y + j)], *pixel);
+                super::blend(&mut self.canvas[(x + i, y + j)], *pixel);
             }
         } else {
             image::imageops::replace(&mut self.canvas, &patch, x.into(), y.into());
@@ -120,25 +120,6 @@ impl<R: Read> Frames<R> {
             last: self.next_size == 0,
         })
     }
-}
-
-// Source-over in integer arithmetic keeps opaque destinations opaque.
-fn blend(dst: &mut image::Rgba<u8>, src: image::Rgba<u8>) {
-    if src[3] == 0 {
-        return;
-    }
-    if src[3] == 255 || dst[3] == 0 {
-        *dst = src;
-        return;
-    }
-    let foreground = u32::from(src[3]) * 255;
-    let background = u32::from(dst[3]) * (255 - u32::from(src[3]));
-    let alpha = foreground + background;
-    for c in 0..3 {
-        dst[c] = ((u32::from(src[c]) * foreground + u32::from(dst[c]) * background + alpha / 2)
-            / alpha) as u8;
-    }
-    dst[3] = ((alpha + 127) / 255) as u8;
 }
 
 // Skip metadata without retaining it. The RIFF size bounds the scan.

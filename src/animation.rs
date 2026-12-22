@@ -1,3 +1,4 @@
+mod apng;
 mod webp;
 use crate::memory::{Budget, Reservation};
 use image::RgbaImage;
@@ -20,6 +21,25 @@ struct GifFrames<R: Read> {
     decoder: gif::Decoder<R>,
     canvas: RgbaImage,
     hold: Reservation,
+}
+
+// Source-over in integer arithmetic keeps opaque destinations opaque.
+fn blend(dst: &mut image::Rgba<u8>, src: image::Rgba<u8>) {
+    if src[3] == 0 {
+        return;
+    }
+    if src[3] == 255 || dst[3] == 0 {
+        *dst = src;
+        return;
+    }
+    let foreground = u32::from(src[3]) * 255;
+    let background = u32::from(dst[3]) * (255 - u32::from(src[3]));
+    let alpha = foreground + background;
+    for c in 0..3 {
+        dst[c] = ((u32::from(src[c]) * foreground + u32::from(dst[c]) * background + alpha / 2)
+            / alpha) as u8;
+    }
+    dst[3] = ((alpha + 127) / 255) as u8;
 }
 
 struct Frame {
@@ -110,18 +130,21 @@ enum Repeat {
 
 #[derive(Clone, Copy)]
 pub enum Format {
+    Apng { frames: u32 },
     Gif,
     WebP,
 }
 impl Format {
     pub fn name(self) -> &'static str {
         match self {
+            Self::Apng { .. } => "APNG",
             Self::Gif => "GIF",
             Self::WebP => "WebP",
         }
     }
     fn workspace(self, size: [usize; 2]) -> u64 {
         match self {
+            Self::Apng { frames } => apng::workspace(size, frames),
             Self::WebP => webp::workspace(size),
             Self::Gif => workspace(size[0] * size[1]),
         }
@@ -129,12 +152,16 @@ impl Format {
 }
 
 enum Frames<R: Read + Seek> {
+    Apng(Box<apng::Frames<R>>),
     Gif(Box<GifFrames<R>>),
     WebP(webp::Frames<R>),
 }
 impl<R: Read + Seek> Frames<R> {
     fn open(format: Format, reader: R, max_side: usize, budget: &Budget) -> Result<Self, Failure> {
         match format {
+            Format::Apng { frames } => apng::Frames::open(reader, max_side, budget, frames)
+                .map(Box::new)
+                .map(Self::Apng),
             Format::WebP => webp::Frames::open(reader, max_side, budget).map(Self::WebP),
             Format::Gif => GifFrames::open(reader, max_side, budget)
                 .map(Box::new)
@@ -143,12 +170,17 @@ impl<R: Read + Seek> Frames<R> {
     }
     fn next(&mut self) -> Result<Frame, Failure> {
         match self {
+            Self::Apng(f) => f.next(),
             Self::Gif(f) => f.next(),
             Self::WebP(f) => f.next(),
         }
     }
     fn finish(self) -> (Reservation, Repeat) {
         match self {
+            Self::Apng(f) => {
+                let repeat = f.repeat();
+                (f.hold, repeat)
+            }
             Self::WebP(f) => (f.hold, f.repeat),
             Self::Gif(f) => {
                 let repeat = match f.repeat() {
@@ -651,3 +683,6 @@ pub fn mark(painter: &egui::Painter, rect: egui::Rect) {
         egui::Stroke::NONE,
     ));
 }
+
+#[cfg(test)]
+mod apng_tests;

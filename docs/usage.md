@@ -69,10 +69,12 @@ drop uses the order supplied by your file manager.
 
 ## Animation controls
 
-An animated GIF or WebP starts at the beginning each time you open it. Zoom, pan
+An animated GIF, WebP or APNG starts at the beginning each time you open it. Zoom, pan
 and rotation stay in place as frames change. Each window plays independently.
 Returning from the gallery starts playback again. The gallery and recent
 images show the first frame with a white play symbol for animations.
+PureViewer recognizes APNG in both `.png` and `.apng` files. If a separate
+default image is present, playback and thumbnails skip it.
 
 | Key | Action |
 | --- | --- |

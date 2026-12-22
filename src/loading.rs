@@ -22,6 +22,7 @@ pub fn is_candidate(path: &Path, cancelled: &AtomicBool) -> bool {
 }
 
 enum Format {
+    Apng { frames: u32, canvas: [u32; 2] },
     Image(image::ImageFormat),
     AnimatedWebP(Option<[u32; 2]>),
     NoninterlacedPng { width: u32, height: u32 },
@@ -38,12 +39,14 @@ fn format_for(path: &Path, cancelled: &AtomicBool) -> Option<Format> {
 fn detect(path: &Path, cancelled: &AtomicBool) -> std::io::Result<Option<Format>> {
     use std::io::{Read, Seek, SeekFrom};
     check_cancelled(cancelled)?;
-    let mut bytes = Vec::with_capacity(32);
+    // Include the complete PNG signature and IHDR, including its CRC.
+    const PROBE: usize = 33;
+    let mut bytes = Vec::with_capacity(PROBE);
     let mut file = CancelableFile {
         file: std::fs::File::open(path)?,
         cancelled,
     };
-    file.by_ref().take(32).read_to_end(&mut bytes)?;
+    file.by_ref().take(PROBE as u64).read_to_end(&mut bytes)?;
     if let Ok(format) = image::guess_format(&bytes)
         && format.reading_enabled()
     {
@@ -55,13 +58,20 @@ fn detect(path: &Path, cancelled: &AtomicBool) -> std::io::Result<Option<Format>
                 crate::animation::animated_canvas(&bytes[12..]),
             )));
         }
-        // Use the IHDR already in the format probe as a routing hint only.
-        // The PNG decoder validates the real dimensions before allocation.
-        if format == image::ImageFormat::Png && bytes.get(28) == Some(&0) {
-            return Ok(Some(Format::NoninterlacedPng {
-                width: u32::from_be_bytes(bytes[16..20].try_into().unwrap()),
-                height: u32::from_be_bytes(bytes[20..24].try_into().unwrap()),
-            }));
+        // Reuse IHDR for startup and routing. The decoder validates the
+        // actual dimensions again before allocating frame buffers.
+        if format == image::ImageFormat::Png && bytes.len() == PROBE {
+            let width = u32::from_be_bytes(bytes[16..20].try_into().unwrap());
+            let height = u32::from_be_bytes(bytes[20..24].try_into().unwrap());
+            if let Ok(Some(frames)) = animation_frame_count(file) {
+                return Ok(Some(Format::Apng {
+                    frames,
+                    canvas: [width, height],
+                }));
+            }
+            if bytes[28] == 0 {
+                return Ok(Some(Format::NoninterlacedPng { width, height }));
+            }
         }
         return Ok(Some(Format::Image(format)));
     }
@@ -354,6 +364,8 @@ pub fn display_dimensions(path: &Path, budget: &Budget) -> Option<[f32; 2]> {
     }
     let cancelled = AtomicBool::new(false);
     let format = match format_for(path, &cancelled) {
+        // APNG playback uses the encoded canvas even when eXIf requests rotation.
+        Some(Format::Apng { canvas, .. }) => return Some(canvas.map(|side| side as f32)),
         // Use the playback canvas directly. The still decoder would scan every
         // frame and apply EXIF orientation that playback does not use.
         Some(Format::AnimatedWebP(canvas)) => return Some(canvas?.map(|side| side as f32)),
@@ -450,6 +462,31 @@ pub fn load_thumbnail(
     )
 }
 
+// acTL must precede IDAT. Skip chunk payloads without allocating or
+// scanning image data. The decoder validates the header before allocation.
+fn animation_frame_count(file: CancelableFile<'_>) -> std::io::Result<Option<u32>> {
+    use std::io::{BufReader, Read};
+    let cancelled = file.cancelled;
+    let mut reader = BufReader::new(file);
+    loop {
+        check_cancelled(cancelled)?;
+        let mut header = [0; 8];
+        reader.read_exact(&mut header)?;
+        match &header[4..] {
+            b"acTL" => {
+                let mut count = [0; 4];
+                reader.read_exact(&mut count)?;
+                return Ok(Some(u32::from_be_bytes(count)));
+            }
+            b"IDAT" | b"IEND" => return Ok(None),
+            _ => {
+                let len = u32::from_be_bytes(header[..4].try_into().unwrap());
+                reader.seek_relative(i64::from(len) + 4)?;
+            }
+        }
+    }
+}
+
 fn load_animation(
     path: &Path,
     max_side: usize,
@@ -470,6 +507,7 @@ fn load_animation(
                 Failure::Invalid => LoadError::new(
                     path,
                     match format {
+                        crate::animation::Format::Apng { .. } => "Invalid APNG data",
                         crate::animation::Format::Gif => "Invalid GIF data",
                         crate::animation::Format::WebP => "Invalid WebP data",
                     },
@@ -489,6 +527,7 @@ fn load_animation(
         },
     ))
 }
+
 fn load_with_reader<R: std::io::Read + std::io::Seek>(
     path: &Path,
     max_side: usize,
@@ -502,6 +541,18 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
     let detected = format_for(path, cancelled);
     check()?;
     let format = match detected {
+        Some(Format::Apng { frames, canvas }) => {
+            if canvas.iter().any(|&side| side as usize > max_side) {
+                return Err(LoadError::too_large(path));
+            }
+            return load_animation(
+                path,
+                max_side,
+                budget,
+                cancelled,
+                crate::animation::Format::Apng { frames },
+            );
+        }
         Some(Format::NoninterlacedPng { width, height }) => {
             if let LoadMode::Thumbnail(edge) = mode {
                 // Keep the normal fast path for small images and modest
@@ -515,7 +566,7 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
                         && width.min(height) / 2 >= edge)
                 {
                     match reduced::png(path, max_side, budget, cancelled, Some(edge)) {
-                        // APNG needs the standard first-frame decoder.
+                        // Fall back to the full decoder when reduction is unavailable.
                         Err(error) if error.hard_limit => check()?,
                         result => return result,
                     }
