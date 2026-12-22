@@ -192,10 +192,14 @@ for release-candidate results.
    Dismiss Sort by on blank space and on a cell. Neither should move the
    window or open an image. A subsequent click on a cell should open it.
 9. Open a slow folder without `-g`, then repeat with `-r`. Look for a
-   top-left loading count clear of the grid. Repeat the paused pipeline
+   translucent count over the top-left cell. Repeat the paused pipeline
    with `-g -`, adding `sleep 5` before the first `printf`. Check for zero
-   during the first pause and one during the second. Open a cell before
-   the next path arrives and check that the image stays open.
+   during the first pause and one during the second. Click through the
+   count and check that the image stays open as paths arrive. Repeat
+   with light, dark and busy thumbnails. Narrow the window and check
+   that the count stays readable and the menu opens above it. Scroll
+   through the count and check that the grid and highlight stay in
+   place when the count disappears.
    Repeat with `--sort name` and expect the count to
    advance while cells wait for completion. Check that the count clears
    when discovery ends, a file replaces the folder, or an empty or

@@ -45,7 +45,7 @@ struct CellPress {
 
 pub struct Gallery {
     pub visible: bool,
-    showed_progress: bool,
+    was_empty: bool,
     tiles: Tiles,
     preview: Option<((u64, usize), Preview)>,
     writer: PreferenceWriter<u32>,
@@ -64,7 +64,7 @@ impl Gallery {
             .map_or(256, |p| p.thumbnail_size);
         Self {
             visible: false,
-            showed_progress: false,
+            was_empty: false,
             preview: None,
             tiles: Tiles {
                 budget,
@@ -132,23 +132,32 @@ impl Gallery {
         }
     }
 
-    pub fn progress(&mut self, ctx: &egui::Context, count: usize, cue: &str) -> Rect {
-        self.showed_progress = true;
+    pub fn waiting(&mut self, ctx: &egui::Context, count: usize) {
+        self.was_empty = true;
+        Self::progress(ctx, count, "Loading…");
+    }
+
+    fn progress(ctx: &egui::Context, count: usize, cue: &str) {
         let noun = if count == 1 { "image" } else { "images" };
-        let mut window = ctx.content_rect();
-        let label = ctx.layer_painter(egui::LayerId::background()).text(
-            window.left_top() + egui::vec2(10., 6.),
-            egui::Align2::LEFT_TOP,
+        let window = ctx.content_rect();
+        let painter = ctx
+            .layer_painter(egui::LayerId::background())
+            .with_clip_rect(window);
+        let frame = crate::file_info::overlay_frame().inner_margin(egui::Margin::symmetric(8, 5));
+        let available = window.shrink(8.) - frame.total_margin();
+        let label = painter.layout(
             format!("{cue} {count} {noun}"),
             egui::FontId::proportional(14.),
             Color32::WHITE,
+            available.width().max(1.),
         );
-        window.min.y = (label.bottom() + 6.).min(window.bottom());
-        window
+        let rect = Rect::from_min_size(available.min, label.size());
+        painter.add(frame.paint(rect));
+        painter.galley(rect.min, label, Color32::WHITE);
     }
 
     pub fn close(&mut self, ctx: &egui::Context) {
-        self.showed_progress = false;
+        self.was_empty = false;
         self.visible = false;
         self.tiles.keep(ctx, 0..0);
         ctx.request_repaint();
@@ -340,17 +349,7 @@ impl Gallery {
         menu_active: bool,
     ) {
         self.resize(ctx);
-        let header_removed = self.showed_progress && !discovering;
-        let window = if discovering {
-            let cue = session
-                .pending_since()
-                .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
-                .unwrap_or("Loading…");
-            self.progress(ctx, session.image_count(), cue)
-        } else {
-            self.showed_progress = false;
-            ctx.content_rect()
-        };
+        let window = ctx.content_rect();
         let grid = Grid::new(window, self.size);
         let reveal = self.navigate(ctx, session, grid.columns);
         if !self.visible {
@@ -359,9 +358,9 @@ impl Gallery {
         }
         let visible = grid.rows(session, &mut self.offset, reveal);
         let offset = self.offset;
-        if menu_active || header_removed {
-            // Pointer events target the previous frame. Removing the header
-            // moves cells under the pointer, so discard that frame's gestures.
+        // A click queued before the first cells arrived has no target.
+        let was_empty = std::mem::take(&mut self.was_empty);
+        if menu_active || was_empty {
             self.pressed_cell = None;
         } else if let Some(n) = self.click(ctx, |pos| {
             if !window.contains(pos) {
@@ -385,6 +384,13 @@ impl Gallery {
         for n in visible {
             self.tiles
                 .paint(&painter, grid.cell(n, self.offset), n, session.index() == n);
+        }
+        if discovering {
+            let cue = session
+                .pending_since()
+                .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
+                .unwrap_or("Loading…");
+            Self::progress(ctx, session.image_count(), cue);
         }
     }
 }
