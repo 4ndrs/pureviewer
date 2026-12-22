@@ -55,6 +55,7 @@ Reshuffle and saved preferences.
 - [Image and platform limits](docs/technical-notes.md) cover decoding, memory,
   and window sizing.
 - [Manual testing](docs/manual-testing.md) describes desktop checks for contributors.
+- [Changelog](CHANGELOG.md) summarizes changes by version.
 
 ## License
 

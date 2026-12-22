@@ -23,6 +23,20 @@ def version_at(sha):
     return tomllib.loads(manifest)["package"]["version"]
 
 
+def release_notes(sha, version, repo):
+    changelog = output("git", "show", f"{sha}:CHANGELOG.md")
+    sections = re.split(r"^##[ \t]+", changelog, flags=re.MULTILINE)
+    heading = re.compile(rf"\[{re.escape(version)}\](?: - \d{{4}}-\d{{2}}-\d{{2}})?")
+    entries = []
+    for section in sections[1:]:
+        title, _, body = section.partition("\n")
+        if heading.fullmatch(title.strip()):
+            entries.append(body.strip("\n"))
+    require(len(entries) == 1 and entries[0].strip(),
+            f"Expected exactly one nonempty [{version}] section in CHANGELOG.md")
+    return f"{entries[0]}\n\n[Full history](https://github.com/{repo}/commits/v{version})\n"
+
+
 def checksum(path):
     require(path.is_file() and not path.is_symlink() and path.stat().st_size,
             f"Missing or empty asset: {path}")
@@ -79,13 +93,14 @@ def publish(assets):
     sums = manifest(assets, prefix)
     require((assets / "SHA256SUMS").read_text() == sums, "Invalid release checksums")
     require(len(list(assets.iterdir())) == 6, "Unexpected release files")
+    notes = release_notes(sha, version, repo)
     existing = output("gh", "api", f"{api}/releases", "--paginate", "--jq", ".[].tag_name")
     require(tag not in existing.splitlines(), "Release already exists")
     commit = json.loads(output("gh", "api", f"{api}/commits/refs/tags/{tag}"))
     require(commit["sha"] == sha, "Tag no longer points at the checked commit")
     subprocess.run(["gh", "release", "create", tag, "--repo", repo, "--verify-tag",
-                    "--generate-notes", "--title", f"PureViewer {version}",
-                    *sorted(assets.iterdir())], check=True)
+                    "--notes-file", "-", "--title", f"PureViewer {version}",
+                    *sorted(assets.iterdir())], input=notes, text=True, check=True)
 
 
 if __name__ == "__main__":

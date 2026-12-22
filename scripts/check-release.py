@@ -22,7 +22,16 @@ class Release(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         # Keep the real gh unreachable even if the stub cannot execute.
-        (self.root / "git").symlink_to(shutil.which("git"))
+        git = self.root / "git"
+        git.write_text("""#!/bin/sh
+if [ "$*" = "show $CHECKED_SHA:CHANGELOG.md" ]; then
+    printf '%s' "$CHANGELOG"
+else
+    exec "$REAL_GIT" "$@"
+fi
+""")
+        git.chmod(0o755)
+        (self.root / "cat").symlink_to(shutil.which("cat"))
         self.assets = self.root / "assets"
         for arch in ("arm64", "x86_64"):
             name = f"{PREFIX}-{arch}.dmg"
@@ -58,7 +67,7 @@ case "$*" in
     "api "*/actions/runs/42) echo "$RUN" ;;
     "api "*/commits/refs/tags/*) echo "$COMMIT" ;;
     "api "*/releases*) echo "$EXISTING" ;;
-    "release create "*) echo "$*" > "$RECORD" ;;
+    "release create "*) echo "$*" > "$RECORD"; cat > "$RECORD.notes" ;;
     *) exit 2 ;;
 esac
 """)
@@ -67,6 +76,9 @@ esac
                    head_sha=SHA, event="push", head_branch=f"v{VERSION}",
                    actor=dict(login="4ndrs"), triggering_actor=dict(login="4ndrs"))
         env = dict(os.environ, PATH=str(self.root),
+                   CHECKED_SHA=SHA, REAL_GIT=shutil.which("git"),
+                   CHANGELOG=f"## Unreleased\nFuture\n## [{VERSION}] - 2026-01-01\n\n"
+                             "### Added\n\n- **Zoom** with `+`.\n\n## [0.0.0]\nOlder\n",
                    RUN=json.dumps(run), COMMIT=json.dumps(dict(sha=SHA)), EXISTING="", RECORD=str(self.root / "created"),
                    RELEASE_SHA=SHA, RUN_ID="42", RELEASE_TAG=f"v{VERSION}")
         if "run_fields" in overrides:
@@ -74,7 +86,7 @@ esac
             env["RUN"] = json.dumps(run)
         env.update(overrides)
         return subprocess.run([sys.executable, SCRIPT, "publish", self.assets],
-                              env=env, capture_output=True, text=True)
+                              env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
 
     def test_publication(self):
         self.assertEqual(self.prepare().returncode, 0)
@@ -83,8 +95,24 @@ esac
         command = (self.root / "created").read_text()
         self.assertIn(f"release create v{VERSION} ", command)
         self.assertIn("--verify-tag", command)
+        self.assertIn("--notes-file -", command)
+        self.assertNotIn("--generate-notes", command)
+        self.assertEqual((self.root / "created.notes").read_text(),
+                         "### Added\n\n- **Zoom** with `+`.\n\n"
+                         f"[Full history](https://github.com/4ndrs/pureviewer/commits/v{VERSION})\n")
         for asset in self.assets.iterdir():
             self.assertIn(asset.name, command)
+
+    def test_invalid_notes_never_create_a_release(self):
+        self.assertEqual(self.prepare().returncode, 0)
+        for notes in ("", f"## [{VERSION}0]\nOther version",
+                      f"## [{VERSION}]\n \n## Older\nOld notes",
+                      f"## [{VERSION}]\nOne\n## [{VERSION}] - 2026-01-01\nTwo"):
+            with self.subTest(notes=notes):
+                result = self.publish(CHANGELOG=notes)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("CHANGELOG.md", result.stderr)
+                self.assertFalse((self.root / "created").exists())
 
     def test_refusals_never_create_a_release(self):
         self.assertEqual(self.prepare().returncode, 0)
