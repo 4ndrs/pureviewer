@@ -67,7 +67,11 @@ impl<R: Read> Frames<R> {
             return Err(Failure::Invalid);
         }
         let (dispose, transparent) = (info.dispose, info.transparent);
-        let delay = Duration::from_millis(u64::from(info.delay.max(1)) * 10);
+        // The GIF decoder also reports zero when the frame omits its delay.
+        let delay = Duration::from_millis(match info.delay {
+            0 | 1 => 100,
+            centiseconds => u64::from(centiseconds) * 10,
+        });
         let mut indices = vec![0; (w * h) as usize];
         self.decoder.read_into_buffer(&mut indices)?;
         let palette = self.decoder.palette()?;

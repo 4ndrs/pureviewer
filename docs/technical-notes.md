@@ -21,7 +21,9 @@ In addition to the displayed image, the worker reserves 16 bytes per canvas
 pixel and 256 KiB for decoding. It composites partial frames on a transparent
 canvas and prepares one frame ahead. Oversized metadata (over 64 KiB per
 ICC or XMP profile) or invalid frames can produce an error placeholder.
-A zero delay uses 10 ms. Slow decoding or painting can extend frame delays.
+GIF frames with no delay or a delay of 0 or 1 centisecond use 100 ms.
+PureViewer preserves delays of 2 centiseconds (20 ms) or longer.
+Slow decoding or painting can extend frame delays.
 Without a loop extension the GIF plays once. A positive repeat count adds
 that many passes and a zero repeat count loops indefinitely.
 

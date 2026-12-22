@@ -513,3 +513,21 @@ fn releasing_the_previous_direction_keeps_the_new_hold() {
     }
     assert_eq!(clock.forced(), Some(Target::Index(1)));
 }
+
+#[test]
+fn gif_missing_and_short_delays_use_100ms_without_changing_longer_frames() {
+    // A one-pixel GIF with optional graphic control extensions. Omit the
+    // extension both at the start and after a frame with a long delay.
+    let mut bytes = b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff".to_vec();
+    for delay in [None, Some(45), None, Some(0), Some(1), Some(2), Some(7)] {
+        if let Some(cs) = delay {
+            bytes.extend_from_slice(&[0x21, 0xf9, 4, 0, cs, 0, 0, 0]);
+        }
+        // Image descriptor and LZW data for a single black pixel.
+        bytes.extend_from_slice(&[0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 1, 0]);
+    }
+    bytes.push(0x3b);
+    let mut frames = Frames::open(&bytes[..], 1, &Budget::new(1 << 20)).unwrap();
+    let delays = std::array::from_fn(|_| frames.next().unwrap().delay.as_millis());
+    assert_eq!(delays, [100, 450, 100, 100, 100, 20, 70]);
+}

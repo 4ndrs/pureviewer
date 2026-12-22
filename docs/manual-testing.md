@@ -397,7 +397,9 @@ damaged after the first frame.
    Only animations should have a white play triangle at the top left.
    Thumbnails should stay still.
 2. Open each valid animation. Check timing, disposal, transparency and
-   the final frame after the encoded number of plays. Zoom, pan and rotate
+   the final frame after the encoded number of plays. Compare GIFs with
+   missing, zero, 10 ms and 20 ms delays against the
+   [GIF timing rules](technical-notes.md#gif-playback). Zoom, pan and rotate
    while playing. Check that the view stays in place.
 3. Exercise the [animation keys](usage.md#animated-gifs) and context menu.
    Hold Comma and Period separately through a wrap. Release each key and
