@@ -24,6 +24,8 @@ jobs:
           persist-credentials: false
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libheif-dev libheif-plugin-libde265
+      - if: runner.os == 'Linux'
+        run: python3 scripts/check-release.py
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
@@ -55,6 +57,8 @@ jobs:
       - name: Build and verify mounted disk image
         run: |
           scripts/package-macos-dmg.sh target/packages
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          python3 scripts/macos-notices.py "$host" "target/packages/${{ matrix.arch }}.txt"
           cd target/packages
           shasum -a 256 -c *.dmg.sha256
       - uses: actions/upload-artifact@v7
@@ -63,5 +67,29 @@ jobs:
           path: |
             target/packages/*.dmg
             target/packages/*.dmg.sha256
+            target/packages/*.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  assets:
+    needs: dmg
+    if: >-
+      (github.event_name == 'workflow_dispatch' || github.ref_type == 'tag') &&
+      github.actor == github.repository_owner && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: PureViewer-*
+          merge-multiple: true
+          path: packages
+      - run: python3 scripts/release.py prepare packages
+      - uses: actions/upload-artifact@v7
+        with:
+          name: release-${{ github.sha }}
+          path: packages/assets/
           if-no-files-found: error
           retention-days: 14
