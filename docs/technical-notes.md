@@ -3,11 +3,33 @@
 ## Image formats and orientation
 
 PureViewer decodes JPEG, PNG, WebP, BMP, TIFF, ICO, GIF, and HEIC/HEIF stills.
-Animated GIF, WebP, and APNG display a static image. GIF uses its first frame.
+PureViewer plays animated GIFs. Animated WebP and APNG display a static image.
 Recognized headers take precedence over filename extensions. For example, a
 PNG named `photo.jpg` opens as a PNG. For formats that expose EXIF
 orientation through the decoder, PureViewer applies rotation and mirroring
 once. Missing or invalid orientation leaves the pixels unchanged.
+
+### GIF playback
+
+The initial decode checks for a second frame header. Only an animated
+current image starts a playback worker. It opens the file once for playback
+and caches up to 16 MiB of compressed data as it reads, when the shared
+budget allows. Backward steps replay from the beginning. Long animations
+can take time to seek or reread from mounted storage.
+
+In addition to the displayed image, the worker reserves 16 bytes per canvas
+pixel and 256 KiB for decoding. It composites partial frames on a transparent
+canvas and prepares one frame ahead. Oversized metadata (over 64 KiB per
+ICC or XMP profile) or invalid frames can produce an error placeholder.
+GIF frames with no delay or a delay of 0 or 1 centisecond use 100 ms.
+PureViewer preserves delays of 2 centiseconds (20 ms) or longer.
+Slow decoding or painting can extend frame delays.
+Without a loop extension the GIF plays once. A positive repeat count adds
+that many passes and a zero repeat count loops indefinitely.
+
+Playback suspends when the backend reports a minimized window. Some Wayland
+compositors do not report this state. Navigation cancels playback, although
+an in-progress filesystem read or frame decode may take time to return.
 
 ### HEIC and HEIF
 

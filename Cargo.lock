@@ -1769,6 +1769,7 @@ dependencies = [
  "cc",
  "eframe",
  "fastrand",
+ "gif",
  "image",
  "mozjpeg-sys",
  "objc2-foundation 0.3.2",

@@ -392,3 +392,30 @@ distinct fixtures, including a corrupt image.
    With two fresh windows, verify Command+Q quits both. Check that a
    separately launched terminal viewer stays open and Finder defaults
    are unchanged.
+
+## Animated GIFs
+
+Repeat on macOS and Gentoo with Hyprland. Use a still GIF, a finite
+animation, a looping animation with partial transparent frames and a file
+damaged after the first frame.
+
+1. Open the gallery and check recent images after viewing the files.
+   Only animations should have a white play triangle at the top left.
+   Thumbnails should stay still.
+2. Open each valid animation. Check timing, disposal, transparency and
+   the final frame after the encoded number of plays. Compare GIFs with
+   missing, zero, 10 ms and 20 ms delays against the
+   [GIF timing rules](technical-notes.md#gif-playback). Zoom, pan and rotate
+   while playing. Check that the view stays in place.
+3. Exercise the [animation keys](usage.md#animated-gifs) and context menu.
+   Hold Comma and Period separately through a wrap. Release each key and
+   confirm the frame stays paused, even after slow backward seeks. Check
+   that opening and dismissing the menu, changing focus or navigating
+   ends the hold. Hold Space and Home to verify each acts only once. The still GIF
+   should have no playback menu items.
+4. Open two windows, pause one and minimize the other. Check independent
+   playback and suspension where reported. Navigate with arrows and Enter,
+   return, drop a replacement and close during playback. Old frames should
+   never replace a new image.
+5. Check responsive navigation during a slow mounted read and after a
+   damaged frame produces an error. Check memory during repeated loops.

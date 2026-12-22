@@ -67,6 +67,29 @@ Drop local files or directories onto the viewer to replace the session
 and reset zoom, pan, and fit mode. The window keeps its size. A multi-item
 drop uses the order supplied by your file manager.
 
+## Animated GIFs
+
+An animated GIF starts at the beginning each time you open it. Zoom, pan
+and rotation stay in place as frames change. Each window plays independently.
+Returning from the gallery starts playback again. The gallery and recent
+images show the first frame with a white play symbol for animations.
+
+| Key | Action |
+| --- | --- |
+| Space | Pause or resume playback |
+| Home | Restart playback |
+| Comma | Pause and step back one frame |
+| Period | Pause and step forward one frame |
+
+With system key repeat enabled, hold Comma or Period to keep stepping
+at the rate set in your keyboard settings.
+Stepping wraps at both ends and playback stays paused on release. Slow
+seeks can limit the stepping rate. The context menu also offers Pause or
+Resume and Restart. Playback follows the file’s loop count and stops on
+the last frame. Space starts a finished animation again.
+See [playback limits](technical-notes.md#gif-playback) for large files and
+minimized windows.
+
 ## Sort a collection
 
 Pass `--sort` before the paths or the final `-`. The choice overrides the

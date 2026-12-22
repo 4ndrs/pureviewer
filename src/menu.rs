@@ -1,3 +1,4 @@
+use crate::animation::{Command, Direction};
 mod about;
 use pureviewer::{discovery::Sort, preferences::Background};
 
@@ -20,6 +21,7 @@ use eframe::egui::{self, Context, Key};
 pub enum Mode {
     Empty,
     Image(Sort),
+    Animated(Sort, bool),
     Collection(Sort),
 }
 
@@ -34,6 +36,7 @@ pub struct Menu {
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Action {
+    Animation(Command),
     Sort(Sort),
     Reshuffle,
     Rotate(Turn),
@@ -54,6 +57,52 @@ fn pointer_tracking(event: &egui::Event) -> bool {
         event,
         egui::Event::PointerMoved(_) | egui::Event::PointerGone
     )
+}
+
+pub fn animation_shortcuts(ctx: &Context, blocked: bool, mut apply: impl FnMut(Command)) {
+    if blocked
+        || ctx.wants_keyboard_input()
+        || egui::Popup::is_any_open(ctx)
+        || ctx.memory(|m| m.top_modal_layer().is_some())
+        || ctx.input(|i| !i.focused || i.events.contains(&egui::Event::WindowFocused(false)))
+    {
+        apply(Command::EndHold);
+        return;
+    }
+    ctx.input(|i| {
+        for event in &i.events {
+            let egui::Event::Key {
+                key,
+                pressed,
+                repeat,
+                modifiers,
+                ..
+            } = event
+            else {
+                continue;
+            };
+            let direction = match key {
+                Key::Comma => Direction::Back,
+                Key::Period => Direction::Forward,
+                Key::Space if *pressed && !repeat && modifiers.is_none() => {
+                    apply(Command::Toggle);
+                    continue;
+                }
+                Key::Home if *pressed && !repeat && modifiers.is_none() => {
+                    apply(Command::Restart);
+                    continue;
+                }
+                _ => continue,
+            };
+            apply(if !pressed || !modifiers.is_none() {
+                Command::Release(direction)
+            } else if *repeat {
+                Command::Repeat(direction)
+            } else {
+                Command::Step(direction)
+            });
+        }
+    })
 }
 
 pub fn file_info_shortcut(ctx: &Context) -> bool {
@@ -105,12 +154,28 @@ impl Menu {
             ctx.input_mut(|i| i.events.retain(pointer_tracking));
             return None;
         }
-        let empty = !matches!(mode, Mode::Image(_));
+        let empty = matches!(mode, Mode::Empty | Mode::Collection(_));
         let sort = match mode {
             Mode::Empty => Sort::Original,
-            Mode::Image(sort) | Mode::Collection(sort) => sort,
+            Mode::Animated(sort, _) | Mode::Image(sort) | Mode::Collection(sort) => sort,
         };
         let items = [
+            (
+                Entry::Run(Action::Animation(Command::Toggle)),
+                if matches!(mode, Mode::Animated(_, true)) {
+                    "Pause"
+                } else {
+                    "Resume"
+                },
+                "Space",
+                true,
+            ),
+            (
+                Entry::Run(Action::Animation(Command::Restart)),
+                "Restart",
+                "Home",
+                false,
+            ),
             (
                 Entry::Run(Action::Rotate(Turn::Left)),
                 "Rotate Left",
@@ -142,9 +207,10 @@ impl Menu {
             ),
         ];
         let items = match mode {
-            Mode::Image(_) => &items[..],
-            Mode::Collection(_) => &items[6..7],
-            Mode::Empty => &items[7..],
+            Mode::Animated(..) => &items[..],
+            Mode::Image(_) => &items[2..],
+            Mode::Collection(_) => &items[8..9],
+            Mode::Empty => &items[9..],
         };
         let options = [
             (
@@ -1117,6 +1183,54 @@ mod tests {
                 menu.show(ctx, false);
                 assert!(ctx.input(|i| i.key_pressed(Key::ArrowRight)));
             },
+        );
+    }
+    #[test]
+    fn animation_shortcuts_and_context_menu_leave_navigation_alone() {
+        use crate::animation::Command;
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        let mut draw = |event| {
+            let mut action = None;
+            let _ = ctx.run(
+                egui::RawInput {
+                    events: vec![event],
+                    ..Default::default()
+                },
+                |ctx| {
+                    action = menu.show_with_history(
+                        ctx,
+                        false,
+                        true,
+                        Mode::Animated(Sort::Original, true),
+                        (Background::Black, [0; 3]),
+                    );
+                    if action.is_none() && !menu.is_open() {
+                        animation_shortcuts(ctx, false, |command| {
+                            action = Some(Action::Animation(command))
+                        });
+                    }
+                },
+            );
+            action
+        };
+        for (key, cmd) in [
+            (Key::Home, Command::Restart),
+            (Key::Space, Command::Toggle),
+            (Key::Comma, Command::Step(Direction::Back)),
+            (Key::Period, Command::Step(Direction::Forward)),
+        ] {
+            assert_eq!(draw(press(key)), Some(Action::Animation(cmd)));
+            if matches!(key, Key::Home | Key::Space) {
+                assert_eq!(draw(press(key)), None);
+            }
+        }
+        assert_eq!(draw(press(Key::ArrowRight)), None);
+        assert_eq!(draw(press(Key::Enter)), None);
+        assert_eq!(draw(open()), None);
+        assert_eq!(
+            draw(press(Key::Enter)),
+            Some(Action::Animation(Command::Toggle))
         );
     }
 }

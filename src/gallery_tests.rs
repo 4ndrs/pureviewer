@@ -750,6 +750,30 @@ fn wait_for_gallery_texture(ctx: &egui::Context, v: &mut Viewer, edge: usize) ->
 }
 
 #[test]
+fn gallery_marks_only_animated_gifs_with_a_white_play_triangle() {
+    let dir = tempfile::tempdir().unwrap();
+    let still = dir.path().join("still.gif");
+    image::RgbaImage::new(4, 4).save(&still).unwrap();
+    for (path, animated) in [(still, false), ("tests/images/red.gif".into(), true)] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.session = Ok(Some(session::Session::single_file(path)));
+        v.gallery.visible = true;
+        wait_for_gallery_texture(&ctx, &mut v, 4);
+        let out = gallery_page(&ctx, &mut v, 0.);
+        let marked = out.shapes.iter().any(|s| {
+            let egui::Shape::Path(p) = &s.shape else {
+                return false;
+            };
+            p.fill == Color32::WHITE
+                && p.points.len() == 3
+                && p.points.iter().all(|pt| pt.x < 40. && pt.y < 40.)
+        });
+        assert_eq!(marked, animated);
+    }
+}
+
+#[test]
 fn gallery_reuses_a_loaded_thumbnail_on_return_and_frees_offscreen_images_on_exit() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
