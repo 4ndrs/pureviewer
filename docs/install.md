@@ -142,8 +142,9 @@ headings for version boundaries and use `###` for groups within an entry.
 
 Review the candidate's entry against the verified behavior, downloads and
 platform limits in [#12](https://github.com/4ndrs/pureviewer/issues/12).
-Use absolute links inside entries so they work on GitHub Releases. If the
-notes need changes, include them in a new candidate and verify it again.
+GitHub publishes each version entry outside the repository on its release
+page, so use absolute links within entries. If the notes need changes,
+include them in a new candidate and verify it again.
 
 ### Owner publication
 

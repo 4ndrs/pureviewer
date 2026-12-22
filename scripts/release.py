@@ -23,15 +23,29 @@ def version_at(sha):
     return tomllib.loads(manifest)["package"]["version"]
 
 
+def changelog_headings(lines):
+    fence = None
+    for index, line in enumerate(lines):
+        if fence:
+            if re.fullmatch(rf" {{0,3}}{fence}{fence[0]}*[ \t]*", line):
+                fence = None
+        elif opening := re.match(r" {0,3}(`{3,}|~{3,})", line):
+            fence = opening[1]
+        elif heading := re.fullmatch(r" {0,3}##(?:[ \t]+(.*))?", line):
+            yield index, (heading[1] or "").strip()
+    require(not fence, "Unclosed code fence in CHANGELOG.md")
+
+
 def release_notes(sha, version, repo):
-    changelog = output("git", "show", f"{sha}:CHANGELOG.md")
-    sections = re.split(r"^##[ \t]+", changelog, flags=re.MULTILINE)
+    changelog = subprocess.check_output(["git", "show", f"{sha}:CHANGELOG.md"], text=True)
+    lines = changelog.split("\n")
+    headings = list(changelog_headings(lines))
+    headings.append((len(lines), ""))
     heading = re.compile(rf"\[{re.escape(version)}\](?: - \d{{4}}-\d{{2}}-\d{{2}})?")
     entries = []
-    for section in sections[1:]:
-        title, _, body = section.partition("\n")
-        if heading.fullmatch(title.strip()):
-            entries.append(body.strip("\n"))
+    for (start, title), (end, _) in zip(headings, headings[1:]):
+        if heading.fullmatch(title):
+            entries.append("\n".join(lines[start + 1:end]).strip("\n"))
     require(len(entries) == 1 and entries[0].strip(),
             f"Expected exactly one nonempty [{version}] section in CHANGELOG.md")
     return f"{entries[0]}\n\n[Full history](https://github.com/{repo}/commits/v{version})\n"

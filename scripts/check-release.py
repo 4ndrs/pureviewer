@@ -103,10 +103,22 @@ esac
         for asset in self.assets.iterdir():
             self.assertIn(asset.name, command)
 
+    def test_only_headings_outside_fences_delimit_notes(self):
+        self.assertEqual(self.prepare().returncode, 0)
+        body = (f"Example\n\n````md\n```\n## [{VERSION}]\n````\n"
+                "  ~~~text\n## Older\n  ~~~~\nEnd")
+        result = self.publish(CHANGELOG=f"# Changes\n   ## [{VERSION}]\n{body}\n ## Older\nOld")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((self.root / "created.notes").read_text(),
+                         f"{body}\n\n[Full history](https://github.com/4ndrs/pureviewer/commits/v{VERSION})\n")
+
     def test_invalid_notes_never_create_a_release(self):
         self.assertEqual(self.prepare().returncode, 0)
         for notes in ("", f"## [{VERSION}0]\nOther version",
                       f"## [{VERSION}]\n \n## Older\nOld notes",
+                      f"~~~md\n## [{VERSION}]\nExample\n~~~",
+                      f"## [{VERSION}]\nOne\n   ## [{VERSION}]\nTwo",
+                      f"## [{VERSION}]\nOne\n```\n~~~",
                       f"## [{VERSION}]\nOne\n## [{VERSION}] - 2026-01-01\nTwo"):
             with self.subTest(notes=notes):
                 result = self.publish(CHANGELOG=notes)

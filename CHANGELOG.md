@@ -1,5 +1,7 @@
 # Changelog
 
+See the [installation guide](docs/install.md) for setup and build instructions.
+
 ## Unreleased
 
 ## [0.1.0]
