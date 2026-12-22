@@ -438,6 +438,39 @@ pub fn load_thumbnail(
     )
 }
 
+fn load_animation(
+    path: &Path,
+    max_side: usize,
+    budget: &Budget,
+    cancelled: &AtomicBool,
+    format: crate::animation::Format,
+) -> Result<(image::RgbaImage, Reservation, ImageMetadata), LoadError> {
+    let check = || check_cancelled(cancelled).map_err(|_| LoadError::new(path, "Decode cancelled"));
+    use crate::animation::{Failure, first};
+    let file =
+        std::fs::File::open(path).map_err(|_| LoadError::new(path, "Could not open image"))?;
+    let bytes = file.metadata().ok().map(|m| m.len());
+    let (pixels, hold, animation) =
+        first(format, CancelableFile { file, cancelled }, max_side, budget).map_err(|error| {
+            match error {
+                Failure::Large => LoadError::too_large(path),
+                Failure::Busy(bytes) => LoadError::budget(path, bytes),
+                Failure::Invalid => LoadError::new(path, "Invalid GIF data"),
+            }
+        })?;
+    check()?;
+    Ok((
+        pixels,
+        hold,
+        ImageMetadata {
+            animation,
+            absolute_path: std::path::absolute(path).ok(),
+            format: Some(format.name()),
+            bytes,
+            reduced_from: None,
+        },
+    ))
+}
 fn load_with_reader<R: std::io::Read + std::io::Seek>(
     path: &Path,
     max_side: usize,
@@ -473,30 +506,13 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
             Some(image::ImageFormat::Png)
         }
         Some(Format::Image(image::ImageFormat::Gif)) => {
-            use crate::animation::{Failure, first};
-            let file = std::fs::File::open(path)
-                .map_err(|_| LoadError::new(path, "Could not open image"))?;
-            let bytes = file.metadata().ok().map(|m| m.len());
-            let (pixels, hold, animation) =
-                first(CancelableFile { file, cancelled }, max_side, budget).map_err(|error| {
-                    match error {
-                        Failure::Large => LoadError::too_large(path),
-                        Failure::Busy(bytes) => LoadError::budget(path, bytes),
-                        Failure::Invalid => LoadError::new(path, "Invalid GIF data"),
-                    }
-                })?;
-            check()?;
-            return Ok((
-                pixels,
-                hold,
-                ImageMetadata {
-                    animation,
-                    absolute_path: std::path::absolute(path).ok(),
-                    format: Some("GIF"),
-                    bytes,
-                    reduced_from: None,
-                },
-            ));
+            return load_animation(
+                path,
+                max_side,
+                budget,
+                cancelled,
+                crate::animation::Format::Gif,
+            );
         }
         Some(Format::Image(format)) => Some(format),
         None => None,

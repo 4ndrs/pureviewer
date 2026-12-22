@@ -475,7 +475,7 @@ impl Loader {
         let playback_bytes = pixels
             .metadata
             .animation
-            .map_or(0, |_| animation::workspace(pixels.image.pixels.len()));
+            .map_or(0, |animation| animation.workspace(pixels.image.size));
         let bytes = pixels.image.pixels.len() as u64 * 8 + playback_bytes;
         // A first frame can fit even when playback cannot. Check both direct
         // loads and promoted neighbors before waiting or evicting cached pixels.
