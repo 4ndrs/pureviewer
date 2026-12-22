@@ -169,7 +169,10 @@ literal, including paths starting with a dash.
 One directory opens here automatically, including with `-r`. Files,
 multiple paths and pipelines start in image view unless you specify
 `-g` or `--gallery`. Combine the flags as `-rg` for recursive browsing.
-Press `g` to toggle between the gallery and image view.
+Press `g` to toggle between the gallery and image view. In windowed
+image view, Escape also opens the gallery, even for a single file or an
+image that is still loading or failed to open. If a path appears more
+than once, the grid highlights the occurrence you were viewing.
 
 The top-left count starts at zero and tracks discovered image paths,
 including repeated paths, regardless of thumbnail loading. In Original
@@ -199,10 +202,9 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   in the top left until the image opens or fails. Only a completed image
   can enter recent history. Animation previews stay still until playback starts
   and the playback controls become available.
-- In windowed image view, Escape also returns to the gallery, even for a
-  single file or an image that is loading or failed to open. The grid
-  highlights the current occurrence and scrolls only as needed to show
-  it. Viewing thumbnails alone leaves recent image history unchanged.
+- Press `g` to switch back. The grid highlights the current image and
+  scrolls only as needed to show it. Viewing thumbnails alone leaves
+  recent image history unchanged.
 - Left-drag empty space around, between or below thumbnails to move the
   gallery window. To start anywhere, including over a thumbnail, hold
   Command on macOS or Alt on Linux while starting the drag.
