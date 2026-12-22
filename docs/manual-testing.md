@@ -166,6 +166,11 @@ for release-candidate results.
    with uncropped framing and normal controls. Navigate in image view and
    return with `g`. Check the highlighted occurrence and minimal scrolling,
    including in a window shorter or narrower than a cell.
+   Check Home, End, Page Up and Page Down on Gentoo and their Fn + arrow
+   equivalents on macOS. Hold each key in a shuffled gallery with a partial
+   last row. Check that the outline stays visible without wrapping and Enter
+   opens that cell. Repeat with one column and during discovery. Confirm an
+   open menu or dialog blocks navigation and image-view Home restarts animation.
 3. Try every [size and shortcut](usage.md#thumbnail-gallery). Check detail
    at different display scales, both size limits, persistence on restart
    and selection through rapid resizing. Confirm the empty launch history

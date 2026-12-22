@@ -209,8 +209,13 @@ impl Gallery {
     pub fn reveal(&mut self) {
         self.viewport = Vec2::ZERO;
     }
-    fn navigate(&mut self, ctx: &egui::Context, session: &mut Session, columns: usize) -> bool {
-        let window = ctx.content_rect();
+    fn navigate(&mut self, ctx: &egui::Context, session: &mut Session, grid: &Grid) -> bool {
+        let Grid {
+            window,
+            columns,
+            edge,
+            ..
+        } = *grid;
         let count = session.len();
         let mut reveal = self.viewport != window.size();
         self.viewport = window.size();
@@ -243,6 +248,24 @@ impl Gallery {
                 {
                     let index = session.index();
                     let next = match key {
+                        Key::Home => {
+                            self.offset = 0.;
+                            0
+                        }
+                        Key::End => {
+                            self.offset = count.div_ceil(columns) as f32 * edge - window.height();
+                            count - 1
+                        }
+                        Key::PageUp | Key::PageDown => {
+                            let page = ((window.height() / edge) as usize).max(1);
+                            let row = index / columns;
+                            let target = if *key == Key::PageUp {
+                                row.saturating_sub(page)
+                            } else {
+                                row.saturating_add(page).min((count - 1) / columns)
+                            };
+                            (target * columns + index % columns).min(count - 1)
+                        }
                         Key::ArrowLeft => index.saturating_sub(1),
                         Key::ArrowRight => (index + 1).min(count - 1),
                         Key::ArrowUp => index.saturating_sub(columns),
@@ -351,7 +374,7 @@ impl Gallery {
         self.resize(ctx);
         let window = ctx.content_rect();
         let grid = Grid::new(window, self.size);
-        let reveal = self.navigate(ctx, session, grid.columns);
+        let reveal = self.navigate(ctx, session, &grid);
         if !self.visible {
             self.open_current(ctx, session);
             return;
