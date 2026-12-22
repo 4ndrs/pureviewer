@@ -30,12 +30,14 @@ use session::OpenPaths;
 use std::{path::PathBuf, time::Instant};
 
 const PRODUCT_NAME: &str = "PureViewer";
+const GALLERY_SIZE: [f32; 2] = [960., 640.];
 const LOADING_SIZE: [f32; 2] = [480., 280.];
 
 const USAGE: &str = "Usage: pureviewer [-g|--gallery] [-r|--recursive] [image-or-directory ...]
        pureviewer [-g|--gallery] [-0] -
 
-Use -g or --gallery to start with thumbnails. Combine with recursion as -rg.
+A single directory opens in the gallery, including with -r.
+Use -g or --gallery for thumbnails with other inputs. Combine with recursion as -rg.
 Use -r or --recursive to browse nested images in the supplied directories.
 Use - to read paths from standard input, one per line. Use -0 with - for NUL separators.
 Use ./- for a file named -.
@@ -146,7 +148,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_transparent(true)
         .with_mouse_passthrough(false)
         .with_resizable(true)
-        .with_inner_size(if gallery { [960., 640.] } else { LOADING_SIZE });
+        .with_inner_size(if gallery { GALLERY_SIZE } else { LOADING_SIZE });
     #[cfg(target_os = "macos")]
     let viewport = viewport
         .with_fullsize_content_view(true)
@@ -452,15 +454,36 @@ impl Viewer {
             appended = stdin.update(ctx, &mut self.session, &self.sort_workers);
             if stdin.finished() {
                 self.stdin = None;
-            } else if matches!(self.session, Ok(None)) {
-                return placeholder::waiting(ctx, stdin.started_at());
             }
         }
-        appended |= self.opening.update(ctx, &mut self.session);
+        let update = self.opening.update(ctx, &mut self.session);
+        appended |= update.appended;
+        if update.folder {
+            self.gallery.visible = true;
+            self.gallery.reveal();
+            if !self.requested_size {
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(GALLERY_SIZE.into()));
+                self.requested_size = true;
+            }
+        }
         if matches!(self.session, Ok(None))
-            && let Some(started_at) = self.opening.started_at()
+            && let Some(started_at) = self
+                .opening
+                .started_at()
+                .or_else(|| self.stdin.as_ref().map(path_stream::PathStream::started_at))
         {
             self.loader.poll(ctx, Instant::now());
+            if self.gallery.visible {
+                let count = if let Some(stdin) = &self.stdin {
+                    stdin.buffered_images()
+                } else {
+                    // Global sorts update a counter without queueing one repaint per image.
+                    ctx.request_repaint_after(std::time::Duration::from_millis(100));
+                    self.opening.buffered_images()
+                };
+                self.gallery.progress(ctx, count, "Loading…");
+                return placeholder::drag_window(ctx);
+            }
             return placeholder::waiting(ctx, started_at);
         }
 
@@ -493,16 +516,12 @@ impl Viewer {
                 return placeholder::show(ctx, error, ctx.content_rect());
             }
         };
-        if session.update_sort(
-            ctx,
-            self.stdin.is_some() || self.opening.started_at().is_some(),
-            &self.sort_workers,
-        ) {
-            self.gallery.reveal();
+        let discovering = self.stdin.is_some() || self.opening.started_at().is_some();
+        if session.update_sort(ctx, discovering, &self.sort_workers) {
+            if session.sort() != Sort::Original {
+                self.gallery.reveal();
+            }
             appended = true;
-        }
-        if let Some(started) = session.pending_since() {
-            placeholder::sorting(ctx, started, session.sort());
         }
         if !self.gallery.visible && !menu_was_open && !self.menu.is_open() && gallery::toggle(ctx) {
             let retiring = self.loader.showing_image();
@@ -522,12 +541,18 @@ impl Viewer {
             self.gallery.open_current(ctx, session);
             return;
         }
+        if !(discovering && self.gallery.visible)
+            && let Some(started) = session.pending_since()
+        {
+            placeholder::sorting(ctx, started, session.sort());
+        }
         if self.gallery.visible {
             self.loader.poll(ctx, Instant::now());
             self.gallery.draw(
                 ctx,
                 session,
                 self.loader.draining(),
+                discovering,
                 menu_was_open || self.menu.is_open(),
             );
             return;

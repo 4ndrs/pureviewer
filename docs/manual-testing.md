@@ -22,7 +22,7 @@ for release-candidate results.
    original window.
 4. Launch fresh empty windows. Drop one file onto the first and one
    directory onto the second. Confirm the file opens in single-image
-   mode and the directory enables navigation. Quit a fresh empty window
+   mode and the directory opens in the gallery. Quit a fresh empty window
    with lowercase `q`.
 
 ## Recent images
@@ -49,8 +49,9 @@ for release-candidate results.
 
 ## Directory and selection navigation and drops
 
-1. Run `cargo run -- tests/images`. Browse with Right, Enter, and Left,
-   including past `corrupt.png`. Verify wraparound at both ends.
+1. Run `cargo run -- tests/images`. Press Enter to open the highlighted
+   cell. Browse with Right, Enter and Left, including past `corrupt.png`.
+   Verify wraparound at both ends.
    Space, Backspace, and Enter with Shift, Control, Alt/Option, or
    Command held should leave the current image in place.
 2. Zoom and pan, then navigate and check that manual zoom and pan reset.
@@ -63,9 +64,10 @@ for release-candidate results.
    use Thunar if checking its file-manager integration.
 5. Drag the directory over the red image and release outside the window.
    The red image should remain visible.
-6. Manually zoom and pan the red image. Drop the directory by itself,
-   then press Right. Either image can appear first at the initial zoom
-   and position. Right should advance to the other image. Press `0`, drop the yellow PNG alone,
+6. Manually zoom and pan the red image. Drop the directory by itself
+   and check that the gallery opens with two cells. Press Enter. Either
+   image can appear first at the initial zoom and position. Right should
+   advance to the other image. Press `0`, drop the yellow PNG alone,
    and verify the new session returns to initial zoom. Right should leave
    the yellow image in place. Check window size and verify the source
    files are unchanged.
@@ -108,7 +110,7 @@ for release-candidate results.
    modification times, tied entries and the missing path at the end in
    both directions. Check that failed images remain navigable.
 4. Repeat the paused pipeline with `pview -g --sort newest -`. Expect a
-   delayed loading message and no thumbnails before EOF. Verify that
+   running count and no thumbnails before EOF. Verify that
    dropping a replacement or quitting still works during the pause.
 5. Launch with `--sort shuffle`, note a complete pass, wrap and step
    backwards and forwards. Confirm the same sequence and one visit per
@@ -125,7 +127,10 @@ for release-candidate results.
 8. During a paused pipe, choose **Name** and then **Newest first**. Verify
    the current image stays visible and only the last choice applies after
    EOF. Repeat and cancel with **Original order** during the pause. Confirm
-   that additional paths still appear.
+   that additional paths still appear. In the gallery, scroll away from
+   the selection and choose **Shuffle**. Check for **Shuffling…** beside
+   the count after a short delay. Restore **Original order** and confirm
+   the same row remains in view.
 9. Choose **Shuffle** while browsing one directory and relaunch. Check
    that the method persists with a fresh sequence. Change the order while
    browsing a list or pipe, then reopen the directory. It should still use
@@ -186,6 +191,15 @@ for release-candidate results.
 8. Drag from loaded, loading and failed cells. The window should stay put.
    Dismiss Sort by on blank space and on a cell. Neither should move the
    window or open an image. A subsequent click on a cell should open it.
+9. Open a slow folder without `-g`, then repeat with `-r`. Look for a
+   top-left loading count clear of the grid. Repeat the paused pipeline
+   with `-g -`, adding `sleep 5` before the first `printf`. Check for zero
+   during the first pause and one during the second. Open a cell before
+   the next path arrives and check that the image stays open.
+   Repeat with `--sort name` and expect the count to
+   advance while cells wait for completion. Check that the count clears
+   when discovery ends, a file replaces the folder, or an empty or
+   unreadable folder shows its explanation.
 
 ## Window, zoom, and context menu
 
@@ -221,8 +235,9 @@ for release-candidate results.
 ## File information
 
 1. Open a directory containing a path such as `Summer photos/été 猫.png`.
-   Confirm the panel defaults to hidden. Press `i` and check that the panel
-   shows the absolute path and available dimensions, file size, and format.
+   Open that image from the gallery. Confirm the panel defaults to hidden.
+   Press `i` and check that the panel shows the absolute path and
+   available dimensions, file size, and format.
    Verify the accented and Japanese characters are readable and share a
    visually aligned line in a mixed-script name such as `été やる気 猫.png`.
 2. Zoom, pan, rotate, and enter fullscreen. The panel should stay at the
@@ -299,15 +314,16 @@ closes both menus.
    image pixel, and the same image point stays centered where the pan
    limits allow.
 3. Rotate an image in a directory, move away and back, and check that
-   the turn is remembered. Drop the same directory into the viewer
-   and check that the image returns to its EXIF orientation.
+   the turn is remembered. Drop the same directory into the viewer,
+   open that image from the gallery and check for its EXIF orientation.
 
 ## Directory prefetch
 
 Use separate disposable preferences for the baseline (zero counts), forward
 only, backward only, and both counts enabled. See [preferences](usage.md#preferences)
-for the file and settings. Use a directory with naturally sorted, visibly
-distinct fixtures, including a corrupt image.
+for the file and settings. Use a directory with visibly distinct fixtures,
+including a corrupt image. Launch with `--sort name` for repeatable order
+and press Enter in the gallery to start each image-view check.
 
 1. With zero counts, check first display, adjacent navigation, and the 150 ms
    cue on slow misses. Open an individual file and confirm navigation stays
@@ -317,7 +333,8 @@ distinct fixtures, including a corrupt image.
    without a loading cue and the correct file remains current after rapid
    skips. A corrupt neighbor should disturb the display only when made current.
 3. Drop a new directory during a slow decode, then repeat with the same
-   directory. Verify that only the new session's current image appears.
+   directory. Open a cell after each drop. Verify that only the new
+   session's current image appears.
 4. Repeat with a tight budget and a raised budget without changing the
    counts. Check that foreground navigation stays usable when fewer
    neighbors fit. Record median and p95 input-to-display times, cache hits
@@ -331,9 +348,10 @@ distinct fixtures, including a corrupt image.
    [preferences](usage.md#preferences). Prepare a directory containing a
    4096 × 3072 baseline JPEG, a noninterlaced PNG of the same size, and a
    small reference image. Use distinct corners to make orientation visible.
-2. Open the directory and press `i` if File Info is hidden. For each large
-   file, expect **Reduced**, smaller displayed dimensions and the original
-   4096 × 3072 dimensions. Check that the corners stay in place as you zoom
+2. Open the directory, select a large image and press Enter. Press `i`
+   if File Info is hidden. For each large file, expect **Reduced**, smaller
+   displayed dimensions and the original 4096 × 3072 dimensions.
+   Check that the corners stay in place as you zoom
    and pan. The small image should have no reduction label.
 3. Navigate quickly to the small image during loading. It should remain
    current. Restart with the default 512 MiB budget on a device that can
@@ -404,10 +422,11 @@ distinct fixtures, including a corrupt image.
 2. With the app closed, choose **Open With → PureViewer** for image A.
    Verify there is one window and no empty prompt. Repeat from a cold
    start with a folder, a multi-file selection and a mixed selection.
-   Check the [navigation rules](usage.md#open-files-and-directories),
+   Only the single folder should open in the gallery. Press Enter there
+   before checking the [navigation rules](usage.md#open-files-and-directories),
    including order, first image and wrapping.
-3. In a folder, advance, zoom and pan. Open B separately from Finder,
-   navigate or drop a replacement into B and close it. Confirm the
+3. With a folder image open, advance, zoom and pan. Open B separately
+   from Finder, navigate or drop a replacement into B and close it. Confirm the
    first window retained its image, zoom, pan and navigation position.
    Repeat with a corrupt B, while A loads and with A fullscreen.
 4. Close the first window before B. Try both lowercase `q` and Command+W

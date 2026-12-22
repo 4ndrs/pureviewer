@@ -155,6 +155,13 @@ impl PathStream {
         appended
     }
 
+    pub fn buffered_images(&self) -> usize {
+        match &self.buffered {
+            Ok(Some(session)) => session.image_count(),
+            _ => 0,
+        }
+    }
+
     pub fn finished(&self) -> bool {
         self.finished && matches!(self.buffered, Ok(None))
     }

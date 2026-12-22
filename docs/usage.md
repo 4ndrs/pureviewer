@@ -32,9 +32,9 @@ own current image, zoom and pan. Separate terminal launches still run
 as independent processes.
 
 Opening a file directly starts **single-image mode**, even for a hidden
-file. Navigation keys leave that image in place. Opening a directory starts
-**directory mode** and displays the first eligible image. PureViewer skips
-dotfiles and subdirectories. A supported extension or
+file. Navigation keys leave that image in place. Opening or dropping one
+directory starts **directory mode** in the [thumbnail gallery](#thumbnail-gallery).
+PureViewer skips dotfiles and, by default, subdirectories. A supported extension or
 recognized image header makes a file eligible. Corrupt files with supported
 extensions keep their place in the sequence.
 
@@ -56,8 +56,8 @@ the two trees. In Original order, the first eligible image is available as soon 
 PureViewer finds it. New images follow in the order the filesystem returns
 them. This sequence can differ between launches.
 
-In directory or selection mode, press unmodified Right or Enter to advance and Left to
-go back. Navigation wraps at either end. Space and Backspace leave the
+While viewing an image in a directory or selection, press unmodified
+Right or Enter to advance and Left to go back. Navigation wraps at either end. Space and Backspace leave the
 current image in place. Changing images resets manual zoom and pan.
 Fit mode stays active as you browse until you zoom manually or select
 actual size.
@@ -123,10 +123,12 @@ Choose **Reshuffle** in the same submenu for a fresh sequence with the
 current occurrence first. Only the method is remembered. A new launch
 in Shuffle starts with a new random order.
 
-If discovery is still running, the current image stays visible and a
-small status message appears after a delay. You can continue browsing.
-The last choice takes effect once discovery finishes. Choose **Original
-order** to cancel a pending sort and continue discovery.
+You can keep browsing while discovery runs. A pending sort shows
+**Sorting…** or **Shuffling…** after a short delay. In the gallery this
+appears beside the running count. The last choice takes effect once
+discovery finishes. Choose **Original order** to cancel a pending sort
+and continue discovery. Returning to Original preserves the gallery's
+scroll position.
 
 Only a menu choice made while browsing one directory changes
 `directory_sort`. It applies to future single-directory sessions,
@@ -158,11 +160,17 @@ literal, including paths starting with a dash.
 
 ## Thumbnail gallery
 
-Start with `-g` or `--gallery`, or press `g` while viewing an image.
-A single file gets one cell. Directories and selections keep their usual
-order, including repeated paths. Combine the flags as `-rg` for recursive
-browsing. In Original order, cells appear during discovery and piped paths
-appear as they arrive, even while the producer pauses.
+One directory opens here automatically, including with `-r`. Files,
+multiple paths and pipelines start in image view unless you specify
+`-g` or `--gallery`. Combine the flags as `-rg` for recursive browsing.
+Press `g` while viewing an image to switch to the gallery.
+
+The top-left count starts at zero and tracks discovered image paths,
+including repeated paths, regardless of thumbnail loading. In Original
+order, scroll or open a cell as soon as it appears. Later results preserve
+your position and any image you opened. Other [sort methods](#sort-a-collection)
+show the count while waiting for the full input before displaying cells.
+The count disappears when loading ends or you replace the selection.
 
 ```sh
 pview -g cats/ favorite.jpg dogs/

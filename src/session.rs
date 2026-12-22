@@ -160,6 +160,12 @@ pub struct OpenPaths {
     sort: Option<Sort>,
 }
 
+#[derive(Debug, PartialEq)]
+pub enum DiscoveryProgress {
+    Folder,
+    BufferedImage,
+}
+
 impl OpenPaths {
     pub fn new(first: PathBuf, remaining: Vec<PathBuf>, depth: Depth) -> Self {
         Self {
@@ -198,7 +204,8 @@ impl OpenPaths {
         cancelled: &AtomicBool,
         store: Option<&Store>,
     ) -> Result<Session, LoadError> {
-        self.discover(cancelled, store, None).map(Option::unwrap)
+        self.discover(cancelled, store, None, |_| {})
+            .map(Option::unwrap)
     }
 
     /// Original can publish batches as we walk. Global orders return one complete session.
@@ -207,6 +214,7 @@ impl OpenPaths {
         cancelled: &AtomicBool,
         store: Option<&Store>,
         mut publish: Option<&mut dyn FnMut(SelectionBatch)>,
+        mut progress: impl FnMut(DiscoveryProgress),
     ) -> Result<Option<Session>, LoadError> {
         let selection = !self.remaining.is_empty();
         let mut entries = SelectionEntries::default();
@@ -216,6 +224,7 @@ impl OpenPaths {
             check_discovery(&path, cancelled)?;
             let directory = path.is_dir();
             if directory && !selection {
+                progress(DiscoveryProgress::Folder);
                 entries.directory = true;
                 if self.sort.is_none()
                     && let Some(prefs) = store.and_then(|store| store.read().ok())
@@ -229,6 +238,9 @@ impl OpenPaths {
                 {
                     batches.push(entry, entries.directory, send);
                 } else {
+                    if entry.1.is_none() {
+                        progress(DiscoveryProgress::BufferedImage);
+                    }
                     entries.items.push(entry);
                 }
             };
@@ -281,6 +293,9 @@ impl Session {
 
     pub fn len(&self) -> usize {
         self.images.len()
+    }
+    pub fn image_count(&self) -> usize {
+        self.len() - self.unreadable_directories.len()
     }
     pub fn image(&self, index: usize) -> &Path {
         &self.images[self.order.source(index)]
@@ -455,6 +470,7 @@ mod tests {
                     cancelled.store(true, Ordering::Relaxed);
                 }
             }),
+            |_| {},
         );
         assert_eq!(lengths, [1, 1]);
         assert!(result.is_err());
