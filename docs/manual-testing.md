@@ -388,8 +388,11 @@ and press Enter in the gallery to start each image-view check.
 
 ## Installed command and desktop integration
 
-1. Follow [installation](install.md) and run `pview --help` and
-   `pureviewer --help`. Compare the output, then open a file with
+1. Follow [installation](install.md) and try both `-h` and `--help` with
+   `pview` and `pureviewer`. Expect identical multiline help on stdout,
+   empty stderr, exit status 0 and no window. Try `--invalid`, `--sort`
+   without a value and `-h photo.jpg`. Expect the same help on stderr,
+   empty stdout and a nonzero status. Then open a file with
    spaces and another with non-ASCII characters in its name using
    both commands.
 2. On Gentoo, look for the kitten beside **PureViewer** in **Open With**.

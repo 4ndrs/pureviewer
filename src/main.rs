@@ -35,6 +35,7 @@ const LOADING_SIZE: [f32; 2] = [480., 280.];
 
 const USAGE: &str = "Usage: pureviewer [-g|--gallery] [-r|--recursive] [image-or-directory ...]
        pureviewer [-g|--gallery] [-0] -
+       pureviewer -h | --help
 
 A single directory opens in the gallery, including with -r.
 Use -g or --gallery for thumbnails with other inputs. Combine with recursion as -rg.
@@ -62,7 +63,7 @@ fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, 
     let Some(first) = args.next() else {
         return Ok(Launch::Empty);
     };
-    if first == "--help" {
+    if first == "-h" || first == "--help" {
         return if args.next().is_none() {
             Ok(Launch::Help)
         } else {
@@ -109,7 +110,11 @@ fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, 
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let (initial_selection, stdin, gallery) = match launch(std::env::args_os().skip(1))? {
+    let launch = launch(std::env::args_os().skip(1)).unwrap_or_else(|usage| {
+        eprintln!("{usage}");
+        std::process::exit(1);
+    });
+    let (initial_selection, stdin, gallery) = match launch {
         Launch::Help => {
             println!("{USAGE}");
             return Ok(());
