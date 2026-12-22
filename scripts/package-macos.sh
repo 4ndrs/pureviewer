@@ -26,8 +26,7 @@ scratch=$(mktemp -d "$output/.pureviewer-build.XXXXXX")
 trap 'rm -rf -- "$scratch"' EXIT
 bundle="$scratch/PureViewer.app"
 contents="$bundle/Contents"
-iconset="$scratch/PureViewer.iconset"
-mkdir -p -- "$contents/MacOS" "$contents/Resources" "$iconset"
+mkdir -p -- "$contents/MacOS" "$contents/Resources"
 install -m 755 "$target_dir/$host/release/pureviewer" "$contents/MacOS/pureviewer"
 install -m 644 LICENSE "$contents/Resources/LICENSE"
 install -m 644 packaging/macos/Info.plist "$contents/Info.plist"
@@ -35,14 +34,7 @@ plutil -insert CFBundleVersion -string "$version" "$contents/Info.plist"
 plutil -insert CFBundleShortVersionString -string "$version" "$contents/Info.plist"
 plutil -lint "$contents/Info.plist"
 
-for size in 16 32 128 256 512; do
-    sips -z "$size" "$size" pureviewer.png --out "$iconset/icon_${size}x${size}.png" >/dev/null
-    pixels=$((size * 2))
-    if ((pixels <= 512)); then
-        sips -z "$pixels" "$pixels" pureviewer.png --out "$iconset/icon_${size}x${size}@2x.png" >/dev/null
-    fi
-done
-iconutil -c icns "$iconset" -o "$contents/Resources/PureViewer.icns"
+iconutil -c icns packaging/macos/PureViewer.iconset -o "$contents/Resources/PureViewer.icns"
 
 python3 scripts/macos-notices.py "$host" "$contents/Resources/THIRD-PARTY-NOTICES.txt"
 codesign --force --sign - --timestamp=none "$bundle"

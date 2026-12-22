@@ -387,8 +387,8 @@ and press Enter in the gallery to start each image-view check.
 ## About PureViewer
 
 1. Zoom and pan, then open **About PureViewer** from the image context
-   menu. Check the icon, version, license, and credits. Resize to a short,
-   narrow window and scroll to **Close**.
+   menu. Check Suzume’s Bright Smile portrait, version, license, and credits.
+   Resize to a short, narrow window and scroll to **Close**.
 2. Click the email address and paste it into a text editor. Verify that
    the project, contributors, issue form, and license links open in
    the default browser.
@@ -404,7 +404,7 @@ and press Enter in the gallery to start each image-view check.
    empty stdout and a nonzero status. Then open a file with
    spaces and another with non-ASCII characters in its name using
    both commands.
-2. On Gentoo, look for the kitten beside **PureViewer** in **Open With**.
+2. On Gentoo, look for Suzume’s portrait beside **PureViewer** in **Open With**.
    Avoid choosing a default during the test. Launch a filename containing
    spaces from a directory with several images. Check that the selected
    image opens without a terminal, Right and Enter keep it in place,
@@ -416,7 +416,7 @@ and press Enter in the gallery to start each image-view check.
 ## macOS disk image
 
 1. On each matching Mac, [verify the checksum](install.md#build-a-macos-disk-image)
-   and open the DMG. Check the kitten icon and the Applications shortcut.
+   and open the DMG. Check Suzume’s portrait and the Applications shortcut.
 2. On a test system without an existing copy, drag PureViewer.app to
    Applications and eject the DMG. Double-click the installed app in Finder.
    Record any Gatekeeper message. If blocked, stop and report it.
@@ -428,9 +428,13 @@ and press Enter in the gallery to start each image-view check.
 
 1. Note the default apps for an image and a folder. Follow the
    [bundle instructions](install.md#build-the-macos-app-bundle). Launch
-   PureViewer.app without a selection and check the kitten icon, app
-   menu name and empty prompt. Open the picker with Command+O, cancel,
-   then quit.
+   PureViewer.app without a selection and check the app menu name and
+   empty prompt. Compare Suzume’s portrait in Finder at small and large
+   icon sizes, in the Dock and in the Command+Tab app switcher. Check
+   that the face stays recognizable. At small sizes, macOS supplies
+   the rounded corners. At large sizes, check that the area outside
+   the portrait is transparent. Open the picker with Command+O,
+   cancel, then quit.
 2. With the app closed, choose **Open With → PureViewer** for image A.
    Verify there is one window and no empty prompt. Repeat from a cold
    start with a folder, a multi-file selection and a mixed selection.

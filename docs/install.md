@@ -113,7 +113,7 @@ xdg-mime default pureviewer.desktop image/png
 ```
 
 On macOS, the source build runs from the command line and uses the
-PureViewer name in the app menu. The Dock shows the kitten icon while it runs.
+PureViewer name in the app menu. The Dock shows Suzume’s portrait while it runs.
 
 ## Release assets
 

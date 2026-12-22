@@ -8,12 +8,12 @@ pub struct About(TextureHandle);
 impl About {
     pub fn new(ctx: &Context) -> Self {
         let icon = eframe::icon_data::from_png_bytes(include_bytes!("../../pureviewer.png"))
-            .expect("bundled kitten icon");
+            .expect("bundled application icon");
         let pixels = egui::ColorImage::from_rgba_unmultiplied(
             [icon.width as usize, icon.height as usize],
             &icon.rgba,
         );
-        Self(ctx.load_texture("kitten", pixels, Default::default()))
+        Self(ctx.load_texture("pureviewer-icon", pixels, Default::default()))
     }
 
     pub fn show(&self, ctx: &Context) -> bool {
