@@ -209,6 +209,13 @@ for release-candidate results.
     advance while cells wait for completion. Check that the count clears
     when discovery ends, a file replaces the folder, or an empty or
     unreadable folder shows its explanation.
+12. Press `i` during discovery. Only the loading count should appear, then
+    disappear on completion. Press `i` again to show the highlighted cell’s
+    position. Navigate through repeated and failed cells, sort and shuffle.
+    Check the position against the new order. Scroll and click through the
+    label. Verify that File Info keeps its previous setting in image view.
+    Return with `g` and check that the position starts hidden. Press `i`
+    twice to show and hide it without moving the grid.
 
 ## Window, zoom, and context menu
 

@@ -46,6 +46,7 @@ struct CellPress {
 pub struct Gallery {
     pub visible: bool,
     was_empty: bool,
+    show_position: bool,
     tiles: Tiles,
     preview: Option<((u64, usize), Preview)>,
     writer: PreferenceWriter<u32>,
@@ -65,6 +66,7 @@ impl Gallery {
         Self {
             visible: false,
             was_empty: false,
+            show_position: false,
             preview: None,
             tiles: Tiles {
                 budget,
@@ -139,6 +141,10 @@ impl Gallery {
 
     fn progress(ctx: &egui::Context, count: usize, cue: &str) {
         let noun = if count == 1 { "image" } else { "images" };
+        Self::overlay(ctx, format!("{cue} {count} {noun}"));
+    }
+
+    fn overlay(ctx: &egui::Context, text: String) {
         let window = ctx.content_rect();
         let painter = ctx
             .layer_painter(egui::LayerId::background())
@@ -146,7 +152,7 @@ impl Gallery {
         let frame = crate::file_info::overlay_frame().inner_margin(egui::Margin::symmetric(8, 5));
         let available = window.shrink(8.) - frame.total_margin();
         let label = painter.layout(
-            format!("{cue} {count} {noun}"),
+            text,
             egui::FontId::proportional(14.),
             Color32::WHITE,
             available.width().max(1.),
@@ -158,6 +164,7 @@ impl Gallery {
 
     pub fn close(&mut self, ctx: &egui::Context) {
         self.was_empty = false;
+        self.show_position = false;
         self.visible = false;
         self.tiles.keep(ctx, 0..0);
         ctx.request_repaint();
@@ -391,6 +398,13 @@ impl Gallery {
                 .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
                 .unwrap_or("Loading…");
             Self::progress(ctx, session.image_count(), cue);
+        } else {
+            if !menu_active && crate::menu::file_info_shortcut(ctx) {
+                self.show_position = !self.show_position;
+            }
+            if self.show_position {
+                Self::overlay(ctx, format!("{} of {}", session.index() + 1, session.len()));
+            }
         }
     }
 }

@@ -405,3 +405,51 @@ fn restoring_original_keeps_a_scrolled_gallery_away_from_the_selection() {
         std::path::Path::new("c.png")
     );
 }
+
+fn shows_position(ctx: &egui::Context, v: &mut Viewer, expected: &str) -> bool {
+    gallery_frame(ctx, v)
+        .shapes
+        .iter()
+        .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == expected))
+}
+
+#[test]
+fn gallery_position_tracks_the_highlighted_occurrence() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    assert!(!shows_position(&ctx, &mut v, "1 of 4"));
+    draw(&ctx, &mut v, &[Key::I]);
+    assert!(shows_position(&ctx, &mut v, "1 of 4"));
+    draw(&ctx, &mut v, &[Key::ArrowDown, Key::ArrowRight]);
+    assert!(shows_position(&ctx, &mut v, "4 of 4"));
+    gallery_sort(&ctx, &mut v, 4); // Shuffle puts the highlighted occurrence first.
+    assert!(shows_position(&ctx, &mut v, "1 of 4"));
+    draw(&ctx, &mut v, &[Key::I]);
+    assert!(!shows_position(&ctx, &mut v, "1 of 4"));
+}
+
+#[test]
+fn gallery_position_ignores_shortcuts_during_discovery_and_allows_clicks_through() {
+    use std::io::Write;
+    let ctx = egui::Context::default();
+    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Original);
+    producer.write_all(b"one.png\0two.png\0").unwrap();
+    wait_for_label(&ctx, &mut v, "Loading… 2 images");
+    draw(&ctx, &mut v, &[Key::I]);
+    assert_eq!(
+        discovery_label(&gallery_frame(&ctx, &mut v)),
+        Some("Loading… 2 images")
+    );
+    drop(producer);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while v.stdin.is_some() {
+        gallery_frame(&ctx, &mut v);
+        assert!(Instant::now() < deadline);
+    }
+    assert!(!shows_position(&ctx, &mut v, "1 of 2"));
+    draw(&ctx, &mut v, &[Key::I]);
+    assert!(shows_position(&ctx, &mut v, "1 of 2"));
+    click(&ctx, &mut v, 20.);
+    assert!(!v.gallery.visible);
+}
