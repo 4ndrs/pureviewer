@@ -21,6 +21,12 @@ fn u24(data: &[u8]) -> u32 {
 fn length(header: &[u8]) -> u32 {
     u32::from_le_bytes(header[4..8].try_into().unwrap())
 }
+pub(crate) fn animated_canvas(ext: &[u8]) -> Option<[u32; 2]> {
+    if ext.len() < 18 || &ext[..4] != b"VP8X" || length(ext) != 10 || ext[8] & 2 == 0 {
+        return None;
+    }
+    Some([u24(&ext[12..]) + 1, u24(&ext[15..]) + 1])
+}
 fn compressed(pixels: u64) -> u64 {
     (64 << 10) + pixels * 6
 }
@@ -49,11 +55,7 @@ impl<R: Read> Frames<R> {
                 .into(),
         );
         let ext = read::<18>(&mut input)?;
-        if &ext[..4] != b"VP8X" || length(&ext) != 10 || ext[8] & 2 == 0 {
-            return Err(Failure::Invalid);
-        }
-        let w = u24(&ext[12..]) + 1;
-        let h = u24(&ext[15..]) + 1;
+        let [w, h] = animated_canvas(&ext).ok_or(Failure::Invalid)?;
         let bytes = workspace([w as usize, h as usize]);
         if w.max(h) as usize > max_side || bytes > budget.limit() {
             return Err(Failure::Large);

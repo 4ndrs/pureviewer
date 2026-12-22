@@ -137,3 +137,17 @@ fn webp_single_lossy_frame_replaces_background_with_separate_alpha() {
     assert!(pixels[(0, 0)][0] > 240);
     assert_eq!(pixels[(1, 0)].0, [0, 255, 0, 255]);
 }
+
+#[test]
+fn webp_startup_uses_only_the_animated_canvas_header() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let mut data = sample(2);
+    data.truncate(30);
+    data[24..27].copy_from_slice(&[0x01, 0x02, 0]);
+    data[27..30].copy_from_slice(&[0x02, 0x01, 0]);
+    std::fs::write(file.path(), data).unwrap();
+    assert_eq!(
+        crate::loading::display_dimensions(file.path(), &Budget::new(1 << 24)),
+        Some([514., 259.])
+    );
+}

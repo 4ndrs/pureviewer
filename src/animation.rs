@@ -2,6 +2,7 @@ mod webp;
 use crate::memory::{Budget, Reservation};
 use image::RgbaImage;
 use std::{io::Read, time::Duration};
+pub(crate) use webp::animated_canvas;
 
 #[derive(Debug)]
 pub enum Failure {
