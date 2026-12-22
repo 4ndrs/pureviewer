@@ -349,6 +349,19 @@ impl Viewer {
             self.recent.close_window(ctx);
             return;
         }
+        // Holding Escape must not dismiss successive layers of the viewer.
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+                !matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::Escape,
+                        repeat: true,
+                        ..
+                    }
+                )
+            });
+        });
         self.background.interact(ctx);
         let menu_was_open = self.menu.is_open();
         let toggle_file_info = |visible: &mut bool| {
@@ -528,7 +541,10 @@ impl Viewer {
             }
             appended = true;
         }
-        if !self.gallery.visible && !menu_was_open && !self.menu.is_open() && gallery::toggle(ctx) {
+        let switch = !menu_was_open
+            && !self.menu.is_open()
+            && gallery::switch_requested(ctx, self.gallery.visible);
+        if switch && !self.gallery.visible {
             let retiring = self.loader.showing_image();
             self.loader.clear(ctx);
             self.recent.no_current_image();
@@ -542,7 +558,7 @@ impl Viewer {
                 ctx.request_repaint();
                 return;
             }
-        } else if self.gallery.visible && gallery::toggle(ctx) {
+        } else if switch {
             self.gallery.open_current(ctx, session);
             return;
         }

@@ -17,7 +17,7 @@ use std::{
 
 use pureviewer::preferences::{Store, THUMBNAIL_SIZES};
 
-pub fn toggle(ctx: &egui::Context) -> bool {
+pub fn switch_requested(ctx: &egui::Context, visible: bool) -> bool {
     if ctx.wants_keyboard_input()
         || egui::Popup::is_any_open(ctx)
         || ctx.memory(|m| m.top_modal_layer().is_some())
@@ -26,13 +26,22 @@ pub fn toggle(ctx: &egui::Context) -> bool {
     }
     ctx.input(|input| {
         input.events.iter().any(|event| {
-            matches!(event, Event::Key {
-            key: Key::G,
-            pressed: true,
-            repeat: false,
-            modifiers,
-            ..
-        } if modifiers.is_none())
+            let Event::Key {
+                key,
+                pressed: true,
+                repeat: false,
+                modifiers,
+                ..
+            } = event
+            else {
+                return false;
+            };
+            modifiers.is_none()
+                && match key {
+                    Key::G => true,
+                    Key::Escape => !visible && !input.viewport().fullscreen.unwrap_or(false),
+                    _ => false,
+                }
         })
     })
 }

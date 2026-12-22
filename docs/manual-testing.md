@@ -229,12 +229,18 @@ for release-candidate results.
    should move the window at that zoom.
 4. Toggle fullscreen with `f`, then use `f` again to leave it. Repeat
    with Escape. Check restored bounds and, on macOS, corner clipping.
-   Press Escape again and confirm the window stays open. Check that
-   Shift+Q leaves it open and lowercase `q` closes it. On macOS also
-   try Command+Q. Test quitting from fullscreen and windowed mode.
+   Hold Escape when leaving fullscreen and check that image view stays
+   open. Release and press again to highlight the current occurrence in
+   the gallery. Check that another press stays there and `g` opens the
+   image. Repeat with a single file, a duplicate and a failed image.
+   Check that Shift+Q leaves it open and lowercase `q` closes it. On
+   macOS also try Command+Q. Test quitting from fullscreen and windowed mode.
 5. While zoomed, panned, and fullscreen, open the context menu near each
    corner. Dismiss with Escape and an outside click. Check that the
-   position, zoom, and fullscreen state stay as they were.
+   position, zoom, and fullscreen state stay as they were. Hold Escape in
+   a submenu and check that only the submenu closes. Repeat with the
+   color editor and About dialog. Check that a windowed empty viewer
+   stays empty on Escape.
 6. In a short window, scroll the menu to **Close** and dismiss with Escape.
    Enlarge the window and reopen. All actions should appear together
    when there is room. Try each with both a pointer and the arrow keys
