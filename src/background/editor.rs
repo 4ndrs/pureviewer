@@ -26,7 +26,7 @@ impl ColorEditor {
     pub fn show(&mut self, ctx: &Context) -> Decision {
         let size = (ctx.content_rect().size() - egui::Vec2::splat(16.)).max(egui::Vec2::splat(1.));
         let mut decision = Decision::Pending;
-        let area = egui::Area::new("background choices".into())
+        let area = egui::Area::new(egui::Id::unique("background choices"))
             .order(egui::Order::Foreground)
             .fixed_pos(self.position)
             .show(ctx, |ui| {
@@ -97,6 +97,7 @@ impl ColorEditor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_ui::TestContext;
 
     fn select(keys: &[Key]) -> Decision {
         let ctx = Context::default();
@@ -118,7 +119,7 @@ mod tests {
                 )),
                 ..Default::default()
             };
-            let _ = ctx.run(input, |ctx| {
+            let _ = ctx.test_pass(input, |ctx| {
                 result = menu.show(ctx);
                 assert!(ctx.input(|i| i.events.is_empty()));
             });

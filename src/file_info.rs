@@ -85,7 +85,7 @@ impl Hud {
         self.dismissing_with_pointer = !interactive && ctx.input(|i| i.pointer.primary_down());
         const OUTSIDE_MARGIN: f32 = 8.;
         let max_width = (ctx.content_rect().width() - 2. * OUTSIDE_MARGIN).max(1.);
-        let area = egui::Area::new("file info hud".into())
+        let area = egui::Area::new(egui::Id::unique("file info hud"))
             .order(egui::Order::Middle)
             .anchor(egui::Align2::LEFT_BOTTOM, [OUTSIDE_MARGIN, -OUTSIDE_MARGIN])
             .movable(false)
@@ -148,8 +148,9 @@ impl Hud {
                                     ui.add(label)
                                 };
                                 if shortened && interactive {
-                                    let margins =
-                                        egui::Frame::popup(&ctx.style()).total_margin().sum();
+                                    let margins = egui::Frame::popup(&ctx.global_style())
+                                        .total_margin()
+                                        .sum();
                                     let width = (ctx.content_rect().width() - margins.x - 2.)
                                         .clamp(1., 360.);
                                     egui::Tooltip::for_enabled(&response)
@@ -211,6 +212,7 @@ impl Hud {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_ui::TestContext;
     use egui::{Modifiers, MouseWheelUnit, OutputCommand, Pos2, RawInput, Rect, Shape, vec2};
 
     #[test]
@@ -245,7 +247,7 @@ mod tests {
         let ctx = Context::default();
         let mut hud = Hud::default();
         let mut draw = || {
-            ctx.run(
+            ctx.test_pass(
                 RawInput {
                     screen_rect: Some(window),
                     ..Default::default()
@@ -293,7 +295,7 @@ mod tests {
         };
         let window = Rect::from_min_size(Pos2::ZERO, vec2(200., 370.));
         let ctx = Context::default();
-        ctx.style_mut(|style| style.interaction.tooltip_delay = 0.);
+        ctx.global_style_mut(|style| style.interaction.tooltip_delay = 0.);
         let mut time = 0.;
         let mut hud = Hud::default();
         let mut menu = crate::menu::Menu::default();
@@ -301,7 +303,7 @@ mod tests {
         let mut draw = |events| {
             time += 0.1;
             let mut view_rect = Rect::NOTHING;
-            let output = ctx.run(
+            let output = ctx.test_pass(
                 RawInput {
                     screen_rect: Some(window),
                     time: Some(time),
@@ -323,8 +325,8 @@ mod tests {
         let (output, before) = draw(vec![]);
         let overlay = output
             .shapes
-            .into_iter()
-            .find_map(|s| match s.shape {
+            .iter()
+            .find_map(|s| match &s.shape {
                 Shape::Text(text) if text.galley.text().starts_with('…') => Some(text),
                 _ => None,
             })
@@ -343,11 +345,11 @@ mod tests {
         draw(vec![Event::PointerMoved(pointer)]);
         draw(vec![]);
         draw(vec![]);
-        let tooltip = draw(vec![])
-            .0
+        let (hovered, _) = draw(vec![]);
+        let tooltip = hovered
             .shapes
-            .into_iter()
-            .find_map(|s| match s.shape {
+            .iter()
+            .find_map(|s| match &s.shape {
                 Shape::Text(text) if text.galley.text() == path => Some(text),
                 _ => None,
             })
@@ -384,12 +386,14 @@ mod tests {
                 .contains(&OutputCommand::CopyText(path.into()))
         );
         let (_, zoomed) = draw(vec![Event::MouseWheel {
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
             unit: MouseWheelUnit::Line,
             delta: vec2(0., 1.),
             modifiers: Modifiers::NONE,
         }]);
         assert!(zoomed.width() > before.width());
-        assert!(!ctx.wants_keyboard_input());
+        assert!(!ctx.egui_wants_keyboard_input());
     }
 
     #[cfg(unix)]

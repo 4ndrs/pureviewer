@@ -237,6 +237,8 @@ mod interaction {
             &[
                 Event::PointerMoved(cursor),
                 Event::MouseWheel {
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
                     unit: MouseWheelUnit::Line,
                     delta: vec2(0., 1.),
                     modifiers: Default::default(),

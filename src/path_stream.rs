@@ -209,6 +209,7 @@ fn read_paths(
 mod tests {
     use super::*;
     use crate::session::Session;
+    use crate::test_ui::TestContext;
     use std::{io::Cursor, path::PathBuf, time::Duration};
 
     fn receive(
@@ -349,7 +350,7 @@ mod tests {
 
     fn advance(ctx: &egui::Context, session: &mut Session) -> bool {
         let mut changed = false;
-        let _ = ctx.run(
+        let _ = ctx.test_pass(
             egui::RawInput {
                 events: vec![egui::Event::Key {
                     key: egui::Key::ArrowRight,

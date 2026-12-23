@@ -296,11 +296,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut opening = Opening::default();
         for path in ["first.png", "superseded.png", "newest.png"] {
-            let paths = OpenPaths::from_drop(&[egui::DroppedFile {
-                path: Some(path.into()),
-                ..Default::default()
-            }])
-            .unwrap();
+            let paths = OpenPaths::from_drop(&[crate::session::dropped(path.into())]).unwrap();
             opening.submit(paths, &ctx);
         }
 

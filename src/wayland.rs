@@ -104,10 +104,7 @@ impl Listener {
         if let Some(paths) = self.paths.try_iter().last() {
             input
                 .dropped_files
-                .extend(paths.into_iter().map(|path| egui::DroppedFile {
-                    path: Some(path),
-                    ..Default::default()
-                }));
+                .extend(paths.into_iter().map(crate::session::dropped));
         }
     }
 }

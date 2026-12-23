@@ -20,6 +20,8 @@ mod preference_writer;
 mod recent;
 mod rotation;
 mod session;
+#[cfg(test)]
+mod test_ui;
 mod view;
 #[cfg(target_os = "linux")]
 mod wayland;
@@ -317,26 +319,27 @@ impl eframe::App for Viewer {
         [0.; 4]
     }
 
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        self.draw(ctx, Some(frame));
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        self.draw(ui, Some(frame));
     }
 }
 
 impl Viewer {
-    fn draw(&mut self, ctx: &egui::Context, frame: Option<&mut eframe::Frame>) {
+    fn draw(&mut self, ui: &mut egui::Ui, frame: Option<&mut eframe::Frame>) {
         #[cfg(target_os = "linux")]
         let tiled = self.tiling.is_tiled();
         #[cfg(not(target_os = "linux"))]
         let tiled = false;
-        self.draw_with_tiling(ctx, frame, tiled);
+        self.draw_with_tiling(ui, frame, tiled);
     }
 
     fn draw_with_tiling(
         &mut self,
-        ctx: &egui::Context,
+        ui: &mut egui::Ui,
         frame: Option<&mut eframe::Frame>,
         tiled: bool,
     ) {
+        let ctx = ui.ctx();
         self.gallery.begin_frame(ctx);
         if let Some(paths) = self.startup.take() {
             self.opening.submit(paths, ctx);
@@ -534,19 +537,19 @@ impl Viewer {
                 // Only a bare launch can be empty, and its picker belongs to the root frame.
                 let Some(frame) = frame else { return };
                 let menu_active = menu_was_open || self.menu.is_open();
-                if let Some(path) = self.recent.show(ctx, menu_active) {
+                if let Some(path) = self.recent.show(ui, menu_active) {
                     self.session = Ok(Some(session::Session::single_file(path)));
                     self.initial_load = true;
                     self.requested_size = true;
-                    ctx.request_repaint();
-                } else if let Some(path) = self.picker.show(ctx, menu_active, tiled, || {
+                    ui.ctx().request_repaint();
+                } else if let Some(path) = self.picker.show(ui, menu_active, tiled, || {
                     let selection = rfd::AsyncFileDialog::new().set_parent(frame).pick_file();
                     async move { selection.await.map(|file| file.path().to_owned()) }
                 }) {
                     self.session = Ok(Some(session::Session::single_file(path)));
                     self.initial_load = true;
                     self.requested_size = true;
-                    ctx.request_repaint();
+                    ui.ctx().request_repaint();
                 }
                 return;
             }

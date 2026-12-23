@@ -2,7 +2,7 @@ use crate::animation::{Command, Direction};
 mod about;
 use pureviewer::{discovery::Sort, preferences::Background};
 
-#[derive(Clone, Copy, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Hash)]
 enum Submenu {
     Sort,
     Background,
@@ -61,7 +61,7 @@ fn pointer_tracking(event: &egui::Event) -> bool {
 
 pub fn animation_shortcuts(ctx: &Context, blocked: bool, mut apply: impl FnMut(Command)) {
     if blocked
-        || ctx.wants_keyboard_input()
+        || ctx.egui_wants_keyboard_input()
         || egui::Popup::is_any_open(ctx)
         || ctx.memory(|m| m.top_modal_layer().is_some())
         || ctx.input(|i| !i.focused || i.events.contains(&egui::Event::WindowFocused(false)))
@@ -106,7 +106,7 @@ pub fn animation_shortcuts(ctx: &Context, blocked: bool, mut apply: impl FnMut(C
 }
 
 pub fn file_info_shortcut(ctx: &Context) -> bool {
-    !ctx.wants_keyboard_input()
+    !ctx.egui_wants_keyboard_input()
         && !egui::Popup::is_any_open(ctx)
         && ctx.memory(|m| m.top_modal_layer().is_none())
         && ctx.input(|i| {
@@ -356,7 +356,7 @@ impl Menu {
         });
         let size = (ctx.content_rect().size() - egui::Vec2::splat(16.)).max(egui::Vec2::splat(1.));
         let mut anchor = None;
-        let area = egui::Area::new("viewer menu".into())
+        let area = egui::Area::new(egui::Id::unique("viewer menu"))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .show(ctx, |ui| {
@@ -427,7 +427,7 @@ impl Menu {
             } else {
                 parent.left() - width - 16.
             };
-            let submenu = egui::Area::new(egui::Id::new(("viewer submenu", kind)))
+            let submenu = egui::Area::new(egui::Id::unique(("viewer submenu", kind)))
                 .order(egui::Order::Foreground)
                 .fixed_pos(egui::pos2(popup_left, anchor.top()))
                 .show(ctx, |ui| {
@@ -496,7 +496,7 @@ fn choice_row(
     ui.scope(|ui| {
         let Some(mut checked) = check else {
             let spacer = egui::Atom::custom(
-                ui.id().with("blank icon"),
+                egui::IdSalt::new("blank icon"),
                 egui::Vec2::splat(ui.spacing().icon_width),
             );
             ui.spacing_mut().button_padding.x = 0.;
@@ -516,7 +516,7 @@ fn choice_row(
         }
         if choice == Action::CustomColor {
             atoms.push_right(egui::Atom::custom(
-                ui.id().with("swatch"),
+                egui::IdSalt::new("swatch"),
                 egui::Vec2::splat(14.),
             ));
         }
@@ -542,11 +542,12 @@ fn choice_row(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_ui::TestContext;
     use egui::{Event, Modifiers, PointerButton, RawInput, pos2};
 
     fn frame(ctx: &Context, menu: &mut Menu, event: Event) -> Option<Action> {
         let mut action = None;
-        let _ = ctx.run(
+        let _ = ctx.test_pass(
             RawInput {
                 events: vec![event],
                 ..Default::default()
@@ -582,7 +583,7 @@ mod tests {
         let ctx = Context::default();
         let mut menu = Menu::default();
         let mut draw = |size, events| {
-            let output = ctx.run(
+            let output = ctx.test_pass(
                 RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
                     events,
@@ -594,9 +595,9 @@ mod tests {
             );
             output
                 .shapes
-                .into_iter()
+                .iter()
                 .filter_map(|shape| {
-                    if let egui::Shape::Text(text) = shape.shape
+                    if let egui::Shape::Text(text) = &shape.shape
                         && shape.clip_rect.contains_rect(text.visual_bounding_rect())
                     {
                         Some(text.galley.text().to_owned())
@@ -654,7 +655,7 @@ mod tests {
         let mut menu = Menu::default();
         let shortcut = |menu: &mut Menu, event: Event| {
             let mut action = None;
-            let _ = ctx.run(
+            let _ = ctx.test_pass(
                 RawInput {
                     events: vec![event],
                     ..Default::default()
@@ -762,7 +763,7 @@ mod tests {
             let mut menu = Menu::default();
             let mut draw = |events| {
                 let mut action = None;
-                let _ = ctx.run(
+                let _ = ctx.test_pass(
                     RawInput {
                         events,
                         ..Default::default()
@@ -834,7 +835,7 @@ mod tests {
         let mut menu = Menu::default();
         let mut draw = |events| {
             let mut action = None;
-            let output = ctx.run(
+            let output = ctx.test_pass(
                 RawInput {
                     focused,
                     screen_rect: Some(egui::Rect::from_min_size(
@@ -860,8 +861,8 @@ mod tests {
             );
             (output, action)
         };
-        let label_center = |output: egui::FullOutput, label| {
-            output.shapes.into_iter().find_map(|s| match s.shape {
+        let label_center = |output: crate::test_ui::TestOutput, label| {
+            output.shapes.iter().find_map(|s| match &s.shape {
                 egui::Shape::Text(text) if text.galley.text() == label => {
                     Some(text.visual_bounding_rect().center())
                 }
@@ -986,7 +987,7 @@ mod tests {
             let mut menu = Menu::default();
             frame(&ctx, &mut menu, open());
             assert_eq!(frame(&ctx, &mut menu, event), None);
-            let _ = ctx.run(
+            let _ = ctx.test_pass(
                 RawInput {
                     events: vec![press(Key::ArrowRight)],
                     ..Default::default()
@@ -1022,7 +1023,7 @@ mod tests {
             button(true),
             button(false),
         ] {
-            let _ = ctx.run(
+            let _ = ctx.test_pass(
                 RawInput {
                     screen_rect: Some(egui::Rect::from_min_max(pos2(0., 0.), pos2(190., 110.))),
                     events: vec![event],
@@ -1047,7 +1048,7 @@ mod tests {
             let mut view = crate::view::View::default();
             let mut frame = |event| {
                 let mut target = Rect::NOTHING;
-                let _ = ctx.run(
+                let _ = ctx.test_pass(
                     RawInput {
                         screen_rect: Some(window),
                         events: vec![event],
@@ -1080,6 +1081,8 @@ mod tests {
                 );
             }
             let after = frame(Event::MouseWheel {
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
                 unit: egui::MouseWheelUnit::Line,
                 delta: vec2(0., 1.),
                 modifiers: Modifiers::NONE,
@@ -1096,7 +1099,7 @@ mod tests {
         let mut menu = Menu::default();
         menu.open_about(&ctx);
         let mut draw = |events| {
-            ctx.run(
+            ctx.test_pass(
                 RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
@@ -1144,7 +1147,7 @@ mod tests {
                 modifiers: Modifiers::NONE,
             };
             draw(vec![Event::PointerMoved(pos), button(true)]);
-            draw(vec![button(false)]).platform_output.commands
+            draw(vec![button(false)]).platform_output.commands.clone()
         };
         assert!(
             click(text("me@4ndrs.dev"))
@@ -1174,7 +1177,7 @@ mod tests {
             );
         }
         click(text("Close"));
-        let _ = ctx.run(
+        let _ = ctx.test_pass(
             RawInput {
                 events: vec![press(Key::ArrowRight)],
                 ..Default::default()
@@ -1192,7 +1195,7 @@ mod tests {
         let mut menu = Menu::default();
         let mut draw = |event| {
             let mut action = None;
-            let _ = ctx.run(
+            let _ = ctx.test_pass(
                 egui::RawInput {
                     events: vec![event],
                     ..Default::default()

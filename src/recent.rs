@@ -75,7 +75,7 @@ impl Recent {
         }
     }
 
-    pub fn update(&mut self, ctx: &egui::Context, showing_empty: bool) {
+    pub fn poll_history(&mut self, ctx: &egui::Context) {
         let frame = ctx.cumulative_frame_nr();
         self.thumbnails
             .retired
@@ -103,14 +103,18 @@ impl Recent {
                 self.history = update.history;
             }
         }
-        if !showing_empty {
-            self.thumbnails.reset(frame);
-        }
         if self.closing && close_flushed {
             self.closing = false;
             if !self.privacy_error {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Close);
             }
+        }
+    }
+
+    pub fn update(&mut self, ctx: &egui::Context, showing_empty: bool) {
+        self.poll_history(ctx);
+        if !showing_empty {
+            self.thumbnails.reset(ctx.cumulative_frame_nr());
         }
         let message = if self.pending_privacy {
             Some("Saving recent image settings…")
@@ -122,7 +126,7 @@ impl Recent {
         if let Some(message) = message {
             ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
-                egui::Id::new("recent image settings"),
+                egui::Id::unique("recent image settings"),
             ))
             .text(
                 ctx.content_rect().center_top() + egui::vec2(0., 8.),
@@ -212,21 +216,21 @@ impl Recent {
         self.presented = None;
     }
 
-    pub fn show(&mut self, ctx: &egui::Context, menu_active: bool) -> Option<PathBuf> {
+    pub fn show(&mut self, ui: &mut egui::Ui, menu_active: bool) -> Option<PathBuf> {
         if self.pending_privacy {
             return None;
         }
         self.thumbnails
-            .poll(ctx, &self.history, self.store.as_ref()?);
+            .poll(ui.ctx(), &self.history, self.store.as_ref()?);
         if self.thumbnails.entries.is_empty() {
             return None;
         }
         let mut open = None;
-        let height = (ctx.content_rect().height() * 0.4).min(105.);
-        egui::TopBottomPanel::bottom("recent images")
-            .exact_height(height)
+        let height = (ui.available_height() * 0.4).min(105.);
+        egui::Panel::bottom("recent images")
+            .exact_size(height)
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)))
-            .show(ctx, |ui| {
+            .show(ui, |ui| {
                 ui.label("Recent images");
                 let edge = (ui.available_height() - 3.).max(1.);
                 egui::ScrollArea::horizontal().show(ui, |ui| {
@@ -487,6 +491,7 @@ fn thumbnail(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_ui::TestContext;
 
     #[test]
     fn application_exit_drains_records_and_privacy_changes_without_another_frame() {
@@ -517,7 +522,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut recent = Recent::new(&ctx, egui::ViewportId::ROOT, Budget::new(1024), Some(store));
         for _ in 0..3 {
-            let _ = ctx.run(Default::default(), |_| {});
+            let _ = ctx.test_pass(Default::default(), |_| {});
         }
         let (wake, repaint) = mpsc::channel();
         ctx.set_request_repaint_callback(move |_| {
@@ -533,7 +538,7 @@ mod tests {
             .unwrap()
             .events
             .push(egui::ViewportEvent::Close);
-        let frame = ctx.run(input, |ctx| recent.update(ctx, false));
+        let frame = ctx.test_pass(input, |ctx| recent.update(ctx, false));
         // The window host has already elected to keep this viewer for another frame.
         assert!(
             frame.viewport_output[&egui::ViewportId::ROOT]
@@ -561,7 +566,7 @@ mod tests {
         };
         store
             .with_history_enabled(|| {
-                let frame = ctx.run(Default::default(), |ctx| {
+                let frame = ctx.test_pass(Default::default(), |ctx| {
                     recent.present(1, &path);
                     recent.close_window(ctx);
                 });
@@ -571,7 +576,7 @@ mod tests {
             .unwrap();
 
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
-        while !close_sent(&ctx.run(Default::default(), |ctx| recent.update(ctx, false))) {
+        while !close_sent(&ctx.test_pass(Default::default(), |ctx| recent.update(ctx, false))) {
             assert!(std::time::Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(2));
         }
@@ -603,7 +608,7 @@ mod tests {
         // until after its first close attempt.
         store
             .with_history_enabled(|| {
-                let frame = ctx.run(Default::default(), |ctx| {
+                let frame = ctx.test_pass(Default::default(), |ctx| {
                     recent.present(1, &previous);
                     recent.clear(ctx);
                     recent.present(1, &previous);
@@ -617,7 +622,7 @@ mod tests {
 
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         loop {
-            let frame = ctx.run(Default::default(), |ctx| recent.update(ctx, false));
+            let frame = ctx.test_pass(Default::default(), |ctx| recent.update(ctx, false));
             if close_sent(&frame) {
                 break;
             }
@@ -661,15 +666,15 @@ mod tests {
                         modifiers: Default::default(),
                     },
                 };
-                let output = ctx.run(
+                let output = ctx.test_ui(
                     RawInput {
                         screen_rect: Some(Rect::from_min_size(pos2(0., 0.), vec2(500., 400.))),
                         events: vec![event],
                         ..Default::default()
                     },
-                    |ctx| {
-                        opened = recent.show(ctx, menu_active);
-                        picker.show(ctx, menu_active, false, || std::future::ready(None));
+                    |ui| {
+                        opened = recent.show(ui, menu_active);
+                        picker.show(ui, menu_active, false, || std::future::ready(None));
                     },
                 );
                 let dragging = output.viewport_output[&egui::ViewportId::ROOT]
@@ -692,7 +697,7 @@ mod tests {
         let ctx = egui::Context::default();
         let budget = Budget::new(4);
         let mut recent = Recent::new(&ctx, egui::ViewportId::ROOT, budget.clone(), None);
-        let _ = ctx.run(Default::default(), |ctx| {
+        let _ = ctx.test_pass(Default::default(), |ctx| {
             let reservation = budget.try_reserve(4).unwrap();
             let texture = ctx.load_texture(
                 "thumbnail",
@@ -707,7 +712,7 @@ mod tests {
             recent.update(ctx, false);
             assert!(budget.try_reserve(4).is_err());
         });
-        let _ = ctx.run(Default::default(), |ctx| {
+        let _ = ctx.test_pass(Default::default(), |ctx| {
             recent.update(ctx, false);
             assert!(budget.try_reserve(4).is_ok());
         });

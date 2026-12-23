@@ -26,7 +26,7 @@ impl About {
             .corner_radius(12)
             .fill(Color32::from_gray(32))
             .stroke(egui::Stroke::new(1_f32, Color32::from_gray(58)));
-        let dialog = egui::Modal::new("about".into())
+        let dialog = egui::Modal::new(egui::Id::unique("about"))
             .frame(frame)
             .show(ctx, |ui| {
                 let mut visuals = egui::Visuals::dark();

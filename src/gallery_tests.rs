@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_ui::TestContext;
 use egui::{Event, Key};
 fn viewer(ctx: &egui::Context, store: Option<pureviewer::preferences::Store>) -> Viewer {
     let config = ViewerConfig {
@@ -25,7 +26,7 @@ fn draw_at(
     viewer: &mut Viewer,
     keys: &[Key],
     size: egui::Vec2,
-) -> egui::FullOutput {
+) -> crate::test_ui::TestOutput {
     let mut input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
         ..Default::default()
@@ -41,7 +42,7 @@ fn draw_at(
             })
         }
     }
-    ctx.run(input, |ctx| viewer.draw(ctx, None))
+    ctx.test_ui(input, |ui| viewer.draw(ui, None))
 }
 
 #[test]
@@ -142,18 +143,16 @@ fn gallery_only_uploads_visible_cells_and_retains_the_oriented_selection() {
             )),
             ..Default::default()
         };
-        let out = ctx.run(input, |ctx| v.draw(ctx, None));
+        let out = ctx.test_ui(input, |ui| v.draw(ui, None));
         uploads.extend(
-            out.textures_delta
-                .set
-                .into_iter()
+            out.uploads()
                 .filter(|(_, d)| d.image.size() == [2, 3])
                 .map(|(id, _)| id),
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
     assert_eq!(uploads.len(), 1);
-    let out = ctx.run(
+    let out = ctx.test_ui(
         egui::RawInput {
             events: vec![Event::Key {
                 key: Key::G,
@@ -164,13 +163,13 @@ fn gallery_only_uploads_visible_cells_and_retains_the_oriented_selection() {
             }],
             ..Default::default()
         },
-        |ctx| v.draw(ctx, None),
+        |ui| v.draw(ui, None),
     );
     assert!(!out.textures_delta.free.contains(&uploads[0]));
 }
 
 fn open_sort_submenu(ctx: &egui::Context, v: &mut Viewer) {
-    let _ = ctx.run(
+    let _ = ctx.test_ui(
         egui::RawInput {
             events: vec![Event::PointerButton {
                 pos: egui::pos2(100., 100.),
@@ -180,7 +179,7 @@ fn open_sort_submenu(ctx: &egui::Context, v: &mut Viewer) {
             }],
             ..Default::default()
         },
-        |ctx| v.draw(ctx, None),
+        |ui| v.draw(ui, None),
     );
     assert!(v.menu.is_open());
     let selected = v.session.as_ref().unwrap().as_ref().unwrap().index();
@@ -415,12 +414,12 @@ fn gallery_keeps_position_while_stdin_appends_and_opens_clicked_occurrence() {
             modifiers: Default::default(),
         });
     }
-    let _ = ctx.run(
+    let _ = ctx.test_ui(
         egui::RawInput {
             events,
             ..Default::default()
         },
-        |ctx| v.draw(ctx, None),
+        |ui| v.draw(ui, None),
     );
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 3);
     assert!(!v.gallery.visible);
@@ -432,6 +431,8 @@ fn gallery_reveals_selection_after_fast_scroll_and_narrow_resize() {
     let mut v = viewer(&ctx, None);
     draw(&ctx, &mut v, &[Key::G]);
     let mut events = vec![Event::MouseWheel {
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
         unit: egui::MouseWheelUnit::Line,
         delta: egui::vec2(0., -50.),
         modifiers: Default::default(),
@@ -445,7 +446,7 @@ fn gallery_reveals_selection_after_fast_scroll_and_narrow_resize() {
             events: std::mem::take(&mut events),
             ..Default::default()
         };
-        let _ = ctx.run(input, |ctx| v.draw(ctx, None));
+        let _ = ctx.test_ui(input, |ui| v.draw(ui, None));
     }
     let pos = egui::pos2(50., 50.);
     let events = [true, false]
@@ -456,12 +457,12 @@ fn gallery_reveals_selection_after_fast_scroll_and_narrow_resize() {
             modifiers: Default::default(),
         })
         .to_vec();
-    let _ = ctx.run(
+    let _ = ctx.test_ui(
         egui::RawInput {
             events,
             ..Default::default()
         },
-        |ctx| v.draw(ctx, None),
+        |ui| v.draw(ui, None),
     );
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
     assert!(!v.gallery.visible);
@@ -504,10 +505,8 @@ fn gallery_and_viewer_can_reuse_a_tight_budget_after_texture_retirement() {
                 });
             }
         }
-        let out = ctx.run(input, |ctx| v.draw(ctx, None));
-        out.textures_delta
-            .set
-            .into_iter()
+        let out = ctx.test_ui(input, |ui| v.draw(ui, None));
+        out.uploads()
             .map(|(_, d)| d.image.size())
             .collect::<Vec<_>>()
     };
@@ -564,7 +563,7 @@ fn holding_escape_dismisses_one_layer_at_a_time() {
             physical_key: None,
             modifiers: Default::default(),
         });
-        let out = ctx.run(input, |ctx| v.draw(ctx, None));
+        let out = ctx.test_ui(input, |ui| v.draw(ui, None));
         out.viewport_output[&egui::ViewportId::ROOT]
             .commands
             .contains(&ViewportCommand::Fullscreen(false))
@@ -599,18 +598,20 @@ fn gallery_return_preserves_a_row_covering_the_window() {
         events,
         ..Default::default()
     };
-    let out = ctx.run(
+    let out = ctx.test_ui(
         input(vec![Event::MouseWheel {
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0., -48.),
             modifiers: Default::default(),
         }]),
-        |ctx| v.draw(ctx, None),
+        |ui| v.draw(ui, None),
     );
-    let selection_top = |out: egui::FullOutput| {
+    let selection_top = |out: crate::test_ui::TestOutput| {
         out.shapes
-            .into_iter()
-            .find_map(|s| match s.shape {
+            .iter()
+            .find_map(|s| match &s.shape {
                 egui::Shape::Rect(rect) if rect.stroke.width > 0. => Some(rect.rect.top()),
                 _ => None,
             })
@@ -618,7 +619,7 @@ fn gallery_return_preserves_a_row_covering_the_window() {
     };
     let top = selection_top(out);
     assert!(top < 0.);
-    let _ = ctx.run(
+    let _ = ctx.test_ui(
         input(vec![Event::Key {
             key: Key::Enter,
             pressed: true,
@@ -626,7 +627,7 @@ fn gallery_return_preserves_a_row_covering_the_window() {
             physical_key: None,
             modifiers: Default::default(),
         }]),
-        |ctx| v.draw(ctx, None),
+        |ui| v.draw(ui, None),
     );
     let events = vec![Event::Key {
         key: Key::G,
@@ -635,7 +636,7 @@ fn gallery_return_preserves_a_row_covering_the_window() {
         physical_key: None,
         modifiers: Default::default(),
     }];
-    let out = ctx.run(input(events), |ctx| v.draw(ctx, None));
+    let out = ctx.test_ui(input(events), |ui| v.draw(ui, None));
     assert_eq!(selection_top(out), top);
 }
 
@@ -674,25 +675,22 @@ fn gallery_discards_a_pending_crop_when_the_user_scrolls_to_an_error() {
     .map(Some);
     draw(&ctx, &mut v, &[Key::G]);
     let mut events = vec![Event::MouseWheel {
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
         unit: egui::MouseWheelUnit::Page,
         delta: egui::vec2(0., -1.),
         modifiers: Default::default(),
     }];
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
     loop {
-        let out = ctx.run(
+        let out = ctx.test_ui(
             egui::RawInput {
                 events: std::mem::take(&mut events),
                 ..Default::default()
             },
-            |ctx| v.draw(ctx, None),
+            |ui| v.draw(ui, None),
         );
-        assert!(
-            !out.textures_delta
-                .set
-                .iter()
-                .any(|(_, delta)| delta.image.size() == [2, 3])
-        );
+        assert!(!out.uploads().any(|(_, delta)| delta.image.size() == [2, 3]));
         if out
             .shapes
             .iter()
@@ -715,16 +713,18 @@ fn gallery_platform_scroll_shortcut_changes_the_saved_size() {
     let mut v = viewer(&ctx, Some(store.clone()));
     draw(&ctx, &mut v, &[Key::G]);
     let events = vec![Event::MouseWheel {
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
         unit: egui::MouseWheelUnit::Line,
         delta: egui::vec2(0., -1.),
         modifiers: egui::Modifiers::COMMAND,
     }];
-    let _ = ctx.run(
+    let _ = ctx.test_ui(
         egui::RawInput {
             events,
             ..Default::default()
         },
-        |ctx| v.draw(ctx, None),
+        |ui| v.draw(ui, None),
     );
     drop(v);
     assert_eq!(store.read().unwrap().thumbnail_size, 192);
@@ -752,7 +752,7 @@ fn check_window_drag(ctx: &egui::Context, viewer: &mut Viewer) {
                     }],
                     ..Default::default()
                 };
-                let output = ctx.run(input, |ctx| viewer.draw_with_tiling(ctx, None, tiled));
+                let output = ctx.test_ui(input, |ui| viewer.draw_with_tiling(ui, None, tiled));
                 assert_eq!(
                     output.viewport_output[&egui::ViewportId::ROOT]
                         .commands
@@ -811,7 +811,7 @@ fn fitted_image_tracks_tiling_without_a_resize() {
         ],
         ..Default::default()
     };
-    let output = ctx.run(input, |ctx| v.draw_with_tiling(ctx, None, true));
+    let output = ctx.test_ui(input, |ui| v.draw_with_tiling(ui, None, true));
     assert!(
         !output.viewport_output[&egui::ViewportId::ROOT]
             .commands
@@ -850,7 +850,7 @@ fn gallery_moves_window_on_background_or_modified_press_and_never_opens_on_relea
             )),
             ..Default::default()
         };
-        let out = ctx.run(input, |ctx| v.draw(ctx, None));
+        let out = ctx.test_ui(input, |ui| v.draw(ui, None));
         out.viewport_output[&egui::ViewportId::ROOT]
             .commands
             .contains(&ViewportCommand::StartDrag)
@@ -914,13 +914,8 @@ fn gallery_loads_other_visible_images_while_a_read_is_blocked() {
     draw(&ctx, &mut v, &[Key::G]);
     let deadline = Instant::now() + std::time::Duration::from_secs(2);
     loop {
-        let out = ctx.run(Default::default(), |ctx| v.draw(ctx, None));
-        if out
-            .textures_delta
-            .set
-            .iter()
-            .any(|(_, delta)| delta.image.size() == [2, 3])
-        {
+        let out = ctx.test_ui(Default::default(), |ui| v.draw(ui, None));
+        if out.uploads().any(|(_, delta)| delta.image.size() == [2, 3]) {
             break;
         }
         assert!(
@@ -934,20 +929,22 @@ fn gallery_loads_other_visible_images_while_a_read_is_blocked() {
     drop(writer);
 }
 
-fn gallery_page(ctx: &egui::Context, v: &mut Viewer, pages: f32) -> egui::FullOutput {
+fn gallery_page(ctx: &egui::Context, v: &mut Viewer, pages: f32) -> crate::test_ui::TestOutput {
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
             egui::vec2(256., 256.),
         )),
         events: vec![Event::MouseWheel {
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Page,
             delta: egui::vec2(0., pages),
             modifiers: Default::default(),
         }],
         ..Default::default()
     };
-    ctx.run(input, |ctx| v.draw(ctx, None))
+    ctx.test_ui(input, |ui| v.draw(ui, None))
 }
 
 mod preview;
@@ -958,9 +955,7 @@ fn wait_for_gallery_texture(ctx: &egui::Context, v: &mut Viewer, edge: usize) ->
     loop {
         let out = gallery_page(ctx, v, 0.);
         if let Some((id, _)) = out
-            .textures_delta
-            .set
-            .into_iter()
+            .uploads()
             .find(|(_, d)| d.image.size().into_iter().min() == Some(edge))
         {
             return id;
@@ -1040,7 +1035,7 @@ fn gallery_reuses_a_loaded_thumbnail_on_return_and_frees_offscreen_images_on_exi
             .iter()
             .any(|s| matches!(&s.shape,egui::Shape::Mesh(mesh) if mesh.texture_id==first))
     );
-    let out = ctx.run(
+    let out = ctx.test_ui(
         egui::RawInput {
             events: vec![Event::Key {
                 key: Key::Enter,
@@ -1051,7 +1046,7 @@ fn gallery_reuses_a_loaded_thumbnail_on_return_and_frees_offscreen_images_on_exi
             }],
             ..Default::default()
         },
-        |ctx| v.draw(ctx, None),
+        |ui| v.draw(ui, None),
     );
     assert!(out.textures_delta.free.contains(&second));
     assert!(!out.textures_delta.free.contains(&first));
@@ -1187,13 +1182,8 @@ fn gallery_repeated_blocked_path_cannot_fill_all_slots_across_replacement() {
             )),
             ..Default::default()
         };
-        let out = ctx.run(input, |ctx| v.draw(ctx, None));
-        if out
-            .textures_delta
-            .set
-            .iter()
-            .any(|(_, delta)| delta.image.size() == [2, 3])
-        {
+        let out = ctx.test_ui(input, |ui| v.draw(ui, None));
+        if out.uploads().any(|(_, delta)| delta.image.size() == [2, 3]) {
             break;
         }
         assert!(
@@ -1232,7 +1222,7 @@ fn gallery_budget_misses_settle_without_retrying_one_another() {
     draw(&ctx, &mut v, &[Key::G]);
     let deadline = Instant::now() + std::time::Duration::from_secs(2);
     loop {
-        let out = ctx.run(Default::default(), |ctx| v.draw(ctx, None));
+        let out = ctx.test_ui(Default::default(), |ui| v.draw(ui, None));
         let marks = out
             .shapes
             .iter()
@@ -1269,7 +1259,7 @@ fn failed_gallery_entry_shows_only_its_requested_path() {
         let expected = std::path::absolute(path).unwrap();
         let deadline = Instant::now() + std::time::Duration::from_secs(3);
         loop {
-            let out = ctx.run(Default::default(), |ctx| v.draw(ctx, None));
+            let out = ctx.test_ui(Default::default(), |ui| v.draw(ui, None));
             let labels: Vec<_> = out
                 .shapes
                 .iter()
@@ -1314,7 +1304,7 @@ fn clicking_abbreviated_missing_path_copies_without_dragging() {
         .join("été 猫 avec un très long nom de fichier à copier en entier.png");
     v.session = Ok(Some(session::Session::single_file(path.clone())));
     let mut frame = |events| {
-        ctx.run(
+        ctx.test_ui(
             egui::RawInput {
                 events,
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -1323,7 +1313,7 @@ fn clicking_abbreviated_missing_path_copies_without_dragging() {
                 )),
                 ..Default::default()
             },
-            |ctx| v.draw(ctx, None),
+            |ui| v.draw(ui, None),
         )
     };
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
@@ -1408,12 +1398,12 @@ fn short_window_keeps_error_filename_above_file_info() {
         v.show_file_info = true;
         let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(280., 150.));
         let frame = |v: &mut Viewer| {
-            ctx.run(
+            ctx.test_ui(
                 egui::RawInput {
                     screen_rect: Some(window),
                     ..Default::default()
                 },
-                |ctx| v.draw(ctx, None),
+                |ui| v.draw(ui, None),
             )
         };
         let deadline = Instant::now() + std::time::Duration::from_secs(3);
@@ -1609,7 +1599,7 @@ fn gallery_drag_respects_scrolled_partial_rows_gaps_and_menu_dismissal() {
     let mut v = viewer(&ctx, None);
     draw(&ctx, &mut v, &[Key::G]);
     let frame = |v: &mut Viewer, events| {
-        let out = ctx.run(
+        let out = ctx.test_ui(
             egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
@@ -1618,7 +1608,7 @@ fn gallery_drag_respects_scrolled_partial_rows_gaps_and_menu_dismissal() {
                 events,
                 ..Default::default()
             },
-            |ctx| v.draw(ctx, None),
+            |ui| v.draw(ui, None),
         );
         out.viewport_output[&egui::ViewportId::ROOT]
             .commands
@@ -1633,6 +1623,8 @@ fn gallery_drag_respects_scrolled_partial_rows_gaps_and_menu_dismissal() {
     frame(
         &mut v,
         vec![Event::MouseWheel {
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Page,
             delta: egui::vec2(0., -1.),
             modifiers: Default::default(),
@@ -1644,6 +1636,8 @@ fn gallery_drag_respects_scrolled_partial_rows_gaps_and_menu_dismissal() {
     let gap = egui::pos2(272., 50.);
     let tile = egui::pos2(275., 50.);
     let page = |y| Event::MouseWheel {
+        phase: egui::TouchPhase::Move,
+        source: egui::MouseWheelSource::Unknown,
         unit: egui::MouseWheelUnit::Page,
         delta: egui::vec2(0., y),
         modifiers: Default::default(),
@@ -1695,7 +1689,7 @@ fn gallery_matches_each_release_to_its_press_before_processing_later_events() {
     let mut v = viewer(&ctx, None);
     draw(&ctx, &mut v, &[Key::G]);
     let frame = |v: &mut Viewer, events| {
-        let out = ctx.run(
+        let out = ctx.test_ui(
             egui::RawInput {
                 events,
                 screen_rect: Some(egui::Rect::from_min_size(
@@ -1704,7 +1698,7 @@ fn gallery_matches_each_release_to_its_press_before_processing_later_events() {
                 )),
                 ..Default::default()
             },
-            |ctx| v.draw(ctx, None),
+            |ui| v.draw(ui, None),
         );
         out.viewport_output[&egui::ViewportId::ROOT]
             .commands

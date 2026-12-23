@@ -31,7 +31,7 @@ fn single_folder_defaults_to_gallery_but_file_and_selection_still_open_directly(
     }
 }
 
-fn gallery_frame(ctx: &egui::Context, v: &mut Viewer) -> egui::FullOutput {
+fn gallery_frame(ctx: &egui::Context, v: &mut Viewer) -> crate::test_ui::TestOutput {
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
@@ -39,7 +39,7 @@ fn gallery_frame(ctx: &egui::Context, v: &mut Viewer) -> egui::FullOutput {
         )),
         ..Default::default()
     };
-    ctx.run(input, |ctx| v.draw(ctx, None))
+    ctx.test_ui(input, |ui| v.draw(ui, None))
 }
 
 fn discovery_label(frame: &egui::FullOutput) -> Option<&str> {
@@ -127,7 +127,7 @@ fn wait_for_label(ctx: &egui::Context, v: &mut Viewer, expected: &str) {
     }
 }
 
-fn click(ctx: &egui::Context, v: &mut Viewer, y: f32) -> egui::FullOutput {
+fn click(ctx: &egui::Context, v: &mut Viewer, y: f32) -> crate::test_ui::TestOutput {
     let input = egui::RawInput {
         events: [true, false]
             .map(|pressed| Event::PointerButton {
@@ -139,7 +139,7 @@ fn click(ctx: &egui::Context, v: &mut Viewer, y: f32) -> egui::FullOutput {
             .into(),
         ..Default::default()
     };
-    ctx.run(input, |ctx| v.draw(ctx, None))
+    ctx.test_ui(input, |ui| v.draw(ui, None))
 }
 
 #[test]
@@ -186,7 +186,7 @@ fn discovery_preserves_the_full_selected_cell_and_keeps_progress_below_the_menu(
     };
     let before = selection(&gallery_frame(&ctx, &mut v));
     assert_eq!(before, ctx.content_rect().shrink(1.));
-    let _ = ctx.run(
+    let _ = ctx.test_ui(
         egui::RawInput {
             events: vec![Event::PointerButton {
                 pos: egui::pos2(45., 20.),
@@ -196,7 +196,7 @@ fn discovery_preserves_the_full_selected_cell_and_keeps_progress_below_the_menu(
             }],
             ..Default::default()
         },
-        |ctx| v.draw(ctx, None),
+        |ui| v.draw(ui, None),
     );
     let menu = gallery_frame(&ctx, &mut v);
     let order = |text| {
@@ -220,12 +220,12 @@ fn progress_wraps_inside_a_narrow_empty_gallery() {
     let ctx = egui::Context::default();
     let (mut v, _producer) = piped_gallery(&ctx, Sort::Original);
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(96., 160.));
-    let frame = ctx.run(
+    let frame = ctx.test_ui(
         egui::RawInput {
             screen_rect: Some(window),
             ..Default::default()
         },
-        |ctx| v.draw(ctx, None),
+        |ui| v.draw(ui, None),
     );
     assert!(frame.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
         if t.galley.text() == "Loading… 0 images" && window.contains_rect(t.visual_bounding_rect()))));
@@ -318,15 +318,12 @@ fn replacing_a_paused_gallery_with_a_file_clears_the_count() {
     producer.write_all(b"first.png\0").unwrap();
     wait_for_label(&ctx, &mut v, "Loading… 1 image");
     let file = PathBuf::from("tests/images/red.png");
-    let frame = ctx.run(
+    let frame = ctx.test_ui(
         egui::RawInput {
-            dropped_files: vec![egui::DroppedFile {
-                path: Some(file.clone()),
-                ..Default::default()
-            }],
+            dropped_files: vec![crate::session::dropped(file.clone())],
             ..Default::default()
         },
-        |ctx| v.draw(ctx, None),
+        |ui| v.draw(ui, None),
     );
     assert_eq!(discovery_label(&frame), None);
     let _ = producer.write_all(b"late.png\0");
@@ -401,7 +398,7 @@ fn restoring_original_keeps_a_scrolled_gallery_away_from_the_selection() {
         .as_mut()
         .unwrap()
         .request_sort(Sort::Original);
-    let _ = ctx.run(Default::default(), |ctx| v.draw(ctx, None));
+    let _ = ctx.test_ui(Default::default(), |ui| v.draw(ui, None));
     click(&ctx, &mut v, 100.);
     assert_eq!(
         v.session.unwrap().unwrap().current(),

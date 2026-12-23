@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_ui::TestContext;
 fn sample(repeat: gif::Repeat) -> Vec<u8> {
     let mut bytes = Vec::new();
     {
@@ -229,10 +230,10 @@ fn viewer_uploads_two_passes_then_stops_and_restart_reuses_the_same_texture() {
             "received {} uploads",
             uploads.len()
         );
-        let out = ctx.run(Default::default(), |ctx| {
+        let out = ctx.test_pass(Default::default(), |ctx| {
             assert!(!matches!(loader.poll(ctx, now), Content::Error(_)));
         });
-        for (id, delta) in out.textures_delta.set {
+        for (id, delta) in out.uploads() {
             if delta.image.size() == [2, 1] {
                 uploads.push(id);
             }
@@ -293,9 +294,9 @@ fn check_steps(keys: &[egui::Key], expected: &[egui::Color32]) {
                 });
             }
         }
-        let out = ctx.run(raw, |ctx| viewer.draw(ctx, None));
-        out.textures_delta.set.into_iter().find_map(|(_, delta)| {
-            let egui::ImageData::Color(image) = delta.image;
+        let out = ctx.test_ui(raw, |ui| viewer.draw(ui, None));
+        out.uploads().find_map(|(_, delta)| {
+            let egui::ImageData::Color(image) = &delta.image;
             (image.size == [2, 1]).then(|| image.pixels.clone())
         })
     };
@@ -363,7 +364,7 @@ fn impossible_playback_is_a_hard_limit_even_on_prefetch_hits() {
                 std::thread::yield_now();
             }
             assert!(loader.showing_image());
-            let _ = ctx.run(Default::default(), |_| {});
+            let _ = ctx.test_pass(Default::default(), |_| {});
             // Only cached pixels can now serve either request.
             std::fs::remove_file(&path).unwrap();
             std::fs::remove_file(&neighbor).unwrap();
@@ -382,7 +383,7 @@ fn impossible_playback_is_a_hard_limit_even_on_prefetch_hits() {
                 assert_eq!(error.budget_shortfall, None);
                 break;
             }
-            let _ = ctx.run(Default::default(), |_| {});
+            let _ = ctx.test_pass(Default::default(), |_| {});
             std::thread::yield_now();
         }
 
@@ -422,7 +423,7 @@ fn held_step_keys_wrap_without_queueing_repeats_behind_a_slow_seek() {
                 }],
                 ..Default::default()
             };
-            let _ = ctx.run(raw, |ctx| {
+            let _ = ctx.test_pass(raw, |ctx| {
                 crate::menu::animation_shortcuts(ctx, false, |cmd| clock.command(cmd, now))
             });
         };
@@ -470,7 +471,7 @@ fn menu_or_focus_loss_ends_held_steps_and_repeats_cannot_start_a_new_hold() {
             focused: menu,
             ..Default::default()
         };
-        let _ = ctx.run(raw, |ctx| {
+        let _ = ctx.test_pass(raw, |ctx| {
             crate::menu::animation_shortcuts(ctx, menu, |cmd| clock.command(cmd, now))
         });
         clock.command(Command::Repeat(Direction::Back), now);
@@ -512,7 +513,7 @@ fn releasing_the_previous_direction_keeps_the_new_hold() {
             }],
             ..Default::default()
         };
-        let _ = ctx.run(raw, |ctx| {
+        let _ = ctx.test_pass(raw, |ctx| {
             crate::menu::animation_shortcuts(ctx, false, |cmd| clock.command(cmd, now))
         });
     }

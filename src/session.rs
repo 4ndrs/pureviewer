@@ -166,6 +166,26 @@ pub enum DiscoveryProgress {
     BufferedImage,
 }
 
+// egui-winit's native file handle is private. Feed Wayland drops through the
+// same input path as the files that winit supplies on macOS.
+#[cfg(any(target_os = "linux", test))]
+pub fn dropped(path: PathBuf) -> egui::DroppedFileHandle {
+    #[derive(Debug)]
+    struct NativeFile(PathBuf);
+
+    impl egui::DroppedFile for NativeFile {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+
+        fn bytes(&self) -> Result<Vec<u8>, String> {
+            std::fs::read(&self.0).map_err(|error| error.to_string())
+        }
+    }
+
+    Arc::new(NativeFile(path))
+}
+
 impl OpenPaths {
     pub fn new(first: PathBuf, remaining: Vec<PathBuf>, depth: Depth) -> Self {
         Self {
@@ -186,10 +206,10 @@ impl OpenPaths {
         self
     }
 
-    pub fn from_drop(files: &[egui::DroppedFile]) -> Option<Self> {
-        let mut paths = files.iter().map(|file| file.path.clone());
-        let first = paths.next().flatten()?;
-        let remaining = paths.collect::<Option<_>>()?;
+    pub fn from_drop(files: &[egui::DroppedFileHandle]) -> Option<Self> {
+        let mut paths = files.iter().map(|file| file.path().to_owned());
+        let first = paths.next()?;
+        let remaining = paths.collect();
         Some(Self::new(first, remaining, Depth::Shallow))
     }
 
@@ -265,7 +285,7 @@ impl OpenPaths {
 #[cfg(test)]
 fn replace_from_drop(
     session: &mut Result<Option<Session>, LoadError>,
-    files: &[egui::DroppedFile],
+    files: &[egui::DroppedFileHandle],
 ) -> bool {
     let Some(paths) = OpenPaths::from_drop(files) else {
         return false;
@@ -356,7 +376,7 @@ impl Session {
     }
 
     pub fn handle_turns(&mut self, ctx: &egui::Context) {
-        if ctx.wants_keyboard_input()
+        if ctx.egui_wants_keyboard_input()
             || egui::Popup::is_any_open(ctx)
             || ctx.memory(|m| m.top_modal_layer().is_some())
         {
@@ -414,7 +434,7 @@ impl Session {
     }
 
     pub fn handle_navigation(&mut self, ctx: &egui::Context) -> bool {
-        if ctx.wants_keyboard_input()
+        if ctx.egui_wants_keyboard_input()
             || egui::Popup::is_any_open(ctx)
             || ctx.memory(|m| m.top_modal_layer().is_some())
         {
@@ -454,6 +474,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_ui::TestContext;
     use std::fs;
 
     #[test]
@@ -526,9 +547,9 @@ mod tests {
                 }],
                 ..Default::default()
             };
-            let _ = ctx.run(input, |ctx| {
+            let _ = ctx.test_pass(input, |ctx| {
                 if focused {
-                    ctx.memory_mut(|m| m.request_focus(egui::Id::new("control")));
+                    ctx.memory_mut(|m| m.request_focus(egui::Id::unique("control")));
                 }
                 assert_eq!(session.handle_navigation(ctx), advances);
             });
@@ -718,13 +739,6 @@ mod tests {
         assert_ne!(target.center(), window.center());
         assert!(session.navigate(Key::Enter));
         assert_eq!(session.view.update(image, window, 1., &[]), window);
-    }
-
-    fn dropped(path: PathBuf) -> eframe::egui::DroppedFile {
-        eframe::egui::DroppedFile {
-            path: Some(path),
-            ..Default::default()
-        }
     }
 
     #[test]
@@ -1040,7 +1054,7 @@ mod tests {
                 .into_iter()
                 .flat_map(|m| [key(true, m), key(false, m)])
                 .collect();
-            let _ = ctx.run(
+            let _ = ctx.test_pass(
                 RawInput {
                     events,
                     ..Default::default()
@@ -1055,6 +1069,7 @@ mod tests {
 #[cfg(test)]
 mod sort_tests {
     use super::*;
+    use crate::test_ui::TestContext;
     use pureviewer::discovery::Sort;
     #[test]
     fn global_name_order_is_natural_stable_and_restores_the_selected_duplicate() {
@@ -1212,7 +1227,7 @@ mod sort_tests {
         };
         let ctx = egui::Context::default();
         for _ in 0..3 {
-            let _ = ctx.run(Default::default(), |_| {});
+            let _ = ctx.test_pass(Default::default(), |_| {});
         }
         let (wake, repaint) = mpsc::channel();
         ctx.set_request_repaint_callback(move |_| {
