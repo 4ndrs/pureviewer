@@ -30,9 +30,13 @@ use winit::{
     raw_window_handle::{HasDisplayHandle, RawDisplayHandle},
 };
 
+mod selection;
+pub use selection::Selection;
+
 const MIME: &str = "text/uri-list";
 
 pub struct Receiver {
+    clipboard: selection::Clipboard,
     queue: EventQueue<State>,
     connection: Connection,
     display: OwnedDisplayHandle,
@@ -60,9 +64,10 @@ fn listen(
     let qh = queue.handle();
     let manager: WlDataDeviceManager = globals.bind(&qh, 1..=3, ()).ok()?;
     let seat: WlSeat = globals.bind(&qh, 1..=1, ()).ok()?;
-    manager.get_data_device(&seat, &qh, ());
+    let device = manager.get_data_device(&seat, &qh, ());
     connection.flush().ok()?;
     Some(Receiver {
+        clipboard: selection::Clipboard::new(manager, device, qh, connection.clone()),
         display,
         connection,
         queue,
@@ -70,6 +75,7 @@ fn listen(
 }
 
 pub struct Listener {
+    clipboard: selection::Clipboard,
     paths: mpsc::Receiver<Vec<PathBuf>>,
     stop: channel::Sender<()>,
     worker: Option<thread::JoinHandle<()>>,
@@ -80,17 +86,21 @@ impl Receiver {
     pub fn attach(self, ctx: egui::Context) -> Listener {
         let (send, paths) = mpsc::channel();
         let (stop, shutdown) = channel::channel();
+        let clipboard = self.clipboard.clone();
         let worker = thread::spawn(move || {
             let mut state = State {
                 send,
                 ctx,
                 drag: None,
+                input: selection::Input::default(),
+                clipboard,
             };
             if let Err(error) = state.run(self.connection, self.queue, shutdown) {
                 eprintln!("Wayland drop handling stopped: {error}");
             }
         });
         Listener {
+            clipboard: self.clipboard,
             paths,
             stop,
             worker: Some(worker),
@@ -119,6 +129,8 @@ impl Drop for Listener {
 }
 
 struct State {
+    input: selection::Input,
+    clipboard: selection::Clipboard,
     send: mpsc::Sender<Vec<PathBuf>>,
     ctx: egui::Context,
     drag: Option<WlDataOffer>,
@@ -141,7 +153,6 @@ impl State {
     }
 }
 
-delegate_noop!(State: ignore WlSeat);
 delegate_noop!(State: WlDataDeviceManager);
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
     fn event(
@@ -200,7 +211,12 @@ impl Dispatch<WlDataDevice, ()> for State {
     ) {
         use wl_data_device::Event;
         match event {
-            Event::Selection { id: Some(offer) } => offer.destroy(),
+            Event::Selection { id } => {
+                state.clipboard.changed();
+                if let Some(offer) = id {
+                    offer.destroy();
+                }
+            }
             Event::Enter {
                 id: Some(offer),
                 serial,

@@ -166,7 +166,7 @@ impl Hud {
                                 }
                                 if let Some(path) = clipboard {
                                     if response.clicked() {
-                                        ctx.copy_text(path.to_owned());
+                                        crate::clipboard::copy_text(ctx, path.to_owned());
                                     }
                                     response.surrender_focus();
                                 }
@@ -282,6 +282,7 @@ mod tests {
 
     #[test]
     fn hud_wraps_at_window_corner_and_copies_without_changing_view() {
+        let _guard = crate::clipboard::COPY_TEST.lock().unwrap();
         let path = "/Volumes/Pictures/album of summer images/averylongdirectorysegmentwithoutanyspacesthatmustwrapinsidethedesktopwindow/another even longer nested folder/été avec des amis.png";
         let info = ImageMetadata {
             absolute_path: Some(path.into()),

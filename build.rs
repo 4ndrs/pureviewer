@@ -12,6 +12,10 @@ fn main() {
     let source = match std::env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
         "macos" => {
             println!("cargo:rerun-if-changed=src/finder.m");
+            println!("cargo:rerun-if-changed=src/clipboard.m");
+            cc::Build::new()
+                .file("src/clipboard.m")
+                .compile("clipboard");
             cc::Build::new().file("src/finder.m").compile("finder");
             for framework in ["AppKit", "ImageIO", "CoreGraphics", "CoreFoundation"] {
                 println!("cargo:rustc-link-lib=framework={framework}");
