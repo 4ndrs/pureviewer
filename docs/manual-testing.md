@@ -253,6 +253,25 @@ for release-candidate results.
    fixture repeated 80,000 times, run
    `cargo test --bin pureviewer measure_scrollbar_scrub -- --ignored --nocapture`.
 
+## Drag a thumbnail to another app
+
+1. On macOS and native Wayland, use synthetic static and animated images
+   with spaces, non-ASCII characters, `%` and `#` in the names. Include a
+   mounted share. Record names, sizes and SHA-256 digests before testing.
+2. Scroll the grid so a row is partly visible. Leave another cell selected.
+   Drag from the partial row across other cells into an offline Firefox
+   drop page that prevents navigation and reports file count, name, size
+   and SHA-256 from the dropped bytes without uploading them. Expect one
+   original file matching all recorded values. Repeat in a file manager
+   with an empty scratch destination. Compare the copy and original.
+3. Try Escape, a rejecting target, a drop back into PureViewer and a file
+   removed after discovery. Check the original collection, selection and
+   scroll position stay unchanged. Repeat a drag, click to open a cell,
+   then drop an external file into PureViewer to check input recovery.
+4. Repeat with a Finder-created window on macOS and a tiled window on
+   Wayland. Check [window movement and menu dismissal](#thumbnail-gallery)
+   after cancellation and after a successful drop.
+
 ## Window, zoom, and context menu
 
 1. Open a bright, opaque image against a dark desktop. Compare initial

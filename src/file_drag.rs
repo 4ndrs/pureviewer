@@ -1,0 +1,102 @@
+use eframe::egui;
+use std::path::{Path, PathBuf};
+
+#[derive(Default)]
+pub struct Source {
+    #[cfg(target_os = "linux")]
+    pub wayland: Option<crate::wayland::Outbound>,
+    #[cfg(test)]
+    pub offered: Vec<PathBuf>,
+    #[cfg(test)]
+    pub accept: bool,
+}
+
+pub struct File {
+    path: PathBuf,
+    token: u64,
+}
+
+impl Source {
+    pub fn press(
+        &self,
+        path: &Path,
+        pos: egui::Pos2,
+        viewport: &egui::ViewportInfo,
+    ) -> Option<File> {
+        #[cfg(target_os = "macos")]
+        let token = if cfg!(test) {
+            1
+        } else {
+            let origin = viewport.outer_rect?.min;
+            // SAFETY: native UI thread, returning only a generation number.
+            unsafe {
+                pureviewer_drag_press(pos.x.into(), pos.y.into(), origin.x.into(), origin.y.into())
+            }
+        };
+        #[cfg(target_os = "linux")]
+        let token = {
+            let _ = viewport;
+            if cfg!(test) {
+                1
+            } else {
+                self.wayland.as_ref()?.press(pos)?
+            }
+        };
+        (token != 0).then(|| File {
+            path: path.to_owned(),
+            token,
+        })
+    }
+
+    pub fn start(&mut self, ctx: &egui::Context, file: File) {
+        let Ok(path) = std::path::absolute(file.path) else {
+            return;
+        };
+        // URL receivers can collapse ".." across a symlink and read a
+        // different file. Resolving symlinks here could block on a mount.
+        if path
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+        {
+            return;
+        }
+        #[cfg(test)]
+        self.offered.push(path.clone());
+        #[cfg(target_os = "linux")]
+        let started = self
+            .wayland
+            .as_mut()
+            .is_some_and(|drag| drag.start(file.token, &path));
+        #[cfg(target_os = "macos")]
+        let started = if !cfg!(test) {
+            use std::{ffi::CString, os::unix::ffi::OsStrExt};
+            let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
+                return;
+            };
+            // SAFETY: main thread. The bridge constructs its own URL during the call.
+            unsafe { pureviewer_start_drag(file.token, path.as_ptr()) }
+        } else {
+            false
+        };
+        #[cfg(test)]
+        let started = started || self.accept;
+        if started {
+            // The system can consume mouse-up. Forget the held button without
+            // manufacturing a click or release in the gallery.
+            ctx.input_mut(|input| input.pointer = Default::default());
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+unsafe extern "C" {
+    fn pureviewer_install_drag();
+    fn pureviewer_drag_press(x: f64, y: f64, left: f64, top: f64) -> u64;
+    fn pureviewer_start_drag(token: u64, path: *const std::ffi::c_char) -> bool;
+}
+
+#[cfg(target_os = "macos")]
+pub fn install() {
+    // SAFETY: called once by the native app creator on the main thread.
+    unsafe { pureviewer_install_drag() };
+}

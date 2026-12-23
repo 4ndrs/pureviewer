@@ -223,6 +223,12 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   thumb or click the track to jump through rows without changing the
   current image. The scrollbar fades after a pause and disappears when
   all rows fit.
+- Left-drag a thumbnail into another app that accepts files, such as a
+  Firefox upload area. The app receives a reference to the original file,
+  including animation, even if another cell has the outline. PureViewer
+  offers one file for copying and leaves the grid and selection in place.
+  The destination decides whether it can read or upload the file.
+  You can cancel with Escape where supported.
 - Left-drag empty space around, between or below thumbnails to move the
   gallery window. To start over a thumbnail, hold
   Command on macOS or Alt on Linux while starting the drag.

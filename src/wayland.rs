@@ -30,9 +30,13 @@ use winit::{
     raw_window_handle::{HasDisplayHandle, RawDisplayHandle},
 };
 
+mod outbound;
+pub use outbound::Outbound;
+
 const MIME: &str = "text/uri-list";
 
 pub struct Receiver {
+    pub outbound: Option<Outbound>,
     queue: EventQueue<State>,
     connection: Connection,
     display: OwnedDisplayHandle,
@@ -59,10 +63,18 @@ fn listen(
 ) -> Option<Receiver> {
     let qh = queue.handle();
     let manager: WlDataDeviceManager = globals.bind(&qh, 1..=3, ()).ok()?;
-    let seat: WlSeat = globals.bind(&qh, 1..=1, ()).ok()?;
-    manager.get_data_device(&seat, &qh, ());
+    let outbound = if manager.version() >= 3 {
+        Outbound::bind(&connection, globals, manager.clone(), qh.clone())
+    } else {
+        None
+    };
+    if outbound.is_none() {
+        let seat: WlSeat = globals.bind(&qh, 1..=1, ()).ok()?;
+        manager.get_data_device(&seat, &qh, ());
+    }
     connection.flush().ok()?;
     Some(Receiver {
+        outbound,
         display,
         connection,
         queue,
@@ -158,6 +170,7 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
 #[derive(Clone, Copy, Default)]
 struct Offer {
     files: bool,
+    own: bool,
     supports_copy: Option<bool>,
     action: Option<WEnum<DndAction>>,
 }
@@ -173,7 +186,10 @@ impl Dispatch<WlDataOffer, Mutex<Offer>> for State {
     ) {
         let mut offer = data.lock().unwrap();
         match event {
-            wl_data_offer::Event::Offer { mime_type } => offer.files |= mime_type == MIME,
+            wl_data_offer::Event::Offer { mime_type } => {
+                offer.files |= mime_type == MIME;
+                offer.own |= mime_type == outbound::marker();
+            }
             wl_data_offer::Event::SourceActions { source_actions } => {
                 offer.supports_copy = Some(
                     matches!(source_actions, WEnum::Value(actions) if actions.contains(DndAction::Copy)),
@@ -207,7 +223,7 @@ impl Dispatch<WlDataDevice, ()> for State {
                 ..
             } => {
                 let mut data = offer.data::<Mutex<Offer>>().unwrap().lock().unwrap();
-                if !data.files || data.supports_copy == Some(false) {
+                if data.own || !data.files || data.supports_copy == Some(false) {
                     offer.accept(serial, None);
                     offer.destroy();
                     return;

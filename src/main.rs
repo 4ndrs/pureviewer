@@ -1,6 +1,7 @@
 mod animation;
 mod background;
 mod empty;
+mod file_drag;
 mod file_info;
 #[cfg(target_os = "macos")]
 mod finder;
@@ -207,10 +208,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(target_os = "linux")]
         {
             viewer.tiling = hyprland::Tiling::start();
-            viewer.drops = drops.map(|listener| listener.attach(cc.egui_ctx.clone()));
+            viewer.drops = drops.map(|mut listener| {
+                viewer.gallery.drag.wayland = listener.outbound.take();
+                listener.attach(cc.egui_ctx.clone())
+            });
         }
         #[cfg(target_os = "macos")]
         {
+            file_drag::install();
             finder::attach(&cc.egui_ctx);
             Ok(Box::new(macos::Windows::new(
                 viewer,
@@ -279,11 +284,12 @@ impl ViewerConfig {
 
 struct Viewer {
     startup: Option<OpenPaths>,
+    // Drop the gallery's Wayland pointer queue before the listener's display handle.
+    gallery: gallery::Gallery,
     #[cfg(target_os = "linux")]
     drops: Option<wayland::Listener>,
     #[cfg(target_os = "linux")]
     tiling: hyprland::Tiling,
-    gallery: gallery::Gallery,
     menu: menu::Menu,
     session: Result<Option<session::Session>, loading::LoadError>,
     opening: opening::Opening,
@@ -327,7 +333,12 @@ impl eframe::App for Viewer {
 impl Viewer {
     fn draw(&mut self, ui: &mut egui::Ui, frame: Option<&mut eframe::Frame>) {
         #[cfg(target_os = "linux")]
-        let tiled = self.tiling.is_tiled();
+        let tiled = {
+            if let (Some(drag), Some(frame)) = (&mut self.gallery.drag.wayland, frame.as_deref()) {
+                drag.update(frame, ui.ctx());
+            }
+            self.tiling.is_tiled()
+        };
         #[cfg(not(target_os = "linux"))]
         let tiled = false;
         self.draw_with_tiling(ui, frame, tiled);
