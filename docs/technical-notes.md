@@ -260,6 +260,16 @@ the unbundled executable as `pureviewer` through NSWorkspace while the
 app menu uses PureViewer. On Wayland, the app requests an undecorated
 window and uses the app ID `pureviewer`.
 
+### Wayland frame pacing
+
+A compositor can withhold frame callbacks while a window is hidden.
+Waiting for the next frame inside a buffer swap can then prevent the
+viewer from answering compositor pings. With Glow on Wayland,
+[eframe 0.37](https://github.com/emilk/egui/pull/8631) requests a
+nonblocking swap. When the driver honors the request, the event loop can
+process window events while winit waits for the compositor's frame
+callback to schedule the next redraw.
+
 ### Hyprland window movement
 
 Hyprland can report tiled Wayland edges even for floating windows.

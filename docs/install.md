@@ -2,7 +2,7 @@
 
 ## Build from source
 
-Install a current stable Rust toolchain and a C compiler.
+Install Rust 1.95 or newer and a C compiler.
 
 - On macOS, install the Xcode Command Line Tools for the compiler and SDK.
   HEIC decoding uses the system Image I/O framework.
