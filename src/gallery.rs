@@ -150,6 +150,10 @@ impl Gallery {
 
     fn progress(ctx: &egui::Context, count: usize, cue: &str) {
         let noun = if count == 1 { "image" } else { "images" };
+        Self::overlay(ctx, format!("{cue} {count} {noun}"));
+    }
+
+    fn overlay(ctx: &egui::Context, text: String) {
         let window = ctx.content_rect();
         let painter = ctx
             .layer_painter(egui::LayerId::background())
@@ -157,7 +161,7 @@ impl Gallery {
         let frame = crate::file_info::overlay_frame().inner_margin(egui::Margin::symmetric(8, 5));
         let available = window.shrink(8.) - frame.total_margin();
         let label = painter.layout(
-            format!("{cue} {count} {noun}"),
+            text,
             egui::FontId::proportional(14.),
             Color32::WHITE,
             available.width().max(1.),
@@ -467,6 +471,10 @@ impl Gallery {
                 .unwrap_or("Loading…");
             Self::progress(ctx, session.image_count(), cue);
         }
+    }
+
+    pub fn position(ctx: &egui::Context, session: &Session) {
+        Self::overlay(ctx, format!("{} of {}", session.index() + 1, session.len()));
     }
 }
 

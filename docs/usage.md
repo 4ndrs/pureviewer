@@ -183,6 +183,15 @@ The count floats over the thumbnails. Click or scroll through it as usual.
 When loading ends, the count disappears without moving the grid. Replacing
 the selection also clears the count.
 
+With **Show File Info** enabled, the gallery shows the highlighted cell’s
+position in the current order, such as **18 of 120**. Repeated paths and
+unavailable thumbnails each occupy a position. During discovery the gallery
+shows only the loading count and ignores `i`. The position appears
+automatically when discovery finishes.
+
+Press `i` after discovery in the gallery or in image view to toggle the
+same saved [Show File Info setting](#file-information).
+
 ![A translucent loading count floats over the first of eight thumbnails](../assets/Loading.webp)
 
 _In Original order, the gallery can display thumbnails while discovery continues._

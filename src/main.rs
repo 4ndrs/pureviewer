@@ -463,6 +463,8 @@ impl Viewer {
             }
         }
 
+        // Input queued while loading still belongs to discovery on its final frame.
+        let was_discovering = self.stdin.is_some() || self.opening.started_at().is_some();
         let mut requested_at = self.opening.started_at().filter(|_| self.initial_load);
         let mut appended = false;
         if let Some(stdin) = &mut self.stdin {
@@ -569,13 +571,22 @@ impl Viewer {
         }
         if self.gallery.visible {
             self.loader.poll(ctx, Instant::now());
+            let menu_active = menu_was_open || self.menu.is_open();
             self.gallery.draw(
                 ctx,
                 session,
                 self.loader.draining(),
                 discovering,
-                menu_was_open || self.menu.is_open(),
+                menu_active,
             );
+            if self.gallery.visible && !discovering {
+                if !was_discovering && !menu_active && menu::file_info_shortcut(ctx) {
+                    toggle_file_info(&mut self.show_file_info);
+                }
+                if self.show_file_info {
+                    gallery::Gallery::position(ctx, session);
+                }
+            }
             return;
         }
         let mut changed = std::mem::take(&mut self.initial_load);
