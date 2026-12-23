@@ -194,6 +194,11 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   outline. Click a cell or press Enter to open the full framing with normal
   image controls. A cross marks unavailable thumbnails. Open one to try
   the regular viewer, which may display a reduced image or an explanation.
+- Home and End select the first and last available cells in the current
+  order. End works while paths are still arriving. Page Up and Page Down
+  move by a screenful of rows without wrapping, keeping the column when
+  possible. On compact Mac keyboards, use Fn + Left or Right for Home or
+  End and Fn + Up or Down for Page Up or Page Down.
 - If an uncropped thumbnail is ready, you can zoom and pan the preview
   while the image opens. After 150 ms, a small loading message appears
   in the top left until the image opens or fails. Only a completed image
