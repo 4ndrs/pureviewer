@@ -1,6 +1,9 @@
 //! Share the drop listener's seat and regular data device. No data-control
 //! extension, X11 fallback or separate connection is needed.
-use super::{Listener, State};
+use super::{
+    Listener, State,
+    input::{Device, Serial, Serials, update_device},
+};
 use crate::clipboard::Png;
 use std::{
     os::fd::OwnedFd,
@@ -11,7 +14,7 @@ use std::{
     time::{Duration, Instant},
 };
 use wayland_client::{
-    Connection, Dispatch, QueueHandle, WEnum,
+    Connection, Dispatch, Proxy, QueueHandle, WEnum,
     protocol::{
         wl_data_device::WlDataDevice,
         wl_data_device_manager::WlDataDeviceManager,
@@ -29,7 +32,7 @@ struct Activation {
     // Compositors can silently ignore stale serials without ever sending
     // cancelled. Only our latest submitted source retains clipboard bytes.
     active: Option<(WlDataSource, Arc<Png>)>,
-    serial: Option<u32>,
+    serials: Serials,
     generation: u64,
 }
 
@@ -66,7 +69,7 @@ impl Clipboard {
 pub struct Selection {
     clipboard: Clipboard,
     generation: u64,
-    serial: u32,
+    serial: Serial,
 }
 
 impl Listener {
@@ -78,7 +81,7 @@ impl Listener {
         Some(Selection {
             clipboard: self.clipboard.clone(),
             generation: current.generation,
-            serial: current.serial?,
+            serial: current.serials.latest?,
         })
     }
 }
@@ -87,12 +90,12 @@ impl Selection {
     pub fn publish(&self, png: Png) -> bool {
         let c = &self.clipboard;
         let mut current = c.activation.lock().unwrap();
-        if self.generation != current.generation {
+        if self.generation != current.generation || !current.serials.valid(self.serial) {
             return false;
         }
         let source = c.manager.create_data_source(&c.queue, ());
         source.offer(PNG.into());
-        c.device.set_selection(Some(&source), self.serial);
+        c.device.set_selection(Some(&source), self.serial.value);
         if c.connection.flush().is_err() {
             source.destroy();
             return false;
@@ -110,28 +113,47 @@ pub(super) struct Input {
     keyboard: Option<WlKeyboard>,
 }
 
+// wl_pointer.release and wl_keyboard.release were added in version 3.
+// Older compositors only support local proxy destruction.
+fn retire<T: Proxy>(connection: &Connection, device: T, release: impl FnOnce(&T)) {
+    if device.version() >= 3 {
+        release(&device);
+    } else {
+        let _ = connection.backend().destroy_object(&device.id());
+    }
+}
+
 impl Dispatch<WlSeat, ()> for State {
     fn event(
         state: &mut Self,
         seat: &WlSeat,
         event: wl_seat::Event,
         _: &(),
-        _: &Connection,
+        connection: &Connection,
         qh: &QueueHandle<Self>,
     ) {
-        if let wl_seat::Event::Capabilities {
+        let wl_seat::Event::Capabilities {
             capabilities: WEnum::Value(capabilities),
         } = event
-        {
-            if capabilities.contains(wl_seat::Capability::Pointer) && state.input.pointer.is_none()
-            {
-                state.input.pointer = Some(seat.get_pointer(qh, ()));
-            }
-            if capabilities.contains(wl_seat::Capability::Keyboard)
-                && state.input.keyboard.is_none()
-            {
-                state.input.keyboard = Some(seat.get_keyboard(qh, ()));
-            }
+        else {
+            return;
+        };
+        let mut current = state.clipboard.activation.lock().unwrap();
+        if let Some(pointer) = update_device(
+            &mut state.input.pointer,
+            capabilities.contains(wl_seat::Capability::Pointer),
+            || seat.get_pointer(qh, ()),
+        ) {
+            current.serials.disconnect(Device::Pointer);
+            retire(connection, pointer, WlPointer::release);
+        }
+        if let Some(keyboard) = update_device(
+            &mut state.input.keyboard,
+            capabilities.contains(wl_seat::Capability::Keyboard),
+            || seat.get_keyboard(qh, ()),
+        ) {
+            current.serials.disconnect(Device::Keyboard);
+            retire(connection, keyboard, WlKeyboard::release);
         }
     }
 }
@@ -139,14 +161,22 @@ impl Dispatch<WlSeat, ()> for State {
 impl Dispatch<WlPointer, ()> for State {
     fn event(
         state: &mut Self,
-        _: &WlPointer,
+        pointer: &WlPointer,
         event: wl_pointer::Event,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_pointer::Event::Button { serial, .. } = event {
-            state.clipboard.activation.lock().unwrap().serial = Some(serial);
+        if Some(pointer) == state.input.pointer.as_ref()
+            && let wl_pointer::Event::Button { serial, .. } = event
+        {
+            state
+                .clipboard
+                .activation
+                .lock()
+                .unwrap()
+                .serials
+                .record(Device::Pointer, serial);
         }
     }
 }
@@ -154,17 +184,22 @@ impl Dispatch<WlPointer, ()> for State {
 impl Dispatch<WlKeyboard, ()> for State {
     fn event(
         state: &mut Self,
-        _: &WlKeyboard,
+        keyboard: &WlKeyboard,
         event: wl_keyboard::Event,
         _: &(),
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
+        if Some(keyboard) != state.input.keyboard.as_ref() {
+            return;
+        }
         let mut current = state.clipboard.activation.lock().unwrap();
         match event {
-            wl_keyboard::Event::Key { serial, .. } => current.serial = Some(serial),
+            wl_keyboard::Event::Key { serial, .. } => {
+                current.serials.record(Device::Keyboard, serial)
+            }
             wl_keyboard::Event::Leave { .. } => {
-                current.serial = None;
+                current.serials.latest = None;
                 current.generation += 1;
             }
             _ => {}

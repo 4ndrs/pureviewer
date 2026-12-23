@@ -30,6 +30,7 @@ use winit::{
     raw_window_handle::{HasDisplayHandle, RawDisplayHandle},
 };
 
+mod input;
 mod selection;
 pub use selection::Selection;
 
@@ -63,7 +64,7 @@ fn listen(
 ) -> Option<Receiver> {
     let qh = queue.handle();
     let manager: WlDataDeviceManager = globals.bind(&qh, 1..=3, ()).ok()?;
-    let seat: WlSeat = globals.bind(&qh, 1..=1, ()).ok()?;
+    let seat: WlSeat = globals.bind(&qh, 1..=3, ()).ok()?;
     let device = manager.get_data_device(&seat, &qh, ());
     connection.flush().ok()?;
     Some(Receiver {

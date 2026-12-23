@@ -422,7 +422,9 @@ receiving app versions.
    During a slow copy, try a newer copy, a path copy, focus loss and a file
    drop separately. A late result must never overwrite a newer copy.
 5. Check paste after closing one window and after exit. On Wayland compare
-   runs with and without a clipboard manager. Verify that dragging files
+   runs with and without a clipboard manager. Disconnect and reconnect
+   the seat’s last pointer or keyboard while the viewer stays open. Repeat
+   the copy with that device and paste twice. Verify that dragging files
    into the viewer still opens them. See [clipboard limits](technical-notes.md#image-clipboard).
 
 ## Rotate the current image
