@@ -794,6 +794,7 @@ fn gallery_page(ctx: &egui::Context, v: &mut Viewer, pages: f32) -> egui::FullOu
 }
 
 mod preview;
+mod scrollbar;
 
 fn wait_for_gallery_texture(ctx: &egui::Context, v: &mut Viewer, edge: usize) -> egui::TextureId {
     let deadline = Instant::now() + std::time::Duration::from_secs(3);

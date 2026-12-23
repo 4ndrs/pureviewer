@@ -54,6 +54,7 @@ pub struct Gallery {
     offset: f32,
     viewport: Vec2,
     pressed_cell: Option<CellPress>,
+    scrollbar: ScrollState,
 }
 
 impl Gallery {
@@ -83,6 +84,7 @@ impl Gallery {
             offset: 0.,
             viewport: Vec2::ZERO,
             pressed_cell: None,
+            scrollbar: ScrollState::default(),
         }
     }
 
@@ -157,6 +159,8 @@ impl Gallery {
     }
 
     pub fn close(&mut self, ctx: &egui::Context) {
+        self.scrollbar = ScrollState::default();
+        self.pressed_cell = None;
         self.was_empty = false;
         self.visible = false;
         self.tiles.keep(ctx, 0..0);
@@ -221,21 +225,7 @@ impl Gallery {
         self.viewport = window.size();
         ctx.input(|i| {
             for event in &i.events {
-                // Applying egui's smoothed remainder on later frames would move
-                // a selection just revealed by keyboard navigation or resize.
-                if let Event::MouseWheel {
-                    unit,
-                    delta,
-                    modifiers,
-                } = event
-                    && !modifiers.command
-                {
-                    self.offset -= delta.y
-                        * match unit {
-                            egui::MouseWheelUnit::Point => 1.,
-                            egui::MouseWheelUnit::Line => 48.,
-                            egui::MouseWheelUnit::Page => window.height(),
-                        };
+                if matches!(event, Event::MouseWheel { modifiers, .. } if !modifiers.command) {
                     reveal = false;
                 }
                 if let Event::Key {
@@ -284,49 +274,79 @@ impl Gallery {
         reveal
     }
 
-    fn click(
+    fn pointer_input(
         &mut self,
         ctx: &egui::Context,
-        cell_at: impl Fn(egui::Pos2) -> Option<usize>,
+        bar: &Scrollbar,
+        reveal: bool,
+        allow_click: bool,
+        cell_at: impl Fn(egui::Pos2, f32) -> Option<usize>,
     ) -> Option<usize> {
         // A frame can contain several releases. Apply egui's click limits to
         // each gesture since primary_clicked() describes the whole frame.
         let limits = ctx.options(|o| o.input_options);
         let mut start_drag = false;
         let click = ctx.input(|input| {
-            // The grid already reflects all wheel events in this frame.
-            // Earlier presses cannot safely target that layout.
-            let events = match input
+            // Wheel input invalidates cell targets, but a scrollbar gesture
+            // can start before the last wheel event in the same frame.
+            let last_wheel = input
                 .events
                 .iter()
-                .rposition(|e| matches!(e, Event::MouseWheel { .. }))
-            {
-                Some(wheel) => {
-                    self.pressed_cell = None;
-                    &input.events[wheel + 1..]
-                }
-                None => &input.events[..],
-            };
-            for event in events {
+                .rposition(|e| matches!(e, Event::MouseWheel { .. }));
+            if last_wheel.is_some() {
+                self.pressed_cell = None;
+            }
+            for (index, event) in input.events.iter().enumerate() {
                 match *event {
+                    // Apply raw deltas in pointer order unless keyboard reveal
+                    // or a captured thumb owns the offset.
+                    Event::MouseWheel {
+                        unit,
+                        delta,
+                        modifiers,
+                    } if !reveal && !modifiers.command && self.scrollbar.grab.is_none() => {
+                        let scale = match unit {
+                            egui::MouseWheelUnit::Point => 1.,
+                            egui::MouseWheelUnit::Line => 48.,
+                            egui::MouseWheelUnit::Page => bar.track.height(),
+                        };
+                        self.offset = (self.offset - delta.y * scale).clamp(0., bar.max_offset);
+                    }
+                    _ if !allow_click => continue,
                     Event::PointerButton {
                         button: egui::PointerButton::Primary,
                         pressed: true,
                         modifiers,
                         pos,
                     } => {
+                        if bar.contains(pos) {
+                            self.pressed_cell = None;
+                            start_drag = false;
+                            self.offset = self.scrollbar.press(bar, pos.y, self.offset, input.time);
+                            continue;
+                        }
+                        if last_wheel.is_some_and(|wheel| index < wheel) {
+                            continue;
+                        }
                         let modified = if cfg!(target_os = "macos") {
                             modifiers.mac_cmd
                         } else {
                             modifiers.alt
                         };
                         self.pressed_cell =
-                            cell_at(pos).filter(|_| !modified).map(|index| CellPress {
-                                index,
-                                origin: pos,
-                                time: input.time,
-                            });
+                            cell_at(pos, self.offset)
+                                .filter(|_| !modified)
+                                .map(|index| CellPress {
+                                    index,
+                                    origin: pos,
+                                    time: input.time,
+                                });
                         start_drag = self.pressed_cell.is_none();
+                    }
+                    Event::PointerGone | Event::WindowFocused(false) => {
+                        self.scrollbar.grab = None;
+                        self.pressed_cell = None;
+                        start_drag = false;
                     }
                     Event::PointerMoved(pos)
                         if self
@@ -344,16 +364,24 @@ impl Gallery {
                     } => {
                         // Native commands run after the whole input batch.
                         start_drag = false;
+                        if let Some(grab) = self.scrollbar.grab.take() {
+                            self.offset = bar.offset(pos.y, grab);
+                            continue;
+                        }
                         if let Some(press) = self.pressed_cell.take()
                             && input.time - press.time <= limits.max_click_duration
                             && press.origin.distance(pos) <= limits.max_click_dist
-                            && cell_at(pos) == Some(press.index)
+                            && cell_at(pos, self.offset) == Some(press.index)
                         {
                             return Some(press.index);
                         }
                     }
                     _ => {}
                 }
+            }
+            if let (Some(grab), Some(pos)) = (self.scrollbar.grab, input.pointer.latest_pos()) {
+                // Recompute even with a stationary pointer as new rows arrive.
+                self.offset = bar.offset(pos.y, grab);
             }
             None
         });
@@ -371,6 +399,7 @@ impl Gallery {
         discovering: bool,
         menu_active: bool,
     ) {
+        let old_offset = self.offset;
         self.resize(ctx);
         let window = ctx.content_rect();
         let grid = Grid::new(window, self.size);
@@ -379,34 +408,48 @@ impl Gallery {
             self.open_current(ctx, session);
             return;
         }
-        let visible = grid.rows(session, &mut self.offset, reveal);
-        let offset = self.offset;
+        let bar = Scrollbar::new(ctx, &grid, session.len());
+        grid.clamp_offset(session.index(), &mut self.offset, reveal, bar.max_offset);
         // A click queued before the first cells arrived has no target.
         let was_empty = std::mem::take(&mut self.was_empty);
-        if menu_active || was_empty {
+        let allow_click = !menu_active && !was_empty;
+        if !allow_click {
             self.pressed_cell = None;
-        } else if let Some(n) = self.click(ctx, |pos| {
+            self.scrollbar.grab = None;
+        }
+        if let Some(n) = self.pointer_input(ctx, &bar, reveal, allow_click, |pos, offset| {
             if !window.contains(pos) {
                 return None;
             }
-            visible
-                .clone()
+            grid.rows(session.len(), offset)
                 .find(|&n| thumbnail_rect(grid.cell(n, offset)).contains(pos))
         }) {
             session.select(n);
             self.open_current(ctx, session);
             return;
         }
+        let visible = grid.rows(session.len(), self.offset);
         let pixels = (grid.edge * ctx.pixels_per_point()).ceil().clamp(1., 1024.) as u32;
 
+        let now = ctx.input(|i| i.time);
+        let moved = self.offset != old_offset;
+        let scrubbing = self.scrollbar.scrubbing(ctx, moved, now);
         self.tiles
-            .update(ctx, session, visible.clone(), pixels, draining);
+            .update(ctx, session, visible.clone(), pixels, draining, scrubbing);
         let painter = ctx
             .layer_painter(egui::LayerId::background())
             .with_clip_rect(window);
         for n in visible {
             self.tiles
                 .paint(&painter, grid.cell(n, self.offset), n, session.index() == n);
+        }
+        let expanded = self.scrollbar.grab.is_some()
+            || ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| bar.contains(p)));
+        if expanded || moved {
+            self.scrollbar.last_scroll = Some(now);
+        }
+        if let Some(last) = self.scrollbar.last_scroll {
+            bar.paint(ctx, &painter, self.offset, expanded, now - last);
         }
         if discovering {
             let cue = session
@@ -415,6 +458,135 @@ impl Gallery {
                 .unwrap_or("Loading…");
             Self::progress(ctx, session.image_count(), cue);
         }
+    }
+}
+
+#[derive(Default)]
+struct ScrollState {
+    grab: Option<f32>,
+    last_scroll: Option<f64>,
+    defer_until: f64,
+}
+
+impl ScrollState {
+    const SETTLE_SECONDS: f64 = 0.1;
+
+    fn press(&mut self, bar: &Scrollbar, y: f32, offset: f32, now: f64) -> f32 {
+        // Keep the grab point proportional across resizes. Track clicks center the thumb.
+        let fraction = (y - bar.top(offset)) / bar.length;
+        let grab = if (0.0..=1.0).contains(&fraction) {
+            fraction
+        } else {
+            0.5
+        };
+        self.grab = Some(grab);
+        self.defer_until = now + Self::SETTLE_SECONDS;
+        bar.offset(y, grab)
+    }
+
+    fn scrubbing(&mut self, ctx: &egui::Context, moved: bool, now: f64) -> bool {
+        if self.grab.is_none() {
+            return false;
+        }
+        if moved {
+            self.defer_until = now + Self::SETTLE_SECONDS;
+        }
+        if now >= self.defer_until {
+            return false;
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(self.defer_until - now));
+        true
+    }
+}
+
+struct Scrollbar {
+    track: Rect,
+    length: f32,
+    max_offset: f32,
+}
+
+impl Scrollbar {
+    fn new(ctx: &egui::Context, grid: &Grid, count: usize) -> Self {
+        let window = grid.window;
+        let height = window.height();
+        let content = count.div_ceil(grid.columns) as f32 * grid.edge;
+        let track = window.with_min_x(window.right() - ctx.style().spacing.scroll.bar_width);
+        Self {
+            track,
+            length: (height * height / content).max(32.).min(height * 0.95),
+            max_offset: (content - height).max(0.),
+        }
+    }
+
+    fn paint(
+        &self,
+        ctx: &egui::Context,
+        painter: &egui::Painter,
+        offset: f32,
+        expanded: bool,
+        age: f64,
+    ) {
+        if self.max_offset == 0. || age >= 2.5 {
+            return;
+        }
+        let style = ctx.style();
+        let scroll = style.spacing.scroll;
+        let visuals = &style.visuals;
+        let (width, color) = if expanded {
+            painter.rect_filled(
+                self.track,
+                0.,
+                visuals
+                    .extreme_bg_color
+                    .gamma_multiply(scroll.active_background_opacity),
+            );
+            (
+                scroll.bar_width,
+                visuals
+                    .widgets
+                    .hovered
+                    .fg_stroke
+                    .color
+                    .gamma_multiply(scroll.interact_handle_opacity),
+            )
+        } else {
+            if age < 2. {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(2. - age));
+            } else {
+                ctx.request_repaint();
+            }
+            let fade = ((2.5 - age) * 2.).min(1.) as f32;
+            (
+                scroll.floating_width,
+                visuals
+                    .widgets
+                    .inactive
+                    .fg_stroke
+                    .color
+                    .gamma_multiply(scroll.active_handle_opacity * fade),
+            )
+        };
+        let rect = Rect::from_min_size(
+            egui::pos2(self.track.right() - width, self.top(offset)),
+            egui::vec2(width, self.length),
+        );
+        painter.rect_filled(rect, visuals.widgets.hovered.corner_radius, color);
+    }
+
+    fn contains(&self, pos: egui::Pos2) -> bool {
+        self.max_offset > 0. && self.track.height() > 0. && self.track.contains(pos)
+    }
+
+    fn top(&self, offset: f32) -> f32 {
+        self.track.top() + offset / self.max_offset * (self.track.height() - self.length)
+    }
+
+    fn offset(&self, y: f32, grab: f32) -> f32 {
+        let travel = self.track.height() - self.length;
+        if travel <= 0. {
+            return 0.;
+        }
+        ((y - self.track.top() - self.length * grab) / travel).clamp(0., 1.) * self.max_offset
     }
 }
 
@@ -436,7 +608,7 @@ impl Grid {
             left,
         }
     }
-    fn rows(&self, session: &Session, scroll: &mut f32, reveal: bool) -> Range<usize> {
+    fn clamp_offset(&self, index: usize, scroll: &mut f32, reveal: bool, max_offset: f32) {
         let Self {
             window,
             columns,
@@ -444,17 +616,24 @@ impl Grid {
             ..
         } = *self;
         let mut offset = *scroll;
-        let count = session.len();
-        let rows = count.div_ceil(columns);
+
         if reveal {
-            let top = (session.index() / columns) as f32 * edge;
+            let top = (index / columns) as f32 * edge;
             let bottom_aligned = top + edge - window.height();
             offset = offset.clamp(top.min(bottom_aligned), top.max(bottom_aligned));
         }
-        offset = offset.clamp(0., (rows as f32 * edge - window.height()).max(0.));
+        *scroll = offset.clamp(0., max_offset);
+    }
+
+    fn rows(&self, count: usize, offset: f32) -> Range<usize> {
+        let Self {
+            window,
+            columns,
+            edge,
+            ..
+        } = *self;
         let start = (offset / edge).floor() as usize * columns;
         let end = (((offset + window.height()) / edge).ceil() as usize * columns).min(count);
-        *scroll = offset;
         start..end
     }
     fn cell(&self, n: usize, offset: f32) -> Rect {
@@ -653,6 +832,7 @@ impl Tiles {
         visible: Range<usize>,
         edge: u32,
         draining: bool,
+        scrubbing: bool,
     ) {
         let max_side = ctx.input(|i| i.max_texture_side);
         let edge = edge.min(max_side as u32);
@@ -667,6 +847,9 @@ impl Tiles {
             self.releases += 1;
         }
         self.draining = draining;
+        if scrubbing {
+            return;
+        }
         // A blocked read may hold a slot without holding any image memory.
         // Evict hidden textures immediately and retry once after retirement.
         if visible
