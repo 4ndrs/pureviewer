@@ -169,7 +169,7 @@ fn gallery_only_uploads_visible_cells_and_retains_the_oriented_selection() {
     assert!(!out.textures_delta.free.contains(&uploads[0]));
 }
 
-fn gallery_sort(ctx: &egui::Context, v: &mut Viewer, row: usize) {
+fn open_sort_submenu(ctx: &egui::Context, v: &mut Viewer) {
     let _ = ctx.run(
         egui::RawInput {
             events: vec![Event::PointerButton {
@@ -190,6 +190,10 @@ fn gallery_sort(ctx: &egui::Context, v: &mut Viewer, row: usize) {
         selected
     );
     draw(ctx, v, &[Key::ArrowRight]);
+}
+
+fn gallery_sort(ctx: &egui::Context, v: &mut Viewer, row: usize) {
+    open_sort_submenu(ctx, v);
     for _ in 0..row {
         draw(ctx, v, &[Key::ArrowDown]);
     }
@@ -519,6 +523,67 @@ fn gallery_and_viewer_can_reuse_a_tight_budget_after_texture_retirement() {
         }
         assert_eq!(uploads, vec![[edge; 2]; count]);
     }
+}
+
+#[test]
+fn escape_returns_to_the_current_occurrence_and_stops_in_the_gallery() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(
+        &ctx,
+        &mut v,
+        &[Key::G, Key::ArrowDown, Key::ArrowRight, Key::Enter],
+    );
+    assert!(!v.gallery.visible);
+    draw(&ctx, &mut v, &[Key::Escape]);
+    assert!(v.gallery.visible);
+    draw(&ctx, &mut v, &[Key::Escape]);
+    assert!(v.gallery.visible);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 3);
+    draw(&ctx, &mut v, &[Key::G]);
+    assert!(!v.gallery.visible);
+}
+
+#[test]
+fn holding_escape_dismisses_one_layer_at_a_time() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    open_sort_submenu(&ctx, &mut v);
+    let escape = |v: &mut Viewer, pressed| {
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .fullscreen = Some(true);
+        input.events.push(Event::Key {
+            key: Key::Escape,
+            pressed,
+            repeat: false,
+            physical_key: None,
+            modifiers: Default::default(),
+        });
+        let out = ctx.run(input, |ctx| v.draw(ctx, None));
+        out.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::Fullscreen(false))
+    };
+    assert!(!escape(&mut v, true));
+    assert!(v.menu.is_open());
+    assert!(!escape(&mut v, true));
+    assert!(v.menu.is_open());
+    assert!(!escape(&mut v, false));
+    assert!(!escape(&mut v, true));
+    assert!(!v.menu.is_open());
+    assert!(!escape(&mut v, false));
+    draw(&ctx, &mut v, &[Key::Enter]);
+    assert!(escape(&mut v, true));
+    assert!(!v.gallery.visible);
+    draw(&ctx, &mut v, &[Key::Escape]);
+    assert!(!v.gallery.visible);
+    draw(&ctx, &mut v, &[Key::Escape]);
+    assert!(v.gallery.visible);
 }
 
 #[test]
