@@ -54,9 +54,12 @@ for release-candidate results.
    Verify wraparound at both ends.
    Space, Backspace, and Enter with Shift, Control, Alt/Option, or
    Command held should leave the current image in place.
-2. Zoom and pan, then navigate and check that manual zoom and pan reset.
-   Press `0` and navigate again. Both images should fill as much of the
-   window as their aspect ratios allow.
+2. Use a collection with images whose fit and actual sizes differ. Verify
+   that it starts fitted. Zoom and pan, then navigate and check that the
+   next image is centered and fitted. Press `1`, zoom and pan again, then
+   navigate in both directions and wrap at either end. Each image should
+   open centered at actual size. Press `0` and navigate again. Each image
+   should fill as much of the window as its aspect ratio allows.
 3. In a separate window, run `cargo run -- tests/images/red.png`. Check
    that the navigation keys leave the image in place.
 4. Prepare a directory containing distinct `blue.png` and `green.png`
@@ -67,8 +70,8 @@ for release-candidate results.
 6. Manually zoom and pan the red image. Drop the directory by itself
    and check that the gallery opens with two cells. Press Enter. Either
    image can appear first at the initial zoom and position. Right should
-   advance to the other image. Press `0`, drop the yellow PNG alone,
-   and verify the new session returns to initial zoom. Right should leave
+   advance to the other image. Press `1`, drop the yellow PNG alone,
+   and verify the new session returns to Fit to Window. Right should leave
    the yellow image in place. Check window size and verify the source
    files are unchanged.
 7. Open `tests/images/corrupt.png` and drop the directory onto the error
@@ -264,7 +267,10 @@ for release-candidate results.
    high-DPI display. Check that a manual zoom level survives resizing
    and that `0` restores automatic fit. After zooming, toggle the gallery
    twice with `g` to check that zoom is preserved. Open the gallery again
-   and click the highlighted cell or press Enter to restore fit.
+   and click the highlighted cell or press Enter to restore fit. Press
+   `1`, zoom again, and repeat both gallery exits. Toggling back with
+   `g` should preserve the temporary zoom. Clicking or pressing Enter
+   on the same cell or a different cell should restore centered actual size.
 3. Drag when the image fits to move a floating window. Zoom until the
    image overflows and drag to pan. Check that panning stops before the
    image leaves view. Command-drag on macOS or Alt-drag on Wayland

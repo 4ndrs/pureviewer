@@ -38,6 +38,9 @@ pub struct View {
     window_drag: Option<egui::Modifiers>,
     pointer: Option<Pos2>,
     zoom: Zoom,
+    // Manual magnification is temporary. Only Fit and Actual Size select
+    // how the next image opens.
+    actual_size_on_navigation: bool,
     raster_edge: Option<f32>,
     // Image center relative to window center, in physical pixels.
     offset: Vec2,
@@ -57,16 +60,22 @@ impl View {
     }
 
     pub fn fit_to_window(&mut self) {
+        self.actual_size_on_navigation = false;
         self.zoom = Zoom::Fit;
     }
 
     pub fn actual_size(&mut self) {
+        self.actual_size_on_navigation = true;
         self.zoom = Zoom::Manual(1.);
         self.offset = Vec2::ZERO;
     }
 
     pub fn reset_for_image_change(&mut self) {
+        let actual_size = self.actual_size_on_navigation;
         *self = Self::default();
+        if actual_size {
+            self.actual_size();
+        }
     }
 
     pub fn take_window_drag(&mut self, tiled: bool) -> bool {

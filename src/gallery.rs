@@ -115,7 +115,7 @@ impl Gallery {
     }
 
     fn activate_thumbnail(&mut self, ctx: &egui::Context, session: &mut Session) {
-        session.view.fit_to_window();
+        session.view.reset_for_image_change();
         self.open_current(ctx, session);
     }
 

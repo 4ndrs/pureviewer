@@ -696,27 +696,30 @@ mod tests {
         }
     }
     #[test]
-    fn navigation_restores_fit_after_actual_size_and_manual_zoom() {
+    fn navigation_keeps_the_chosen_mode_but_discards_temporary_zoom() {
         use eframe::egui::{Event, Rect, pos2, vec2};
         let dir = Directory::new(&["a.png", "b.png"]);
         let mut session = Session::open(dir.0.clone()).unwrap();
         let window = Rect::from_min_size(pos2(0., 0.), vec2(100., 100.));
+        let show = |s: &mut Session, image| s.view.update(image, window, 2., &[]);
+        let portrait = vec2(20., 40.);
+        let landscape = vec2(40., 20.);
         session.view.actual_size();
         assert!(session.navigate(Key::ArrowRight));
-        let portrait = session.view.update(vec2(10., 20.), window, 1., &[]);
         assert_eq!(
-            portrait,
-            Rect::from_center_size(window.center(), vec2(50., 100.))
+            show(&mut session, portrait),
+            Rect::from_center_size(window.center(), vec2(10., 20.))
         );
         session
             .view
-            .update(vec2(10., 20.), window, 1., &[Event::Zoom(2.)]);
+            .update(portrait, window, 2., &[Event::Zoom(2.)]);
         assert!(session.navigate(Key::ArrowLeft));
-        let landscape = session.view.update(vec2(20., 10.), window, 1., &[]);
-        assert_eq!(
-            landscape,
-            Rect::from_center_size(window.center(), vec2(100., 50.))
-        );
+        assert_eq!(show(&mut session, landscape).size(), vec2(20., 10.));
+        session.view.fit_to_window();
+        assert!(session.navigate(Key::Enter));
+        assert_eq!(show(&mut session, portrait).size(), vec2(50., 100.));
+        assert!(session.navigate(Key::ArrowRight));
+        assert_eq!(show(&mut session, landscape).size(), vec2(100., 50.));
     }
 
     #[test]
@@ -756,6 +759,7 @@ mod tests {
 
         let image = vec2(200., 200.);
         let window = Rect::from_min_size(pos2(0., 0.), vec2(100., 100.));
+        directory.view.actual_size();
         let zoomed = directory.view.update(
             image,
             window,

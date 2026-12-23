@@ -60,8 +60,8 @@ them. This sequence can differ between launches.
 
 While viewing an image in a directory or selection, press unmodified
 Right or Enter to advance and Left to go back. Navigation wraps at either end. Space and Backspace leave the
-current image in place. Moving to a different image, including
-from the gallery, clears pan and restores Fit to Window.
+current image in place. Moving to a different image clears pan and
+restores the selected sizing mode, including when navigation wraps.
 
 Drop local files or directories onto the viewer to replace the session
 and return to Fit to Window. The window keeps its size. A multi-item
@@ -202,9 +202,9 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
 ```
 
 - Scroll with the mouse wheel or trackpad. Use the arrow keys to move the
-  outline. Click a cell or press Enter to open it in Fit to Window, even
-  for the current image. If you haven’t moved the selection, press `g`
-  to return with your previous zoom. A cross marks unavailable thumbnails. Open one to try
+  outline. Click a cell or press Enter to open it in the selected sizing
+  mode, even for the current image. If you haven’t moved the selection,
+  press `g` to return with your previous zoom. A cross marks unavailable thumbnails. Open one to try
   the regular viewer, which may display a reduced image or an explanation.
 - Home and End select the first and last available cells in the current
   order. End works while paths are still arriving. Page Up and Page Down
@@ -246,13 +246,15 @@ keeps the same image point centered where the pan limits allow.
 
 ## Inspect an image
 
-PureViewer starts in **Fit to Window**. As you resize the window
+Each new collection starts in **Fit to Window**. As you resize the window
 or enter fullscreen, the whole image grows or shrinks to fit, staying centered
 and preserving its aspect ratio.
 
-Press `1` for actual size or zoom manually to keep magnification fixed as
-the window changes size. The image recenters when it fits. Press `0` to
-restore Fit to Window.
+Press `1` to select **Actual Size**. It stays selected as you browse the
+collection until you press `0` to select **Fit to Window** again. Wheel,
+pinch, and keyboard zoom change only the current view. With actual size
+or manual zoom, magnification stays fixed as the window changes size.
+The image recenters when it fits.
 
 Transparent areas appear black by default. Recognized photo orientation is
 applied before sizing and fitting.

@@ -228,12 +228,19 @@ fn ready_small_image_or_failure_skips_preview_and_cue() {
 }
 
 #[test]
-fn activating_the_current_thumbnail_restores_fit() {
+fn activating_the_current_thumbnail_respects_actual_size() {
     for enter in [true, false] {
         let ctx = egui::Context::default();
         let mut v = viewer(&ctx, None);
         let mut session = session::Session::single_file("tests/images/corners-rotate.png".into());
         session.view.actual_size();
+        let zoomed = session.view.update(
+            egui::vec2(2., 3.),
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(256., 256.)),
+            1.,
+            &[Event::Zoom(2.)],
+        );
+        assert_eq!(zoomed.height(), 6.);
         v.session = Ok(Some(session));
         let (loader, _requests) = loader::controlled();
         v.loader = loader;
@@ -246,7 +253,7 @@ fn activating_the_current_thumbnail_restores_fit() {
         }
         assert!(!v.gallery.visible);
         let out = gallery_page(&ctx, &mut v, 0.);
-        assert_eq!(displayed_mesh(&out).unwrap().calc_bounds().height(), 256.);
+        assert_eq!(displayed_mesh(&out).unwrap().calc_bounds().height(), 3.);
     }
 }
 
