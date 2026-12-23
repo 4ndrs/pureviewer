@@ -127,21 +127,6 @@ fn wait_for_label(ctx: &egui::Context, v: &mut Viewer, expected: &str) {
     }
 }
 
-fn click(ctx: &egui::Context, v: &mut Viewer, y: f32) -> crate::test_ui::TestOutput {
-    let input = egui::RawInput {
-        events: [true, false]
-            .map(|pressed| Event::PointerButton {
-                pos: egui::pos2(45., y),
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: Default::default(),
-            })
-            .into(),
-        ..Default::default()
-    };
-    ctx.test_ui(input, |ui| v.draw(ui, None))
-}
-
 #[test]
 fn a_click_queued_on_an_empty_gallery_cannot_open_an_image_at_completion() {
     use std::io::Write;

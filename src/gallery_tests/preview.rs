@@ -151,7 +151,10 @@ fn repeated_paths_never_receive_an_obsolete_preview_or_completion() {
         let out = gallery_page(&ctx, &mut v, 0.);
         let mesh = displayed_mesh(&out).unwrap();
         assert_eq!(mesh.texture_id, id);
-        assert_eq!(mesh.calc_bounds().size(), egui::vec2(2., 3.));
+        let bounds = mesh.calc_bounds();
+        assert_eq!(bounds.center(), egui::pos2(128., 128.));
+        assert_eq!(bounds.height(), 256.);
+        assert!((bounds.width() - 170.667).abs() < 0.001);
         let (_, late) = requests.try_recv().unwrap();
         let mut input = egui::RawInput::default();
         if replace_session {
@@ -221,6 +224,36 @@ fn ready_small_image_or_failure_skips_preview_and_cue() {
         assert_eq!(v.loader.showing_image(), success);
         assert_eq!(v.loader.showing_error(), !success);
         assert!(displayed_mesh(&out).is_none_or(|mesh| mesh.texture_id != id));
+    }
+}
+
+#[test]
+fn activating_the_current_thumbnail_respects_actual_size() {
+    for enter in [true, false] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        let mut session = session::Session::single_file("tests/images/corners-rotate.png".into());
+        session.view.actual_size();
+        let zoomed = session.view.update(
+            egui::vec2(2., 3.),
+            egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(256., 256.)),
+            1.,
+            &[Event::Zoom(2.)],
+        );
+        assert_eq!(zoomed.height(), 6.);
+        v.session = Ok(Some(session));
+        let (loader, _requests) = loader::controlled();
+        v.loader = loader;
+        v.gallery.visible = true;
+        wait_for_gallery_texture(&ctx, &mut v, 2);
+        if enter {
+            draw(&ctx, &mut v, &[Key::Enter]);
+        } else {
+            let _ = click(&ctx, &mut v, 45.);
+        }
+        assert!(!v.gallery.visible);
+        let out = gallery_page(&ctx, &mut v, 0.);
+        assert_eq!(displayed_mesh(&out).unwrap().calc_bounds().height(), 3.);
     }
 }
 
@@ -393,4 +426,54 @@ fn gif_playback_waits_for_preview_memory_without_a_second_decode() {
     assert_eq!(v.loader.playing(), Some(true));
     assert!(!loading_cue(&admitted));
     assert_ne!(displayed_mesh(&admitted).unwrap().texture_id, id);
+}
+
+#[test]
+fn first_image_does_not_enlarge_to_fill_the_temporary_loading_window() {
+    for accepted in [true, false] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.session = Ok(Some(session::Session::single_file("wide.png".into())));
+        v.loader = loader::immediate(Ok((
+            egui::ColorImage::filled([320, 160], Color32::RED),
+            memory::Budget::new(1 << 20).reserve(320 * 160 * 4).unwrap(),
+            Default::default(),
+        )));
+        let mut frame = |size| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let root = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+            root.monitor_size = Some(egui::vec2(1512., 982.));
+            root.native_pixels_per_point = Some(2.);
+            ctx.test_ui(input, |ui| v.draw(ui, None))
+        };
+        let loading = egui::Vec2::from(LOADING_SIZE);
+        let actual = egui::vec2(160., 80.);
+        let first = frame(loading);
+        assert!(
+            first.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::InnerSize(actual))
+        );
+        assert_eq!(
+            displayed_mesh(&first).unwrap().calc_bounds(),
+            egui::Rect::from_center_size((loading * 0.5).to_pos2(), actual)
+        );
+        let next = frame(if accepted { actual } else { loading });
+        assert_eq!(
+            displayed_mesh(&next).unwrap().calc_bounds().size(),
+            if accepted {
+                actual
+            } else {
+                egui::vec2(480., 240.)
+            }
+        );
+        let enlarged = frame(egui::vec2(800., 500.));
+        assert_eq!(
+            displayed_mesh(&enlarged).unwrap().calc_bounds().size(),
+            egui::vec2(800., 400.)
+        );
+    }
 }

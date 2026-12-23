@@ -114,6 +114,11 @@ impl Gallery {
         !self.tiles.active.is_empty() || !self.tiles.retired.is_empty()
     }
 
+    fn activate_thumbnail(&mut self, ctx: &egui::Context, session: &mut Session) {
+        session.view.reset_for_image_change();
+        self.open_current(ctx, session);
+    }
+
     pub fn open_current(&mut self, ctx: &egui::Context, session: &Session) {
         self.tiles.poll(ctx);
         let index = session.index();
@@ -418,7 +423,7 @@ impl Gallery {
         let grid = Grid::new(window, self.size);
         let reveal = self.navigate(ctx, session, &grid);
         if !self.visible {
-            self.open_current(ctx, session);
+            self.activate_thumbnail(ctx, session);
             return;
         }
         let bar = Scrollbar::new(ctx, &grid, session.len());
@@ -438,7 +443,7 @@ impl Gallery {
                 .find(|&n| thumbnail_rect(grid.cell(n, offset)).contains(pos))
         }) {
             session.select(n);
-            self.open_current(ctx, session);
+            self.activate_thumbnail(ctx, session);
             return;
         }
         let visible = grid.rows(session.len(), self.offset);

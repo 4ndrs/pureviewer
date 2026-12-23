@@ -703,6 +703,8 @@ impl Viewer {
         };
         let refining = matches!(content, Content::Loading);
         let scale = ctx.pixels_per_point();
+        let window = ctx.content_rect();
+        let mut image_bounds = window;
         // Request once so later compositor and user resizes always win.
         if !self.requested_size
             && let Some(display) = ctx.input(|i| i.viewport().monitor_size)
@@ -710,10 +712,16 @@ impl Viewer {
             let size = view::initial_size(image.into(), scale, display.into());
             ctx.send_viewport_cmd(ViewportCommand::InnerSize(size.into()));
             self.requested_size = true;
+            // The resize takes effect after this frame. Avoid enlarging a small
+            // image into the loading window, then honor the actual window size
+            // even if the compositor declined the request.
+            let bounds = window.size().min(size.into());
+            if bounds != window.size() {
+                image_bounds = egui::Rect::from_center_size(window.center(), bounds);
+            }
         }
 
         painter.set(base, self.background.paint(ctx));
-        let window = ctx.content_rect();
         if self.show_file_info
             && let Some(info) = self.loader.file_info()
         {
@@ -724,7 +732,7 @@ impl Viewer {
         let target = ctx.input(|input| {
             session
                 .view
-                .update(rotation.size(image), window, scale, &input.events)
+                .update(rotation.size(image), image_bounds, scale, &input.events)
         });
         if session.view.take_window_drag(tiled) {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);

@@ -224,10 +224,9 @@ decoding, the viewer keeps the first frame and retries allocation on
 the next frame without restarting the load or its timer.
 The preview follows its occurrence across sort changes and clears on
 navigation, gallery reentry, session replacement or completion. Zoom
-adjusts only when the displayed raster dimensions change. Returning from
-the gallery to a reduced image keeps the previous framing. Initial sizing
-continues to follow window resizes up to the logical dimensions of the
-first image shown, even if the final raster contains fewer pixels.
+adjusts only when the displayed raster dimensions change. Pressing `g` to return
+to the same image preserves framing, including for a reduced image.
+Fit to Window follows the window size throughout the preview and final decode.
 
 Gallery cells use the requested physical edge and the shorter source dimension
 to choose a decode size before center cropping. For supported single-scan
@@ -253,6 +252,10 @@ selections and recursive launches open at the fallback size while discovery
 runs, including recursive launches where the sole input is a file. After the first successful decode, the viewer
 requests a size for the actual monitor when its size is known. The
 compositor controls the final size and may retain the initial one.
+While requesting a smaller window, PureViewer limits the first image frame
+to the requested dimensions so it does not flash larger in the loading window.
+Subsequent frames fit the actual window, even if the compositor declined
+the request.
 
 On macOS, AppKit clips the full-size window content at the native rounded
 corners. The window hides the title and window buttons. macOS can report
