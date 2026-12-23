@@ -239,7 +239,7 @@ impl Recent {
                             let name = entry.path.file_name().unwrap_or(entry.path.as_os_str());
                             let button = match &entry.image {
                                 Some((texture, _, _)) => {
-                                    let size = texture.size_vec2();
+                                    let size = texture.resolution_vec2();
                                     let size = size * (edge / size.x.max(size.y));
                                     egui::Button::image(egui::Image::new((texture.id(), size)))
                                         .min_size(egui::Vec2::splat(edge))

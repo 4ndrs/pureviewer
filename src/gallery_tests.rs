@@ -146,7 +146,7 @@ fn gallery_only_uploads_visible_cells_and_retains_the_oriented_selection() {
         let out = ctx.test_ui(input, |ui| v.draw(ui, None));
         uploads.extend(
             out.uploads()
-                .filter(|(_, d)| d.image.size() == [2, 3])
+                .filter(|(_, d)| d.image.resolution() == [2, 3])
                 .map(|(id, _)| id),
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
@@ -507,7 +507,7 @@ fn gallery_and_viewer_can_reuse_a_tight_budget_after_texture_retirement() {
         }
         let out = ctx.test_ui(input, |ui| v.draw(ui, None));
         out.uploads()
-            .map(|(_, d)| d.image.size())
+            .map(|(_, d)| d.image.resolution())
             .collect::<Vec<_>>()
     };
     for (toggle, edge, count) in [(false, 512, 1), (true, 256, 3), (true, 512, 1)] {
@@ -690,7 +690,10 @@ fn gallery_discards_a_pending_crop_when_the_user_scrolls_to_an_error() {
             },
             |ui| v.draw(ui, None),
         );
-        assert!(!out.uploads().any(|(_, delta)| delta.image.size() == [2, 3]));
+        assert!(
+            !out.uploads()
+                .any(|(_, delta)| delta.image.resolution() == [2, 3])
+        );
         if out
             .shapes
             .iter()
@@ -915,7 +918,10 @@ fn gallery_loads_other_visible_images_while_a_read_is_blocked() {
     let deadline = Instant::now() + std::time::Duration::from_secs(2);
     loop {
         let out = ctx.test_ui(Default::default(), |ui| v.draw(ui, None));
-        if out.uploads().any(|(_, delta)| delta.image.size() == [2, 3]) {
+        if out
+            .uploads()
+            .any(|(_, delta)| delta.image.resolution() == [2, 3])
+        {
             break;
         }
         assert!(
@@ -956,7 +962,7 @@ fn wait_for_gallery_texture(ctx: &egui::Context, v: &mut Viewer, edge: usize) ->
         let out = gallery_page(ctx, v, 0.);
         if let Some((id, _)) = out
             .uploads()
-            .find(|(_, d)| d.image.size().into_iter().min() == Some(edge))
+            .find(|(_, d)| d.image.resolution().into_iter().min() == Some(edge))
         {
             return id;
         }
@@ -1183,7 +1189,10 @@ fn gallery_repeated_blocked_path_cannot_fill_all_slots_across_replacement() {
             ..Default::default()
         };
         let out = ctx.test_ui(input, |ui| v.draw(ui, None));
-        if out.uploads().any(|(_, delta)| delta.image.size() == [2, 3]) {
+        if out
+            .uploads()
+            .any(|(_, delta)| delta.image.resolution() == [2, 3])
+        {
             break;
         }
         assert!(

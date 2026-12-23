@@ -78,7 +78,7 @@ fn apng_composites_partial_frames_and_honors_encoded_timing() {
         .enumerate()
         {
             let frame = stream.seek(Target::Index(index)).unwrap();
-            assert_eq!(frame.image.pixels, expected);
+            assert_eq!(frame.image.pixels(), expected);
             assert_eq!(
                 frame.delay,
                 Duration::from_millis(if index == 0 { 250 } else { 20 })
@@ -86,7 +86,7 @@ fn apng_composites_partial_frames_and_honors_encoded_timing() {
             assert_eq!(frame.last, index == 3);
         }
         assert_eq!(
-            stream.seek(Target::Index(0)).unwrap().image.pixels,
+            stream.seek(Target::Index(0)).unwrap().image.pixels(),
             [red, red]
         );
         cancelled.store(true, Ordering::Relaxed);
@@ -227,9 +227,9 @@ fn apng_uses_encoded_canvas_for_startup_thumbnail_and_replay_despite_exif_rotati
             .unwrap();
             stream.seek(Target::Last).unwrap();
             let replay = stream.seek(Target::Index(0)).unwrap();
-            assert_eq!(replay.image.size, size);
+            assert_eq!(replay.image.resolution(), size);
             assert_eq!(
-                replay.image.pixels,
+                replay.image.pixels(),
                 [egui::Color32::RED, egui::Color32::BLUE]
             );
         }

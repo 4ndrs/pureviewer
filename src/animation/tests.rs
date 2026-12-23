@@ -234,7 +234,7 @@ fn viewer_uploads_two_passes_then_stops_and_restart_reuses_the_same_texture() {
             assert!(!matches!(loader.poll(ctx, now), Content::Error(_)));
         });
         for (id, delta) in out.uploads() {
-            if delta.image.size() == [2, 1] {
+            if delta.image.resolution() == [2, 1] {
                 uploads.push(id);
             }
         }
@@ -297,7 +297,7 @@ fn check_steps(keys: &[egui::Key], expected: &[egui::Color32]) {
         let out = ctx.test_ui(raw, |ui| viewer.draw(ui, None));
         out.uploads().find_map(|(_, delta)| {
             let egui::ImageData::Color(image) = &delta.image;
-            (image.size == [2, 1]).then(|| image.pixels.clone())
+            (image.resolution() == [2, 1]).then(|| image.pixels().to_vec())
         })
     };
     let deadline = Instant::now() + Duration::from_secs(2);

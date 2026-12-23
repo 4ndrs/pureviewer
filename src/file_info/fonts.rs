@@ -98,12 +98,6 @@ fn load() -> Option<FontData> {
     }
     let mut data = FontData::from_owned(bytes);
     data.index = index;
-    #[cfg(target_os = "macos")]
-    {
-        // At 11 points, Hiragino W3's kana and kanji ink lands 2–3 points
-        // above the neighboring Latin body in egui's mixed-font line.
-        data.tweak.y_offset_factor = 2.5 / 11.;
-    }
     Some(data)
 }
 

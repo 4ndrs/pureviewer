@@ -98,7 +98,9 @@ impl Pixels {
     }
 
     fn keep_in_ram(&mut self) {
-        let resized = self.reservation.resize(self.image.pixels.len() as u64 * 4);
+        let resized = self
+            .reservation
+            .resize(self.image.pixels().len() as u64 * 4);
         debug_assert!(resized);
     }
 }
@@ -373,7 +375,7 @@ impl Loader {
         {
             let texture = previous
                 .reservation
-                .split_off(image.pixels.len() as u64 * 4);
+                .split_off(image.pixels().len() as u64 * 4);
             let pixels = Pixels {
                 metadata: previous.metadata,
                 image,
@@ -472,15 +474,18 @@ impl Loader {
             return;
         };
         let max_side = ctx.input(|input| input.max_texture_side);
-        let playback_bytes = pixels
-            .metadata
-            .animation
-            .map_or(0, |animation| animation.workspace(pixels.image.size));
-        let bytes = pixels.image.pixels.len() as u64 * 8 + playback_bytes;
+        let playback_bytes = pixels.metadata.animation.map_or(0, |animation| {
+            animation.workspace(pixels.image.resolution())
+        });
+        let bytes = pixels.image.pixels().len() as u64 * 8 + playback_bytes;
         // A first frame can fit even when playback cannot. Check both direct
         // loads and promoted neighbors before waiting or evicting cached pixels.
         if bytes > pixels.reservation.limit()
-            || pixels.image.size.iter().any(|&side| side > max_side)
+            || pixels
+                .image
+                .resolution()
+                .iter()
+                .any(|&side| side > max_side)
         {
             let error = LoadError::too_large(&wanted.path);
             self.foreground_failed(error, false);
@@ -524,7 +529,7 @@ impl Loader {
             self.playback = Some(Playback::start(
                 ctx,
                 wanted.path.clone(),
-                pixels.image.size,
+                pixels.image.resolution(),
                 animation,
                 hold,
                 now,
@@ -540,7 +545,7 @@ impl Loader {
             && !self.prefetch.neighbors.is_empty();
         self.displayed = Some(Displayed {
             metadata: pixels.metadata,
-            dimensions: pixels.image.size,
+            dimensions: pixels.image.resolution(),
             upload_frame: ctx.cumulative_frame_nr(),
             path: wanted.path.clone(),
             image: keep_pixels.then_some(pixels.image),
@@ -1139,7 +1144,7 @@ mod tests {
     }
 
     fn decoded(image: egui::ColorImage) -> Decoded {
-        let bytes = image.pixels.len() as u64 * 16;
+        let bytes = image.pixels().len() as u64 * 16;
         Ok((
             image,
             Budget::new(bytes).reserve(bytes).unwrap(),
@@ -1160,7 +1165,7 @@ mod tests {
         let (_, tx) = jobs.try_recv().unwrap();
         tx.send(pixels()).unwrap();
         assert!(
-            matches!(loader.poll(&ctx, now + Duration::from_millis(30)), Content::Image(t) if t.size() == [3, 2])
+            matches!(loader.poll(&ctx, now + Duration::from_millis(30)), Content::Image(t) if t.resolution() == [3, 2])
         );
         assert!(matches!(
             loader.poll(&ctx, now + Duration::from_secs(1)),
