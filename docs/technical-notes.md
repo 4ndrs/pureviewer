@@ -197,6 +197,10 @@ allows only one outstanding thumbnail read per path, even across a resize
 or session replacement. Repeated paths keep separate cells. Other paths
 can still use the remaining slots.
 
+During a scrollbar drag the grid keeps painting cached cells. New thumbnail
+jobs resume on release or after 100 ms without movement. Wheel scrolling
+has no such delay.
+
 Scrolling back can reuse up to 256 nearby offscreen thumbnails per window.
 Their reservations total at most one eighth of the shared budget or 64 MiB,
 whichever is smaller. On a budget miss the window releases its offscreen

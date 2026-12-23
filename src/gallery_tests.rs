@@ -18,11 +18,16 @@ fn viewer(ctx: &egui::Context, store: Option<pureviewer::preferences::Store>) ->
     viewer
 }
 fn draw(ctx: &egui::Context, viewer: &mut Viewer, keys: &[Key]) {
+    draw_at(ctx, viewer, keys, egui::vec2(512., 256.));
+}
+fn draw_at(
+    ctx: &egui::Context,
+    viewer: &mut Viewer,
+    keys: &[Key],
+    size: egui::Vec2,
+) -> egui::FullOutput {
     let mut input = egui::RawInput {
-        screen_rect: Some(egui::Rect::from_min_size(
-            egui::Pos2::ZERO,
-            egui::vec2(512., 256.),
-        )),
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
         ..Default::default()
     };
     for &key in keys {
@@ -36,7 +41,47 @@ fn draw(ctx: &egui::Context, viewer: &mut Viewer, keys: &[Key]) {
             })
         }
     }
-    let _ = ctx.run(input, |ctx| viewer.draw(ctx, None));
+    ctx.run(input, |ctx| viewer.draw(ctx, None))
+}
+
+#[test]
+fn gallery_pages_keep_the_column_and_reveal_the_selected_occurrence() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = OpenPaths::new("one".into(), vec!["one".into(); 12], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    draw(&ctx, &mut v, &[Key::G, Key::ArrowRight]);
+    let size = egui::vec2(768., 600.);
+    for (key, expected) in [
+        (Key::PageDown, 7),
+        (Key::PageUp, 1),
+        (Key::PageUp, 1),
+        (Key::PageDown, 7),
+        (Key::PageDown, 12),
+        (Key::PageDown, 12),
+        (Key::Home, 0),
+        (Key::End, 12),
+    ] {
+        let out = draw_at(&ctx, &mut v, &[key], size);
+        assert_eq!(
+            v.session.as_ref().unwrap().as_ref().unwrap().index(),
+            expected
+        );
+        assert!(
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+            if r.stroke.color == egui::Color32::LIGHT_GRAY && s.clip_rect.contains_rect(r.rect)))
+        );
+    }
+    draw(
+        &ctx,
+        &mut v,
+        &[Key::Plus, Key::PageUp, Key::PageUp, Key::Enter],
+    );
+    assert!(!v.gallery.visible);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 10);
 }
 #[test]
 fn gallery_enter_opens_selected_row_and_return_tracks_current_image() {
@@ -124,7 +169,7 @@ fn gallery_only_uploads_visible_cells_and_retains_the_oriented_selection() {
     assert!(!out.textures_delta.free.contains(&uploads[0]));
 }
 
-fn gallery_sort(ctx: &egui::Context, v: &mut Viewer, row: usize) {
+fn open_sort_submenu(ctx: &egui::Context, v: &mut Viewer) {
     let _ = ctx.run(
         egui::RawInput {
             events: vec![Event::PointerButton {
@@ -138,7 +183,17 @@ fn gallery_sort(ctx: &egui::Context, v: &mut Viewer, row: usize) {
         |ctx| v.draw(ctx, None),
     );
     assert!(v.menu.is_open());
+    let selected = v.session.as_ref().unwrap().as_ref().unwrap().index();
+    draw(ctx, v, &[Key::Home, Key::PageDown, Key::End]);
+    assert_eq!(
+        v.session.as_ref().unwrap().as_ref().unwrap().index(),
+        selected
+    );
     draw(ctx, v, &[Key::ArrowRight]);
+}
+
+fn gallery_sort(ctx: &egui::Context, v: &mut Viewer, row: usize) {
+    open_sort_submenu(ctx, v);
     for _ in 0..row {
         draw(ctx, v, &[Key::ArrowDown]);
     }
@@ -169,7 +224,10 @@ fn gallery_menu_preserves_duplicate_occurrences_across_shuffle_and_reshuffle() {
     assert_eq!(index(&v), 3);
     gallery_sort(&ctx, &mut v, 4);
     assert_eq!(index(&v), 0);
-    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    draw(&ctx, &mut v, &[Key::End]);
+    assert_eq!(index(&v), 3);
+    draw_at(&ctx, &mut v, &[Key::PageUp], egui::vec2(512., 900.));
+    assert_eq!(index(&v), 1);
     gallery_sort(&ctx, &mut v, 4);
     assert_eq!(index(&v), 1);
     draw(&ctx, &mut v, &[Key::ArrowLeft]);
@@ -331,8 +389,18 @@ fn gallery_keeps_position_while_stdin_appends_and_opens_clicked_occurrence() {
             std::thread::yield_now();
         }
     };
+    draw(
+        &ctx,
+        &mut v,
+        &[Key::End, Key::PageDown, Key::PageUp, Key::Home],
+    );
+    assert!(v.gallery.visible);
     send.write_all(b"first\0second\0first\0fourth\0").unwrap();
     wait_for(&mut v, 4);
+    draw(&ctx, &mut v, &[Key::End]);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 3);
+    draw(&ctx, &mut v, &[Key::Home]);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
     draw(&ctx, &mut v, &[Key::ArrowDown]);
     send.write_all(b"fifth\0").unwrap();
     wait_for(&mut v, 5);
@@ -455,6 +523,67 @@ fn gallery_and_viewer_can_reuse_a_tight_budget_after_texture_retirement() {
         }
         assert_eq!(uploads, vec![[edge; 2]; count]);
     }
+}
+
+#[test]
+fn escape_returns_to_the_current_occurrence_and_stops_in_the_gallery() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(
+        &ctx,
+        &mut v,
+        &[Key::G, Key::ArrowDown, Key::ArrowRight, Key::Enter],
+    );
+    assert!(!v.gallery.visible);
+    draw(&ctx, &mut v, &[Key::Escape]);
+    assert!(v.gallery.visible);
+    draw(&ctx, &mut v, &[Key::Escape]);
+    assert!(v.gallery.visible);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 3);
+    draw(&ctx, &mut v, &[Key::G]);
+    assert!(!v.gallery.visible);
+}
+
+#[test]
+fn holding_escape_dismisses_one_layer_at_a_time() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    open_sort_submenu(&ctx, &mut v);
+    let escape = |v: &mut Viewer, pressed| {
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .fullscreen = Some(true);
+        input.events.push(Event::Key {
+            key: Key::Escape,
+            pressed,
+            repeat: false,
+            physical_key: None,
+            modifiers: Default::default(),
+        });
+        let out = ctx.run(input, |ctx| v.draw(ctx, None));
+        out.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::Fullscreen(false))
+    };
+    assert!(!escape(&mut v, true));
+    assert!(v.menu.is_open());
+    assert!(!escape(&mut v, true));
+    assert!(v.menu.is_open());
+    assert!(!escape(&mut v, false));
+    assert!(!escape(&mut v, true));
+    assert!(!v.menu.is_open());
+    assert!(!escape(&mut v, false));
+    draw(&ctx, &mut v, &[Key::Enter]);
+    assert!(escape(&mut v, true));
+    assert!(!v.gallery.visible);
+    draw(&ctx, &mut v, &[Key::Escape]);
+    assert!(!v.gallery.visible);
+    draw(&ctx, &mut v, &[Key::Escape]);
+    assert!(v.gallery.visible);
 }
 
 #[test]
@@ -730,6 +859,7 @@ fn gallery_page(ctx: &egui::Context, v: &mut Viewer, pages: f32) -> egui::FullOu
 }
 
 mod preview;
+mod scrollbar;
 
 fn wait_for_gallery_texture(ctx: &egui::Context, v: &mut Viewer, edge: usize) -> egui::TextureId {
     let deadline = Instant::now() + std::time::Duration::from_secs(3);

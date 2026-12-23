@@ -166,6 +166,11 @@ for release-candidate results.
    with uncropped framing and normal controls. Navigate in image view and
    return with `g`. Check the highlighted occurrence and minimal scrolling,
    including in a window shorter or narrower than a cell.
+   Check Home, End, Page Up and Page Down on Gentoo and their Fn + arrow
+   equivalents on macOS. Hold each key in a shuffled gallery with a partial
+   last row. Check that the outline stays visible without wrapping and Enter
+   opens that cell. Repeat with one column and during discovery. Confirm an
+   open menu or dialog blocks navigation and image-view Home restarts animation.
 3. Try every [size and shortcut](usage.md#thumbnail-gallery). Check detail
    at different display scales, both size limits, persistence on restart
    and selection through rapid resizing. Confirm the empty launch history
@@ -217,6 +222,21 @@ for release-candidate results.
     Return with `g` and check that the position starts hidden. Press `i`
     twice to show and hide it without moving the grid.
 
+### Gallery scrollbar
+
+1. Scroll by wheel and check the thin thumb fades after a few seconds.
+   Hover at the right edge to expand it. Confirm the last column stays
+   clickable beside the track and the grid keeps its column count.
+   Resize until all rows fit and check the scrollbar disappears.
+2. Drag to the partial last row and back while paths arrive. Resize during
+   the drag and release over a cell. Check the window stays put and the
+   current image remains unchanged. Click the track to jump to a row.
+3. Compare rapid drags on local and Samba folders with 80,000 images.
+   Record responsiveness, reads for rows passed over and time to the first
+   thumbnail after release. For a repeatable local baseline with one small
+   fixture repeated 80,000 times, run
+   `cargo test --bin pureviewer measure_scrollbar_scrub -- --ignored --nocapture`.
+
 ## Window, zoom, and context menu
 
 1. Open a bright, opaque image against a dark desktop. Compare initial
@@ -236,12 +256,18 @@ for release-candidate results.
    should move the window at that zoom.
 4. Toggle fullscreen with `f`, then use `f` again to leave it. Repeat
    with Escape. Check restored bounds and, on macOS, corner clipping.
-   Press Escape again and confirm the window stays open. Check that
-   Shift+Q leaves it open and lowercase `q` closes it. On macOS also
-   try Command+Q. Test quitting from fullscreen and windowed mode.
+   Hold Escape when leaving fullscreen and check that image view stays
+   open. Release and press again to highlight the current occurrence in
+   the gallery. Check that another press stays there and `g` opens the
+   image. Repeat with a single file, a duplicate and a failed image.
+   Check that Shift+Q leaves it open and lowercase `q` closes it. On
+   macOS also try Command+Q. Test quitting from fullscreen and windowed mode.
 5. While zoomed, panned, and fullscreen, open the context menu near each
    corner. Dismiss with Escape and an outside click. Check that the
-   position, zoom, and fullscreen state stay as they were.
+   position, zoom, and fullscreen state stay as they were. Hold Escape in
+   a submenu and check that only the submenu closes. Repeat with the
+   color editor and About dialog. Check that a windowed empty viewer
+   stays empty on Escape.
 6. In a short window, scroll the menu to **Close** and dismiss with Escape.
    Enlarge the window and reopen. All actions should appear together
    when there is room. Try each with both a pointer and the arrow keys

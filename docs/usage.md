@@ -169,7 +169,10 @@ literal, including paths starting with a dash.
 One directory opens here automatically, including with `-r`. Files,
 multiple paths and pipelines start in image view unless you specify
 `-g` or `--gallery`. Combine the flags as `-rg` for recursive browsing.
-Press `g` while viewing an image to switch to the gallery.
+Press `g` to toggle between the gallery and image view. In windowed
+image view, Escape also opens the gallery, even for a single file or an
+image that is still loading or failed to open. If a path appears more
+than once, the grid highlights the occurrence you were viewing.
 
 The top-left count starts at zero and tracks discovered image paths,
 including repeated paths, regardless of thumbnail loading. In Original
@@ -200,6 +203,11 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   outline. Click a cell or press Enter to open the full framing with normal
   image controls. A cross marks unavailable thumbnails. Open one to try
   the regular viewer, which may display a reduced image or an explanation.
+- Home and End select the first and last available cells in the current
+  order. End works while paths are still arriving. Page Up and Page Down
+  move by a screenful of rows without wrapping, keeping the column when
+  possible. On compact Mac keyboards, use Fn + Left or Right for Home or
+  End and Fn + Up or Down for Page Up or Page Down.
 - If an uncropped thumbnail is ready, you can zoom and pan the preview
   while the image opens. After 150 ms, a small loading message appears
   in the top left until the image opens or fails. Only a completed image
@@ -208,8 +216,12 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
 - Press `g` to switch back. The grid highlights the current image and
   scrolls only as needed to show it. Viewing thumbnails alone leaves
   recent image history unchanged.
+- Move the pointer to the right edge to expand the scrollbar. Drag the
+  thumb or click the track to jump through rows without changing the
+  current image. The scrollbar fades after a pause and disappears when
+  all rows fit.
 - Left-drag empty space around, between or below thumbnails to move the
-  gallery window. To start anywhere, including over a thumbnail, hold
+  gallery window. To start over a thumbnail, hold
   Command on macOS or Alt on Linux while starting the drag.
 - Use `+` and `-`, Ctrl+scroll on Linux or Command+scroll on macOS to change
   the square cell size. PureViewer saves `thumbnail_size` in preferences.
@@ -249,12 +261,13 @@ applied before sizing and fitting.
 | `1` | Center at actual size, one physical display pixel per image pixel |
 | `r` or Shift+R | Rotate 90° clockwise or counterclockwise, respectively |
 | `f` | Toggle fullscreen |
-| Escape | Leave fullscreen or dismiss an open context menu |
+| Escape | Dismiss the topmost submenu, menu, editor or dialog, leave fullscreen, or return to the gallery, in that order |
 | Lowercase `q` or Command+W on macOS | Close the focused window, including in fullscreen. Closing the last window quits the app |
 | Command+Q on macOS | Quit the app and close all its windows |
 
 The window manager controls window movement, especially in tiled layouts.
-Escape in a window with no menu open leaves it in place.
+Each Escape press takes one step, even if held. Escape leaves a windowed
+gallery or empty window in place once any menus or dialogs are closed.
 
 ![The full image fitted to the viewer window](../assets/Fit.webp)
 

@@ -1,0 +1,282 @@
+use super::*;
+
+fn button(x: f32, y: f32, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos: egui::pos2(x, y),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    }
+}
+
+fn frame(ctx: &egui::Context, v: &mut Viewer, width: f32, events: Vec<Event>) -> egui::FullOutput {
+    let input = egui::RawInput {
+        events,
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(width, 256.),
+        )),
+        ..Default::default()
+    };
+    let out = ctx.run(input, |ctx| v.draw(ctx, None));
+    assert!(
+        !out.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::StartDrag)
+    );
+    out
+}
+
+#[test]
+fn dragging_to_partial_last_row_preserves_current_image_until_a_cell_opens() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = OpenPaths::new(
+        "one".into(),
+        vec!["two".into(), "three".into()],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
+    frame(&ctx, &mut v, 600., vec![button(598., 10., true)]);
+    frame(&ctx, &mut v, 600., vec![button(120., 255., false)]);
+    assert!(v.gallery.visible);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
+    frame(
+        &ctx,
+        &mut v,
+        600.,
+        vec![button(120., 120., true), button(120., 120., false)],
+    );
+    assert!(!v.gallery.visible);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 2);
+}
+
+fn thumb(out: &egui::FullOutput) -> Option<egui::Rect> {
+    out.shapes.iter().rev().find_map(|s| match &s.shape {
+        egui::Shape::Rect(r)
+            if r.rect.width() <= 10.
+                && r.rect.height() >= 32.
+                && r.rect.height() < 256.
+                && r.fill != egui::Color32::TRANSPARENT =>
+        {
+            Some(r.rect)
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn thumb_follows_drag_through_resize_and_discovery() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    let out = frame(
+        &ctx,
+        &mut v,
+        512.,
+        vec![Event::PointerMoved(egui::pos2(511., 8.))],
+    );
+    assert_eq!(thumb(&out).unwrap().top(), 0.);
+    frame(&ctx, &mut v, 512., vec![button(511., 8., true)]);
+    let out = frame(
+        &ctx,
+        &mut v,
+        512.,
+        vec![Event::PointerMoved(egui::pos2(100., 255.))],
+    );
+    assert_eq!(thumb(&out).unwrap().bottom(), 256.);
+    let session = v.session.as_mut().unwrap().as_mut().unwrap();
+    session::Batches::default()
+        .expand("five".into(), &Default::default(), |batch| {
+            session.append(batch.take())
+        })
+        .unwrap();
+    let out = frame(&ctx, &mut v, 450., vec![]);
+    assert_eq!(thumb(&out).unwrap().bottom(), 256.);
+    frame(&ctx, &mut v, 450., vec![button(100., 255., false)]);
+    frame(
+        &ctx,
+        &mut v,
+        450.,
+        vec![button(120., 120., true), button(120., 120., false)],
+    );
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 4);
+}
+
+#[test]
+#[ignore = "local thumbnail scrub benchmark"]
+fn measure_scrollbar_scrub() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    let path = PathBuf::from("tests/images/corners-rotate.png");
+    v.session = OpenPaths::new(path.clone(), vec![path; 79999], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    let mut elapsed = std::time::Duration::ZERO;
+    let mut uploads = 0;
+    for i in 0..=120 {
+        let start = Instant::now();
+        let event = if i == 0 {
+            button(511., 8., true)
+        } else {
+            Event::PointerMoved(egui::pos2(511., 8. + 1.8 * i as f32))
+        };
+        let out = frame(&ctx, &mut v, 512., vec![event]);
+        elapsed += start.elapsed();
+        assert!(
+            !v.gallery.draining(),
+            "transient rows started thumbnail jobs"
+        );
+        uploads += out
+            .textures_delta
+            .set
+            .iter()
+            .filter(|(_, d)| d.image.size() == [2, 3])
+            .count();
+        std::thread::sleep(std::time::Duration::from_millis(4));
+    }
+    let start = Instant::now();
+    let mut events = vec![button(511., 255., false)];
+    loop {
+        let out = frame(&ctx, &mut v, 512., std::mem::take(&mut events));
+        if out
+            .textures_delta
+            .set
+            .iter()
+            .any(|(_, d)| d.image.size() == [2, 3])
+        {
+            break;
+        }
+        assert!(start.elapsed() < std::time::Duration::from_secs(3));
+    }
+    eprintln!(
+        "mean frame {:?}, transient uploads {uploads}, first upload after release {:?}",
+        elapsed / 121,
+        start.elapsed()
+    );
+    assert_eq!(uploads, 0);
+    frame(
+        &ctx,
+        &mut v,
+        512.,
+        vec![button(490., 120., true), button(490., 120., false)],
+    );
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 79999);
+}
+
+#[test]
+fn release_before_wheel_in_one_frame_ends_drag() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    frame(&ctx, &mut v, 512., vec![button(511., 8., true)]);
+    frame(
+        &ctx,
+        &mut v,
+        512.,
+        vec![
+            button(511., 255., false),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., 64.),
+                modifiers: Default::default(),
+            },
+        ],
+    );
+    let out = frame(
+        &ctx,
+        &mut v,
+        512.,
+        vec![Event::PointerMoved(egui::pos2(100., 8.))],
+    );
+    assert_eq!(thumb(&out).unwrap().bottom(), 224.);
+}
+
+#[test]
+fn thumb_fades_after_wheel_scroll_and_hides_when_rows_fit() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    let out = frame(
+        &ctx,
+        &mut v,
+        512.,
+        vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0., -50.),
+            modifiers: Default::default(),
+        }],
+    );
+    let thin = thumb(&out).unwrap();
+    let out = frame(
+        &ctx,
+        &mut v,
+        512.,
+        vec![Event::PointerMoved(egui::pos2(511., 8.))],
+    );
+    assert!(thumb(&out).unwrap().width() > thin.width());
+    let out = ctx.run(
+        egui::RawInput {
+            time: Some(4.),
+            events: vec![Event::PointerGone],
+            ..Default::default()
+        },
+        |ctx| v.draw(ctx, None),
+    );
+    assert!(thumb(&out).is_none());
+    let out = frame(
+        &ctx,
+        &mut v,
+        1024.,
+        vec![Event::PointerMoved(egui::pos2(1023., 8.))],
+    );
+    assert!(thumb(&out).is_none());
+}
+
+#[test]
+fn wheel_momentum_does_not_drop_a_scrollbar_press() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    let out = frame(
+        &ctx,
+        &mut v,
+        512.,
+        vec![
+            button(511., 8., true),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., -50.),
+                modifiers: Default::default(),
+            },
+            Event::PointerMoved(egui::pos2(100., 140.)),
+        ],
+    );
+    assert_eq!(thumb(&out).unwrap().bottom(), 256.);
+}
+
+#[test]
+fn wheel_invalidates_a_cell_press_before_release() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    frame(
+        &ctx,
+        &mut v,
+        512.,
+        vec![
+            button(350., 120., true),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., -50.),
+                modifiers: Default::default(),
+            },
+            button(350., 120., false),
+        ],
+    );
+    assert!(v.gallery.visible);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
+}
