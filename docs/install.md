@@ -70,10 +70,18 @@ Applications shortcut and bundled app, then ejects it. The output includes
 Silicon and `x86_64` for Intel. For a temporary build and an overwrite check,
 run `./scripts/check-macos-dmg.sh`.
 
-After Linux and macOS checks pass, **Rust CI** builds both architectures
-on owner-authored same-repository pull requests, owner manual runs
-(**Actions → Rust CI → Run workflow**) and owner pushes of version tags
-matching `v` plus the exact Cargo version. Each run keeps the two architecture
+**Rust CI** runs Linux and macOS checks on owner-authored pull requests
+from this repository and on pushes to main. These checks cache Rust
+dependencies. On pull requests, CI also builds both disk images after
+the checks pass if the change affects packaging, scripts, workflows,
+Cargo or toolchain inputs, native sources, the app icon or the license.
+The [packaging input list](../scripts/dmg-inputs.py) covers deletions
+and both sides of renames.
+
+Owner manual runs (**Actions → Rust CI → Run workflow**) and owner pushes
+of version tags matching `v` plus the exact Cargo version always run the
+full checks without the routine Rust cache, build both disk images and
+prepare the release assets. Each packaging run keeps the two architecture
 artifacts for 14 days. It creates no tag or release. Extract the matching
 artifact and run `shasum -a 256 -c *.dmg.sha256` in the extracted directory
 before opening the image. Drag PureViewer.app to Applications and eject

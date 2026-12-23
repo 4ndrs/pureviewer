@@ -6,6 +6,13 @@ resizing on Wayland. Run `cargo fmt --check`,
 `cargo clippy --locked --all-targets -- -D warnings`, and `cargo test --locked`
 from the repository root before desktop checks.
 
+Start testing a trusted, non-draft PR as soon as the local checks pass for
+its exact head commit. Record the SHA and local results in the PR and add
+`needs-testing`. GitHub Actions can run in parallel. Record pending and failed
+jobs in the PR against the tested SHA. Investigate failures promptly and
+pause any affected scenario. Retest affected behavior on a new head and obtain fresh owner
+approval. A manual pass cannot replace successful CI before merge.
+
 Record the tested Git SHA, OS, compositor and version, display scale,
 input method (physical or simulated), and each pass, failure, or pending
 check in the relevant issue or pull request. Use the
