@@ -337,7 +337,7 @@ fn replacing_a_paused_gallery_with_a_file_clears_the_count() {
     }
     assert!(!v.gallery.visible);
     draw(&ctx, &mut v, &[Key::G]);
-    assert!(shows_position(&ctx, &mut v, "1 of 1"));
+    assert!(shows_position(&gallery_frame(&ctx, &mut v), "1 of 1"));
     let session = v.session.unwrap().unwrap();
     assert_eq!(session.current(), file);
     assert_eq!(session.len(), 1);
@@ -409,8 +409,8 @@ fn restoring_original_keeps_a_scrolled_gallery_away_from_the_selection() {
     );
 }
 
-fn shows_position(ctx: &egui::Context, v: &mut Viewer, expected: &str) -> bool {
-    gallery_frame(ctx, v)
+fn shows_position(frame: &egui::FullOutput, expected: &str) -> bool {
+    frame
         .shapes
         .iter()
         .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == expected))
@@ -420,16 +420,21 @@ fn shows_position(ctx: &egui::Context, v: &mut Viewer, expected: &str) -> bool {
 fn gallery_position_tracks_the_highlighted_occurrence() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
-    draw(&ctx, &mut v, &[Key::G]);
-    assert!(!shows_position(&ctx, &mut v, "1 of 4"));
-    draw(&ctx, &mut v, &[Key::I]);
-    assert!(shows_position(&ctx, &mut v, "1 of 4"));
-    draw(&ctx, &mut v, &[Key::ArrowDown, Key::ArrowRight]);
-    assert!(shows_position(&ctx, &mut v, "4 of 4"));
+    let frame = draw_at(&ctx, &mut v, &[Key::G], egui::vec2(512., 256.));
+    assert!(!shows_position(&frame, "1 of 4"));
+    let frame = draw_at(&ctx, &mut v, &[Key::I], egui::vec2(512., 256.));
+    assert!(shows_position(&frame, "1 of 4"));
+    let frame = draw_at(
+        &ctx,
+        &mut v,
+        &[Key::ArrowDown, Key::ArrowRight],
+        egui::vec2(512., 256.),
+    );
+    assert!(shows_position(&frame, "4 of 4"));
     gallery_sort(&ctx, &mut v, 4); // Shuffle puts the highlighted occurrence first.
-    assert!(shows_position(&ctx, &mut v, "1 of 4"));
-    draw(&ctx, &mut v, &[Key::I]);
-    assert!(!shows_position(&ctx, &mut v, "1 of 4"));
+    assert!(shows_position(&gallery_frame(&ctx, &mut v), "1 of 4"));
+    let frame = draw_at(&ctx, &mut v, &[Key::I], egui::vec2(512., 256.));
+    assert!(!shows_position(&frame, "1 of 4"));
 }
 
 #[test]
@@ -440,19 +445,17 @@ fn gallery_position_ignores_shortcuts_during_discovery_and_allows_clicks_through
     v.show_file_info = true;
     producer.write_all(b"one.png\0two.png\0").unwrap();
     wait_for_label(&ctx, &mut v, "Loading… 2 images");
-    draw(&ctx, &mut v, &[Key::I]);
-    assert_eq!(
-        discovery_label(&gallery_frame(&ctx, &mut v)),
-        Some("Loading… 2 images")
-    );
-    assert!(!shows_position(&ctx, &mut v, "1 of 2"));
+    let mut frame = draw_at(&ctx, &mut v, &[Key::I], egui::Vec2::splat(256.));
+    assert_eq!(discovery_label(&frame), Some("Loading… 2 images"));
+    assert!(!shows_position(&frame, "1 of 2"));
     drop(producer);
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
     while v.stdin.is_some() {
-        gallery_frame(&ctx, &mut v);
+        frame = draw_at(&ctx, &mut v, &[Key::I], egui::Vec2::splat(256.));
         assert!(Instant::now() < deadline);
     }
-    assert!(shows_position(&ctx, &mut v, "1 of 2"));
+    assert_eq!(discovery_label(&frame), None);
+    assert!(shows_position(&frame, "1 of 2"));
     click(&ctx, &mut v, 20.);
     assert!(!v.gallery.visible);
 }
@@ -467,7 +470,7 @@ fn gallery_and_image_view_share_saved_file_info() {
         "tests/images/red.png".into(),
     )));
     draw(&ctx, &mut v, &[Key::G]);
-    assert!(!shows_position(&ctx, &mut v, "1 of 1"));
+    assert!(!shows_position(&gallery_frame(&ctx, &mut v), "1 of 1"));
     draw(&ctx, &mut v, &[Key::I]);
     assert!(store.read().unwrap().show_file_info);
 
@@ -487,22 +490,25 @@ fn gallery_and_image_view_share_saved_file_info() {
         };
     open_with_info(&mut v);
     draw(&ctx, &mut v, &[Key::Escape]);
-    assert!(shows_position(&ctx, &mut v, "1 of 1"));
+    assert!(shows_position(&gallery_frame(&ctx, &mut v), "1 of 1"));
 
     open_with_info(&mut v);
     draw(&ctx, &mut v, &[Key::I]);
     draw(&ctx, &mut v, &[Key::G]);
-    assert!(!shows_position(&ctx, &mut v, "1 of 1"));
+    assert!(!shows_position(&gallery_frame(&ctx, &mut v), "1 of 1"));
     assert!(!store.read().unwrap().show_file_info);
     draw(&ctx, &mut v, &[Key::I]);
-    assert!(shows_position(&ctx, &mut v, "1 of 1"));
+    assert!(shows_position(&gallery_frame(&ctx, &mut v), "1 of 1"));
     open_sort_submenu(&ctx, &mut v);
     draw(&ctx, &mut v, &[Key::I]);
     assert!(store.read().unwrap().show_file_info);
     let ctx = egui::Context::default();
     let mut reopened = viewer(&ctx, Some(store.clone()));
     draw(&ctx, &mut reopened, &[Key::G]);
-    assert!(shows_position(&ctx, &mut reopened, "1 of 4"));
+    assert!(shows_position(
+        &gallery_frame(&ctx, &mut reopened),
+        "1 of 4"
+    ));
     draw(&ctx, &mut reopened, &[Key::I]);
     assert!(!store.read().unwrap().show_file_info);
 }
