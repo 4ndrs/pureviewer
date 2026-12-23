@@ -409,13 +409,6 @@ impl Gallery {
             }
             None
         });
-        // The entire batch must leave this exact press held. Consume it
-        // even if the native drag is unavailable or the destination refuses.
-        if self.pressed_cell.as_ref().is_some_and(|press| press.moved)
-            && let Some(file) = self.pressed_cell.take().and_then(|press| press.file)
-        {
-            self.drag.start(ctx, file);
-        }
         if start_drag {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
@@ -460,6 +453,20 @@ impl Gallery {
             session.select(n);
             self.activate_thumbnail(ctx, session);
             return;
+        }
+        // Consume a drag only when that exact press survived the input batch.
+        if self.pressed_cell.as_ref().is_some_and(|press| press.moved)
+            && let Some(press) = self.pressed_cell.take()
+            && let Some(file) = press.file
+        {
+            #[cfg(target_os = "macos")]
+            let preview = self.tiles.drag_preview(session, press.index, &file.path);
+            self.drag.start(
+                ctx,
+                file,
+                #[cfg(target_os = "macos")]
+                preview,
+            );
         }
         let visible = grid.rows(session.len(), self.offset);
         let pixels = (grid.edge * ctx.pixels_per_point()).ceil().clamp(1., 1024.) as u32;
@@ -692,6 +699,21 @@ fn thumbnail_rect(cell: Rect) -> Rect {
 }
 
 impl Tiles {
+    #[cfg(target_os = "macos")]
+    fn drag_preview(
+        &self,
+        session: &Session,
+        index: usize,
+        path: &std::path::Path,
+    ) -> Option<&egui::ColorImage> {
+        // Sorting during the hold can change the cell before or after a cache update.
+        let Tile::Image(tile) = self.loaded.get(&index)? else {
+            return None;
+        };
+        (self.order == Some(session.order_id) && session.image(index) == path)
+            .then_some(&tile.pixels)
+    }
+
     fn paint(&self, painter: &egui::Painter, cell: Rect, n: usize, selected: bool) {
         let rect = thumbnail_rect(cell);
         match self.loaded.get(&n) {
@@ -733,6 +755,9 @@ fn center_crop(size: Vec2) -> Rect {
 }
 
 struct Preview {
+    // Share egui's upload buffer within the existing CPU + texture reservation.
+    #[cfg(target_os = "macos")]
+    pixels: Arc<egui::ColorImage>,
     texture: egui::TextureHandle,
     hold: Reservation,
     original: Option<Vec2>,
@@ -837,16 +862,21 @@ impl Tiles {
                 self.releases += 1;
             } else {
                 let tile = match result {
-                    Some(Ok(tile)) => Tile::Image(Preview {
-                        original: tile.original,
-                        texture: ctx.load_texture(
-                            "gallery",
-                            tile.image,
-                            egui::TextureOptions::LINEAR,
-                        ),
-                        hold: tile.hold,
-                        animated: tile.animated,
-                    }),
+                    Some(Ok(tile)) => {
+                        let pixels = Arc::new(tile.image);
+                        Tile::Image(Preview {
+                            original: tile.original,
+                            texture: ctx.load_texture(
+                                "gallery",
+                                pixels.clone(),
+                                egui::TextureOptions::LINEAR,
+                            ),
+                            #[cfg(target_os = "macos")]
+                            pixels,
+                            hold: tile.hold,
+                            animated: tile.animated,
+                        })
+                    }
                     Some(Err(error)) if error.budget_shortfall.is_some() => {
                         Tile::Retry(job.retry_at)
                     }

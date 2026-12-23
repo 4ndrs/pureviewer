@@ -206,8 +206,16 @@ reading it. Paths containing a `..` component cannot be dragged because
 a file URL receiver might resolve them differently across a symlink.
 
 On macOS, AppKit uses the originating window’s mouse event and a file URL
-with copying allowed outside PureViewer. On native Wayland, dragging out
-requires a version 3 data device manager and a version 3 or newer seat.
+with copying allowed outside PureViewer. The drag image uses the cached
+thumbnail pixels shared with the texture upload. AppKit gets a separate
+bitmap up to 192 pixels per side, or a generic icon if no matching
+thumbnail is available. The file URL is the only item offered. During
+the drag, PureViewer suspends winit’s filename registration on its open
+viewer windows, including windows opened from Finder. It restores that
+registration on completion, cancellation or a failed start.
+
+On native Wayland, dragging out requires a version 3 data device manager
+and a version 3 or newer seat.
 PureViewer matches the pointer press and surface on the same connection
 as the viewer. It offers one URI in `text/uri-list` and rejects its own
 offers. A missing or mismatched native press cancels the gesture.

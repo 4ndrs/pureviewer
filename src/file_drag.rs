@@ -9,10 +9,12 @@ pub struct Source {
     pub offered: Vec<PathBuf>,
     #[cfg(test)]
     pub accept: bool,
+    #[cfg(all(test, target_os = "macos"))]
+    pub preview: Option<egui::ColorImage>,
 }
 
 pub struct File {
-    path: PathBuf,
+    pub path: PathBuf,
     token: u64,
 }
 
@@ -48,7 +50,12 @@ impl Source {
         })
     }
 
-    pub fn start(&mut self, ctx: &egui::Context, file: File) {
+    pub fn start(
+        &mut self,
+        ctx: &egui::Context,
+        file: File,
+        #[cfg(target_os = "macos")] preview: Option<&egui::ColorImage>,
+    ) {
         let Ok(path) = std::path::absolute(file.path) else {
             return;
         };
@@ -59,6 +66,10 @@ impl Source {
             .any(|c| c == std::path::Component::ParentDir)
         {
             return;
+        }
+        #[cfg(all(test, target_os = "macos"))]
+        {
+            self.preview = preview.cloned();
         }
         #[cfg(test)]
         self.offered.push(path.clone());
@@ -73,8 +84,12 @@ impl Source {
             let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
                 return;
             };
-            // SAFETY: main thread. The bridge constructs its own URL during the call.
-            unsafe { pureviewer_start_drag(file.token, path.as_ptr()) }
+            let (rgba, [width, height]) = preview.map_or((std::ptr::null(), [0; 2]), |image| {
+                (image.as_raw().as_ptr(), image.resolution())
+            });
+            // SAFETY: main thread. AppKit copies the path and premultiplied RGBA
+            // pixels (width * height * 4 bytes, if present) before returning.
+            unsafe { pureviewer_start_drag(file.token, path.as_ptr(), rgba, width, height) }
         } else {
             false
         };
@@ -92,7 +107,13 @@ impl Source {
 unsafe extern "C" {
     fn pureviewer_install_drag();
     fn pureviewer_drag_press(x: f64, y: f64, left: f64, top: f64) -> u64;
-    fn pureviewer_start_drag(token: u64, path: *const std::ffi::c_char) -> bool;
+    fn pureviewer_start_drag(
+        token: u64,
+        path: *const std::ffi::c_char,
+        rgba: *const u8,
+        width: usize,
+        height: usize,
+    ) -> bool;
 }
 
 #[cfg(target_os = "macos")]

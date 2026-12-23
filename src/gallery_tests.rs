@@ -1792,6 +1792,61 @@ fn gallery_matches_each_release_to_its_press_before_processing_later_events() {
 
 mod discovery;
 
+#[cfg(target_os = "macos")]
+#[test]
+fn gallery_drag_shows_the_cached_pressed_picture_but_offers_the_original_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("02 Été #100%.png");
+    image::RgbaImage::from_pixel(320, 160, image::Rgba([255, 0, 0, 128]))
+        .save(&path)
+        .unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = OpenPaths::new("other".into(), vec![path.clone()], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    let size = egui::vec2(512., 256.);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    let mut keys = &[Key::G][..];
+    loop {
+        if draw_at(&ctx, &mut v, keys, size)
+            .uploads()
+            .any(|(_, delta)| delta.image.resolution() == [320, 160])
+        {
+            break;
+        }
+        keys = &[];
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+
+    // A changed file cannot affect the picture already shown in the grid.
+    std::fs::write(&path, b"changed").unwrap();
+    v.gallery.drag.accept = true;
+    ctx.test_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events: vec![
+                Event::PointerButton {
+                    pos: egui::pos2(350., 100.),
+                    pressed: true,
+                    button: egui::PointerButton::Primary,
+                    modifiers: Default::default(),
+                },
+                Event::PointerMoved(egui::pos2(50., 100.)),
+            ],
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    assert_eq!(v.gallery.drag.offered, [path]);
+    let preview = v.gallery.drag.preview.as_ref().expect("pressed picture");
+    assert_eq!(preview.resolution(), [320, 160]);
+    assert_eq!(preview[(0, 0)].to_array(), [128, 0, 0, 128]);
+    assert!(v.gallery.visible);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
+}
+
 #[test]
 fn gallery_drag_offers_the_pressed_file_once_and_leaves_the_next_click_available() {
     let ctx = egui::Context::default();
