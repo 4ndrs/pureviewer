@@ -265,10 +265,10 @@ window and uses the app ID `pureviewer`.
 A compositor can withhold frame callbacks while a window is hidden.
 Waiting for the next frame inside a buffer swap can then prevent the
 viewer from answering compositor pings. With Glow on Wayland,
-[eframe 0.37](https://github.com/emilk/egui/pull/8631) requests a
-nonblocking swap. When the driver honors the request, the event loop can
-process window events while winit waits for the compositor's frame
-callback to schedule the next redraw.
+[eframe 0.38.1](https://github.com/emilk/egui/blob/0.38.1/crates/eframe/src/native/glow_integration.rs#L1205-L1220)
+requests a nonblocking swap. When the driver honors the request, the
+event loop can process window events while winit waits for the
+compositor's frame callback to schedule the next redraw.
 
 ### Hyprland window movement
 

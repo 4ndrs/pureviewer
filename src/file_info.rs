@@ -341,7 +341,8 @@ mod tests {
         assert!(visible.contains("été avec des amis.png"), "{visible}");
         assert!(window.contains_rect(bounds));
         assert!(bounds.left() < 24. && bounds.bottom() > window.bottom() - 45.);
-        let pointer = bounds.left_top() + vec2(12., 3.);
+        // The context menu can cover the top of the path. Click the exposed text.
+        let pointer = bounds.left_bottom() + vec2(12., -3.);
         draw(vec![Event::PointerMoved(pointer)]);
         draw(vec![]);
         draw(vec![]);

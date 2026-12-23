@@ -676,7 +676,7 @@ impl Viewer {
             self.gallery.clear_preview(ctx);
         }
         let (texture_id, image) = match content {
-            Content::Image(texture) => (texture.id(), texture.size_vec2()),
+            Content::Image(texture) => (texture.id(), texture.resolution_vec2()),
             Content::Error(error)
                 if error.budget_shortfall.is_some()
                     && (preview.is_some()

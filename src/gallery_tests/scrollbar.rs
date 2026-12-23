@@ -137,7 +137,7 @@ fn measure_scrollbar_scrub() {
         );
         uploads += out
             .uploads()
-            .filter(|(_, d)| d.image.size() == [2, 3])
+            .filter(|(_, d)| d.image.resolution() == [2, 3])
             .count();
         std::thread::sleep(std::time::Duration::from_millis(4));
     }
@@ -145,7 +145,7 @@ fn measure_scrollbar_scrub() {
     let mut events = vec![button(511., 255., false)];
     loop {
         let out = frame(&ctx, &mut v, 512., std::mem::take(&mut events));
-        if out.uploads().any(|(_, d)| d.image.size() == [2, 3]) {
+        if out.uploads().any(|(_, d)| d.image.resolution() == [2, 3]) {
             break;
         }
         assert!(start.elapsed() < std::time::Duration::from_secs(3));

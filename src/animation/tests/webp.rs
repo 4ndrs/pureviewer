@@ -80,12 +80,12 @@ fn webp_stream_composites_partial_frames_and_replays_within_budget() {
             Stream::new(file.path(), animation.format, [3, 1], &budget, &stop).unwrap();
         let second = stream.seek(Target::Index(1)).unwrap();
         assert_eq!(second.delay, Duration::from_millis(41));
-        assert_eq!(second.image.pixels[2], egui::Color32::GREEN);
+        assert_eq!(second.image.pixels()[2], egui::Color32::GREEN);
         let last = stream.seek(Target::Last).unwrap();
-        assert_eq!(last.image.pixels[2], egui::Color32::TRANSPARENT);
-        assert_eq!(last.image.pixels[0], egui::Color32::from_rgb(127, 0, 128));
+        assert_eq!(last.image.pixels()[2], egui::Color32::TRANSPARENT);
+        assert_eq!(last.image.pixels()[0], egui::Color32::from_rgb(127, 0, 128));
         assert_eq!(
-            stream.seek(Target::Index(0)).unwrap().image.pixels[0],
+            stream.seek(Target::Index(0)).unwrap().image.pixels()[0],
             egui::Color32::RED
         );
         stop.store(true, Ordering::Relaxed);

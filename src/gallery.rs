@@ -1015,10 +1015,10 @@ fn gallery_center_crops_both_aspects_and_releases_budget() {
             original,
             ..
         } = thumbnail(&path, 4, 4096, &budget, &Default::default()).unwrap();
-        assert_eq!(pixels.size, [w as usize, h as usize]);
-        assert_eq!(pixels.pixels[0], Color32::BLUE);
+        assert_eq!(pixels.resolution(), [w as usize, h as usize]);
+        assert_eq!(pixels.pixels()[0], Color32::BLUE);
         let crop = center_crop(original.unwrap());
-        assert!((crop.size() * pixels.source_size - Vec2::splat(4.)).length() < 0.001);
+        assert!((crop.size() * pixels.source_size() - Vec2::splat(4.)).length() < 0.001);
         assert_eq!(crop.center(), egui::pos2(0.5, 0.5));
         assert!(budget.reserve(8 << 20).is_none());
         drop((pixels, hold));
@@ -1049,7 +1049,7 @@ fn panorama_keeps_full_cell_detail_without_a_large_preview() {
             ..
         } = thumbnail(&path, 8, 4096, &budget, &Default::default()).unwrap();
         assert!(original.is_none());
-        assert_eq!(image.size, [8, 8]);
+        assert_eq!(image.resolution(), [8, 8]);
         assert_eq!(image[(4, 4)], Color32::RED);
         assert_eq!(hold.bytes(), 512);
     }
