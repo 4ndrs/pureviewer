@@ -62,6 +62,7 @@ pub fn command(event: &Event, fullscreen: bool) -> Option<ViewportCommand> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_ui::TestContext;
     use eframe::egui::Modifiers;
 
     #[test]
@@ -77,11 +78,11 @@ mod tests {
         input.viewports.entry(child).or_default();
         let mut wake = None;
         for _ in 0..3 {
-            let _ = ctx.run(input.clone(), |ctx| wake = Some(Repaint::current(ctx)));
+            let _ = ctx.test_pass(input.clone(), |ctx| wake = Some(Repaint::current(ctx)));
         }
         let (sender, receiver) = std::sync::mpsc::channel();
         ctx.set_request_repaint_callback(move |request| sender.send(request.viewport_id).unwrap());
-        let _ = ctx.run(Default::default(), |ctx| {
+        let _ = ctx.test_pass(Default::default(), |ctx| {
             ctx.show_viewport_deferred(child, Default::default(), |_, _| {});
             wake.as_ref().unwrap().request();
         });

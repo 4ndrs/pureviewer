@@ -1,4 +1,4 @@
-use eframe::egui::{self, Context, Key, Modifiers};
+use eframe::egui::{self, Key, Modifiers};
 use std::{
     path::PathBuf,
     pin::Pin,
@@ -14,7 +14,7 @@ pub struct Picker {
 impl Picker {
     pub fn show<F>(
         &mut self,
-        ctx: &Context,
+        ui: &mut egui::Ui,
         menu_active: bool,
         tiled: bool,
         pick: impl FnOnce() -> F,
@@ -22,11 +22,11 @@ impl Picker {
     where
         F: Future<Output = Option<PathBuf>> + Send + 'static,
     {
-        if prompt(ctx, menu_active, tiled) && self.pending.is_none() {
+        if prompt(ui, menu_active, tiled) && self.pending.is_none() {
             self.pending = Some(Box::pin(pick()));
         }
         let pending = self.pending.as_mut()?;
-        let waker = Waker::from(Arc::new(crate::window::Repaint::current(ctx)));
+        let waker = Waker::from(Arc::new(crate::window::Repaint::current(ui.ctx())));
         match pending
             .as_mut()
             .poll(&mut std::task::Context::from_waker(&waker))
@@ -40,11 +40,11 @@ impl Picker {
     }
 }
 
-fn prompt(ctx: &Context, menu_active: bool, tiled: bool) -> bool {
-    let mut open = ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::O));
+fn prompt(ui: &mut egui::Ui, menu_active: bool, tiled: bool) -> bool {
+    let mut open = ui.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::O));
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
-        .show(ctx, |ui| {
+        .show(ui, |ui| {
             let bounds = ui.max_rect();
             if !bounds.is_positive() {
                 return;
@@ -53,12 +53,12 @@ fn prompt(ctx: &Context, menu_active: bool, tiled: bool) -> bool {
             let center = bounds.center();
             let prompt = egui::Rect::from_center_size(center, egui::vec2(224., 112.) * scale);
             let response = ui
-                .interact(prompt, ui.id().with("open"), egui::Sense::click())
+                .interact(prompt, ui.make_persistent_id("open"), egui::Sense::click())
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             open |= !menu_active && response.clicked();
             if !menu_active && ui.rect_contains_pointer(bounds) && !ui.rect_contains_pointer(prompt)
             {
-                crate::placeholder::drag_window(ctx, tiled);
+                crate::placeholder::drag_window(ui.ctx(), tiled);
             }
             let painter = ui.painter();
             let muted = egui::Color32::from_gray(if response.hovered() { 220 } else { 165 });
@@ -96,10 +96,11 @@ fn prompt(ctx: &Context, menu_active: bool, tiled: bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_ui::TestContext;
     use egui::{Event, PointerButton, RawInput, Rect, pos2, vec2};
     #[test]
     fn cancel_then_click_in_a_small_window_still_opens_the_selection() {
-        let ctx = Context::default();
+        let ctx = egui::Context::default();
         let screen = Rect::from_min_size(pos2(0., 0.), vec2(180., 90.));
         let press = |pressed| Event::PointerButton {
             pos: screen.center(),
@@ -124,14 +125,14 @@ mod tests {
             press(true),
             press(false),
         ] {
-            let _ = ctx.run(
+            let _ = ctx.test_ui(
                 RawInput {
                     screen_rect: Some(screen),
                     events: vec![event],
                     ..Default::default()
                 },
-                |ctx| {
-                    path = picker.show(ctx, false, false, || {
+                |ui| {
+                    path = picker.show(ui, false, false, || {
                         calls += 1;
                         let mut pending = calls == 1;
                         let selected = calls == 2;

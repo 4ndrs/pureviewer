@@ -110,16 +110,17 @@ fn load() -> Option<FontData> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_ui::TestContext;
 
     #[cfg(target_os = "macos")]
     #[test]
     fn japanese_glyphs_align_with_the_latin_body_in_a_mixed_path() {
         let ctx = Context::default();
         let mut data = load();
-        let _ = ctx.run(Default::default(), |ctx| install(ctx, data.take().unwrap()));
+        let _ = ctx.test_pass(Default::default(), |ctx| install(ctx, data.take().unwrap()));
         for pixels_per_point in [1., 2.] {
             ctx.set_pixels_per_point(pixels_per_point);
-            let _ = ctx.run(Default::default(), |ctx| {
+            let _ = ctx.test_pass(Default::default(), |ctx| {
                 let galley = ctx.fonts_mut(|fonts| {
                     fonts.layout_no_wrap(
                         "été/やる気猫.png".into(),
@@ -156,11 +157,11 @@ mod tests {
             return;
         }
         let mut data = data;
-        let _ = ctx.run(Default::default(), |ctx| {
+        let _ = ctx.test_pass(Default::default(), |ctx| {
             assert!(!ctx.fonts_mut(|fonts| fonts.has_glyph(&FontId::proportional(11.), '猫')));
             install(ctx, data.take().unwrap());
         });
-        let _ = ctx.run(Default::default(), |ctx| {
+        let _ = ctx.test_pass(Default::default(), |ctx| {
             assert!(ctx.fonts_mut(|fonts| fonts.has_glyph(&FontId::proportional(11.), '猫')));
         });
     }

@@ -37,7 +37,7 @@ fn preview_keeps_zoom_and_pan_through_a_reduced_final_image() {
     let (_, finish) = requests.try_recv().unwrap();
     draw(&ctx, &mut v, &[Key::Num1, Key::Plus]);
     std::thread::sleep(std::time::Duration::from_millis(155));
-    let before = ctx.run(
+    let before = ctx.test_ui(
         egui::RawInput {
             events: vec![
                 Event::PointerButton {
@@ -50,7 +50,7 @@ fn preview_keeps_zoom_and_pan_through_a_reduced_final_image() {
             ],
             ..Default::default()
         },
-        |ctx| v.draw(ctx, None),
+        |ui| v.draw(ui, None),
     );
     assert!(loading_cue(&before));
     let target = displayed_mesh(&before).unwrap().calc_bounds();
@@ -66,11 +66,11 @@ fn preview_keeps_zoom_and_pan_through_a_reduced_final_image() {
             },
         )))
         .unwrap();
-    let after = ctx.run(Default::default(), |ctx| v.draw(ctx, None));
+    let after = ctx.test_ui(Default::default(), |ui| v.draw(ui, None));
     assert!(after.textures_delta.free.contains(&id));
     assert!(!loading_cue(&after));
     assert_eq!(displayed_mesh(&after).unwrap().calc_bounds(), target);
-    let next = ctx.run(Default::default(), |ctx| v.draw(ctx, None));
+    let next = ctx.test_ui(Default::default(), |ui| v.draw(ui, None));
     assert_eq!(displayed_mesh(&next).unwrap().calc_bounds(), target);
 }
 
@@ -101,7 +101,7 @@ fn measure_gallery_preview() {
                 // Both paths start with the same warm file and gallery.
                 // Discard the texture at exit to reproduce the old behavior.
                 let start = Instant::now();
-                let _ = ctx.run(Default::default(), |ctx| {
+                let _ = ctx.test_pass(Default::default(), |ctx| {
                     let session = v.session.as_ref().unwrap().as_ref().unwrap();
                     if reuse {
                         v.gallery.open_current(ctx, session);
@@ -155,10 +155,9 @@ fn repeated_paths_never_receive_an_obsolete_preview_or_completion() {
         let (_, late) = requests.try_recv().unwrap();
         let mut input = egui::RawInput::default();
         if replace_session {
-            input.dropped_files.push(egui::DroppedFile {
-                path: Some(path.clone()),
-                ..Default::default()
-            });
+            input
+                .dropped_files
+                .push(crate::session::dropped(path.clone()));
         } else {
             input.events.push(Event::Key {
                 key: Key::ArrowRight,
@@ -168,7 +167,7 @@ fn repeated_paths_never_receive_an_obsolete_preview_or_completion() {
                 modifiers: Default::default(),
             });
         }
-        let out = ctx.run(input, |ctx| v.draw(ctx, None));
+        let out = ctx.test_ui(input, |ui| v.draw(ui, None));
         assert!(out.textures_delta.free.contains(&id));
         assert!(displayed_mesh(&out).is_none());
         late.send(Ok((

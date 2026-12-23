@@ -18,7 +18,7 @@ use std::{
 use pureviewer::preferences::{Store, THUMBNAIL_SIZES};
 
 pub fn switch_requested(ctx: &egui::Context, visible: bool) -> bool {
-    if ctx.wants_keyboard_input()
+    if ctx.egui_wants_keyboard_input()
         || egui::Popup::is_any_open(ctx)
         || ctx.memory(|m| m.top_modal_layer().is_some())
     {
@@ -200,6 +200,7 @@ impl Gallery {
                         unit,
                         delta,
                         modifiers,
+                        ..
                     } if modifiers.command => {
                         self.wheel += match unit {
                             egui::MouseWheelUnit::Point => delta.y / 50.,
@@ -318,6 +319,7 @@ impl Gallery {
                         unit,
                         delta,
                         modifiers,
+                        ..
                     } if !reveal && !modifiers.command && self.scrollbar.grab.is_none() => {
                         let scale = match unit {
                             egui::MouseWheelUnit::Point => 1.,
@@ -525,7 +527,7 @@ impl Scrollbar {
         let window = grid.window;
         let height = window.height();
         let content = count.div_ceil(grid.columns) as f32 * grid.edge;
-        let track = window.with_min_x(window.right() - ctx.style().spacing.scroll.bar_width);
+        let track = window.with_min_x(window.right() - ctx.global_style().spacing.scroll.bar_width);
         Self {
             track,
             length: (height * height / content).max(32.).min(height * 0.95),
@@ -544,7 +546,7 @@ impl Scrollbar {
         if self.max_offset == 0. || age >= 2.5 {
             return;
         }
-        let style = ctx.style();
+        let style = ctx.global_style();
         let scroll = style.spacing.scroll;
         let visuals = &style.visuals;
         let (width, color) = if expanded {

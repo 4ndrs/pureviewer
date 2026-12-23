@@ -53,8 +53,15 @@ impl eframe::App for Windows {
         [0.; 4]
     }
 
-    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        let mut requests = finder::take_requests().into_iter();
+    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+        let hidden = ctx.input(|i| i.raw.viewports.values().all(|v| v.visible() == Some(false)));
+        let requests = finder::take_requests();
+        // When all windows are hidden, only logic runs. Creating a Finder
+        // viewport needs one UI pass without restoring the initial window.
+        if hidden && !requests.is_empty() {
+            ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+        }
+        let mut requests = requests.into_iter();
         if std::mem::take(&mut self.bare)
             && let Some(root) = &mut self.root
         {
@@ -82,23 +89,33 @@ impl eframe::App for Windows {
                 ctx.send_viewport_cmd(ViewportCommand::Visible(false));
             }
         } else if let Some(root) = &mut self.root {
-            root.draw(ctx, Some(frame));
+            if hidden {
+                root.recent.poll_history(ctx);
+            }
         } else if self.children.is_empty() {
             ctx.send_viewport_cmd(ViewportCommand::Close);
+        }
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        if let Some(root) = &mut self.root {
+            root.draw(ui, Some(frame));
         }
         for child in &self.children {
             // Viewer owns an egui context. Capturing it strongly here would form a cycle.
             let state = Arc::downgrade(&child.viewer);
-            ctx.show_viewport_deferred(child.id, self.viewport.clone(), move |ctx, _| {
-                let Some(state) = state.upgrade() else { return };
-                let mut state = state.lock().unwrap();
-                if ready_to_close(ctx, state.as_ref()) {
-                    *state = None;
-                    ctx.request_repaint_of(ViewportId::ROOT);
-                } else if let Some(viewer) = state.as_mut() {
-                    viewer.draw(ctx, None);
-                }
-            });
+            ui.ctx()
+                .show_viewport_deferred(child.id, self.viewport.clone(), move |ui, _| {
+                    let ctx = ui.ctx();
+                    let Some(state) = state.upgrade() else { return };
+                    let mut state = state.lock().unwrap();
+                    if ready_to_close(ctx, state.as_ref()) {
+                        *state = None;
+                        ctx.request_repaint_of(ViewportId::ROOT);
+                    } else if let Some(viewer) = state.as_mut() {
+                        viewer.draw(ui, None);
+                    }
+                });
         }
     }
 }
@@ -106,6 +123,7 @@ impl eframe::App for Windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_ui::TestContext;
     use crate::{
         Depth, OpenPaths, ViewerConfig, memory, path_stream::PathStream, session::Session,
     };
@@ -129,7 +147,13 @@ mod tests {
         Windows::new(viewer, config, Default::default())
     }
 
-    fn draw(ctx: &egui::Context, app: &mut Windows, close: bool) -> egui::FullOutput {
+    fn run(app: &mut Windows, ui: &mut egui::Ui) {
+        let mut frame = eframe::Frame::_new_kittest();
+        app.logic(ui.ctx(), &mut frame);
+        app.ui(ui, &mut frame);
+    }
+
+    fn draw(ctx: &egui::Context, app: &mut Windows, close: bool) -> crate::test_ui::TestOutput {
         let mut input = egui::RawInput::default();
         if close {
             input
@@ -139,9 +163,7 @@ mod tests {
                 .events
                 .push(egui::ViewportEvent::Close);
         }
-        ctx.run(input, |ctx| {
-            app.update(ctx, &mut eframe::Frame::_new_kittest())
-        })
+        ctx.test_ui(input, |ui| run(app, ui))
     }
 
     fn open(path: &str) {
@@ -169,12 +191,12 @@ mod tests {
             assert!(std::time::Instant::now() < deadline, "cold open stalled");
             std::thread::sleep(std::time::Duration::from_millis(1));
         };
-        let zoom = ctx.run(
+        let zoom = ctx.test_ui(
             egui::RawInput {
                 events: vec![egui::Event::Zoom(2.)],
                 ..Default::default()
             },
-            |ctx| app.update(ctx, &mut eframe::Frame::_new_kittest()),
+            |ui| run(&mut app, ui),
         );
         let zoomed = image(&zoom).unwrap();
         assert!(zoomed.1.width() > original.1.width());
@@ -215,7 +237,7 @@ mod tests {
         output: &egui::FullOutput,
         child: ViewportId,
         close: bool,
-    ) -> egui::FullOutput {
+    ) -> crate::test_ui::TestOutput {
         let cb = output.viewport_output[&child]
             .viewport_ui_cb
             .as_ref()
@@ -228,7 +250,7 @@ mod tests {
         if close {
             info.events.push(egui::ViewportEvent::Close);
         }
-        ctx.run(input, |ctx| cb(ctx))
+        ctx.test_ui(input, |ui| cb(ui))
     }
 
     #[test]
@@ -244,9 +266,7 @@ mod tests {
             pressed: true,
             modifiers: Default::default(),
         });
-        let _ = ctx.run(input, |ctx| {
-            app.update(ctx, &mut eframe::Frame::_new_kittest())
-        });
+        let _ = ctx.test_ui(input, |ui| run(&mut app, ui));
         assert!(!app.root.as_ref().unwrap().menu.is_open());
     }
 
@@ -284,6 +304,32 @@ mod tests {
     }
 
     #[test]
+    fn finder_opens_another_window_when_the_initial_window_is_minimized() {
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx, None, None);
+        draw(&ctx, &mut app, false);
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&ViewportId::ROOT)
+            .unwrap()
+            .minimized = Some(true);
+        open("second.png");
+
+        // With no visible windows eframe runs logic alone until we ask for a frame.
+        let hidden = ctx.run_logic(&input, |ctx| {
+            app.logic(ctx, &mut eframe::Frame::_new_kittest())
+        });
+        assert!(
+            hidden.viewport_commands.get(&ViewportId::ROOT).is_some_and(
+                |commands| commands.contains(&ViewportCommand::RequestPaintWhileHidden)
+            )
+        );
+        let opened = ctx.test_ui(input, |ui| run(&mut app, ui));
+        assert_eq!(opened.viewport_output.len(), 2);
+    }
+
+    #[test]
     fn closing_the_initial_cli_window_keeps_finder_alive_until_the_last_close() {
         let ctx = egui::Context::default();
         open("missing.jpg");
@@ -312,6 +358,68 @@ mod tests {
                 .commands
                 .contains(&ViewportCommand::Close)
         );
+    }
+
+    #[test]
+    fn closing_the_hidden_initial_window_waits_for_its_recent_image() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+        let path = dir.path().join("recent.png");
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx, None, None);
+        app.config.store = Some(store.clone());
+        app.root = Some(app.config.viewer(&ctx, ViewportId::ROOT));
+        draw(&ctx, &mut app, false);
+        open("second.png");
+        let initial = draw(&ctx, &mut app, false);
+        let child = *initial
+            .viewport_output
+            .keys()
+            .find(|id| **id != ViewportId::ROOT)
+            .unwrap();
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&ViewportId::ROOT)
+            .unwrap()
+            .minimized = Some(true);
+        input.viewports.entry(child).or_default().minimized = Some(true);
+        let tick = |app: &mut Windows, close| {
+            let mut input = input.clone();
+            let root = input.viewports.get_mut(&ViewportId::ROOT).unwrap();
+            if close {
+                root.events.push(egui::ViewportEvent::Close);
+            }
+            ctx.run_logic(&input, |ctx| {
+                app.logic(ctx, &mut eframe::Frame::_new_kittest())
+            })
+            .viewport_commands
+            .remove(&ViewportId::ROOT)
+            .unwrap_or_default()
+        };
+        store
+            .with_history_enabled(|| {
+                app.root.as_mut().unwrap().recent.present(1, &path);
+                assert!(tick(&mut app, true).contains(&ViewportCommand::CancelClose));
+                Ok(())
+            })
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while !tick(&mut app, false).contains(&ViewportCommand::Close) {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let hidden = tick(&mut app, true);
+        assert!(hidden.contains(&ViewportCommand::CancelClose));
+        assert!(hidden.contains(&ViewportCommand::Visible(false)));
+        let resumed = draw(&ctx, &mut app, false);
+        assert!(resumed.viewport_output.contains_key(&child));
+        assert!(
+            !resumed.viewport_output[&ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::Close)
+        );
+        assert_eq!(store.history().unwrap().paths, [path]);
     }
 
     #[test]
@@ -469,9 +577,9 @@ mod tests {
             physical_key: None,
             modifiers: egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND,
         });
-        let result = ctx.run(input, |ctx| {
-            app.root.as_mut().unwrap().background.open(ctx);
-            app.update(ctx, &mut eframe::Frame::_new_kittest());
+        let result = ctx.test_ui(input, |ui| {
+            app.root.as_mut().unwrap().background.open(ui.ctx());
+            run(&mut app, ui);
         });
         assert!(
             result.viewport_output[&ViewportId::ROOT]

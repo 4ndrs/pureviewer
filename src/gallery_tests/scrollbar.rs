@@ -9,7 +9,12 @@ fn button(x: f32, y: f32, pressed: bool) -> Event {
     }
 }
 
-fn frame(ctx: &egui::Context, v: &mut Viewer, width: f32, events: Vec<Event>) -> egui::FullOutput {
+fn frame(
+    ctx: &egui::Context,
+    v: &mut Viewer,
+    width: f32,
+    events: Vec<Event>,
+) -> crate::test_ui::TestOutput {
     let input = egui::RawInput {
         events,
         screen_rect: Some(egui::Rect::from_min_size(
@@ -18,7 +23,7 @@ fn frame(ctx: &egui::Context, v: &mut Viewer, width: f32, events: Vec<Event>) ->
         )),
         ..Default::default()
     };
-    let out = ctx.run(input, |ctx| v.draw(ctx, None));
+    let out = ctx.test_ui(input, |ui| v.draw(ui, None));
     assert!(
         !out.viewport_output[&egui::ViewportId::ROOT]
             .commands
@@ -131,9 +136,7 @@ fn measure_scrollbar_scrub() {
             "transient rows started thumbnail jobs"
         );
         uploads += out
-            .textures_delta
-            .set
-            .iter()
+            .uploads()
             .filter(|(_, d)| d.image.size() == [2, 3])
             .count();
         std::thread::sleep(std::time::Duration::from_millis(4));
@@ -142,12 +145,7 @@ fn measure_scrollbar_scrub() {
     let mut events = vec![button(511., 255., false)];
     loop {
         let out = frame(&ctx, &mut v, 512., std::mem::take(&mut events));
-        if out
-            .textures_delta
-            .set
-            .iter()
-            .any(|(_, d)| d.image.size() == [2, 3])
-        {
+        if out.uploads().any(|(_, d)| d.image.size() == [2, 3]) {
             break;
         }
         assert!(start.elapsed() < std::time::Duration::from_secs(3));
@@ -180,6 +178,8 @@ fn release_before_wheel_in_one_frame_ends_drag() {
         vec![
             button(511., 255., false),
             Event::MouseWheel {
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
                 unit: egui::MouseWheelUnit::Point,
                 delta: egui::vec2(0., 64.),
                 modifiers: Default::default(),
@@ -205,6 +205,8 @@ fn thumb_fades_after_wheel_scroll_and_hides_when_rows_fit() {
         &mut v,
         512.,
         vec![Event::MouseWheel {
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
             unit: egui::MouseWheelUnit::Point,
             delta: egui::vec2(0., -50.),
             modifiers: Default::default(),
@@ -218,13 +220,13 @@ fn thumb_fades_after_wheel_scroll_and_hides_when_rows_fit() {
         vec![Event::PointerMoved(egui::pos2(511., 8.))],
     );
     assert!(thumb(&out).unwrap().width() > thin.width());
-    let out = ctx.run(
+    let out = ctx.test_ui(
         egui::RawInput {
             time: Some(4.),
             events: vec![Event::PointerGone],
             ..Default::default()
         },
-        |ctx| v.draw(ctx, None),
+        |ui| v.draw(ui, None),
     );
     assert!(thumb(&out).is_none());
     let out = frame(
@@ -248,6 +250,8 @@ fn wheel_momentum_does_not_drop_a_scrollbar_press() {
         vec![
             button(511., 8., true),
             Event::MouseWheel {
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
                 unit: egui::MouseWheelUnit::Point,
                 delta: egui::vec2(0., -50.),
                 modifiers: Default::default(),
@@ -270,6 +274,8 @@ fn wheel_invalidates_a_cell_press_before_release() {
         vec![
             button(350., 120., true),
             Event::MouseWheel {
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
                 unit: egui::MouseWheelUnit::Point,
                 delta: egui::vec2(0., -50.),
                 modifiers: Default::default(),

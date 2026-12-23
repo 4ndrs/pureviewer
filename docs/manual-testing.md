@@ -280,6 +280,20 @@ for release-candidate results.
    plus Enter. Keep a second viewer process open to verify **Close**
    affects only the current window.
 
+### Waking a Wayland display
+
+1. Open a directory, select an image and switch to another workspace.
+   Turn the DisplayPort monitor off for 20–30 seconds with its power
+   button. Turn it back on and stay on the other workspace for at least
+   ten seconds. Expect no unresponsive application warning.
+2. Return to the viewer. Check that the same image is visible and that
+   navigation, zoom and pan still work. Compare gallery scrolling, zoom
+   smoothness and idle CPU and GPU activity with the previous build.
+3. Repeat with automatic screen blanking and wake. Record each result
+   separately, including whether the compositor reported a display
+   disconnect. If a protocol trace is available, check that each
+   compositor ping received a matching pong before returning to the viewer.
+
 ### Tiled windows on Hyprland
 
 1. Start tiled. Left-drag a fitted image, a gallery margin and a gap

@@ -117,7 +117,7 @@ pub fn sorting(
     };
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Middle,
-        egui::Id::new("sort"),
+        egui::Id::unique("sort"),
     ));
     let position = ctx.content_rect().right_top() + vec2(-10., 10.);
     let galley =

@@ -690,6 +690,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::test_ui::TestContext;
     use std::sync::mpsc;
 
     pub(crate) fn controlled() -> (Loader, Receiver<(PathBuf, mpsc::Sender<Decoded>)>) {
@@ -782,10 +783,10 @@ mod tests {
 
         loader.request_window(&ctx, 1, "skip.png".into(), window(&["b.png"]), now);
         let (_, _, obsolete) = jobs.try_recv().unwrap();
-        let _ = ctx.run(Default::default(), |ctx| {
+        let _ = ctx.test_pass(Default::default(), |ctx| {
             loader.poll(ctx, now);
         });
-        let _ = ctx.run(Default::default(), |ctx| {
+        let _ = ctx.test_pass(Default::default(), |ctx| {
             loader.poll(ctx, now);
         });
         let stale_pixels = pool_pixels(&budget);
@@ -829,7 +830,7 @@ mod tests {
         loader.poll(&ctx, now);
         jobs.try_recv().unwrap().2.send(neighbor(&budget)).unwrap();
         loader.poll(&ctx, now);
-        let _ = ctx.run(Default::default(), |_| {});
+        let _ = ctx.test_pass(Default::default(), |_| {});
 
         loader.request_window(
             &ctx,
@@ -839,7 +840,7 @@ mod tests {
             now,
         );
         let (path, _, tx) = jobs.try_recv().unwrap();
-        let _ = ctx.run(Default::default(), |_| {});
+        let _ = ctx.test_pass(Default::default(), |_| {});
         assert!(budget.reserve(96).is_none());
         tx.send(Err(LoadError::budget(&path, 56))).unwrap();
         assert!(matches!(loader.poll(&ctx, now), Content::Waiting(_)));
@@ -864,7 +865,7 @@ mod tests {
             let now = Instant::now();
             let budget = Budget::new(100);
             let (mut loader, jobs) = controlled();
-            let _ = ctx.run(Default::default(), |ctx| {
+            let _ = ctx.test_pass(Default::default(), |ctx| {
                 loader.request(ctx, "previous.png".into(), now);
                 jobs.try_recv()
                     .unwrap()
@@ -874,7 +875,7 @@ mod tests {
                 assert!(matches!(loader.poll(ctx, now), Content::Image(_)));
             });
             let mut failed = None;
-            let _ = ctx.run(Default::default(), |ctx| {
+            let _ = ctx.test_pass(Default::default(), |ctx| {
                 loader.request(ctx, "next.png".into(), now);
                 let (path, tx) = jobs.try_recv().unwrap();
                 let shortfall = budget.try_reserve(80).err().unwrap();
@@ -885,7 +886,7 @@ mod tests {
                     failed = Some((tx, error));
                 }
             });
-            let _ = ctx.run(Default::default(), |ctx| {
+            let _ = ctx.test_pass(Default::default(), |ctx| {
                 if let Some((tx, error)) = failed.take() {
                     assert!(matches!(loader.poll(ctx, now), Content::Waiting(_)));
                     assert!(budget.reserve(80).is_some());
@@ -914,7 +915,7 @@ mod tests {
         let now = Instant::now();
         let budget = Budget::new(100);
         let (mut loader, jobs) = controlled();
-        let _ = ctx.run(Default::default(), |ctx| {
+        let _ = ctx.test_pass(Default::default(), |ctx| {
             loader.request(ctx, "previous.png".into(), now);
             jobs.try_recv()
                 .unwrap()
@@ -923,7 +924,7 @@ mod tests {
                 .unwrap();
             loader.poll(ctx, now);
         });
-        let _ = ctx.run(Default::default(), |ctx| {
+        let _ = ctx.test_pass(Default::default(), |ctx| {
             loader.request(ctx, "next.png".into(), now);
             let (path, tx) = jobs.try_recv().unwrap();
             tx.send(Err(LoadError::budget(
@@ -933,7 +934,7 @@ mod tests {
             .unwrap();
         });
         let _other = budget.reserve(32).unwrap();
-        let _ = ctx.run(Default::default(), |ctx| {
+        let _ = ctx.test_pass(Default::default(), |ctx| {
             assert!(matches!(loader.poll(ctx, now), Content::Waiting(_)));
             let (path, retry) = jobs.try_recv().unwrap();
             retry.send(Err(LoadError::budget(&path, budget.try_reserve(80).err().unwrap()))).unwrap();
@@ -949,7 +950,7 @@ mod tests {
         let (mut loader, jobs) = controlled();
         let budget = Budget::new(144);
         let mut texture_id = None;
-        let _ = ctx.run(Default::default(), |ctx| {
+        let _ = ctx.test_pass(Default::default(), |ctx| {
             loader.request(ctx, "previous.png".into(), now);
             jobs.try_recv()
                 .unwrap()
@@ -961,7 +962,7 @@ mod tests {
             };
             texture_id = Some(texture.id());
         });
-        let output = ctx.run(Default::default(), |ctx| {
+        let output = ctx.test_pass(Default::default(), |ctx| {
             loader.request(ctx, "next.png".into(), now);
             assert!(budget.reserve(97).is_none());
             loader.poll(ctx, now);
@@ -969,7 +970,7 @@ mod tests {
         });
         assert!(output.textures_delta.free.contains(&texture_id.unwrap()));
         assert!(budget.reserve(97).is_none());
-        let _ = ctx.run(Default::default(), |ctx| {
+        let _ = ctx.test_pass(Default::default(), |ctx| {
             loader.poll(ctx, now);
             assert!(budget.reserve(144).is_some());
         });
@@ -1013,12 +1014,12 @@ mod tests {
                 .unwrap()
         };
         assert_eq!(file_path(&loader), Path::new("/images/a.png"));
-        let _ = ctx.run(Default::default(), |_| {});
+        let _ = ctx.test_pass(Default::default(), |_| {});
         loader.request_window(&ctx, 1, b, window(&["a.png"]), now);
         assert!(loader.file_info().is_none());
         assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
         assert_eq!(file_path(&loader), Path::new("/other/b.png"));
-        let _ = ctx.run(Default::default(), |_| {});
+        let _ = ctx.test_pass(Default::default(), |_| {});
         loader.request_window(&ctx, 1, a, window(&["b.png"]), now);
         assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
         assert_eq!(file_path(&loader), Path::new("/images/a.png"));
@@ -1046,7 +1047,7 @@ mod tests {
         .unwrap();
         loader.poll(&ctx, now);
         assert!(far_budget.reserve(96).is_none());
-        let _ = ctx.run(Default::default(), |_| {});
+        let _ = ctx.test_pass(Default::default(), |_| {});
         loader.request_window(
             &ctx,
             1,
@@ -1055,7 +1056,7 @@ mod tests {
             now,
         );
         assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
-        let _ = ctx.run(Default::default(), |_| {});
+        let _ = ctx.test_pass(Default::default(), |_| {});
         loader.poll(&ctx, now);
         let (near, task, tx) = jobs.try_recv().unwrap();
         assert!(task.is_some());
@@ -1228,8 +1229,8 @@ mod tests {
         loader.request(&ctx, "next.png".into(), now);
         assert!(ctx.tex_manager().read().meta(id).is_none());
         assert!(budget.reserve(96).is_none());
-        let _ = ctx.run(Default::default(), |_| {});
-        let _ = ctx.run(Default::default(), |ctx| {
+        let _ = ctx.test_pass(Default::default(), |_| {});
+        let _ = ctx.test_pass(Default::default(), |ctx| {
             loader.poll(ctx, now);
             assert!(budget.reserve(96).is_some());
         });

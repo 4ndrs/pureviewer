@@ -4,6 +4,10 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+- On Wayland, a window resized on an inactive workspace can keep
+  responding to the compositor while it waits for the next frame.
+- Building from source now requires Rust 1.95 or newer.
+
 ## [0.1.0]
 
 PureViewer opens local images on macOS and Linux with native Wayland.

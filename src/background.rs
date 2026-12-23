@@ -120,12 +120,13 @@ use editor::{ColorEditor, Decision};
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_ui::TestContext;
 
     #[test]
     fn unavailable_alpha_uses_black_without_forgetting_transparent() {
         let ctx = eframe::egui::Context::default();
         let choice = Background::Transparent;
-        let _ = ctx.run(Default::default(), |ctx| {
+        let _ = ctx.test_pass(Default::default(), |ctx| {
             let mut checker = None;
             let mut render = |supported| backdrop(ctx, choice, supported, &mut checker);
             let Shape::Rect(rect) = render(false) else {
