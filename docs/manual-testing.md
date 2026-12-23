@@ -253,6 +253,35 @@ for release-candidate results.
    fixture repeated 80,000 times, run
    `cargo test --bin pureviewer measure_scrollbar_scrub -- --ignored --nocapture`.
 
+## Drag a thumbnail to another app
+
+1. On macOS and native Wayland, use synthetic static and animated images
+   with spaces, non-ASCII characters, `%` and `#` in the names. Include a
+   mounted share. Record names, sizes and SHA-256 digests before testing.
+2. Scroll the grid so a row is partly visible. Leave another cell selected.
+   Start dragging from the partial row and pause over another cell before
+   leaving the window. On macOS, check that the drag image shows the
+   loaded picture you pressed with the correct orientation and proportions.
+   Continue into an offline Firefox drop page that prevents navigation
+   and reports file count, name, size and SHA-256 from the dropped bytes
+   without uploading them. Expect one original file matching all recorded
+   values. Repeat in a file manager with an empty scratch destination.
+   Compare the copy and original.
+3. Try Escape, a rejecting target, a drop back into PureViewer and a file
+   removed after discovery. Check the original collection, selection and
+   scroll position stay unchanged.
+4. On macOS, open two folders separately from Finder in the same running
+   [PureViewer app](#macos-finder-windows). Keep the first gallery visible
+   and drag a thumbnail into the second window. Both windows should stay
+   unchanged. Now drag the same file from Finder into each window. Both
+   should open it. A drag from a separately launched terminal viewer into
+   a Finder-opened viewer is also an external drop and should open the image.
+5. Repeat a drag, click to open a cell, then drag the same file from the
+   file manager into PureViewer. It should open normally. Repeat with a
+   Finder-created window on macOS and a tiled window on Wayland. Check
+   [window movement and menu dismissal](#thumbnail-gallery) after
+   cancellation and after a successful drop.
+
 ## Window, zoom, and context menu
 
 1. Open a bright, opaque image against a dark desktop. Compare initial
@@ -426,6 +455,12 @@ receiving app versions.
    the seat’s last pointer or keyboard while the viewer stays open. Repeat
    the copy with that device and paste twice. Verify that dragging files
    into the viewer still opens them. See [clipboard limits](technical-notes.md#image-clipboard).
+6. Copy one still in the gallery, then
+   [drag a different thumbnail](#drag-a-thumbnail-to-another-app) to a
+   file receiver. Paste into an image editor and check that the first
+   image is still on the clipboard. Repeat with a drop back into PureViewer.
+   The gallery and highlight should stay unchanged. Then drag a file from
+   a file manager into the viewer and check that it opens.
 
 ## Rotate the current image
 

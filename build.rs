@@ -17,6 +17,11 @@ fn main() {
                 .file("src/clipboard.m")
                 .compile("clipboard");
             cc::Build::new().file("src/finder.m").compile("finder");
+            println!("cargo:rerun-if-changed=src/file_drag.m");
+            cc::Build::new()
+                .file("src/file_drag.m")
+                .flag("-fobjc-arc")
+                .compile("file_drag");
             for framework in ["AppKit", "ImageIO", "CoreGraphics", "CoreFoundation"] {
                 println!("cargo:rustc-link-lib=framework={framework}");
             }

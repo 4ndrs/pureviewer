@@ -1700,6 +1700,20 @@ fn gallery_drag_respects_scrolled_partial_rows_gaps_and_menu_dismissal() {
     }
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
     let last = egui::pos2(100., 200.);
+    assert!(v.gallery.drag.offered.is_empty());
+    v.gallery.drag.accept = true;
+    assert!(!frame(
+        &mut v,
+        vec![primary(last, true), Event::PointerMoved(tile)]
+    ));
+    assert_eq!(
+        v.gallery.drag.offered,
+        [std::path::absolute("one").unwrap()]
+    );
+    assert!(!ctx.input(|i| i.pointer.primary_down()));
+    assert!(v.gallery.visible);
+    // The compositor took the release. A new click at the same scrolled
+    // position should still open the last occurrence.
     assert!(!frame(
         &mut v,
         vec![primary(last, true), primary(last, false)]
@@ -1778,6 +1792,226 @@ fn gallery_matches_each_release_to_its_press_before_processing_later_events() {
 }
 
 mod discovery;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn gallery_drag_shows_the_cached_pressed_picture_but_offers_the_original_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("02 Été #100%.png");
+    image::RgbaImage::from_pixel(320, 160, image::Rgba([255, 0, 0, 128]))
+        .save(&path)
+        .unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = OpenPaths::new("other".into(), vec![path.clone()], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    let size = egui::vec2(512., 256.);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    let mut keys = &[Key::G][..];
+    loop {
+        if draw_at(&ctx, &mut v, keys, size)
+            .uploads()
+            .any(|(_, delta)| delta.image.resolution() == [320, 160])
+        {
+            break;
+        }
+        keys = &[];
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+
+    // A changed file cannot affect the picture already shown in the grid.
+    std::fs::write(&path, b"changed").unwrap();
+    v.gallery.drag.accept = true;
+    ctx.test_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events: vec![
+                Event::PointerButton {
+                    pos: egui::pos2(350., 100.),
+                    pressed: true,
+                    button: egui::PointerButton::Primary,
+                    modifiers: Default::default(),
+                },
+                Event::PointerMoved(egui::pos2(50., 100.)),
+            ],
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    assert_eq!(v.gallery.drag.offered, [path]);
+    let preview = v.gallery.drag.preview.as_ref().expect("pressed picture");
+    assert_eq!(preview.resolution(), [320, 160]);
+    assert_eq!(preview[(0, 0)].to_array(), [128, 0, 0, 128]);
+    assert!(v.gallery.visible);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
+}
+
+#[test]
+fn gallery_drag_offers_the_pressed_file_once_and_leaves_the_next_click_available() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let path = "a 雪 #50%.gif";
+    v.session = OpenPaths::new("z".into(), vec![path.into()], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    draw(&ctx, &mut v, &[Key::G]);
+    let frame = |v: &mut Viewer, events| {
+        let out = ctx.test_ui(
+            egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(512., 256.),
+                )),
+                ..Default::default()
+            },
+            |ui| v.draw(ui, None),
+        );
+        assert!(
+            !out.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::StartDrag)
+        );
+    };
+    let pos = egui::pos2(350., 100.);
+    let primary = |pressed| Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: Default::default(),
+    };
+    let limit = ctx.options(|o| o.input_options.max_click_dist);
+    let across = Event::PointerMoved(egui::pos2(50., 100.));
+    frame(
+        &mut v,
+        vec![
+            primary(true),
+            Event::PointerMoved(pos + egui::vec2(limit, 0.)),
+        ],
+    );
+    assert!(v.gallery.drag.offered.is_empty());
+    // A sort finishing during the hold swaps both cells.
+    v.session
+        .as_mut()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .request_sort(Sort::Name);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while v
+        .session
+        .as_ref()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .pending_since()
+        .is_some()
+    {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+    }
+    frame(&mut v, vec![across.clone(), Event::PointerMoved(pos)]);
+    frame(&mut v, vec![across, primary(false)]);
+    assert_eq!(v.gallery.drag.offered, [std::path::absolute(path).unwrap()]);
+    assert!(v.gallery.visible);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
+    frame(&mut v, vec![primary(true), primary(false)]);
+    assert!(!v.gallery.visible);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
+}
+
+#[test]
+fn gallery_file_drag_requires_an_ordinary_press_still_held_at_frame_end() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    let pos = egui::pos2(350., 100.);
+    let primary = |pressed, modifiers| Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers,
+    };
+    let down = primary(true, Default::default());
+    let motion = Event::PointerMoved(egui::pos2(320., 100.));
+    for events in [
+        vec![
+            down.clone(),
+            motion.clone(),
+            primary(false, Default::default()),
+        ],
+        vec![down.clone(), motion.clone(), down.clone()],
+        vec![down.clone(), motion.clone(), Event::PointerGone],
+        vec![
+            down.clone(),
+            motion.clone(),
+            Event::MouseWheel {
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0., -1.),
+                modifiers: Default::default(),
+            },
+        ],
+        vec![down, motion.clone(), Event::WindowFocused(false)],
+        vec![
+            Event::WindowFocused(true),
+            primary(true, egui::Modifiers::SHIFT),
+            motion,
+        ],
+    ] {
+        ctx.test_ui(
+            egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(512., 256.),
+                )),
+                ..Default::default()
+            },
+            |ui| v.draw(ui, None),
+        );
+        assert!(v.gallery.drag.offered.is_empty());
+        assert!(v.gallery.visible);
+    }
+}
+
+#[test]
+fn gallery_drag_rejects_parent_segments_that_file_url_receivers_can_normalize() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = OpenPaths::new(
+        "one".into(),
+        vec!["symlink/../other.gif".into()],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
+    draw(&ctx, &mut v, &[Key::G]);
+    ctx.test_ui(
+        egui::RawInput {
+            events: vec![
+                Event::PointerButton {
+                    pos: egui::pos2(350., 100.),
+                    pressed: true,
+                    button: egui::PointerButton::Primary,
+                    modifiers: Default::default(),
+                },
+                Event::PointerMoved(egui::pos2(380., 100.)),
+            ],
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(512., 256.),
+            )),
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    assert!(v.gallery.drag.offered.is_empty());
+    assert!(v.gallery.visible);
+}
 
 #[test]
 fn gallery_copy_uses_the_clicked_full_image_without_moving_the_highlight() {

@@ -321,6 +321,11 @@ impl Session {
         &self.images[self.order.source(index)]
     }
 
+    pub fn drag_file(&self, index: usize) -> Option<&Path> {
+        let source = self.order.source(index);
+        (!self.unreadable_directories.contains_key(&source)).then(|| self.images[source].as_path())
+    }
+
     pub fn index(&self) -> usize {
         self.index
     }
@@ -966,6 +971,8 @@ mod tests {
             return;
         }
         assert_eq!(session.current(), blocked);
+        assert!(session.drag_file(0).is_none());
+        assert_eq!(session.drag_file(1), Some(next.as_path()));
         assert_eq!(
             session.current_open_error().unwrap().reason,
             "Could not read directory"
