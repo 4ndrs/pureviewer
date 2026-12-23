@@ -730,6 +730,98 @@ fn gallery_platform_scroll_shortcut_changes_the_saved_size() {
     assert_eq!(store.read().unwrap().thumbnail_size, 192);
 }
 
+fn check_window_drag(ctx: &egui::Context, viewer: &mut Viewer) {
+    let modifier = if cfg!(target_os = "macos") {
+        egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND
+    } else {
+        egui::Modifiers::ALT
+    };
+    for tiled in [false, true, false] {
+        for modifiers in [egui::Modifiers::NONE, modifier] {
+            for pressed in [true, false] {
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(600., 256.),
+                    )),
+                    events: vec![Event::PointerButton {
+                        pos: egui::pos2(10., 120.),
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        modifiers,
+                    }],
+                    ..Default::default()
+                };
+                let output = ctx.run(input, |ctx| viewer.draw_with_tiling(ctx, None, tiled));
+                assert_eq!(
+                    output.viewport_output[&egui::ViewportId::ROOT]
+                        .commands
+                        .contains(&ViewportCommand::StartDrag),
+                    pressed && (!tiled || modifiers == modifier)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn gallery_background_tracks_tiling_without_a_resize() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    check_window_drag(&ctx, &mut v);
+}
+
+#[test]
+fn error_placeholder_tracks_tiling_without_a_resize() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Err(loading::LoadError::new(
+        std::path::Path::new("broken"),
+        "Unreadable",
+    ));
+    check_window_drag(&ctx, &mut v);
+}
+
+#[test]
+fn fitted_image_tracks_tiling_without_a_resize() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("large.png");
+    image::RgbaImage::new(768, 384).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::single_file(path)));
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    while !v.loader.showing_image() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+    }
+    check_window_drag(&ctx, &mut v);
+
+    draw(&ctx, &mut v, &[Key::Num1]);
+    let input = egui::RawInput {
+        events: vec![
+            Event::PointerButton {
+                pos: egui::pos2(256., 128.),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+            Event::PointerMoved(egui::pos2(286., 148.)),
+        ],
+        ..Default::default()
+    };
+    let output = ctx.run(input, |ctx| v.draw_with_tiling(ctx, None, true));
+    assert!(
+        !output.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::StartDrag)
+    );
+    assert!(output.shapes.iter().any(|s| matches!(&s.shape,
+        egui::Shape::Mesh(mesh) if mesh.calc_bounds().center() == egui::pos2(286., 148.)
+    )));
+}
+
 #[test]
 fn gallery_moves_window_on_background_or_modified_press_and_never_opens_on_release() {
     use egui::{Modifiers, PointerButton};

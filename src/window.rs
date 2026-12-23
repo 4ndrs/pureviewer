@@ -1,5 +1,13 @@
 use eframe::egui::{Context, Event, Key, ViewportCommand};
 
+pub fn drag_modifier(modifiers: eframe::egui::Modifiers) -> bool {
+    if cfg!(target_os = "macos") {
+        modifiers.mac_cmd
+    } else {
+        modifiers.alt
+    }
+}
+
 // A worker can finish while another viewport is drawing.
 pub struct Repaint(Context, eframe::egui::ViewportId);
 

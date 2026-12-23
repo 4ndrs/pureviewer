@@ -669,7 +669,7 @@ mod tests {
                     },
                     |ctx| {
                         opened = recent.show(ctx, menu_active);
-                        picker.show(ctx, menu_active, || std::future::ready(None));
+                        picker.show(ctx, menu_active, false, || std::future::ready(None));
                     },
                 );
                 let dragging = output.viewport_output[&egui::ViewportId::ROOT]

@@ -1,7 +1,7 @@
 use crate::loading::LoadError;
 use eframe::egui::{self, Color32, FontId, Rect, Stroke, vec2};
 
-pub fn drag_window(ctx: &egui::Context) {
+pub fn drag_window(ctx: &egui::Context, tiled: bool) {
     if ctx.input(|i| {
         i.events.iter().any(|e| {
             matches!(
@@ -9,8 +9,9 @@ pub fn drag_window(ctx: &egui::Context) {
                 egui::Event::PointerButton {
                     button: egui::PointerButton::Primary,
                     pressed: true,
+                    modifiers,
                     ..
-                }
+                } if !tiled || crate::window::drag_modifier(*modifiers)
             )
         })
     }) {
@@ -18,18 +19,18 @@ pub fn drag_window(ctx: &egui::Context) {
     }
 }
 
-pub fn waiting(ctx: &egui::Context, started_at: std::time::Instant) {
+pub fn waiting(ctx: &egui::Context, started_at: std::time::Instant, tiled: bool) {
     let delay = std::time::Duration::from_millis(150).saturating_sub(started_at.elapsed());
     if delay.is_zero() {
-        loading(ctx);
+        loading(ctx, tiled);
     } else {
         ctx.request_repaint_after(delay);
-        drag_window(ctx);
+        drag_window(ctx, tiled);
     }
 }
 
-pub fn loading(ctx: &egui::Context) {
-    drag_window(ctx);
+pub fn loading(ctx: &egui::Context, tiled: bool) {
+    drag_window(ctx, tiled);
     ctx.layer_painter(egui::LayerId::background()).text(
         ctx.content_rect().center(),
         egui::Align2::CENTER_CENTER,
@@ -39,8 +40,8 @@ pub fn loading(ctx: &egui::Context) {
     );
 }
 
-pub fn show(ctx: &egui::Context, error: &LoadError, window: Rect) {
-    drag_window(ctx);
+pub fn show(ctx: &egui::Context, error: &LoadError, window: Rect, tiled: bool) {
+    drag_window(ctx, tiled);
     let painter = ctx.layer_painter(egui::LayerId::background());
     let width = (window.width() - 32.).max(1.);
     let reason = painter.layout(

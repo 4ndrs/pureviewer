@@ -5,6 +5,8 @@ mod file_info;
 #[cfg(target_os = "macos")]
 mod finder;
 mod gallery;
+#[cfg(target_os = "linux")]
+mod hyprland;
 mod loader;
 mod loading;
 #[cfg(target_os = "macos")]
@@ -202,6 +204,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
         #[cfg(target_os = "linux")]
         {
+            viewer.tiling = hyprland::Tiling::start();
             viewer.drops = drops.map(|listener| listener.attach(cc.egui_ctx.clone()));
         }
         #[cfg(target_os = "macos")]
@@ -244,6 +247,8 @@ impl ViewerConfig {
         Viewer {
             #[cfg(target_os = "linux")]
             drops: None,
+            #[cfg(target_os = "linux")]
+            tiling: Default::default(),
             gallery: gallery::Gallery::new(self.store.clone(), self.budget.clone()),
             menu: Default::default(),
             session: Ok(None),
@@ -274,6 +279,8 @@ struct Viewer {
     startup: Option<OpenPaths>,
     #[cfg(target_os = "linux")]
     drops: Option<wayland::Listener>,
+    #[cfg(target_os = "linux")]
+    tiling: hyprland::Tiling,
     gallery: gallery::Gallery,
     menu: menu::Menu,
     session: Result<Option<session::Session>, loading::LoadError>,
@@ -317,6 +324,19 @@ impl eframe::App for Viewer {
 
 impl Viewer {
     fn draw(&mut self, ctx: &egui::Context, frame: Option<&mut eframe::Frame>) {
+        #[cfg(target_os = "linux")]
+        let tiled = self.tiling.is_tiled();
+        #[cfg(not(target_os = "linux"))]
+        let tiled = false;
+        self.draw_with_tiling(ctx, frame, tiled);
+    }
+
+    fn draw_with_tiling(
+        &mut self,
+        ctx: &egui::Context,
+        frame: Option<&mut eframe::Frame>,
+        tiled: bool,
+    ) {
         self.gallery.begin_frame(ctx);
         if let Some(paths) = self.startup.take() {
             self.opening.submit(paths, ctx);
@@ -502,9 +522,9 @@ impl Viewer {
                     self.opening.buffered_images()
                 };
                 self.gallery.waiting(ctx, count);
-                return placeholder::drag_window(ctx);
+                return placeholder::drag_window(ctx, tiled);
             }
-            return placeholder::waiting(ctx, started_at);
+            return placeholder::waiting(ctx, started_at, tiled);
         }
 
         // The backend supplies its texture limit with the first frame.
@@ -519,7 +539,7 @@ impl Viewer {
                     self.initial_load = true;
                     self.requested_size = true;
                     ctx.request_repaint();
-                } else if let Some(path) = self.picker.show(ctx, menu_active, || {
+                } else if let Some(path) = self.picker.show(ctx, menu_active, tiled, || {
                     let selection = rfd::AsyncFileDialog::new().set_parent(frame).pick_file();
                     async move { selection.await.map(|file| file.path().to_owned()) }
                 }) {
@@ -533,7 +553,7 @@ impl Viewer {
             Err(error) => {
                 // Drain any worker from the previous session without uploading it.
                 self.loader.poll(ctx, Instant::now());
-                return placeholder::show(ctx, error, ctx.content_rect());
+                return placeholder::show(ctx, error, ctx.content_rect(), tiled);
             }
         };
         let discovering = self.stdin.is_some() || self.opening.started_at().is_some();
@@ -574,6 +594,7 @@ impl Viewer {
             let menu_active = menu_was_open || self.menu.is_open();
             self.gallery.draw(
                 ctx,
+                tiled,
                 session,
                 self.loader.draining(),
                 discovering,
@@ -615,7 +636,7 @@ impl Viewer {
                         .top(),
                 );
             }
-            placeholder::show(ctx, error, available);
+            placeholder::show(ctx, error, available, tiled);
         };
         if let Some(error) = session.current_open_error() {
             if changed {
@@ -666,13 +687,13 @@ impl Viewer {
             Content::Waiting(delay) => {
                 ctx.request_repaint_after(*delay);
                 let Some(preview) = preview else {
-                    return placeholder::drag_window(ctx);
+                    return placeholder::drag_window(ctx, tiled);
                 };
                 preview
             }
             Content::Loading => {
                 let Some(preview) = preview else {
-                    return placeholder::loading(ctx);
+                    return placeholder::loading(ctx, tiled);
                 };
                 preview
             }
@@ -702,7 +723,7 @@ impl Viewer {
                 .view
                 .update(rotation.size(image), window, scale, &input.events)
         });
-        if session.view.take_window_drag() {
+        if session.view.take_window_drag(tiled) {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
         ctx.layer_painter(egui::LayerId::background())

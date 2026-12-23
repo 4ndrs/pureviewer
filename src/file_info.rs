@@ -313,7 +313,7 @@ mod tests {
                     menu.show(ctx, true);
                     hud.show(ctx, &info, menu_was_open || menu.is_open());
                     view_rect = ctx.input(|i| view.update(vec2(800., 600.), window, 1., &i.events));
-                    assert!(!view.take_window_drag());
+                    assert!(!view.take_window_drag(false));
                 },
             );
             (output, view_rect)

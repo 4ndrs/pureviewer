@@ -280,6 +280,19 @@ for release-candidate results.
    plus Enter. Keep a second viewer process open to verify **Close**
    affects only the current window.
 
+### Tiled windows on Hyprland
+
+1. Start tiled. Left-drag a fitted image, a gallery margin and a gap
+   between thumbnails. Repeat outside the empty window’s prompt, while
+   loading and on an error placeholder. The window should stay tiled.
+2. Zoom until the image overflows and drag to pan. In the gallery, scroll,
+   drag the scrollbar and click a thumbnail. Each should work normally.
+3. Hold Alt and drag on the fitted image or gallery background. Check that
+   Hyprland handles the move as it does for other explicit window drags.
+4. Switch between floating and tiled without reopening PureViewer. Try
+   matching the floating and tiled dimensions. Ordinary drags should move
+   the floating window immediately and stop moving it when tiled again.
+
 ## File information
 
 1. Open a directory containing a path such as `Summer photos/été 猫.png`.

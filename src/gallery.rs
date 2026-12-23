@@ -291,6 +291,7 @@ impl Gallery {
         &mut self,
         ctx: &egui::Context,
         bar: &Scrollbar,
+        tiled: bool,
         reveal: bool,
         allow_click: bool,
         cell_at: impl Fn(egui::Pos2, f32) -> Option<usize>,
@@ -341,11 +342,7 @@ impl Gallery {
                         if last_wheel.is_some_and(|wheel| index < wheel) {
                             continue;
                         }
-                        let modified = if cfg!(target_os = "macos") {
-                            modifiers.mac_cmd
-                        } else {
-                            modifiers.alt
-                        };
+                        let modified = crate::window::drag_modifier(modifiers);
                         self.pressed_cell =
                             cell_at(pos, self.offset)
                                 .filter(|_| !modified)
@@ -354,7 +351,7 @@ impl Gallery {
                                     origin: pos,
                                     time: input.time,
                                 });
-                        start_drag = self.pressed_cell.is_none();
+                        start_drag = modified || (!tiled && self.pressed_cell.is_none());
                     }
                     Event::PointerGone | Event::WindowFocused(false) => {
                         self.scrollbar.grab = None;
@@ -407,6 +404,7 @@ impl Gallery {
     pub fn draw(
         &mut self,
         ctx: &egui::Context,
+        tiled: bool,
         session: &mut Session,
         draining: bool,
         discovering: bool,
@@ -430,7 +428,7 @@ impl Gallery {
             self.pressed_cell = None;
             self.scrollbar.grab = None;
         }
-        if let Some(n) = self.pointer_input(ctx, &bar, reveal, allow_click, |pos, offset| {
+        if let Some(n) = self.pointer_input(ctx, &bar, tiled, reveal, allow_click, |pos, offset| {
             if !window.contains(pos) {
                 return None;
             }

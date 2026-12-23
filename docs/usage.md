@@ -268,7 +268,13 @@ applied before sizing and fitting.
 | Lowercase `q` or Command+W on macOS | Close the focused window, including in fullscreen. Closing the last window quits the app |
 | Command+Q on macOS | Quit the app and close all its windows |
 
-The window manager controls window movement, especially in tiled layouts.
+On Hyprland, when PureViewer detects that its window is tiled, hold Alt
+while dragging to move it. Ordinary drags still pan a zoomed image.
+Once the window floats again, ordinary window dragging resumes. If
+[tiling detection](technical-notes.md#hyprland-window-movement) is
+unavailable, the usual controls apply. The window manager decides how
+to handle move requests.
+
 Each Escape press takes one step, even if held. Escape leaves a windowed
 gallery or empty window in place once any menus or dialogs are closed.
 

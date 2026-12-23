@@ -16,12 +16,13 @@ impl Picker {
         &mut self,
         ctx: &Context,
         menu_active: bool,
+        tiled: bool,
         pick: impl FnOnce() -> F,
     ) -> Option<PathBuf>
     where
         F: Future<Output = Option<PathBuf>> + Send + 'static,
     {
-        if prompt(ctx, menu_active) && self.pending.is_none() {
+        if prompt(ctx, menu_active, tiled) && self.pending.is_none() {
             self.pending = Some(Box::pin(pick()));
         }
         let pending = self.pending.as_mut()?;
@@ -39,7 +40,7 @@ impl Picker {
     }
 }
 
-fn prompt(ctx: &Context, menu_active: bool) -> bool {
+fn prompt(ctx: &Context, menu_active: bool, tiled: bool) -> bool {
     let mut open = ctx.input_mut(|input| input.consume_key(Modifiers::COMMAND, Key::O));
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
@@ -57,7 +58,7 @@ fn prompt(ctx: &Context, menu_active: bool) -> bool {
             open |= !menu_active && response.clicked();
             if !menu_active && ui.rect_contains_pointer(bounds) && !ui.rect_contains_pointer(prompt)
             {
-                crate::placeholder::drag_window(ctx);
+                crate::placeholder::drag_window(ctx, tiled);
             }
             let painter = ui.painter();
             let muted = egui::Color32::from_gray(if response.hovered() { 220 } else { 165 });
@@ -130,7 +131,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    path = picker.show(ctx, false, || {
+                    path = picker.show(ctx, false, false, || {
                         calls += 1;
                         let mut pending = calls == 1;
                         let selected = calls == 2;
