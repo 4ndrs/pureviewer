@@ -55,7 +55,6 @@ struct CellPress {
 pub struct Gallery {
     pub visible: bool,
     was_empty: bool,
-    show_position: bool,
     tiles: Tiles,
     preview: Option<((u64, usize), Preview)>,
     writer: PreferenceWriter<u32>,
@@ -76,7 +75,6 @@ impl Gallery {
         Self {
             visible: false,
             was_empty: false,
-            show_position: false,
             preview: None,
             tiles: Tiles {
                 budget,
@@ -177,7 +175,6 @@ impl Gallery {
         self.scrollbar = ScrollState::default();
         self.pressed_cell = None;
         self.was_empty = false;
-        self.show_position = false;
         self.visible = false;
         self.tiles.keep(ctx, 0..0);
         ctx.request_repaint();
@@ -473,14 +470,11 @@ impl Gallery {
                 .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
                 .unwrap_or("Loading…");
             Self::progress(ctx, session.image_count(), cue);
-        } else {
-            if !menu_active && crate::menu::file_info_shortcut(ctx) {
-                self.show_position = !self.show_position;
-            }
-            if self.show_position {
-                Self::overlay(ctx, format!("{} of {}", session.index() + 1, session.len()));
-            }
         }
+    }
+
+    pub fn position(ctx: &egui::Context, session: &Session) {
+        Self::overlay(ctx, format!("{} of {}", session.index() + 1, session.len()));
     }
 }
 

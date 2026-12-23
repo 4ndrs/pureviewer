@@ -214,13 +214,19 @@ for release-candidate results.
     advance while cells wait for completion. Check that the count clears
     when discovery ends, a file replaces the folder, or an empty or
     unreadable folder shows its explanation.
-12. Press `i` during discovery. Only the loading count should appear, then
-    disappear on completion. Press `i` again to show the highlighted cell’s
-    position. Navigate through repeated and failed cells, sort and shuffle.
-    Check the position against the new order. Scroll and click through the
-    label. Verify that File Info keeps its previous setting in image view.
-    Return with `g` and check that the position starts hidden. Press `i`
-    twice to show and hide it without moving the grid.
+12. With fresh settings, expect no position after discovery. Press `i` to
+    show the highlighted cell’s position without moving the grid. Navigate
+    through repeated and failed cells, sort and shuffle. Check the position
+    against the new order. Scroll and click through the label. Expect File
+    Info in image view. Return with Escape and then repeat with `g`. The
+    position should reappear each time.
+13. With **Show File Info** on, replace the collection with a large folder.
+    Press `i` during discovery. Only the loading count should appear, then
+    the position should replace it automatically. Press `i` with the gallery
+    menu open and confirm the setting stays on. Close the menu, press `i`,
+    open an image and check that File Info is hidden. Enable it from
+    **Options → Show File Info**, restart with a folder and verify that
+    the position returns after discovery.
 
 ### Gallery scrollbar
 

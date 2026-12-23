@@ -569,13 +569,22 @@ impl Viewer {
         }
         if self.gallery.visible {
             self.loader.poll(ctx, Instant::now());
+            let menu_active = menu_was_open || self.menu.is_open();
             self.gallery.draw(
                 ctx,
                 session,
                 self.loader.draining(),
                 discovering,
-                menu_was_open || self.menu.is_open(),
+                menu_active,
             );
+            if self.gallery.visible && !discovering {
+                if !menu_active && menu::file_info_shortcut(ctx) {
+                    toggle_file_info(&mut self.show_file_info);
+                }
+                if self.show_file_info {
+                    gallery::Gallery::position(ctx, session);
+                }
+            }
             return;
         }
         let mut changed = std::mem::take(&mut self.initial_load);

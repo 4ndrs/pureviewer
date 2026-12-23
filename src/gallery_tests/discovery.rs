@@ -314,6 +314,7 @@ fn replacing_a_paused_gallery_with_a_file_clears_the_count() {
     use std::io::Write;
     let ctx = egui::Context::default();
     let (mut v, mut producer) = piped_gallery(&ctx, Sort::Original);
+    v.show_file_info = true;
     producer.write_all(b"first.png\0").unwrap();
     wait_for_label(&ctx, &mut v, "Loading… 1 image");
     let file = PathBuf::from("tests/images/red.png");
@@ -335,6 +336,8 @@ fn replacing_a_paused_gallery_with_a_file_clears_the_count() {
         assert!(Instant::now() < deadline);
     }
     assert!(!v.gallery.visible);
+    draw(&ctx, &mut v, &[Key::G]);
+    assert!(shows_position(&ctx, &mut v, "1 of 1"));
     let session = v.session.unwrap().unwrap();
     assert_eq!(session.current(), file);
     assert_eq!(session.len(), 1);
@@ -434,6 +437,7 @@ fn gallery_position_ignores_shortcuts_during_discovery_and_allows_clicks_through
     use std::io::Write;
     let ctx = egui::Context::default();
     let (mut v, mut producer) = piped_gallery(&ctx, Sort::Original);
+    v.show_file_info = true;
     producer.write_all(b"one.png\0two.png\0").unwrap();
     wait_for_label(&ctx, &mut v, "Loading… 2 images");
     draw(&ctx, &mut v, &[Key::I]);
@@ -441,15 +445,64 @@ fn gallery_position_ignores_shortcuts_during_discovery_and_allows_clicks_through
         discovery_label(&gallery_frame(&ctx, &mut v)),
         Some("Loading… 2 images")
     );
+    assert!(!shows_position(&ctx, &mut v, "1 of 2"));
     drop(producer);
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
     while v.stdin.is_some() {
         gallery_frame(&ctx, &mut v);
         assert!(Instant::now() < deadline);
     }
-    assert!(!shows_position(&ctx, &mut v, "1 of 2"));
-    draw(&ctx, &mut v, &[Key::I]);
     assert!(shows_position(&ctx, &mut v, "1 of 2"));
     click(&ctx, &mut v, 20.);
     assert!(!v.gallery.visible);
+}
+
+#[test]
+fn gallery_and_image_view_share_saved_file_info() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    v.session = Ok(Some(session::Session::single_file(
+        "tests/images/red.png".into(),
+    )));
+    draw(&ctx, &mut v, &[Key::G]);
+    assert!(!shows_position(&ctx, &mut v, "1 of 1"));
+    draw(&ctx, &mut v, &[Key::I]);
+    assert!(store.read().unwrap().show_file_info);
+
+    let open_with_info =
+        |v: &mut Viewer| {
+            draw(&ctx, v, &[Key::Enter]);
+            let deadline = Instant::now() + std::time::Duration::from_secs(3);
+            loop {
+                let frame = draw_at(&ctx, v, &[], egui::vec2(2048., 768.));
+                if frame.shapes.iter().any(
+                    |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains('×')),
+                ) {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "missing File Info dimensions");
+            }
+        };
+    open_with_info(&mut v);
+    draw(&ctx, &mut v, &[Key::Escape]);
+    assert!(shows_position(&ctx, &mut v, "1 of 1"));
+
+    open_with_info(&mut v);
+    draw(&ctx, &mut v, &[Key::I]);
+    draw(&ctx, &mut v, &[Key::G]);
+    assert!(!shows_position(&ctx, &mut v, "1 of 1"));
+    assert!(!store.read().unwrap().show_file_info);
+    draw(&ctx, &mut v, &[Key::I]);
+    assert!(shows_position(&ctx, &mut v, "1 of 1"));
+    open_sort_submenu(&ctx, &mut v);
+    draw(&ctx, &mut v, &[Key::I]);
+    assert!(store.read().unwrap().show_file_info);
+    let ctx = egui::Context::default();
+    let mut reopened = viewer(&ctx, Some(store.clone()));
+    draw(&ctx, &mut reopened, &[Key::G]);
+    assert!(shows_position(&ctx, &mut reopened, "1 of 4"));
+    draw(&ctx, &mut reopened, &[Key::I]);
+    assert!(!store.read().unwrap().show_file_info);
 }
