@@ -47,6 +47,8 @@ pub fn switch_requested(ctx: &egui::Context, visible: bool) -> bool {
 }
 
 struct CellPress {
+    file: Option<crate::file_drag::File>,
+    moved: bool,
     index: usize,
     origin: egui::Pos2,
     time: f64,
@@ -62,6 +64,7 @@ pub struct Gallery {
     wheel: f32,
     offset: f32,
     viewport: Vec2,
+    pub drag: crate::file_drag::Source,
     pressed_cell: Option<CellPress>,
     scrollbar: ScrollState,
 }
@@ -92,6 +95,7 @@ impl Gallery {
             wheel: 0.,
             offset: 0.,
             viewport: Vec2::ZERO,
+            drag: Default::default(),
             pressed_cell: None,
             scrollbar: ScrollState::default(),
         }
@@ -293,14 +297,14 @@ impl Gallery {
         reveal
     }
 
-    fn pointer_input(
+    fn pointer_input<'a>(
         &mut self,
         ctx: &egui::Context,
         bar: &Scrollbar,
         tiled: bool,
         reveal: bool,
         allow_click: bool,
-        cell_at: impl Fn(egui::Pos2, f32) -> Option<usize>,
+        cell_at: impl Fn(egui::Pos2, f32) -> Option<(usize, Option<&'a std::path::Path>)>,
     ) -> Option<usize> {
         // A frame can contain several releases. Apply egui's click limits to
         // each gesture since primary_clicked() describes the whole frame.
@@ -353,7 +357,11 @@ impl Gallery {
                         self.pressed_cell =
                             cell_at(pos, self.offset)
                                 .filter(|_| !modified)
-                                .map(|index| CellPress {
+                                .map(|(index, path)| CellPress {
+                                    file: path.filter(|_| modifiers.is_none()).and_then(|path| {
+                                        self.drag.press(path, pos, input.viewport())
+                                    }),
+                                    moved: false,
                                     index,
                                     origin: pos,
                                     time: input.time,
@@ -365,13 +373,10 @@ impl Gallery {
                         self.pressed_cell = None;
                         start_drag = false;
                     }
-                    Event::PointerMoved(pos)
-                        if self
-                            .pressed_cell
-                            .as_ref()
-                            .is_some_and(|p| p.origin.distance(pos) > limits.max_click_dist) =>
-                    {
-                        self.pressed_cell = None;
+                    Event::PointerMoved(pos) => {
+                        if let Some(press) = &mut self.pressed_cell {
+                            press.moved |= press.origin.distance(pos) > limits.max_click_dist;
+                        }
                     }
                     Event::PointerButton {
                         button: egui::PointerButton::Primary,
@@ -386,9 +391,11 @@ impl Gallery {
                             continue;
                         }
                         if let Some(press) = self.pressed_cell.take()
+                            && !press.moved
                             && input.time - press.time <= limits.max_click_duration
                             && press.origin.distance(pos) <= limits.max_click_dist
-                            && cell_at(pos, self.offset) == Some(press.index)
+                            && cell_at(pos, self.offset)
+                                .is_some_and(|(index, _)| index == press.index)
                         {
                             return Some(press.index);
                         }
@@ -441,10 +448,25 @@ impl Gallery {
             }
             grid.rows(session.len(), offset)
                 .find(|&n| thumbnail_rect(grid.cell(n, offset)).contains(pos))
+                .map(|n| (n, session.drag_file(n)))
         }) {
             session.select(n);
             self.activate_thumbnail(ctx, session);
             return;
+        }
+        // Consume a drag only when that exact press survived the input batch.
+        if self.pressed_cell.as_ref().is_some_and(|press| press.moved)
+            && let Some(press) = self.pressed_cell.take()
+            && let Some(file) = press.file
+        {
+            #[cfg(target_os = "macos")]
+            let preview = self.tiles.drag_preview(session, press.index, &file.path);
+            self.drag.start(
+                ctx,
+                file,
+                #[cfg(target_os = "macos")]
+                preview,
+            );
         }
         let visible = grid.rows(session.len(), self.offset);
         let pixels = (grid.edge * ctx.pixels_per_point()).ceil().clamp(1., 1024.) as u32;
@@ -677,6 +699,21 @@ fn thumbnail_rect(cell: Rect) -> Rect {
 }
 
 impl Tiles {
+    #[cfg(target_os = "macos")]
+    fn drag_preview(
+        &self,
+        session: &Session,
+        index: usize,
+        path: &std::path::Path,
+    ) -> Option<&egui::ColorImage> {
+        // Sorting during the hold can change the cell before or after a cache update.
+        let Tile::Image(tile) = self.loaded.get(&index)? else {
+            return None;
+        };
+        (self.order == Some(session.order_id) && session.image(index) == path)
+            .then_some(&tile.pixels)
+    }
+
     fn paint(&self, painter: &egui::Painter, cell: Rect, n: usize, selected: bool) {
         let rect = thumbnail_rect(cell);
         match self.loaded.get(&n) {
@@ -718,6 +755,9 @@ fn center_crop(size: Vec2) -> Rect {
 }
 
 struct Preview {
+    // Share egui's upload buffer within the existing CPU + texture reservation.
+    #[cfg(target_os = "macos")]
+    pixels: Arc<egui::ColorImage>,
     texture: egui::TextureHandle,
     hold: Reservation,
     original: Option<Vec2>,
@@ -822,16 +862,21 @@ impl Tiles {
                 self.releases += 1;
             } else {
                 let tile = match result {
-                    Some(Ok(tile)) => Tile::Image(Preview {
-                        original: tile.original,
-                        texture: ctx.load_texture(
-                            "gallery",
-                            tile.image,
-                            egui::TextureOptions::LINEAR,
-                        ),
-                        hold: tile.hold,
-                        animated: tile.animated,
-                    }),
+                    Some(Ok(tile)) => {
+                        let pixels = Arc::new(tile.image);
+                        Tile::Image(Preview {
+                            original: tile.original,
+                            texture: ctx.load_texture(
+                                "gallery",
+                                pixels.clone(),
+                                egui::TextureOptions::LINEAR,
+                            ),
+                            #[cfg(target_os = "macos")]
+                            pixels,
+                            hold: tile.hold,
+                            animated: tile.animated,
+                        })
+                    }
                     Some(Err(error)) if error.budget_shortfall.is_some() => {
                         Tile::Retry(job.retry_at)
                     }

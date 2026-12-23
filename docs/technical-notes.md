@@ -197,6 +197,33 @@ allows only one outstanding thumbnail read per path, even across a resize
 or session replacement. Repeated paths keep separate cells. Other paths
 can still use the remaining slots.
 
+A [thumbnail drag](usage.md#thumbnail-gallery) records the file under the
+press and starts only after moving beyond the click distance while the
+button remains down. PureViewer skips directory error entries. It offers
+the path without waiting for a filesystem check, so a deleted file, an
+offline share or sandbox restrictions can prevent the destination from
+reading it. Paths containing a `..` component cannot be dragged because
+a file URL receiver might resolve them differently across a symlink.
+
+On macOS, AppKit uses the originating window’s mouse event and a file URL
+with copying allowed outside PureViewer. The drag image uses the cached
+thumbnail pixels shared with the texture upload. AppKit gets a separate
+bitmap up to 192 pixels per side, or a generic icon if no matching
+thumbnail is available. The file URL is the only item offered. During
+the drag, PureViewer suspends winit’s filename registration on its open
+viewer windows, including windows opened from Finder. It restores that
+registration on completion, cancellation or a failed start.
+
+On native Wayland, dragging out requires a version 3 data device manager
+and a version 3 or newer seat.
+PureViewer matches the pointer press and surface on the same connection
+as the viewer. It offers one URI in `text/uri-list` and rejects its own
+offers. A missing or mismatched native press cancels the gesture.
+If the pointer and window event queues disagree, dragging out resumes
+on the first new press after their counts match again. Losing focus clears
+unmatched presses. Touch input cannot start a Wayland file drag.
+The compositor and destination determine cursor feedback on Wayland.
+
 During a scrollbar drag the grid keeps painting cached cells. New thumbnail
 jobs resume on release or after 100 ms without movement. Wheel scrolling
 has no such delay.
