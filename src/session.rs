@@ -696,25 +696,21 @@ mod tests {
         }
     }
     #[test]
-    fn fit_mode_follows_navigation_in_both_directions() {
+    fn navigation_restores_fit_after_actual_size_and_manual_zoom() {
         use eframe::egui::{Event, Rect, pos2, vec2};
         let dir = Directory::new(&["a.png", "b.png"]);
         let mut session = Session::open(dir.0.clone()).unwrap();
         let window = Rect::from_min_size(pos2(0., 0.), vec2(100., 100.));
-        let fit = Event::Key {
-            key: Key::Num0,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers: Default::default(),
-        };
-        session.view.update(vec2(20., 10.), window, 1., &[fit]);
+        session.view.actual_size();
         assert!(session.navigate(Key::ArrowRight));
         let portrait = session.view.update(vec2(10., 20.), window, 1., &[]);
         assert_eq!(
             portrait,
             Rect::from_center_size(window.center(), vec2(50., 100.))
         );
+        session
+            .view
+            .update(vec2(10., 20.), window, 1., &[Event::Zoom(2.)]);
         assert!(session.navigate(Key::ArrowLeft));
         let landscape = session.view.update(vec2(20., 10.), window, 1., &[]);
         assert_eq!(
@@ -1000,7 +996,6 @@ mod tests {
             s.view
                 .update(s.rotation().size(vec2(800., 400.)), window, 1., events)
         };
-        session.view.fit_to_window();
         session.turn(Turn::Right);
         assert_eq!(display(&mut session, &[]).size(), vec2(150., 300.));
         session.view.actual_size();

@@ -252,10 +252,17 @@ for release-candidate results.
    Wayland try floating and tiled launches. Once the image is still,
    sample idle CPU in a system monitor and record the result.
 2. Check wheel zoom around the pointer and Up/`+` and Down/`-` around
-   the window center. On macOS also check pinch. Press `0` on a small
-   image and resize the window to verify proportional fit. Press `1`
+   the window center. On macOS also check pinch. Open a small image and
+   enlarge the window beyond actual size, then shrink it. Without pressing
+   `0`, check that the entire image stays centered and grows and shrinks
+   proportionally. Repeat in fullscreen, after navigating between portrait
+   and landscape images and after selecting a different small image from
+   a large gallery window. Press `1`
    and check centered actual size and sharpness, including on a
-   high-DPI display. Check that a manual zoom level survives resizing.
+   high-DPI display. Check that a manual zoom level survives resizing
+   and that `0` restores automatic fit. After zooming, toggle the gallery
+   twice with `g` to check that zoom is preserved. Open the gallery again
+   and click the highlighted cell or press Enter to restore fit.
 3. Drag when the image fits to move a floating window. Zoom until the
    image overflows and drag to pan. Check that panning stops before the
    image leaves view. Command-drag on macOS or Alt-drag on Wayland

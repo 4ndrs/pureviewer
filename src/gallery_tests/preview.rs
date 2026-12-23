@@ -151,7 +151,10 @@ fn repeated_paths_never_receive_an_obsolete_preview_or_completion() {
         let out = gallery_page(&ctx, &mut v, 0.);
         let mesh = displayed_mesh(&out).unwrap();
         assert_eq!(mesh.texture_id, id);
-        assert_eq!(mesh.calc_bounds().size(), egui::vec2(2., 3.));
+        let bounds = mesh.calc_bounds();
+        assert_eq!(bounds.center(), egui::pos2(128., 128.));
+        assert_eq!(bounds.height(), 256.);
+        assert!((bounds.width() - 170.667).abs() < 0.001);
         let (_, late) = requests.try_recv().unwrap();
         let mut input = egui::RawInput::default();
         if replace_session {
@@ -221,6 +224,29 @@ fn ready_small_image_or_failure_skips_preview_and_cue() {
         assert_eq!(v.loader.showing_image(), success);
         assert_eq!(v.loader.showing_error(), !success);
         assert!(displayed_mesh(&out).is_none_or(|mesh| mesh.texture_id != id));
+    }
+}
+
+#[test]
+fn activating_the_current_thumbnail_restores_fit() {
+    for enter in [true, false] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        let mut session = session::Session::single_file("tests/images/corners-rotate.png".into());
+        session.view.actual_size();
+        v.session = Ok(Some(session));
+        let (loader, _requests) = loader::controlled();
+        v.loader = loader;
+        v.gallery.visible = true;
+        wait_for_gallery_texture(&ctx, &mut v, 2);
+        if enter {
+            draw(&ctx, &mut v, &[Key::Enter]);
+        } else {
+            let _ = click(&ctx, &mut v, 45.);
+        }
+        assert!(!v.gallery.visible);
+        let out = gallery_page(&ctx, &mut v, 0.);
+        assert_eq!(displayed_mesh(&out).unwrap().calc_bounds().height(), 256.);
     }
 }
 

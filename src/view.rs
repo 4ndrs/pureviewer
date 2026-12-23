@@ -16,23 +16,16 @@ pub fn initial_size(image: [f32; 2], pixels_per_point: f32, display: [f32; 2]) -
     )
 }
 
+#[derive(Default)]
 enum Zoom {
-    // Limit automatic sizing to the first displayed image's logical dimensions.
-    Initial { max_scale: f32 },
+    #[default]
     Fit,
     Manual(f32),
-}
-
-impl Default for Zoom {
-    fn default() -> Self {
-        Self::Initial { max_scale: 1. }
-    }
 }
 
 impl Zoom {
     fn scale(&self, fit: f32) -> f32 {
         match self {
-            Self::Initial { max_scale } => fit.min(*max_scale),
             Self::Fit => fit,
             Self::Manual(scale) => *scale,
         }
@@ -73,11 +66,7 @@ impl View {
     }
 
     pub fn reset_for_image_change(&mut self) {
-        let fit = matches!(self.zoom, Zoom::Fit);
         *self = Self::default();
-        if fit {
-            self.zoom = Zoom::Fit;
-        }
     }
 
     pub fn take_window_drag(&mut self, tiled: bool) -> bool {
@@ -93,13 +82,9 @@ impl View {
         let edge = image.max_elem();
         if let Some(previous) = self.raster_edge.replace(edge)
             && previous != edge
+            && let Zoom::Manual(scale) = &mut self.zoom
         {
-            match &mut self.zoom {
-                Zoom::Manual(scale) | Zoom::Initial { max_scale: scale } => {
-                    *scale *= previous / edge;
-                }
-                Zoom::Fit => {}
-            }
+            *scale *= previous / edge;
         }
         self.constrain(image * self.zoom.scale(fit_zoom), viewport, dpi);
         for event in events {
@@ -185,7 +170,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn initial_view_keeps_resizing_after_a_reduced_image_replaces_a_preview() {
+    fn default_fit_keeps_resizing_after_a_reduced_image_replaces_a_preview() {
         let mut view = View::default();
         let original = egui::vec2(768., 384.);
         let reduced = egui::vec2(384., 192.);
@@ -196,8 +181,8 @@ mod tests {
         assert_eq!(show(original, 512.), egui::vec2(512., 256.));
         assert_eq!(show(reduced, 512.), egui::vec2(512., 256.));
         assert_eq!(show(reduced, 256.), egui::vec2(256., 128.));
-        assert_eq!(show(reduced, 1024.), original);
-        assert_eq!(show(original, 1024.), original);
+        assert_eq!(show(reduced, 1024.), egui::vec2(1024., 512.));
+        assert_eq!(show(original, 1024.), egui::vec2(1024., 512.));
     }
 
     #[test]
@@ -371,6 +356,7 @@ mod interaction {
     #[test]
     fn drag_moves_window_when_manually_zoomed_image_still_fits() {
         let mut view = View::default();
+        view.actual_size();
         let image = vec2(200., 120.);
         let rect = view.update(
             image,
@@ -424,21 +410,21 @@ mod interaction {
     }
 
     #[test]
-    fn zero_enlarges_proportionally_on_resize_while_one_restores_actual_size() {
+    fn default_fit_tracks_resize_until_actual_size_and_zero_restores_fit() {
         let mut view = View::default();
         let image = vec2(200., 100.);
         let actual = Rect::from_center_size(window().center(), vec2(100., 50.));
-        assert_eq!(view.update(image, window(), 2., &[]), actual);
-        assert_eq!(
-            view.update(image, window(), 2., &[key(Key::Num0)]),
-            Rect::from_min_size(pos2(0., 50.), vec2(400., 200.))
-        );
+        let fitted = Rect::from_min_size(pos2(0., 50.), vec2(400., 200.));
+        assert_eq!(view.update(image, window(), 2., &[]), fitted);
         let wide = Rect::from_min_size(Pos2::ZERO, vec2(800., 300.));
         assert_eq!(
             view.update(image, wide, 2., &[]),
             Rect::from_min_size(pos2(100., 0.), vec2(600., 300.))
         );
+        assert_eq!(view.update(image, window(), 2., &[]), fitted);
         assert_eq!(view.update(image, window(), 2., &[key(Key::Num1)]), actual);
+        assert_eq!(view.update(image, wide, 2., &[]).size(), actual.size());
+        assert_eq!(view.update(image, window(), 2., &[key(Key::Num0)]), fitted);
     }
 
     #[test]

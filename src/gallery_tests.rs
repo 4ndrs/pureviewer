@@ -935,6 +935,21 @@ fn gallery_loads_other_visible_images_while_a_read_is_blocked() {
     drop(writer);
 }
 
+fn click(ctx: &egui::Context, v: &mut Viewer, y: f32) -> crate::test_ui::TestOutput {
+    let input = egui::RawInput {
+        events: [true, false]
+            .map(|pressed| Event::PointerButton {
+                pos: egui::pos2(45., y),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            })
+            .into(),
+        ..Default::default()
+    };
+    ctx.test_ui(input, |ui| v.draw(ui, None))
+}
+
 fn gallery_page(ctx: &egui::Context, v: &mut Viewer, pages: f32) -> crate::test_ui::TestOutput {
     let input = egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
