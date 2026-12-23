@@ -420,3 +420,53 @@ fn gif_playback_waits_for_preview_memory_without_a_second_decode() {
     assert!(!loading_cue(&admitted));
     assert_ne!(displayed_mesh(&admitted).unwrap().texture_id, id);
 }
+
+#[test]
+fn first_image_does_not_enlarge_to_fill_the_temporary_loading_window() {
+    for accepted in [true, false] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.session = Ok(Some(session::Session::single_file("wide.png".into())));
+        v.loader = loader::immediate(Ok((
+            egui::ColorImage::filled([320, 160], Color32::RED),
+            memory::Budget::new(1 << 20).reserve(320 * 160 * 4).unwrap(),
+            Default::default(),
+        )));
+        let mut frame = |size| {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let root = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+            root.monitor_size = Some(egui::vec2(1512., 982.));
+            root.native_pixels_per_point = Some(2.);
+            ctx.test_ui(input, |ui| v.draw(ui, None))
+        };
+        let loading = egui::Vec2::from(LOADING_SIZE);
+        let actual = egui::vec2(160., 80.);
+        let first = frame(loading);
+        assert!(
+            first.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::InnerSize(actual))
+        );
+        assert_eq!(
+            displayed_mesh(&first).unwrap().calc_bounds(),
+            egui::Rect::from_center_size((loading * 0.5).to_pos2(), actual)
+        );
+        let next = frame(if accepted { actual } else { loading });
+        assert_eq!(
+            displayed_mesh(&next).unwrap().calc_bounds().size(),
+            if accepted {
+                actual
+            } else {
+                egui::vec2(480., 240.)
+            }
+        );
+        let enlarged = frame(egui::vec2(800., 500.));
+        assert_eq!(
+            displayed_mesh(&enlarged).unwrap().calc_bounds().size(),
+            egui::vec2(800., 400.)
+        );
+    }
+}

@@ -252,8 +252,10 @@ selections and recursive launches open at the fallback size while discovery
 runs, including recursive launches where the sole input is a file. After the first successful decode, the viewer
 requests a size for the actual monitor when its size is known. The
 compositor controls the final size and may retain the initial one.
-These limits apply to the window request. By default, the image fits the
-available window even when that enlarges it beyond actual size.
+While requesting a smaller window, PureViewer limits the first image frame
+to the requested dimensions so it does not flash larger in the loading window.
+Subsequent frames fit the actual window, even if the compositor declined
+the request.
 
 On macOS, AppKit clips the full-size window content at the native rounded
 corners. The window hides the title and window buttons. macOS can report

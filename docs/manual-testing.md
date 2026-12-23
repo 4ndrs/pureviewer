@@ -253,7 +253,9 @@ for release-candidate results.
    sample idle CPU in a system monitor and record the result.
 2. Check wheel zoom around the pointer and Up/`+` and Down/`-` around
    the window center. On macOS also check pinch. Open a small image and
-   enlarge the window beyond actual size, then shrink it. Without pressing
+   watch for a brief enlarged image before the window settles. The image
+   should open without flashing larger. Enlarge the window beyond actual
+   size, then shrink it. Without pressing
    `0`, check that the entire image stays centered and grows and shrinks
    proportionally. Repeat in fullscreen, after navigating between portrait
    and landscape images and after selecting a different small image from
