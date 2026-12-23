@@ -175,6 +175,12 @@ struct Offer {
     action: Option<WEnum<DndAction>>,
 }
 
+impl Offer {
+    fn accepts_files(&self) -> bool {
+        self.files && !self.own && self.supports_copy != Some(false)
+    }
+}
+
 impl Dispatch<WlDataOffer, Mutex<Offer>> for State {
     fn event(
         _: &mut Self,
@@ -223,17 +229,18 @@ impl Dispatch<WlDataDevice, ()> for State {
                 ..
             } => {
                 let mut data = offer.data::<Mutex<Offer>>().unwrap().lock().unwrap();
-                if data.own || !data.files || data.supports_copy == Some(false) {
+                if data.accepts_files() {
+                    offer.accept(serial, Some(MIME.into()));
+                    if offer.version() >= 3 {
+                        // Hyprland can send its initial Move before Enter and never
+                        // send another action. Only trust actions after negotiation.
+                        data.action = None;
+                        offer.set_actions(DndAction::Copy, DndAction::Copy);
+                    }
+                } else {
+                    // The drag begins over our own window. Destroying a rejected
+                    // offer before Leave or Drop can cancel the source on Sway.
                     offer.accept(serial, None);
-                    offer.destroy();
-                    return;
-                }
-                offer.accept(serial, Some(MIME.into()));
-                if offer.version() >= 3 {
-                    // Hyprland can send its initial Move before Enter and never
-                    // send another action. Only trust actions after negotiation.
-                    data.action = None;
-                    offer.set_actions(DndAction::Copy, DndAction::Copy);
                 }
                 drop(data);
                 state.drag = Some(offer);
@@ -249,7 +256,7 @@ impl Dispatch<WlDataDevice, ()> for State {
                 };
                 let data = *offer.data::<Mutex<Offer>>().unwrap().lock().unwrap();
                 let confirmed = data.action == Some(WEnum::Value(DndAction::Copy));
-                if data.supports_copy != Some(false)
+                if data.accepts_files()
                     && (confirmed || data.action.is_none())
                     && let Some(paths) = receive(conn, &offer)
                 {

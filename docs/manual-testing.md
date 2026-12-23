@@ -259,8 +259,9 @@ for release-candidate results.
    with spaces, non-ASCII characters, `%` and `#` in the names. Include a
    mounted share. Record names, sizes and SHA-256 digests before testing.
 2. Scroll the grid so a row is partly visible. Leave another cell selected.
-   Drag from the partial row across other cells into an offline Firefox
-   drop page that prevents navigation and reports file count, name, size
+   Start dragging from the partial row and pause over another cell before
+   leaving the window. Continue into an offline Firefox drop page that
+   prevents navigation and reports file count, name, size
    and SHA-256 from the dropped bytes without uploading them. Expect one
    original file matching all recorded values. Repeat in a file manager
    with an empty scratch destination. Compare the copy and original.
