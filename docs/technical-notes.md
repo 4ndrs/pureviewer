@@ -260,6 +260,14 @@ the unbundled executable as `pureviewer` through NSWorkspace while the
 app menu uses PureViewer. On Wayland, the app requests an undecorated
 window and uses the app ID `pureviewer`.
 
+### Hyprland window movement
+
+Hyprland can report tiled Wayland edges even for floating windows.
+PureViewer reads the Hyprland client list in a background worker and
+follows floating mode events for its own mapped window. Window size and
+position play no role. If the worker cannot identify a unique window or
+loses its connection, PureViewer allows ordinary window moves.
+
 ### Finder windows on macOS
 
 The app handles Open Documents Apple events while winit retains its

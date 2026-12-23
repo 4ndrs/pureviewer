@@ -42,7 +42,7 @@ impl Zoom {
 #[derive(Default)]
 pub struct View {
     panning: bool,
-    window_drag: bool,
+    window_drag: Option<egui::Modifiers>,
     pointer: Option<Pos2>,
     zoom: Zoom,
     raster_edge: Option<f32>,
@@ -80,8 +80,10 @@ impl View {
         }
     }
 
-    pub fn take_window_drag(&mut self) -> bool {
-        std::mem::take(&mut self.window_drag)
+    pub fn take_window_drag(&mut self, tiled: bool) -> bool {
+        self.window_drag
+            .take()
+            .is_some_and(|m| !tiled || crate::window::drag_modifier(m))
     }
     pub fn update(&mut self, image: Vec2, window: Rect, dpi: f32, events: &[Event]) -> Rect {
         let viewport = window.size() * dpi;
@@ -121,13 +123,11 @@ impl View {
                 } => {
                     self.pointer = Some(*pos);
                     let size = image * self.zoom.scale(fit_zoom);
-                    let force_move = if cfg!(target_os = "macos") {
-                        modifiers.mac_cmd
-                    } else {
-                        modifiers.alt
-                    };
+                    let force_move = crate::window::drag_modifier(*modifiers);
                     let move_window = force_move || self.fits(size, viewport);
-                    self.window_drag |= *pressed && move_window;
+                    if *pressed && move_window {
+                        self.window_drag = Some(*modifiers);
+                    }
                     self.panning = *pressed && !move_window;
                 }
                 Event::WindowFocused(false) => self.panning = false,
@@ -321,7 +321,7 @@ mod interaction {
                 Event::PointerMoved(pos2(230., 130.)),
             ],
         );
-        assert!(!view.take_window_drag());
+        assert!(!view.take_window_drag(false));
         assert_eq!(rect.center(), pos2(230., 130.));
         let edge = view.update(
             image,
@@ -377,8 +377,8 @@ mod interaction {
             &[Event::Zoom(2.), press(egui::Modifiers::NONE)],
         );
         assert_eq!(rect.center(), window().center());
-        assert!(view.take_window_drag());
-        assert!(!view.take_window_drag());
+        assert!(view.take_window_drag(false));
+        assert!(!view.take_window_drag(false));
     }
 
     #[test]
@@ -399,7 +399,7 @@ mod interaction {
                 Event::PointerMoved(pos2(230., 130.)),
             ],
         );
-        assert!(view.take_window_drag());
+        assert!(view.take_window_drag(true));
         assert_eq!(rect.center(), window().center());
     }
 
@@ -417,7 +417,7 @@ mod interaction {
                 Event::PointerMoved(pos2(230., 130.)),
             ],
         );
-        assert!(!view.take_window_drag());
+        assert!(!view.take_window_drag(false));
         assert_eq!(rect.center(), pos2(230., 130.));
     }
 
