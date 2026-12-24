@@ -52,6 +52,7 @@ pub enum FileUpdate {
 }
 
 struct Arrivals {
+    hard_refresh: bool,
     recovery: refresh::Recovery,
     watch: Watch,
     roots: Roots,
@@ -95,6 +96,13 @@ impl Opening {
             arrivals.recovery.attempts = 0;
             self.refresh_requested.get_or_insert_with(Instant::now);
             ctx.request_repaint();
+        }
+    }
+
+    pub fn request_hard_refresh(&mut self, ctx: &egui::Context) {
+        if let Some(arrivals) = &mut self.arrivals {
+            arrivals.hard_refresh = true;
+            self.request_refresh(ctx);
         }
     }
 
@@ -269,6 +277,7 @@ impl Opening {
                                 current.enable_roots(roots.clone());
                             }
                             self.arrivals = Some(Arrivals {
+                                hard_refresh: false,
                                 recovery: Default::default(),
                                 watch,
                                 roots,
@@ -352,6 +361,7 @@ impl Opening {
     ) -> mpsc::SyncSender<Change> {
         let (watch, send) = Watch::synthetic();
         self.arrivals = Some(Arrivals {
+            hard_refresh: false,
             recovery: Default::default(),
             watch,
             roots,
@@ -393,6 +403,7 @@ impl Opening {
             if let Some(run) = &mut self.refresh
                 && run.saturated_by(&change)
             {
+                arrivals.hard_refresh |= run.hard_refresh;
                 self.refresh = None;
                 self.refresh_requested.get_or_insert_with(Instant::now);
             }
@@ -409,6 +420,7 @@ impl Opening {
                 self.watch_workers.clone(),
                 std::mem::take(&mut self.cached),
             ));
+            arrivals.hard_refresh = false;
             self.refresh_failed = false;
         }
         if let Some(run) = &mut self.refresh

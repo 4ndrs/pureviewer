@@ -662,9 +662,6 @@ impl Session {
     pub fn arrive_all(&mut self, path: &Path) -> Vec<Arrival> {
         let roots = self.live.as_ref().unwrap().roots.clone();
         let segments = roots.segments(path);
-        if segments.is_empty() {
-            return Vec::new();
-        }
         let selected = self.current_occurrence();
         let mut arrivals: Vec<_> = self
             .fixed_occurrences(path)
