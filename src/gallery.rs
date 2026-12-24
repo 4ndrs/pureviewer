@@ -280,10 +280,16 @@ impl Gallery {
                 }))
     }
 
-    pub fn order_changed(&mut self, session: &Session) {
+    pub fn preserve_selection(&mut self) {
         self.follow_top = false;
+    }
+
+    pub fn order_changed(&mut self, session: &mut Session) {
         self.anchor = None;
-        if session.sort() != pureviewer::discovery::Sort::Original {
+        if self.visible && self.follow_top {
+            self.offset = 0.;
+            session.select(0);
+        } else if session.sort() != pureviewer::discovery::Sort::Original {
             self.reveal();
         }
     }
@@ -395,8 +401,12 @@ impl Gallery {
                 .events
                 .iter()
                 .rposition(|e| matches!(e, Event::MouseWheel { .. }));
-            if last_wheel.is_some() {
-                self.pressed_cell = None;
+            // Wheel input cancels activation, but the hold lasts until release.
+            if last_wheel.is_some()
+                && let Some(press) = &mut self.pressed_cell
+            {
+                press.moved = true;
+                press.file = None;
             }
             for (index, event) in input.events.iter().enumerate() {
                 match *event {
@@ -434,23 +444,24 @@ impl Gallery {
                             self.offset = self.scrollbar.press(bar, pos.y, self.offset, input.time);
                             continue;
                         }
-                        if last_wheel.is_some_and(|wheel| index < wheel) {
-                            continue;
-                        }
+                        let cancelled = last_wheel.is_some_and(|wheel| index < wheel);
                         let modified = crate::window::drag_modifier(modifiers);
                         self.pressed_cell =
                             cell_at(pos, self.offset)
                                 .filter(|_| !modified)
                                 .map(|(index, path)| CellPress {
-                                    file: path.filter(|_| modifiers.is_none()).and_then(|path| {
-                                        self.drag.press(path, pos, input.viewport())
-                                    }),
-                                    moved: false,
+                                    file: path
+                                        .filter(|_| !cancelled && modifiers.is_none())
+                                        .and_then(|path| {
+                                            self.drag.press(path, pos, input.viewport())
+                                        }),
+                                    moved: cancelled,
                                     index,
                                     origin: pos,
                                     time: input.time,
                                 });
-                        start_drag = modified || (!tiled && self.pressed_cell.is_none());
+                        start_drag =
+                            !cancelled && (modified || (!tiled && self.pressed_cell.is_none()));
                     }
                     Event::PointerGone | Event::WindowFocused(false) => {
                         self.scrollbar.grab = None;
@@ -565,10 +576,11 @@ impl Gallery {
             self.activate_thumbnail(ctx, session);
             return;
         }
-        // Consume a drag only when that exact press survived the input batch.
-        if self.pressed_cell.as_ref().is_some_and(|press| press.moved)
-            && let Some(press) = self.pressed_cell.take()
-            && let Some(file) = press.file
+        // Try the file once. A rejected or unsupported drag still owns
+        // the pressed cell until release, pointer loss or focus loss.
+        if let Some(press) = &mut self.pressed_cell
+            && press.moved
+            && let Some(file) = press.file.take()
         {
             #[cfg(target_os = "macos")]
             let preview = self.tiles.drag_preview(session, press.index, &file.path);
@@ -578,6 +590,10 @@ impl Gallery {
                 #[cfg(target_os = "macos")]
                 preview,
             );
+            // On handoff the system owns mouse-up and start clears the button.
+            if !ctx.input(|i| i.pointer.primary_down()) {
+                self.pressed_cell = None;
+            }
         }
         let visible = grid.rows(session.len(), self.offset);
         if !self.follow_top && (reveal || self.anchor.is_none() || self.offset != old_offset) {

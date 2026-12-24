@@ -137,8 +137,9 @@ You can keep browsing while discovery runs. A pending sort shows
 appears beside the running count. The latest choice takes effect as
 results become available for that method. When you choose another sort
 method in the gallery, the grid brings the highlighted occurrence into
-view. Choose **Original order** to cancel a pending sort and keep your
-scroll position.
+view when the result arrives. If you press Home while the sort is
+pending during discovery, the gallery follows the top instead. Choose
+**Original order** to cancel a pending sort and keep your scroll position.
 
 Only a menu choice made while browsing one directory changes
 `directory_sort`. It applies to future single-directory sessions,
@@ -186,12 +187,14 @@ floats over the thumbnails. Click or scroll through it as usual.
 When loading ends, the count disappears without moving the grid. Replacing
 the selection also clears the count.
 
-During discovery the gallery follows the top, with the first cell
-highlighted, until you scroll, navigate or open an image. Later batches
-preserve your place and the selected occurrence, including repeated
-paths. The grid holds steady during a press, while a context menu is
-open, or while you drag the scrollbar or a file. An open image stays
-selected as the order changes.
+During discovery in **Name**, **Newest first**, and **Oldest first**, the
+gallery follows the top, with the first cell highlighted, until you
+scroll, navigate or open an image. Later sorted batches preserve your
+place and the selected occurrence, including repeated paths. The grid
+holds steady during a press, while a context menu is open, or while you
+drag the scrollbar or a file. An open image stays selected as the order
+changes. In Original order, the grid follows the scrollbar thumb as new
+rows arrive during a drag.
 
 With **Show File Info** enabled, the gallery shows the highlighted cell’s
 position in the current order, such as **18 of 120**. Repeated paths and

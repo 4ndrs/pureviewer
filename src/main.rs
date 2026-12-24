@@ -432,6 +432,7 @@ impl Viewer {
             };
             self.copy.target(session, index, self.gallery.visible);
         }
+        let mut chosen_sort = None;
         if empty {
             match self.menu.show_with_history(
                 ctx,
@@ -472,9 +473,7 @@ impl Viewer {
                 }
                 Some(menu::Action::SetBackground(choice)) => self.background.apply(ctx, choice),
                 Some(menu::Action::CustomColor) => self.background.open(ctx),
-                Some(menu::Action::Sort(sort)) => {
-                    session.choose_sort(sort, &mut self.directory_sort)
-                }
+                Some(menu::Action::Sort(sort)) => chosen_sort = Some(sort),
                 Some(menu::Action::Reshuffle) => session.request_sort(Sort::Shuffle),
                 Some(menu::Action::Fit) => session.view.fit_to_window(),
                 Some(menu::Action::Actual) => session.view.actual_size(),
@@ -511,12 +510,20 @@ impl Viewer {
                     #[cfg(target_os = "linux")]
                     self.drops.as_ref(),
                 ),
-                Some(menu::Action::Sort(sort)) => {
-                    session.choose_sort(sort, &mut self.directory_sort)
-                }
+                Some(menu::Action::Sort(sort)) => chosen_sort = Some(sort),
                 Some(menu::Action::Reshuffle) => session.request_sort(Sort::Shuffle),
                 _ => {}
             }
+        }
+        if let Some(sort) = chosen_sort
+            && let Ok(Some(session)) = &mut self.session
+        {
+            // A later Home must take precedence, even if the worker has
+            // not published the newly chosen order yet.
+            if session.sort() != sort {
+                self.gallery.preserve_selection();
+            }
+            session.choose_sort(sort, &mut self.directory_sort);
         }
         if let Some(command) = ctx.input(|input| {
             let fullscreen = input.viewport().fullscreen.unwrap_or(false);
@@ -636,6 +643,7 @@ impl Viewer {
             self.initial_load = true;
             self.requested_size = true;
             self.gallery.clear_preview(ctx);
+            self.gallery.preserve_selection();
             self.gallery.visible = true;
             self.gallery.reveal();
             if retiring {
