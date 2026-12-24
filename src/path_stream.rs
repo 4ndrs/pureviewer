@@ -126,7 +126,12 @@ impl PathStream {
         let mut appended = false;
         let mut received = 0;
         // Finish the last batch, then give input and rendering a turn.
-        while received < PATHS_PER_FRAME {
+        let started = Instant::now();
+        let limit = match session {
+            Ok(Some(current)) => current.receive_budget(),
+            _ => PATHS_PER_FRAME,
+        };
+        while received < limit && started.elapsed() < std::time::Duration::from_millis(1) {
             let end = match self.records.try_recv() {
                 Ok(Message::Entries(entries)) => {
                     let entries = entries.take();
@@ -166,7 +171,7 @@ impl PathStream {
 
     pub fn buffered_images(&self) -> usize {
         match &self.buffered {
-            Ok(Some(session)) => session.image_count(),
+            Ok(Some(session)) => session.discovered_len(),
             _ => 0,
         }
     }

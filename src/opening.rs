@@ -115,12 +115,20 @@ impl Opening {
         let mut update = Update::default();
         self.active.retain(|discovery| {
             let cancelled = discovery.cancelled.load(Ordering::Relaxed);
-            // Yield between batches to keep rendering responsive during large walks.
-            for _ in 0..4 {
+            // Yield promptly on the first batch. For subsequent sorted batches,
+            // cap both the path count and the time spent draining the queue.
+            let started = Instant::now();
+            let limit = match session {
+                Ok(Some(current)) => current.receive_budget(),
+                _ => 128,
+            };
+            let mut received = 0;
+            while received < limit && started.elapsed() < std::time::Duration::from_millis(1) {
                 match discovery.result.try_recv() {
                     Ok(Message::Folder) => update.folder |= !cancelled,
                     Ok(Message::Batch(entries)) => {
                         let entries = entries.take();
+                        received += entries.len();
                         if !cancelled && let Ok(current) = session {
                             if let Some(current) = current {
                                 current.append(entries);

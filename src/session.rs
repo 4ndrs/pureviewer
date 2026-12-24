@@ -13,6 +13,8 @@ use std::{
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
 
+pub const SORTED_PATHS_PER_FRAME: usize = 4096;
+
 static NEXT_ORDER: AtomicU64 = AtomicU64::new(0);
 
 fn check_discovery(path: &Path, cancelled: &AtomicBool) -> Result<(), LoadError> {
@@ -68,7 +70,8 @@ impl Batches {
     ) {
         if let Some(pending) = &self.pending {
             let mut batch = pending.lock().unwrap();
-            if !batch.items.is_empty() && batch.len() < 32 {
+            let limit = if self.sort == Sort::Original { 32 } else { 256 };
+            if !batch.items.is_empty() && batch.len() < limit {
                 batch.items.push(entry);
                 return;
             }
@@ -333,8 +336,12 @@ impl Session {
     pub fn discovered_len(&self) -> usize {
         self.images.len() - self.unreadable_directories.len()
     }
-    pub fn image_count(&self) -> usize {
-        self.discovered_len()
+    pub fn receive_budget(&self) -> usize {
+        if self.order.sort == Sort::Original {
+            128
+        } else {
+            SORTED_PATHS_PER_FRAME
+        }
     }
     pub fn image(&self, index: usize) -> &Path {
         &self.images[self.order.source(index)]
@@ -1238,6 +1245,54 @@ mod sort_tests {
         assert_eq!(session.image(0), Path::new("2.png"));
         assert_eq!(session.index(), 1);
         assert_eq!(session.current_occurrence(), current);
+    }
+
+    #[test]
+    fn oldest_opens_a_sorted_pair_while_the_next_metadata_read_is_stalled() {
+        use std::{
+            sync::mpsc,
+            time::{Duration, Instant, UNIX_EPOCH},
+        };
+        let ctx = egui::Context::default();
+        let (blocked, started) = mpsc::channel();
+        let workers = SortWorkers::new(move |path| match path.to_str().unwrap() {
+            "early" => Some(UNIX_EPOCH),
+            "late" => Some(UNIX_EPOCH + Duration::from_secs(60)),
+            _ => {
+                let (release, wait) = mpsc::channel::<()>();
+                blocked.send(release).unwrap();
+                let _ = wait.recv_timeout(Duration::from_secs(5));
+                None
+            }
+        });
+        let mut session = SelectionEntries {
+            items: ["late", "early", "stalled"]
+                .map(|p| (p.into(), None))
+                .into(),
+            sort: Sort::Oldest,
+            ..Default::default()
+        }
+        .into_session()
+        .unwrap();
+        assert_eq!(session.current(), Path::new("late"));
+        session.update_sort(&ctx, true, &workers);
+        let release = started.recv_timeout(Duration::from_secs(3)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while session.len() < 2 {
+            session.update_sort(&ctx, true, &workers);
+            assert!(
+                Instant::now() < deadline,
+                "the stalled read hid usable images"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(session.image(0), Path::new("early"));
+        assert_eq!(session.current(), Path::new("late"));
+        session.request_sort(Sort::Original);
+        assert!(session.update_sort(&ctx, true, &workers));
+        assert_eq!(session.len(), 3);
+        assert_eq!(session.index(), 0);
+        release.send(()).unwrap();
     }
 
     fn settle(session: &mut Session, sort: Sort) {

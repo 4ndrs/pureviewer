@@ -5,7 +5,7 @@ use std::{
     cmp::Reverse,
     path::{Path, PathBuf},
     sync::{
-        Arc,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
@@ -56,50 +56,64 @@ impl SortWorkers {
         {
             return;
         }
-        let slot = SortSlot(self.active.clone(), crate::window::Repaint::current(ctx));
+        let slot = SortSlot {
+            active: self.active.clone(),
+            repaint: crate::window::Repaint::current(ctx),
+            result: Arc::default(),
+        };
         let read = self.modified.clone();
-        let (sender, receiver) = mpsc::sync_channel(1);
-        pending.result = Some(receiver);
+        pending.result = Some(slot.result.clone());
         let cancelled = pending.cancelled.clone();
         let sort = pending.sort;
         if discovering {
             let (send, input) = mpsc::sync_channel(2);
-            pending.feed = Some(Feed { send, sent: 0 });
+            pending.feed = Some(Feed {
+                send,
+                sent: 0,
+                waiting: None,
+            });
             std::thread::spawn(move || {
-                let _slot = slot;
-                progressive(
-                    sort,
-                    &cancelled,
-                    read.as_ref(),
-                    input,
-                    |order| {
-                        sender.send(order).ok()?;
-                        _slot.1.request();
-                        Some(())
-                    },
-                    &_slot.1,
-                );
+                progressive(sort, &cancelled, read.as_ref(), input, &slot);
             });
         } else {
             let images = images.clone();
             std::thread::spawn(move || {
-                let _slot = slot;
                 if let Some(order) = Order::build_with(&images, sort, &cancelled, read.as_ref()) {
-                    let _ = sender.send(order);
+                    slot.publish(order);
                 }
             });
         }
     }
 }
 
-struct SortSlot(Arc<AtomicUsize>, crate::window::Repaint);
+// One snapshot per request, including while input prevents applying it.
+// Only a move of the finished vectors is protected by this lock.
+#[derive(Default)]
+struct Publication {
+    latest: Option<Order>,
+    finished: bool,
+}
+
+struct SortSlot {
+    active: Arc<AtomicUsize>,
+    repaint: crate::window::Repaint,
+    result: Arc<Mutex<Publication>>,
+}
+
+impl SortSlot {
+    fn publish(&self, order: Order) {
+        self.result.lock().unwrap().latest = Some(order);
+        self.repaint.request();
+    }
+}
 
 impl Drop for SortSlot {
     fn drop(&mut self) {
         // A superseded worker has no receiver, but its slot may be needed
         // by the latest request. Release capacity before waking that window.
-        self.0.fetch_sub(1, Ordering::Relaxed);
-        self.1.request();
+        self.active.fetch_sub(1, Ordering::Relaxed);
+        self.result.lock().unwrap().finished = true;
+        self.repaint.request();
     }
 }
 
@@ -257,14 +271,21 @@ impl Order {
 struct Feed {
     send: mpsc::SyncSender<Vec<PathBuf>>,
     sent: usize,
+    waiting: Option<Vec<PathBuf>>,
 }
 
 impl Feed {
     fn push(&mut self, images: &[PathBuf]) {
         if self.sent < images.len() {
-            let end = images.len().min(self.sent + 1024);
-            if self.send.try_send(images[self.sent..end].to_vec()).is_ok() {
-                self.sent = end;
+            let paths = self.waiting.take().unwrap_or_else(|| {
+                let end = images.len().min(self.sent + super::SORTED_PATHS_PER_FRAME);
+                images[self.sent..end].to_vec()
+            });
+            let len = paths.len();
+            match self.send.try_send(paths) {
+                Ok(()) => self.sent += len,
+                Err(mpsc::TrySendError::Full(paths)) => self.waiting = Some(paths),
+                Err(mpsc::TrySendError::Disconnected(_)) => {}
             }
         }
     }
@@ -275,8 +296,7 @@ fn progressive(
     cancelled: &AtomicBool,
     read: &Modified,
     input: mpsc::Receiver<Vec<PathBuf>>,
-    mut publish: impl FnMut(Order) -> Option<()>,
-    repaint: &crate::window::Repaint,
+    slot: &SortSlot,
 ) -> Option<()> {
     // Double the prefix on fast sources, flush sparse arrivals even when a
     // producer pauses before EOF, and never wait for the next path to repaint.
@@ -288,20 +308,19 @@ fn progressive(
     loop {
         let count = names.len().max(times.len());
         let batch = if count == previous.len() {
-            Some(input.recv().ok()?)
+            Ok(input.recv().ok()?)
         } else {
-            match input.recv_timeout(INTERVAL.saturating_sub(last.elapsed())) {
-                Ok(paths) => Some(paths),
-                Err(mpsc::RecvTimeoutError::Disconnected) => None,
-                Err(mpsc::RecvTimeoutError::Timeout) => Some(Vec::new()),
-            }
+            input.recv_timeout(INTERVAL.saturating_sub(last.elapsed()))
         };
-        let finished = batch.is_none();
-        if let Some(paths) = batch {
-            if !paths.is_empty() {
-                repaint.request();
-            }
-            for path in paths {
+        let finished = matches!(batch, Err(mpsc::RecvTimeoutError::Disconnected));
+        let paths = batch.unwrap_or_default();
+        if !paths.is_empty() {
+            slot.repaint.request();
+        }
+        let mut paths = paths.into_iter();
+        loop {
+            let next = paths.next();
+            if let Some(path) = next {
                 if cancelled.load(Ordering::Relaxed) {
                     return None;
                 }
@@ -310,22 +329,19 @@ fn progressive(
                 } else {
                     times.push(read(&path).ok_or(()));
                 }
-                if last.elapsed() >= INTERVAL {
-                    let order = Order::extend(sort, &previous, &names, &times, cancelled)?;
-                    previous.clone_from(&order.sources);
-                    publish(order)?;
-                    last = Instant::now();
-                }
             }
-        }
-        let count = names.len().max(times.len());
-        if count > previous.len()
-            && (finished || count >= 2 * previous.len() || last.elapsed() >= INTERVAL)
-        {
-            let order = Order::extend(sort, &previous, &names, &times, cancelled)?;
-            previous.clone_from(&order.sources);
-            publish(order)?;
-            last = Instant::now();
+            let count = names.len().max(times.len());
+            if count > previous.len()
+                && (finished || count >= 2 * previous.len().max(1) || last.elapsed() >= INTERVAL)
+            {
+                let order = Order::extend(sort, &previous, &names, &times, cancelled)?;
+                previous.clone_from(&order.sources);
+                slot.publish(order);
+                last = Instant::now();
+            }
+            if paths.len() == 0 {
+                break;
+            }
         }
         if finished {
             return Some(());
@@ -342,7 +358,7 @@ pub(super) struct Pending {
     sort: Sort,
     started: Instant,
     cancelled: Arc<AtomicBool>,
-    result: Option<mpsc::Receiver<Order>>,
+    result: Option<Arc<Mutex<Publication>>>,
     feed: Option<Feed>,
 }
 
@@ -426,7 +442,7 @@ impl Session {
     ) -> Option<SortUpdate> {
         let previous = self.order_id;
         self.poll_sort(ctx, discovering, true, workers, hold)
-            .then(|| {
+            .then_some({
                 if self.order_id == previous {
                     SortUpdate::Extended
                 } else {
@@ -480,18 +496,29 @@ impl Session {
         } else if discovering && pending.sort == Sort::Shuffle {
             return false;
         } else if let Some(result) = &pending.result {
-            match result.try_recv() {
-                Ok(order) if order.sources.len() < visible => return false,
-                Ok(order) => order,
-                Err(mpsc::TryRecvError::Empty) => return false,
-                Err(mpsc::TryRecvError::Disconnected) => {
+            let (latest, finished) = {
+                let Ok(mut result) = result.try_lock() else {
+                    return false;
+                };
+                (result.latest.take(), result.finished)
+            };
+            match latest {
+                Some(order) if order.sources.len() < visible => return false,
+                Some(order) => order,
+                None if !finished => return false,
+                None => {
                     self.pending = None;
                     eprintln!("Could not sort images");
                     return false;
                 }
             }
         } else {
-            workers.start(ctx, &self.images, pending, discovering);
+            workers.start(
+                ctx,
+                &self.images,
+                pending,
+                discovering || (visible < self.images.len() && pending.sort != Sort::Shuffle),
+            );
             if let Some(feed) = &mut pending.feed {
                 feed.push(&self.images);
             }

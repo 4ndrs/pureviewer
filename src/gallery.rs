@@ -243,22 +243,39 @@ impl Gallery {
     }
 
     pub fn hold_order(&self, ctx: &egui::Context) -> bool {
-        // Sorting is polled before pointer_input. Include a press that has
-        // just arrived, even when its release is in the same frame.
+        // A ready update must not change the target between the last paint
+        // and this frame's input, even for a press and release in one frame.
         self.visible
             && (self.drag.active()
                 || self.pressed_cell.is_some()
                 || self.scrollbar.grab.is_some()
                 || ctx.input(|i| {
-                    i.events.iter().any(|e| {
-                        matches!(
-                            e,
-                            Event::PointerButton {
-                                button: egui::PointerButton::Primary,
-                                pressed: true,
-                                ..
-                            }
-                        )
+                    i.events.iter().any(|e| match e {
+                        Event::PointerButton {
+                            button: egui::PointerButton::Primary,
+                            pressed: true,
+                            ..
+                        } => true,
+                        Event::MouseWheel {
+                            modifiers, delta, ..
+                        } => self.follow_top && !modifiers.command && delta.y != 0.,
+                        Event::Key {
+                            key:
+                                Key::ArrowUp
+                                | Key::ArrowDown
+                                | Key::ArrowLeft
+                                | Key::ArrowRight
+                                | Key::End
+                                | Key::PageUp
+                                | Key::PageDown
+                                | Key::G
+                                | Key::Enter,
+                            pressed: true,
+                            repeat: false,
+                            modifiers,
+                            ..
+                        } => modifiers.is_none(),
+                        _ => false,
                     })
                 }))
     }
