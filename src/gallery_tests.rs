@@ -45,6 +45,75 @@ fn draw_at(
     ctx.test_ui(input, |ui| viewer.draw(ui, None))
 }
 
+fn outline(out: &crate::test_ui::TestOutput) -> egui::Rect {
+    out.shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.stroke.color == egui::Color32::LIGHT_GRAY => Some(r.rect),
+            _ => None,
+        })
+        .unwrap()
+}
+
+#[test]
+fn gallery_shares_the_full_width_even_for_an_incomplete_first_row() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let frame = draw_at(&ctx, &mut v, &[Key::G, Key::End], egui::vec2(1096., 600.));
+    assert_eq!(
+        outline(&frame),
+        egui::Rect::from_min_max(egui::pos2(823., 1.), egui::pos2(1095., 273.))
+    );
+    let frame = draw_at(&ctx, &mut v, &[Key::Home], egui::vec2(1370., 600.));
+    assert_eq!(
+        outline(&frame),
+        egui::Rect::from_min_max(egui::pos2(1., 1.), egui::pos2(273., 273.))
+    );
+}
+
+#[test]
+fn gallery_fits_the_last_column_at_fractional_scale_for_every_preference() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = OpenPaths::new("one".into(), vec!["one".into(); 12], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    ctx.set_pixels_per_point(1.25);
+    draw(&ctx, &mut v, &[Key::G, Key::Minus, Key::Minus]);
+    // 1,251 physical pixels across, from the 128 through 512 point settings.
+    for (step, columns) in [8, 5, 4, 3, 3, 2].into_iter().enumerate() {
+        let mut keys = vec![Key::Home];
+        if step > 0 {
+            keys.push(Key::Plus);
+        }
+        keys.extend(std::iter::repeat_n(Key::ArrowRight, columns - 1));
+        let frame = draw_at(&ctx, &mut v, &keys, egui::vec2(1000.8, 600.));
+        assert_eq!(frame.pixels_per_point, 1.25);
+        let rect = outline(&frame);
+        assert_eq!(rect.top(), 1.);
+        assert!((ctx.content_rect().right() - rect.right() - 1.).abs() < 0.001);
+        assert!((rect.width() - rect.height()).abs() < 0.001);
+    }
+}
+
+#[test]
+fn gallery_keeps_the_highlight_at_its_scroll_anchor_across_column_changes() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = OpenPaths::new("one".into(), vec!["one".into(); 30], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    let mut keys = vec![Key::G];
+    keys.extend([Key::ArrowDown; 4]);
+    let first = draw_at(&ctx, &mut v, &keys, egui::vec2(768., 600.));
+    assert_eq!(outline(&first).top(), 345.);
+    let wider = draw_at(&ctx, &mut v, &[], egui::vec2(1024., 600.));
+    assert_eq!(outline(&wider).top(), 345.);
+    let smaller = draw_at(&ctx, &mut v, &[Key::Minus], egui::vec2(1024., 600.));
+    assert!((outline(&smaller).top() - 345.).abs() < 0.01);
+    assert_eq!(v.session.unwrap().unwrap().index(), 12);
+}
+
 #[test]
 fn gallery_pages_keep_the_column_and_reveal_the_selected_occurrence() {
     let ctx = egui::Context::default();
@@ -82,7 +151,7 @@ fn gallery_pages_keep_the_column_and_reveal_the_selected_occurrence() {
         &[Key::Plus, Key::PageUp, Key::PageUp, Key::Enter],
     );
     assert!(!v.gallery.visible);
-    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 10);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 8);
 }
 #[test]
 fn gallery_enter_opens_selected_row_and_return_tracks_current_image() {
@@ -748,7 +817,7 @@ fn check_window_drag(ctx: &egui::Context, viewer: &mut Viewer) {
                         egui::vec2(600., 256.),
                     )),
                     events: vec![Event::PointerButton {
-                        pos: egui::pos2(10., 120.),
+                        pos: egui::pos2(1., 120.),
                         button: egui::PointerButton::Primary,
                         pressed,
                         modifiers,
@@ -840,7 +909,7 @@ fn gallery_moves_window_on_background_or_modified_press_and_never_opens_on_relea
         Modifiers::ALT
     };
     let tile = egui::pos2(350., 120.);
-    let blank = egui::pos2(10., 120.);
+    let blank = egui::pos2(1., 120.);
     let button = |pos, pressed, modifiers| Event::PointerButton {
         pos,
         button: PointerButton::Primary,
@@ -992,6 +1061,23 @@ fn wait_for_gallery_texture(ctx: &egui::Context, v: &mut Viewer, edge: usize) ->
             "no {edge} px gallery texture uploaded"
         );
         std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn gallery_keeps_a_sharp_texture_through_small_resizes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("large.bmp");
+    image::RgbaImage::new(512, 512).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::single_file(path)));
+    v.gallery.visible = true;
+    let texture = wait_for_gallery_texture(&ctx, &mut v, 256);
+    for width in [259., 248., 254.] {
+        let out = draw_at(&ctx, &mut v, &[], egui::vec2(width, 300.));
+        assert!(!out.textures_delta.free.contains(&texture));
+        assert_eq!(outline(&out).width(), width - 2.);
     }
 }
 
@@ -1673,11 +1759,11 @@ fn gallery_drag_respects_scrolled_partial_rows_gaps_and_menu_dismissal() {
             modifiers: Default::default(),
         }],
     );
-    // Three columns start at x=16. After scrolling, only the first slot
-    // below y=100 is occupied.
+    // Three equal columns span 800 points. At the bottom only the
+    // first slot below y=89.33 is occupied.
     let empty = egui::pos2(700., 200.);
-    let gap = egui::pos2(272., 50.);
-    let tile = egui::pos2(275., 50.);
+    let gap = egui::pos2(267., 50.);
+    let tile = egui::pos2(269., 50.);
     let page = |y| Event::MouseWheel {
         phase: egui::TouchPhase::Move,
         source: egui::MouseWheelSource::Unknown,
@@ -1697,7 +1783,7 @@ fn gallery_drag_respects_scrolled_partial_rows_gaps_and_menu_dismissal() {
         assert!(v.gallery.visible);
     }
     // A short drag across the gutter can still count as a click in egui.
-    assert!(!frame(&mut v, vec![primary(egui::pos2(270., 50.), true)]));
+    assert!(!frame(&mut v, vec![primary(egui::pos2(264., 50.), true)]));
     assert!(!frame(&mut v, vec![primary(tile, false)]));
     assert!(v.gallery.visible);
     for pos in [empty, tile] {

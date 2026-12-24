@@ -59,6 +59,25 @@ fn grouped_count(count: usize) -> String {
 
 type Occurrence = (u64, usize);
 
+#[derive(Clone, Copy)]
+struct Anchor {
+    occurrence: Occurrence,
+    top: f32,
+    edge: f32,
+}
+
+impl Anchor {
+    fn top_at(self, edge: f32) -> f32 {
+        // Keep the visible fraction of a clipped row, and the distance
+        // from the window top for a highlight farther down the screen.
+        if self.top < 0. {
+            self.top * (edge / self.edge)
+        } else {
+            self.top
+        }
+    }
+}
+
 struct CellPress {
     file: Option<crate::file_drag::File>,
     moved: bool,
@@ -78,7 +97,7 @@ pub struct Gallery {
     wheel: f32,
     offset: f32,
     follow_top: bool,
-    anchor: Option<(Occurrence, f32)>,
+    anchor: Option<Anchor>,
     viewport: Vec2,
     pub drag: crate::file_drag::Source,
     pressed_cell: Option<CellPress>,
@@ -430,10 +449,13 @@ impl Gallery {
             self.reveal();
             return;
         }
-        if let Some((id, top)) = self.anchor
-            && id == removal.occurrence
+        if let Some(anchor) = self.anchor
+            && anchor.occurrence == removal.occurrence
         {
-            self.anchor = removal.neighbor.map(|next| (next, top));
+            self.anchor = removal.neighbor.map(|occurrence| Anchor {
+                occurrence,
+                ..anchor
+            });
         }
         self.restore_anchor(session);
     }
@@ -483,16 +505,22 @@ impl Gallery {
         self.tiles.visible = 0..0;
         if self.follow_top {
             self.offset = 0.;
-        } else if let Some((occurrence, top)) = self.anchor
-            && let Some(index) = session.position_of(occurrence)
-        {
-            // Keep the same occurrence across successive sub-row insertions.
-            // Picking the new leftmost cell each time would slowly lose it.
+        } else {
             let grid = Grid::new(
                 Rect::from_min_size(egui::Pos2::ZERO, self.viewport),
                 self.size,
             );
-            self.offset = grid.cell(index, 0.).top() - top;
+            self.align_anchor(session, &grid);
+        }
+    }
+
+    fn align_anchor(&mut self, session: &Session, grid: &Grid) {
+        if let Some(anchor) = self.anchor
+            && let Some(index) = session.position_of(anchor.occurrence)
+        {
+            // Keep the same occurrence across successive sub-row insertions.
+            // Picking the new leftmost cell each time would slowly lose it.
+            self.offset = grid.cell(index, 0.).top() - grid.window.top() - anchor.top_at(grid.edge);
         }
     }
 
@@ -504,10 +532,22 @@ impl Gallery {
             window,
             columns,
             edge,
-            ..
         } = *grid;
         let count = session.len();
         let mut reveal = self.viewport != window.size();
+        if reveal && !self.follow_top {
+            self.align_anchor(session, grid);
+            if let Some(anchor) = self.anchor
+                && anchor.occurrence != session.current_occurrence()
+            {
+                // Preserve the selection fallback when one row covered the
+                // viewport and narrowing to one column would clip it away.
+                reveal = window.width() < self.viewport.x
+                    && columns == 1
+                    && anchor.top + anchor.edge >= self.viewport.y
+                    && anchor.top + edge <= 0.;
+            }
+        }
         self.viewport = window.size();
         ctx.input(|i| {
             for event in &i.events {
@@ -739,8 +779,12 @@ impl Gallery {
             self.activate_thumbnail(ctx, session);
             return;
         }
+        // Reflow may move the anchored occurrence away from the first column.
+        // Only a subsequent scroll or clamp should pick a new leftmost cell.
+        let aligned_offset = self.offset;
         let bar = Scrollbar::new(ctx, &grid, session.len());
         grid.clamp_offset(session.index(), &mut self.offset, reveal, bar.max_offset);
+        let before_pointer = self.offset;
         // A click queued before the first cells arrived has no target.
         let was_empty = std::mem::take(&mut self.was_empty);
         let allow_click = !menu_active && !was_empty;
@@ -775,16 +819,24 @@ impl Gallery {
             }
         }
         let visible = grid.rows(session.len(), self.offset);
-        if !self.follow_top && (reveal || self.anchor.is_none() || self.offset != old_offset) {
-            let index = if reveal {
+        if !self.follow_top && (reveal || self.anchor.is_none() || self.offset != aligned_offset) {
+            let index = if reveal && self.offset == before_pointer {
                 session.index()
             } else {
                 visible.start
             };
             let top = grid.cell(index, self.offset).top() - window.top();
-            self.anchor = Some((session.occurrence(index), top));
+            self.anchor = Some(Anchor {
+                occurrence: session.occurrence(index),
+                top,
+                edge: grid.edge,
+            });
         }
-        let pixels = (grid.edge * ctx.pixels_per_point()).ceil().clamp(1., 1024.) as u32;
+        // Round the painted edge up so small resizes can reuse sharp textures
+        // instead of cancelling every visible decode on each pixel of movement.
+        let edge = thumbnail_rect(grid.cell(0, 0.)).width();
+        let pixels =
+            ((edge * ctx.pixels_per_point()).ceil().clamp(1., 1024.) as u32).next_multiple_of(32);
 
         let now = ctx.input(|i| i.time);
         let moved = self.offset != old_offset;
@@ -993,18 +1045,16 @@ struct Grid {
     window: Rect,
     columns: usize,
     edge: f32,
-    left: f32,
 }
 impl Grid {
     fn new(window: Rect, size: u32) -> Self {
-        let edge = window.width().clamp(1., size as f32);
-        let columns = (window.width() / edge).floor().max(1.) as usize;
-        let left = window.center().x - columns as f32 * edge * 0.5;
+        let width = window.width().max(1.);
+        let columns = (width / size as f32).round().max(1.) as usize;
+        let edge = width / columns as f32;
         Self {
             window,
             columns,
             edge,
-            left,
         }
     }
     fn clamp_offset(&self, index: usize, scroll: &mut f32, reveal: bool, max_offset: f32) {
@@ -1012,7 +1062,6 @@ impl Grid {
             window,
             columns,
             edge,
-            ..
         } = *self;
         let mut offset = *scroll;
 
@@ -1029,7 +1078,6 @@ impl Grid {
             window,
             columns,
             edge,
-            ..
         } = *self;
         let start = (offset / edge).floor() as usize * columns;
         let end = (((offset + window.height()) / edge).ceil() as usize * columns).min(count);
@@ -1040,10 +1088,9 @@ impl Grid {
             window,
             columns,
             edge,
-            left,
         } = *self;
         let pos = egui::pos2(
-            left + (n % columns) as f32 * edge,
+            window.left() + (n % columns) as f32 * edge,
             window.top() + (n / columns) as f32 * edge - offset,
         );
         Rect::from_min_size(pos, Vec2::splat(edge))
