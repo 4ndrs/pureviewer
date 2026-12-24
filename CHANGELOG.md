@@ -4,9 +4,18 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.4.0]
+
 - Browse galleries in **Name**, **Newest first**, or **Oldest first**
-  while paths are still arriving. The gallery follows the top until you
-  move or open an image. Press Home to follow the top again.
+  order as images arrive. The gallery follows the top until you scroll,
+  navigate or open an image. It then keeps your place as new images
+  appear. Press Home to follow the top again.
+- The gallery shows **Waiting for folder…** if a single folder is slow
+  to return its first image. If sorting is still catching up after
+  discovery, **Sorting… 56 / 80** shows how many images are in the
+  grid out of the total found.
+- **Shuffle** and sorted launches directly into image view still wait
+  for the full collection, including the end of piped input.
 
 ## [0.3.0]
 
