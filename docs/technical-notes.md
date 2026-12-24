@@ -216,8 +216,10 @@ points. macOS uses the visible frame of the main screen before window
 creation or the screen containing the window center after folder discovery.
 When only monitor dimensions are available, the request uses 80% of each.
 Wayland uses the first reported output as an estimate until the window has
-a known monitor. It may differ from the compositor’s choice of display or
-fractional scale. Without valid dimensions, the fallback is 960 × 640.
+a valid monitor size. When the reported mode matches that output’s raw
+dimensions, PureViewer applies its rotation. Identical modes on differently
+rotated displays can be ambiguous, and fractional scaling or the compositor’s
+choice of display may change the result. Without valid dimensions, the fallback is 960 × 640.
 Explicit `-g` launches set the initial size before window creation. Automatic
 folder galleries request it once on discovery. They skip the request
 if the window has changed size since the first frame or is known to be

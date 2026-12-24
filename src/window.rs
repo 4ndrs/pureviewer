@@ -1,7 +1,26 @@
 use eframe::egui::{Context, Event, Key, Vec2, ViewportCommand};
 
-pub fn folder_gallery_size(ctx: &Context, startup_monitor: Option<Vec2>) -> Vec2 {
-    let monitor = ctx.input(|i| i.viewport().monitor_size).or(startup_monitor);
+#[derive(Clone, Copy)]
+pub struct StartupMonitor {
+    pub size: Vec2,
+    pub rotated: bool,
+}
+
+fn valid(size: &Vec2) -> bool {
+    size.is_finite() && size.x >= 1. && size.y >= 1.
+}
+
+pub fn folder_gallery_size(ctx: &Context, startup: Option<StartupMonitor>) -> Vec2 {
+    let current = ctx.input(|i| i.viewport().monitor_size).filter(valid);
+    // winit 0.30 reports the raw Wayland mode, even for quarter-turn transforms.
+    // Use the rotated hint only when the mode matches that output.
+    let monitor = match (current, startup) {
+        (Some(size), Some(hint)) if hint.rotated && size == Vec2::new(hint.size.y, hint.size.x) => {
+            Some(hint.size)
+        }
+        (Some(size), _) => Some(size),
+        (None, hint) => hint.map(|h| h.size),
+    };
     #[cfg(target_os = "macos")]
     let (usable, monitor) = match ctx.input(|i| i.viewport().outer_rect) {
         Some(rect) => {
@@ -16,7 +35,6 @@ pub fn folder_gallery_size(ctx: &Context, startup_monitor: Option<Vec2>) -> Vec2
 }
 
 pub fn gallery_size(usable: Option<Vec2>, monitor: Option<Vec2>) -> Vec2 {
-    let valid = |size: &Vec2| size.is_finite() && size.x >= 1. && size.y >= 1.;
     let monitor = monitor.filter(valid);
     if let Some(area) = usable.filter(valid) {
         (area.min(monitor.unwrap_or(area)) * 0.85).round()

@@ -175,12 +175,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     let (output, drops) = wayland::setup(event_loop.owned_display_handle()).unwrap_or_default();
     #[cfg(target_os = "linux")]
-    let startup_monitor = output
-        .as_ref()
-        .map(|output| egui::Vec2::from(output.display));
+    let startup_monitor = output.as_ref().map(|output| window::StartupMonitor {
+        size: output.display.into(),
+        rotated: output.rotated,
+    });
     #[cfg(target_os = "linux")]
     let viewport = match (&initial_selection, output) {
-        _ if gallery => gallery_viewport(viewport, None, startup_monitor),
+        _ if gallery => wayland_gallery_viewport(viewport, startup_monitor),
         (Some(paths), Some(output)) if paths.single_shallow_path() => viewport.with_inner_size(
             startup_size(&paths.first, output.display, output.scale, budget.clone()),
         ),
@@ -248,6 +249,31 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(not(target_os = "linux"))]
     eframe::run_native(PRODUCT_NAME, options, create)?;
     Ok(())
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn wayland_gallery_viewport(
+    viewport: egui::ViewportBuilder,
+    startup: Option<window::StartupMonitor>,
+) -> egui::ViewportBuilder {
+    // eframe would clamp against winit's untransformed mode a second time.
+    let viewport = gallery_viewport(viewport, None, startup.map(|hint| hint.size));
+    if startup.is_some_and(|hint| hint.rotated) {
+        viewport.with_clamp_size_to_monitor_size(false)
+    } else {
+        viewport
+    }
+}
+
+#[test]
+fn explicit_rotated_gallery_avoids_the_raw_mode_height_limit() {
+    let portrait = window::StartupMonitor {
+        size: egui::vec2(1080., 1920.),
+        rotated: true,
+    };
+    let viewport = wayland_gallery_viewport(Default::default(), Some(portrait));
+    assert_eq!(viewport.inner_size, Some(egui::vec2(864., 1536.)));
+    assert_eq!(viewport.clamp_size_to_monitor_size, Some(false));
 }
 
 fn gallery_viewport(
@@ -332,7 +358,7 @@ struct Viewer {
     initial_load: bool,
     retry_after_gallery: bool,
     requested_size: bool,
-    startup_monitor: Option<egui::Vec2>,
+    startup_monitor: Option<window::StartupMonitor>,
     first_window_size: Option<egui::Vec2>,
     background: background::Canvas,
 }

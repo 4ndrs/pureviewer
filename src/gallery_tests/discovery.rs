@@ -33,21 +33,51 @@ fn single_folder_defaults_to_gallery_but_file_and_selection_still_open_directly(
 
 #[test]
 fn folder_gallery_requests_a_fraction_of_its_logical_monitor_once() {
-    for (depth, tiled) in [
-        (Depth::Shallow, false),
-        (Depth::Recursive, false),
-        (Depth::Shallow, true),
+    use egui::vec2;
+    let landscape = vec2(1920., 1080.);
+    let portrait = window::StartupMonitor {
+        size: vec2(1080., 1920.),
+        rotated: true,
+    };
+    let small = window::StartupMonitor {
+        size: vec2(800., 600.),
+        rotated: false,
+    };
+    for (depth, tiled, hint, monitor, expected) in [
+        (
+            Depth::Shallow,
+            false,
+            small,
+            egui::Vec2::ZERO,
+            Some(vec2(640., 480.)),
+        ),
+        (
+            Depth::Shallow,
+            false,
+            portrait,
+            landscape,
+            Some(vec2(864., 1536.)),
+        ),
+        (
+            Depth::Recursive,
+            false,
+            portrait,
+            vec2(1200., 900.),
+            Some(vec2(960., 720.)),
+        ),
+        (Depth::Shallow, true, portrait, landscape, None),
     ] {
         let ctx = egui::Context::default();
         let mut v = viewer(&ctx, None);
         v.session = Ok(None);
+        v.startup_monitor = Some(hint);
         v.startup = Some(OpenPaths::new("tests/images".into(), vec![], depth));
         let deadline = Instant::now() + std::time::Duration::from_secs(3);
         let mut sizes = vec![];
         loop {
             let mut input = egui::RawInput::default();
             let root = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
-            root.monitor_size = Some(egui::vec2(1920., 1080.));
+            root.monitor_size = Some(monitor);
             root.native_pixels_per_point = Some(2.);
             let output = ctx.test_ui(input, |ui| v.draw_with_tiling(ui, None, tiled));
             for command in &output.viewport_output[&egui::ViewportId::ROOT].commands {
@@ -60,11 +90,7 @@ fn folder_gallery_requests_a_fraction_of_its_logical_monitor_once() {
             }
             assert!(Instant::now() < deadline);
         }
-        if tiled {
-            assert!(sizes.is_empty());
-        } else {
-            assert_eq!(sizes, [egui::vec2(1536., 864.)]);
-        }
+        assert_eq!(sizes, expected.as_slice());
     }
 }
 
