@@ -669,8 +669,11 @@ impl Gallery {
         }
     }
 
-    pub fn position(ctx: &egui::Context, session: &Session) {
-        Self::overlay(ctx, format!("{} of {}", session.index() + 1, session.len()));
+    pub fn position(ctx: &egui::Context, index: usize, total: usize) {
+        Self::overlay(
+            ctx,
+            format!("{} of {}", grouped_count(index + 1), grouped_count(total)),
+        );
     }
 }
 

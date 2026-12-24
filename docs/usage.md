@@ -201,8 +201,8 @@ changes. In Original order, the grid follows the scrollbar thumb as new
 rows arrive during a drag.
 
 With **Show File Info** enabled, the gallery shows the highlighted cell’s
-position in the current order, such as **18 of 120**. Repeated paths and
-unavailable thumbnails each occupy a position. While the progress overlay
+position in the current order, such as **1,234 of 1,000,000**. Repeated paths
+and unavailable thumbnails each occupy a position. While the progress overlay
 is visible, the gallery ignores `i`. The position appears automatically
 when progress finishes.
 

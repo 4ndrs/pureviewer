@@ -376,6 +376,7 @@ fn gallery_groups_thousands_in_both_stages_and_counts_repeated_paths() {
     let ctx = egui::Context::default();
     let (mut v, mut producer) = piped_gallery(&ctx, Sort::Oldest);
     let release = pause_sort_reads(&mut v);
+    v.show_file_info = true;
     producer.write_all(&b"repeat.png\0".repeat(1024)).unwrap();
     wait_for_cells(&ctx, &mut v, 1024);
     let frame = gallery_frame(&ctx, &mut v);
@@ -395,6 +396,9 @@ fn gallery_groups_thousands_in_both_stages_and_counts_repeated_paths() {
     ));
     release.send(()).unwrap();
     wait_for_cells(&ctx, &mut v, 2048);
+    assert!(shows_position(&gallery_frame(&ctx, &mut v), "1 of 2,048"));
+    let frame = draw_at(&ctx, &mut v, &[Key::End], egui::Vec2::splat(256.));
+    assert!(shows_position(&frame, "2,048 of 2,048"));
 }
 
 #[test]
@@ -789,6 +793,34 @@ fn shows_position(frame: &egui::FullOutput, expected: &str) -> bool {
         .shapes
         .iter()
         .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == expected))
+}
+
+#[test]
+fn gallery_position_groups_both_counts_and_fits_a_narrow_window() {
+    let ctx = egui::Context::default();
+    let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(96., 160.));
+    for (index, total, expected) in [
+        (998, 999, "999 of 999"),
+        (999, 1_000, "1,000 of 1,000"),
+        (1_233, 1_000_000, "1,234 of 1,000,000"),
+        (999_999, 1_000_000, "1,000,000 of 1,000,000"),
+    ] {
+        let frame = ctx.test_ui(
+            egui::RawInput {
+                screen_rect: Some(window),
+                ..Default::default()
+            },
+            |ui| crate::gallery::Gallery::position(ui.ctx(), index, total),
+        );
+        assert!(
+            frame
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text() == expected && window.contains_rect(t.visual_bounding_rect()))),
+            "expected visible {expected}"
+        );
+    }
 }
 
 #[test]
