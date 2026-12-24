@@ -4,6 +4,20 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.3.0]
+
+- Each collection starts in **Fit to Window**. The image grows or
+  shrinks as you resize the window. Press `1` for **Actual Size** or
+  `0` to fit again. PureViewer remembers that choice as you browse
+  the collection. Manual zoom applies only to the current view.
+- Drag a gallery thumbnail into an app that accepts files to share
+  one original file at a time, including animations. The gallery
+  selection stays in place.
+- Right-click a still image or its thumbnail and choose **Copy Image**
+  to copy a full-resolution PNG with transparency. Image view includes
+  your rotations. The full image must fit in memory. On Wayland, keep
+  PureViewer open until you paste.
+
 ## [0.2.0]
 
 - Press Escape in windowed image view to open the gallery. In fullscreen,
