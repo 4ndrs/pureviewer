@@ -243,6 +243,7 @@ impl Opening {
         ctx: &egui::Context,
         session: &mut Result<Option<Session>, LoadError>,
         hold: bool,
+        mut received: impl FnMut((u64, usize)),
     ) -> bool {
         let Some(arrivals) = &mut self.arrivals else {
             return false;
@@ -265,10 +266,14 @@ impl Opening {
                 return appended;
             }
             if let Some(sort) = arrivals.empty.take() {
-                *session = Ok(Some(Session::first_arrival(path, sort)));
+                let first = Session::first_arrival(path, sort);
+                received(first.current_occurrence());
+                *session = Ok(Some(first));
                 appended = true;
             } else if let Ok(Some(current)) = session {
-                appended |= current.arrive(path).is_none();
+                let arrival = current.arrive(path);
+                received(arrival.occurrence);
+                appended |= arrival.added;
             }
         }
         ctx.request_repaint();
@@ -343,17 +348,23 @@ mod tests {
                 cancelled: Arc::new(AtomicBool::new(false)),
                 result,
             }],
+            started_at: Some(Instant::now()),
             ..Opening::default()
         };
+        let mut session = Ok(None);
+        let (watch, arrivals) = Watch::synthetic();
+        stalled.send(Message::Watch(watch)).unwrap();
+        opening.update(&ctx, &mut session);
+        arrivals.send("queued.png".into()).unwrap();
         let latest = OpenPaths::new(
             "local.png".into(),
             vec![],
             pureviewer::discovery::Depth::Shallow,
         );
         opening.submit(latest, &ctx);
+        assert!(arrivals.send("late.png".into()).is_err());
 
         let deadline = Instant::now() + Duration::from_secs(2);
-        let mut session = Ok(None);
         let opened = loop {
             opening.update(&ctx, &mut session);
             if opening.started_at().is_none() {
@@ -367,6 +378,10 @@ mod tests {
         };
         assert_eq!(opened.current(), std::path::Path::new("local.png"));
 
+        // A watch that only finishes registration after the replacement
+        // belongs to the superseded discovery as well.
+        let (late_watch, late_arrivals) = Watch::synthetic();
+        stalled.send(Message::Watch(late_watch)).unwrap();
         stalled
             .send(Message::Done(Ok(Some(Box::new(Session::single_file(
                 "stale.png".into(),
@@ -374,6 +389,7 @@ mod tests {
             .unwrap();
         let mut session = Ok(Some(opened));
         opening.update(&ctx, &mut session);
+        assert!(late_arrivals.send("stale.png".into()).is_err());
         assert_eq!(
             session.unwrap().unwrap().current(),
             std::path::Path::new("local.png")

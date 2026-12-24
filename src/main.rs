@@ -592,7 +592,11 @@ impl Viewer {
         }
 
         let hold = menu_was_open || self.menu.is_open() || self.gallery.hold_order(ctx);
-        appended |= self.opening.receive_arrivals(ctx, &mut self.session, hold);
+        appended |= self
+            .opening
+            .receive_arrivals(ctx, &mut self.session, hold, |occurrence| {
+                self.gallery.arrived(occurrence);
+            });
         // The backend supplies its texture limit with the first frame.
         let session = match &mut self.session {
             Ok(Some(session)) => session,

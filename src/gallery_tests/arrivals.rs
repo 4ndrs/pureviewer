@@ -100,3 +100,28 @@ fn queued_arrivals_wait_for_mouse_up_and_keep_the_pressed_image_open() {
     wait_for(&ctx, &mut v, 2);
     assert_eq!(v.session.unwrap().unwrap().current(), first);
 }
+
+#[test]
+fn a_paused_save_recovers_its_thumbnail_even_without_another_hint() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("partial.png");
+    let complete = dir.path().join(".complete");
+    image::RgbImage::new(72, 72)
+        .save_with_format(&complete, image::ImageFormat::Png)
+        .unwrap();
+    std::fs::write(&file, &std::fs::read(&complete).unwrap()[..32]).unwrap();
+    let ctx = egui::Context::default();
+    let (mut v, send) = watched_gallery(&ctx, dir.path().join("earlier.png"));
+    send.send(file.clone()).unwrap();
+    draw_at(&ctx, &mut v, &[Key::End], egui::Vec2::splat(256.));
+    wait_for(&ctx, &mut v, 2);
+    draw_at(&ctx, &mut v, &[Key::End], egui::Vec2::splat(256.));
+    let pause = Instant::now() + Duration::from_millis(420);
+    while Instant::now() < pause {
+        gallery_page(&ctx, &mut v, 0.);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::fs::copy(complete, &file).unwrap();
+    wait_for_gallery_texture(&ctx, &mut v, 72);
+    assert_eq!(v.session.unwrap().unwrap().current(), file);
+}

@@ -395,6 +395,29 @@ The walk reflects the filesystem as it reads it, so filtering and opening
 can see different states during concurrent changes. Native Wayland drops
 use local file URIs and keep the 64 KiB transfer limit.
 
+### Folder notifications
+
+For one non-recursive directory, the discovery worker registers a native
+`notify` watch before enumeration. It watches direct children, including
+when the folder starts empty. A new request drops the old receiver.
+The viewer processes queued names after the walk, matching exact basenames
+against the session to avoid duplicate cells. The progressive sort worker
+keeps its keys and merges additions without rereading the directory.
+
+A close after writing or an explicit move destination can trigger an
+immediate check. Other writes normally wait for 200 ms of quiet per path,
+with a one-second limit on deferral. Incomplete files and failed visible
+thumbnails get up to four retries with increasing delays. Offscreen images
+still wait for a visible cell before thumbnail decoding.
+
+The watcher can queue 1,024 paths for checking and 256 ready paths for
+delivery. At capacity, fresh names take priority over retries. Detected
+event loss prints a warning once per watch. An unavailable watch leaves
+ordinary discovery and browsing usable. PureViewer does not poll the
+directory. Filesystems can silently omit notifications, especially for
+writes from another client on a network share. Reopen the folder to
+reconcile missed arrivals, replacements, renames or removals.
+
 ## Window transparency
 
 The **Transparent** background asks the compositor to show what is behind

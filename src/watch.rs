@@ -4,7 +4,7 @@ use notify::{
     event::{AccessKind, AccessMode, ModifyKind, RenameMode},
 };
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -27,6 +27,8 @@ struct Check {
 #[derive(Default)]
 struct Pending {
     paths: HashMap<PathBuf, Check>,
+    // Reclaim a retry slot without scanning a full queue in the callback.
+    retrying: BTreeSet<PathBuf>,
     missed: bool,
     warned: bool,
 }
@@ -61,8 +63,12 @@ impl Pending {
             let path = root.join(name);
             if self.paths.len() == LIMIT && !self.paths.contains_key(&path) {
                 self.missed = true;
-                continue;
+                let Some(retry) = self.retrying.pop_first() else {
+                    continue;
+                };
+                self.paths.remove(&retry);
             }
+            self.retrying.remove(&path);
             scheduled = true;
             let check = self.paths.entry(path).or_insert(Check {
                 due: now,
@@ -92,6 +98,7 @@ impl Pending {
         }
         check.due = now + QUIET * (1 << check.retries);
         check.retries += 1;
+        self.retrying.insert(path.clone());
         self.paths.insert(path, check);
     }
 
@@ -107,7 +114,9 @@ impl Pending {
         if due > now {
             return None;
         }
-        self.paths.remove_entry(&path.clone())
+        let entry = self.paths.remove_entry(&path.clone())?;
+        self.retrying.remove(&entry.0);
+        Some(entry)
     }
 }
 
@@ -311,6 +320,33 @@ mod tests {
             watch.arrivals.recv_timeout(Duration::from_secs(5)).unwrap(),
             path
         );
+    }
+
+    #[test]
+    fn new_screenshot_takes_priority_over_retries_when_the_queue_is_full() {
+        let root = Path::new("/images");
+        let mut pending = Pending::default();
+        let now = Instant::now();
+        let close = EventKind::Access(AccessKind::Close(AccessMode::Write));
+        for index in 0..LIMIT {
+            let path = root.join(format!("pending{index}"));
+            pending.record(root, root, Event::new(close).add_path(path), now);
+            let (path, check) = pending.take_due(now).unwrap();
+            pending.retry(path, check, now);
+        }
+        let screenshot = root.join("screenshot.png");
+        pending.record(
+            root,
+            root,
+            Event::new(close).add_path(screenshot.clone()),
+            now,
+        );
+        assert!(pending.take_warning());
+        assert_eq!(
+            pending.take_due(now).map(|(path, _)| path),
+            Some(screenshot)
+        );
+        assert!(!pending.take_warning());
     }
 
     #[test]

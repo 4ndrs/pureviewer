@@ -25,6 +25,11 @@ fn check_discovery(path: &Path, cancelled: &AtomicBool) -> Result<(), LoadError>
     Ok(())
 }
 
+pub struct Arrival {
+    pub occurrence: (u64, usize),
+    pub added: bool,
+}
+
 pub struct Session {
     images: Arc<Vec<PathBuf>>,
     live_names: Option<BTreeMap<OsString, usize>>,
@@ -360,11 +365,14 @@ impl Session {
         );
     }
 
-    pub fn arrive(&mut self, path: PathBuf) -> Option<(u64, usize)> {
+    pub fn arrive(&mut self, path: PathBuf) -> Arrival {
         let names = self.live_names.as_mut().unwrap();
         let name = path.file_name().unwrap();
         if let Some(&source) = names.get(name) {
-            return Some((self.session_id, source));
+            return Arrival {
+                occurrence: (self.session_id, source),
+                added: false,
+            };
         }
         let images = Arc::get_mut(&mut self.images).unwrap();
         names.insert(name.to_owned(), images.len());
@@ -372,7 +380,10 @@ impl Session {
             self.order.append_shuffled(images.len());
         }
         images.push(path);
-        None
+        Arrival {
+            occurrence: (self.session_id, images.len() - 1),
+            added: true,
+        }
     }
 
     pub fn append(&mut self, entries: SelectionEntries) {
