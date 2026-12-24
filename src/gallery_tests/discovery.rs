@@ -131,7 +131,7 @@ fn wait_for_label(ctx: &egui::Context, v: &mut Viewer, expected: &str) {
 fn a_click_queued_on_an_empty_gallery_cannot_open_an_image_at_completion() {
     use std::io::Write;
     let ctx = egui::Context::default();
-    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Name);
+    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Shuffle);
     producer.write_all(b"one.png\0two.png\0").unwrap();
     wait_for_label(&ctx, &mut v, "Loading… 2 images");
     drop(producer);
@@ -268,30 +268,109 @@ fn arriving_paths_preserve_gallery_scroll_and_the_open_image() {
     assert_eq!(session.current(), std::path::Path::new("two.png"));
 }
 
+fn wait_for_cells(ctx: &egui::Context, v: &mut Viewer, count: usize) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        gallery_frame(ctx, v);
+        if matches!(&v.session, Ok(Some(s)) if s.len()==count) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "waiting for {count} cells");
+        std::thread::yield_now();
+    }
+}
+
 #[test]
-fn sorted_gallery_counts_paths_before_eof_but_waits_to_show_cells() {
+fn sorted_gallery_follows_the_first_tile_before_eof_until_navigation_and_resumes_on_home() {
     use std::io::Write;
     let ctx = egui::Context::default();
     let (mut v, mut producer) = piped_gallery(&ctx, Sort::Name);
-    producer.write_all(b"z.png\0").unwrap();
-    wait_for_label(&ctx, &mut v, "Loading… 1 image");
-    assert!(matches!(v.session, Ok(None)));
+    let send =
+        |v: &mut Viewer, producer: &mut std::os::unix::net::UnixStream, name: &str, count| {
+            write!(producer, "{name}.png\0").unwrap();
+            wait_for_cells(&ctx, v, count);
+            assert!(v.gallery.visible);
+        };
+    let current = |v: &Viewer| {
+        v.session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .current()
+            .to_owned()
+    };
+    send(&mut v, &mut producer, "z", 1);
+    assert_eq!(current(&v), PathBuf::from("z.png"));
+    send(&mut v, &mut producer, "y", 2);
+    assert_eq!(current(&v), PathBuf::from("y.png"));
+    draw_at(&ctx, &mut v, &[Key::End], egui::Vec2::splat(256.));
+    send(&mut v, &mut producer, "x", 3);
+    assert_eq!(current(&v), PathBuf::from("z.png"));
+    draw_at(&ctx, &mut v, &[Key::Home], egui::Vec2::splat(256.));
+    send(&mut v, &mut producer, "a", 4);
+    assert_eq!(current(&v), PathBuf::from("a.png"));
+}
+
+#[test]
+fn sorted_batches_keep_a_partially_scrolled_duplicate_and_the_open_image() {
+    use std::io::Write;
+    let ctx = egui::Context::default();
+    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Name);
+    producer.write_all(b"z.png\0y.png\0y.png\0x.png\0").unwrap();
+    wait_for_cells(&ctx, &mut v, 4);
+    let occurrence = |v: &Viewer| {
+        v.session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .current_occurrence()
+    };
+    let selection = occurrence(&v);
+    let second = v.session.as_ref().unwrap().as_ref().unwrap().occurrence(2);
+    gallery_page(&ctx, &mut v, -2.25);
+    producer.write_all(b"a.png\0b.png\0").unwrap();
+    wait_for_cells(&ctx, &mut v, 6);
+    assert_eq!(occurrence(&v), selection);
+    // The top quarter of the second y.png should still be above the viewport.
+    click(&ctx, &mut v, 180.);
+    assert!(!v.gallery.visible);
+    assert_eq!(occurrence(&v), second);
+    producer.write_all(b"c.png\0").unwrap();
+    wait_for_cells(&ctx, &mut v, 7);
+    assert_eq!(occurrence(&v), second);
+    draw_at(&ctx, &mut v, &[Key::G], egui::Vec2::splat(256.));
+    producer.write_all(b"d.png\0").unwrap();
+    wait_for_cells(&ctx, &mut v, 8);
+    assert_eq!(occurrence(&v), second);
+}
+
+#[test]
+fn inserted_cells_keep_the_thumbnail_with_its_occurrence() {
+    use std::io::Write;
+    let ctx = egui::Context::default();
+    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Name);
+    let dir = tempfile::tempdir().unwrap();
+    let z = dir.path().join("z.png");
+    image::RgbImage::new(64, 64).save(&z).unwrap();
+    write!(producer, "{}\0", z.display()).unwrap();
+    wait_for_cells(&ctx, &mut v, 1);
+    let original = wait_for_gallery_texture(&ctx, &mut v, 64);
+    let displays = |frame: &egui::FullOutput| {
+        frame
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Mesh(mesh) if mesh.texture_id==original))
+    };
     producer.write_all(b"a.png\0").unwrap();
-    wait_for_label(&ctx, &mut v, "Loading… 2 images");
-    assert!(matches!(v.session, Ok(None)));
-    drop(producer);
-    let deadline = Instant::now() + std::time::Duration::from_secs(3);
-    while v.stdin.is_some() {
-        let frame = gallery_frame(&ctx, &mut v);
-        if v.stdin.is_none() {
-            assert_eq!(discovery_label(&frame), None);
-        }
-        assert!(Instant::now() < deadline);
-    }
-    assert_eq!(
-        v.session.unwrap().unwrap().current(),
-        std::path::Path::new("a.png")
-    );
+    wait_for_cells(&ctx, &mut v, 2);
+    assert!(!displays(&gallery_frame(&ctx, &mut v)));
+    let frame = draw_at(&ctx, &mut v, &[Key::End], egui::Vec2::splat(256.));
+    assert!(displays(&frame));
+    producer.write_all(b"b.png\0").unwrap();
+    wait_for_cells(&ctx, &mut v, 3);
+    assert!(displays(&gallery_frame(&ctx, &mut v)));
 }
 
 #[test]

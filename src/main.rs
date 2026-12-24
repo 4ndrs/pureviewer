@@ -52,9 +52,11 @@ Use ./- for a file named -.
 Use --sort original|name|newest|oldest|shuffle before the paths or -.
 One directory uses directory_sort (default original). Lists and stdin default to
 original. --sort overrides the default for this launch only.
-Only original streams folders in filesystem order, which can vary between launches.
-Natural filename order (name), modification time (newest or oldest) and shuffle
-wait for the full input or EOF.";
+Original streams folders in filesystem order, which can vary between launches.
+Galleries show sorted batches as paths arrive for natural filename order (name)
+and modification time (newest or oldest). Items may move as more paths arrive.
+These orders wait for the full input or EOF when opening directly in image view.
+In all views, shuffle always waits for the full input or EOF.";
 
 #[derive(Debug, PartialEq)]
 enum Launch {
@@ -356,7 +358,8 @@ impl Viewer {
         let ctx = ui.ctx();
         self.gallery.begin_frame(ctx);
         if let Some(paths) = self.startup.take() {
-            self.opening.submit(paths, ctx);
+            self.opening
+                .submit(paths.for_gallery(self.gallery.visible), ctx);
         }
         // Keep prompts and status text on black until an image is available.
         let painter = ctx.layer_painter(egui::LayerId::background());
@@ -530,14 +533,21 @@ impl Viewer {
         }
 
         // Input queued while loading still belongs to discovery on its final frame.
-        let was_discovering = self.stdin.is_some() || self.opening.started_at().is_some();
+        let was_discovering = self.stdin.is_some()
+            || self.opening.started_at().is_some()
+            || matches!(&self.session, Ok(Some(session)) if session.extending());
         let mut requested_at = self.opening.started_at().filter(|_| self.initial_load);
         let mut appended = false;
         if let Some(stdin) = &mut self.stdin {
             if self.initial_load {
                 requested_at = Some(stdin.started_at());
             }
-            appended = stdin.update(ctx, &mut self.session, &self.sort_workers);
+            appended = stdin.update(
+                ctx,
+                &mut self.session,
+                &self.sort_workers,
+                self.gallery.visible,
+            );
             if stdin.finished() {
                 self.stdin = None;
             }
@@ -602,13 +612,19 @@ impl Viewer {
                 return placeholder::show(ctx, error, ctx.content_rect(), tiled);
             }
         };
-        let discovering = self.stdin.is_some() || self.opening.started_at().is_some();
-        if session.update_sort(ctx, discovering, &self.sort_workers) {
-            if session.sort() != Sort::Original {
-                self.gallery.reveal();
+        let receiving = self.stdin.is_some() || self.opening.started_at().is_some();
+        let hold = menu_was_open || self.menu.is_open() || self.gallery.hold_order(ctx);
+        if let Some(update) = session.poll_order(ctx, receiving, &self.sort_workers, hold) {
+            match update {
+                session::SortUpdate::Changed => self.gallery.order_changed(session),
+                session::SortUpdate::Extended if self.gallery.visible => {
+                    self.gallery.order_extended(session)
+                }
+                session::SortUpdate::Extended => {}
             }
             appended = true;
         }
+        let discovering = receiving || session.extending();
         let switch = !menu_was_open
             && !self.menu.is_open()
             && gallery::switch_requested(ctx, self.gallery.visible);

@@ -110,8 +110,12 @@ and pipelines default to Original order.
 
 Time comes from the filesystem, independent of EXIF. Ties keep their
 source order. Missing keys come last, also in source order. Failed images
-and duplicate paths remain separate entries. Every method except Original
-order waits for the full collection, including EOF for pipes.
+and duplicate paths remain separate entries. In the gallery, Name,
+Newest first and Oldest first show sorted batches while discovery
+continues. With a sorted launch directly into image view, PureViewer
+waits for the full collection before opening the first image. Shuffle
+also waits for the full collection in the gallery, including EOF for
+pipes. Original displays entries as they arrive.
 
 Right-click an image, a gallery cell or an error placeholder in the
 collection and open **Sort by**. Switching methods keeps the current
@@ -130,9 +134,10 @@ in Shuffle starts with a new random order.
 
 You can keep browsing while discovery runs. A pending sort shows
 **Sorting…** or **Shuffling…** after a short delay. In the gallery this
-appears beside the running count. The last choice takes effect once
-discovery finishes. Choose **Original order** to cancel a pending sort
-and continue discovery. Returning to Original preserves the gallery's
+appears beside the running count. The latest choice takes effect as
+results become available for that method. When you choose another sort
+method in the gallery, the grid brings the highlighted occurrence into
+view. Choose **Original order** to cancel a pending sort and keep your
 scroll position.
 
 Only a menu choice made while browsing one directory changes
@@ -152,13 +157,15 @@ find ~/Pictures -type f -iname '*.jpg' | pview -
 find ~/Pictures -type f -iname '*.jpg' -print0 | pview -0 -
 ```
 
-By default PureViewer keeps the input order, including repeated paths, and expands each
-folder in shallow filesystem order at its position. The viewer can display the
+By default PureViewer keeps the input order, including repeated paths,
+and expands each folder in shallow filesystem order at its position. The viewer can display the
 first image while the pipe stays open. New paths extend the selection without
 resetting the current image, zoom, or pan. Navigation wraps through the paths
 received so far. Empty records are skipped and a final nonempty record can
 end at EOF without a separator. A drop replaces the stream's session. You
-can close the viewer while the producer is still paused.
+can close the viewer while the producer is still paused. Use
+`pview -g --sort newest -` to browse a gallery ordered by modification
+time while the producer sends more paths.
 
 Use `./-` to open a file named `-` directly. Paths read from the pipe are
 literal, including paths starting with a dash.
@@ -174,13 +181,17 @@ image that is still loading or failed to open. If a path appears more
 than once, the grid highlights the occurrence you were viewing.
 
 The top-left count starts at zero and tracks discovered image paths,
-including repeated paths, regardless of thumbnail loading. In Original
-order, scroll or open a cell as soon as it appears. Later results preserve
-your position and any image you opened. Other [sort methods](#sort-a-collection)
-show the count while waiting for the full input before displaying cells.
-The count floats over the thumbnails. Click or scroll through it as usual.
+including repeated paths, regardless of thumbnail loading. The count
+floats over the thumbnails. Click or scroll through it as usual.
 When loading ends, the count disappears without moving the grid. Replacing
 the selection also clears the count.
+
+During discovery the gallery follows the top, with the first cell
+highlighted, until you scroll, navigate or open an image. Later batches
+preserve your place and the selected occurrence, including repeated
+paths. The grid holds steady during a press, while a context menu is
+open, or while you drag the scrollbar or a file. An open image stays
+selected as the order changes.
 
 With **Show File Info** enabled, the gallery shows the highlighted cell’s
 position in the current order, such as **18 of 120**. Repeated paths and
@@ -193,7 +204,7 @@ same saved [Show File Info setting](#file-information).
 
 ![A translucent loading count floats over the first of eight thumbnails](../assets/Loading.webp)
 
-_In Original order, the gallery can display thumbnails while discovery continues._
+_The gallery can display thumbnails while discovery continues._
 
 ```sh
 pview -g cats/ favorite.jpg dogs/
@@ -207,7 +218,8 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   press `g` to return with your previous zoom. A cross marks unavailable thumbnails. Open one to try
   the regular viewer, which may display a reduced image or an explanation.
 - Home and End select the first and last available cells in the current
-  order. End works while paths are still arriving. Page Up and Page Down
+  order. During discovery, Home resumes following the top and End moves
+  to the last available cell. Page Up and Page Down
   move by a screenful of rows without wrapping, keeping the column when
   possible. On compact Mac keyboards, use Fn + Left or Right for Home or
   End and Fn + Up or Down for Page Up or Page Down.

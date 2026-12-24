@@ -174,7 +174,7 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn globally_sorted_folder_reports_each_image_before_releasing_the_grid() {
+    fn shuffle_reports_each_image_before_releasing_the_grid() {
         use pureviewer::discovery::{Depth, Sort};
         let root = tempfile::tempdir().unwrap();
         for entry in ["z.png", "a.png", "ignored.txt"] {
@@ -182,7 +182,7 @@ mod tests {
         }
         let mut updates = vec![];
         let session = OpenPaths::new(root.path().into(), vec![], Depth::Shallow)
-            .sorted(Some(Sort::Name))
+            .sorted(Some(Sort::Shuffle))
             .discover(
                 &AtomicBool::new(false),
                 None,
@@ -193,7 +193,8 @@ mod tests {
             .unwrap();
         use DiscoveryProgress::{BufferedImage, Folder};
         assert_eq!(updates, [Folder, BufferedImage, BufferedImage]);
-        assert_eq!(session.current(), root.path().join("a.png"));
+        assert_eq!(session.len(), 2);
+        assert_eq!(session.sort(), Sort::Shuffle);
     }
 
     #[test]
@@ -315,7 +316,7 @@ mod tests {
     }
 
     #[test]
-    fn original_order_is_progressive_while_global_order_waits_for_the_entire_tree() {
+    fn recursive_folder_publishes_sorted_prefixes_before_the_tree_is_complete() {
         use pureviewer::discovery::{Depth, Sort};
         let root = tempfile::tempdir().unwrap();
         let nested = root.path().join("b");
@@ -325,7 +326,7 @@ mod tests {
         }
         let last = root.path().join("c.png");
         std::fs::write(&last, []).unwrap();
-        for sort in [Sort::Original, Sort::Name] {
+        for sort in [Sort::Original, Sort::Name, Sort::Newest, Sort::Oldest] {
             let ctx = egui::Context::default();
             let mut opening = Opening::default();
             opening.submit(
@@ -335,15 +336,18 @@ mod tests {
             let mut session = Ok(None);
             let deadline = Instant::now() + Duration::from_secs(5);
             let mut selected = None;
-            while opening.started_at().is_some() {
+            let workers = crate::session::SortWorkers::default();
+            loop {
                 opening.update(&ctx, &mut session);
-                if let Ok(Some(current)) = &mut session
-                    && current.len() < 301
-                {
-                    assert_eq!(sort, Sort::Original);
-                    if selected.is_none() && current.len() >= 2 {
-                        current.select(1);
+                let discovering = opening.started_at().is_some();
+                if let Ok(Some(current)) = &mut session {
+                    current.update_sort(&ctx, discovering, &workers);
+                    assert_eq!(current.sort(), sort);
+                    if selected.is_none() && discovering {
                         selected = Some(current.current_occurrence());
+                    }
+                    if !discovering && current.len() == 301 {
+                        break;
                     }
                 }
                 assert!(Instant::now() < deadline);
@@ -351,10 +355,10 @@ mod tests {
             }
             let session = session.unwrap().unwrap();
             assert_eq!(session.len(), 301);
-            if sort == Sort::Original {
-                assert_eq!(selected, Some(session.current_occurrence()));
-            } else {
-                assert_eq!(session.current(), last);
+            assert_eq!(selected, Some(session.current_occurrence()));
+            if sort == Sort::Name {
+                assert_eq!(session.image(0), last);
+                assert_eq!(session.image(3), nested.join("z2.png"));
             }
         }
     }

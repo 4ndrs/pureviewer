@@ -4,6 +4,10 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+- Browse galleries in **Name**, **Newest first**, or **Oldest first**
+  while paths are still arriving. The gallery follows the top until you
+  move or open an image. Press Home to follow the top again.
+
 ## [0.3.0]
 
 - Each collection starts in **Fit to Window**. The image grows or

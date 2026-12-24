@@ -4,6 +4,11 @@
 // original event. All access, including the deferred start, is on main.
 static NSEvent *press;
 static uint64_t generation;
+static uint64_t activeDrag;
+
+bool pureviewer_drag_active(uint64_t token) {
+    return activeDrag == token;
+}
 
 @interface PureViewerDrag : NSObject <NSDraggingSource>
 @property NSHashTable<NSWindow *> *suspended;
@@ -35,6 +40,7 @@ static uint64_t generation;
 
 - (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)point
               operation:(NSDragOperation)operation {
+    activeDrag = 0;
     [self restoreDrops];
 }
 
@@ -115,13 +121,17 @@ static NSImage *dragImage(const uint8_t *rgba, size_t width, size_t height) {
 
 bool pureviewer_start_drag(uint64_t token, const char *path,
                            const uint8_t *rgba, size_t width, size_t height) {
-    if (!press || token != generation) return false;
+    if (activeDrag || !press || token != generation) return false;
     NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
     if (!url) return false;
     NSImage *preview = dragImage(rgba, width, height);
     // Let eframe finish drawing and release any Finder viewer lock before
     // starting a native session. Reject a release or replacement in between.
+    activeDrag = token;
     dispatch_async(dispatch_get_main_queue(), ^{
+        // Every early return ends the pending drag, including a mouse-up
+        // before AppKit gets a chance to start the session.
+        activeDrag = 0;
         NSEvent *event = press;
         if (!event || token != generation) return;
         press = nil;
@@ -137,7 +147,9 @@ bool pureviewer_start_drag(uint64_t token, const char *path,
         if (!source) source = [PureViewerDrag new];
         if (source.suspended) return;
         [source suspendDropsFrom:event.window];
+        activeDrag = token;
         if (![view beginDraggingSessionWithItems:@[item] event:event source:source]) {
+            activeDrag = 0;
             [source restoreDrops];
         }
     });

@@ -85,9 +85,18 @@ impl PathStream {
         ctx: &egui::Context,
         session: &mut Result<Option<Session>, LoadError>,
         workers: &SortWorkers,
+        gallery: bool,
     ) -> bool {
         if self.sort == Sort::Original {
             return self.receive(ctx, session);
+        }
+        if gallery && self.sort != Sort::Shuffle {
+            let progress = self.receive(ctx, session);
+            if let Ok(Some(current)) = session {
+                current.start_progressive(self.sort);
+                self.sort = Sort::Original;
+            }
+            return progress;
         }
         let mut buffered = std::mem::replace(&mut self.buffered, Ok(None));
         let progress = !self.finished && self.receive(ctx, &mut buffered);
@@ -219,7 +228,7 @@ mod tests {
     ) {
         let deadline = Instant::now() + Duration::from_secs(5);
         let workers = SortWorkers::default();
-        while !stream.update(ctx, session, &workers) && !stream.finished() {
+        while !stream.update(ctx, session, &workers, false) && !stream.finished() {
             assert!(
                 Instant::now() < deadline,
                 "stdin worker did not report progress"

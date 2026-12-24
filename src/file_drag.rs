@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 pub struct Source {
+    #[cfg(target_os = "macos")]
+    token: u64,
     #[cfg(target_os = "linux")]
     pub wayland: Option<crate::wayland::Outbound>,
     #[cfg(test)]
@@ -19,6 +21,22 @@ pub struct File {
 }
 
 impl Source {
+    pub fn active(&self) -> bool {
+        #[cfg(test)]
+        if !self.offered.is_empty() {
+            return self.accept;
+        }
+        #[cfg(target_os = "macos")]
+        {
+            // SAFETY: queried on the main thread, like the drag itself.
+            self.token != 0 && unsafe { pureviewer_drag_active(self.token) }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            self.wayland.as_ref().is_some_and(|drag| drag.active())
+        }
+    }
+
     pub fn press(
         &self,
         path: &Path,
@@ -96,6 +114,10 @@ impl Source {
         #[cfg(test)]
         let started = started || self.accept;
         if started {
+            #[cfg(target_os = "macos")]
+            {
+                self.token = file.token;
+            }
             // The system can consume mouse-up. Forget the held button without
             // manufacturing a click or release in the gallery.
             ctx.input_mut(|input| input.pointer = Default::default());
@@ -106,6 +128,7 @@ impl Source {
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn pureviewer_install_drag();
+    fn pureviewer_drag_active(token: u64) -> bool;
     fn pureviewer_drag_press(x: f64, y: f64, left: f64, top: f64) -> u64;
     fn pureviewer_start_drag(
         token: u64,

@@ -1,5 +1,13 @@
 use super::*;
-use std::{io::Write, os::fd::OwnedFd, path::Path};
+use std::{
+    io::Write,
+    os::fd::OwnedFd,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 use wayland_client::protocol::{
     wl_data_source::{self, WlDataSource},
     wl_pointer::{self, WlPointer},
@@ -10,7 +18,13 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 mod pairing;
 
+struct DragOffer {
+    payload: String,
+    dragging: Arc<AtomicBool>,
+}
+
 pub struct Outbound {
+    dragging: Arc<AtomicBool>,
     manager: WlDataDeviceManager,
     device: WlDataDevice,
     transfers: QueueHandle<State>,
@@ -61,6 +75,7 @@ impl Outbound {
         let queue = connection.new_event_queue();
         let _: WlSeat = globals.bind(&queue.handle(), 3..=5, ()).ok()?;
         Some(Self {
+            dragging: Arc::default(),
             manager,
             device,
             transfers,
@@ -75,6 +90,23 @@ impl Outbound {
             Ok(RawWindowHandle::Wayland(raw)) => Some(raw.surface.as_ptr() as usize),
             _ => None,
         };
+        // A new physical press or release also ends an ignored request
+        // if the compositor never started a drag or sent a cancellation.
+        if self.active()
+            && ctx.input(|i| {
+                i.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        egui::Event::PointerButton {
+                            button: egui::PointerButton::Primary,
+                            ..
+                        }
+                    )
+                })
+            })
+        {
+            self.dragging.store(false, Ordering::Relaxed);
+        }
         // The observer can run ahead of winit. Reject a release/repress at
         // the same coordinates if the two queues disagree on the batch.
         if self.queue.dispatch_pending(&mut self.pointer).is_err()
@@ -87,6 +119,10 @@ impl Outbound {
     pub fn press(&self, pos: egui::Pos2) -> Option<u64> {
         let (serial, origin) = self.pointer.press?;
         (origin.distance(pos) <= 1.).then_some(serial.into())
+    }
+
+    pub fn active(&self) -> bool {
+        self.dragging.load(Ordering::Relaxed)
     }
 
     pub fn start(&mut self, token: u64, path: &Path) -> bool {
@@ -106,7 +142,12 @@ impl Outbound {
             return false;
         };
         self.pointer.press = None;
-        let source = self.manager.create_data_source(&self.transfers, payload);
+        self.dragging = Arc::new(AtomicBool::new(true));
+        let offer = DragOffer {
+            payload,
+            dragging: self.dragging.clone(),
+        };
+        let source = self.manager.create_data_source(&self.transfers, offer);
         source.offer(MIME.to_owned());
         source.offer(marker());
         source.set_actions(DndAction::Copy);
@@ -205,22 +246,26 @@ fn send(fd: OwnedFd, payload: &str) -> std::io::Result<()> {
     std::fs::File::from(fd).write_all(payload.as_bytes())
 }
 
-impl Dispatch<WlDataSource, String> for State {
+impl Dispatch<WlDataSource, DragOffer> for State {
     fn event(
         _: &mut Self,
         source: &WlDataSource,
         event: wl_data_source::Event,
-        payload: &String,
+        offer: &DragOffer,
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
         use wl_data_source::Event;
         match event {
             Event::Send { mime_type, fd } if mime_type == MIME => {
-                let _ = send(fd, payload);
+                let _ = send(fd, &offer.payload);
             }
             // DropPerformed can precede one or more requests for the URI.
-            Event::Cancelled | Event::DndFinished => source.destroy(),
+            Event::DndDropPerformed => offer.dragging.store(false, Ordering::Relaxed),
+            Event::Cancelled | Event::DndFinished => {
+                offer.dragging.store(false, Ordering::Relaxed);
+                source.destroy();
+            }
             _ => {}
         }
     }
