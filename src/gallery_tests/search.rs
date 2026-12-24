@@ -142,3 +142,136 @@ fn gallery_search_escape_restores_the_original_position_unless_navigated() {
         }
     }
 }
+
+fn label_rect(out: &crate::test_ui::TestOutput, label: &str) -> egui::Rect {
+    out.shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect()),
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing {label}"))
+}
+
+fn click_control(ctx: &egui::Context, v: &mut Viewer, label: &str) {
+    for _ in 0..10 {
+        frame(ctx, v, vec![]);
+    }
+    let pos = label_rect(&frame(ctx, v, vec![]), label).center();
+    frame(ctx, v, vec![Event::PointerMoved(pos)]);
+    for pressed in [true, false] {
+        frame(
+            ctx,
+            v,
+            vec![Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            }],
+        );
+    }
+    assert!(v.gallery.visible);
+}
+
+#[test]
+fn gallery_search_filter_controls_and_menu_escape_keep_the_grid_open() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = OpenPaths::new(
+        "One/star.JPEG".into(),
+        vec!["one/sea.png".into(), "sky.gif".into()],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
+    draw(&ctx, &mut v, &[Key::G]);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    click_control(&ctx, &mut v, "Type");
+    click_control(&ctx, &mut v, "JPEG");
+    assert_eq!(
+        v.session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .matches()
+            .len(),
+        1
+    );
+    click_control(&ctx, &mut v, "PNG");
+    frame(&ctx, &mut v, vec![press(Key::Escape)]);
+    assert_eq!(
+        v.session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .matches()
+            .len(),
+        2
+    );
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text("One/".into())]);
+    assert_eq!(
+        v.session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .matches()
+            .len(),
+        0
+    );
+    click_control(&ctx, &mut v, "Path");
+    assert_eq!(
+        v.session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .matches()
+            .len(),
+        2
+    );
+    click_control(&ctx, &mut v, "Match Case");
+    assert_eq!(
+        v.session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .matches()
+            .len(),
+        1
+    );
+    frame(&ctx, &mut v, vec![press(Key::Escape)]);
+    assert_eq!(
+        v.session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .matches()
+            .len(),
+        3
+    );
+}
+
+#[test]
+fn gallery_search_keeps_the_position_below_the_bar_in_a_compact_window() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
+    let size = egui::vec2(260., 210.);
+    draw_at(&ctx, &mut v, &[Key::G], size);
+    draw_at(&ctx, &mut v, &[Key::Slash], size);
+    for _ in 0..12 {
+        draw_at(&ctx, &mut v, &[], size);
+    }
+    let out = draw_at(&ctx, &mut v, &[], size);
+    let status = label_rect(&out, "1 of 4");
+    let ty = label_rect(&out, "Type");
+    assert!(status.top() > ty.bottom());
+    assert!(ctx.content_rect().contains_rect(ty));
+}

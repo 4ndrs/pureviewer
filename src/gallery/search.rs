@@ -1,5 +1,5 @@
 use super::*;
-use crate::session::Filter;
+use crate::session::{FileType, Filter};
 
 struct Place {
     occurrence: Occurrence,
@@ -17,7 +17,70 @@ pub(super) struct Bar {
     activate: bool,
 }
 
+const TYPES: [(FileType, &str); 9] = [
+    (FileType::Jpeg, "JPEG"),
+    (FileType::Png, "PNG"),
+    (FileType::Gif, "GIF"),
+    (FileType::Webp, "WebP"),
+    (FileType::Heic, "HEIC"),
+    (FileType::Tiff, "TIFF"),
+    (FileType::Bmp, "BMP"),
+    (FileType::Ico, "ICO"),
+    (FileType::Other, "Other"),
+];
+
 impl Bar {
+    fn controls(&mut self, ui: &mut egui::Ui) {
+        ui.spacing_mut().item_spacing.x = 4.;
+        self.dirty |= ui
+            .toggle_value(&mut self.filter.path, "Path")
+            .on_hover_text("Include folders in the search")
+            .changed();
+        let case = if ui.ctx().content_rect().width() < 216. {
+            "Aa"
+        } else {
+            "Match Case"
+        };
+        self.dirty |= ui
+            .toggle_value(&mut self.filter.case, case)
+            .on_hover_text("Match Case")
+            .changed();
+        let button = ui.add(egui::Button::new("Type").selected(!self.filter.types.is_empty()));
+        egui::Popup::menu(&button)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .show(|ui| {
+                egui::ScrollArea::vertical()
+                    .max_height((ui.ctx().content_rect().height() - 105.).max(40.))
+                    .show(ui, |ui| {
+                        for (kind, label) in TYPES {
+                            let mut selected = self.filter.types.contains(&kind);
+                            if ui.checkbox(&mut selected, label).changed() {
+                                if selected {
+                                    self.filter.types.push(kind);
+                                } else {
+                                    self.filter.types.retain(|t| *t != kind);
+                                }
+                                self.dirty = true;
+                            }
+                        }
+                    });
+            });
+    }
+    fn field(&mut self, ui: &mut egui::Ui, field: egui::Id, width: f32) {
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut self.filter.text)
+                .id(field)
+                .desired_width(width.max(1.))
+                .hint_text(if self.filter.path {
+                    "Search paths"
+                } else {
+                    "Search filenames"
+                }),
+        );
+        self.dirty |= response.changed();
+        self.focused = response.has_focus();
+    }
+
     pub(super) fn moved(&mut self) {
         self.previous = None;
     }
@@ -27,7 +90,8 @@ impl Gallery {
     pub(super) fn grid_rect(&self, ctx: &egui::Context) -> Rect {
         let mut rect = ctx.content_rect();
         if self.search.is_some() {
-            rect.min.y = (rect.min.y + 52.).min(rect.max.y);
+            rect.min.y = (rect.min.y + if rect.width() < 320. { 80. } else { 52. })
+                .min((rect.max.y - 1.).max(rect.min.y));
         }
         rect
     }
@@ -44,8 +108,10 @@ impl Gallery {
             return;
         }
         let field = egui::Id::unique("gallery filter");
+        let popup = egui::Popup::is_any_open(ctx);
         let editing = self.search.as_ref().is_some_and(|s| s.focused);
         let open = !menu
+            && !popup
             && ctx.input_mut(|input| {
                 if input.consume_key(egui::Modifiers::COMMAND, Key::F) {
                     return true;
@@ -79,6 +145,7 @@ impl Gallery {
             ctx.memory_mut(|m| m.request_focus(field));
         }
         if !menu
+            && !popup
             && self.search.is_some()
             && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
         {
@@ -104,6 +171,11 @@ impl Gallery {
             }
             return;
         }
+        let slide = ctx.animate_bool_with_time(
+            egui::Id::unique("gallery search slide"),
+            self.search.is_some(),
+            0.14,
+        );
         let Some(bar) = &mut self.search else { return };
         let down =
             editing && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowDown));
@@ -114,28 +186,50 @@ impl Gallery {
         egui::Area::new(egui::Id::unique("gallery search"))
             .fixed_pos(egui::pos2(
                 window.center().x - width / 2. - 8.,
-                window.top() + 8.,
+                window.top() + 8. - 38. * (1. - slide),
             ))
+            .constrain(false)
             .movable(false)
             .show(ctx, |ui| {
                 crate::file_info::overlay_frame()
                     .corner_radius(16)
                     .inner_margin(7)
                     .show(ui, |ui| {
-                        let response = ui.add(
-                            egui::TextEdit::singleline(&mut bar.filter.text)
-                                .id(field)
-                                .desired_width(width - 10.)
-                                .hint_text("Search filenames"),
-                        );
-                        bar.dirty |= response.changed();
-                        bar.focused = response.has_focus();
+                        ui.set_width(width);
+                        if window.width() < 320. {
+                            bar.field(ui, field, width - 10.);
+                            ui.horizontal(|ui| bar.controls(ui));
+                        } else {
+                            ui.horizontal(|ui| {
+                                bar.field(ui, field, width - 190.);
+                                bar.controls(ui);
+                            });
+                        }
                     });
             });
         if open {
             ctx.memory_mut(|m| m.request_focus(field));
             bar.focused = true;
         }
+        if popup || egui::Popup::is_any_open(ctx) {
+            ctx.input_mut(|i| {
+                i.events.retain(|e| {
+                    matches!(
+                        e,
+                        Event::PointerMoved(_) | Event::PointerGone | Event::WindowFocused(_)
+                    )
+                })
+            });
+        } else {
+            let top = self.grid_rect(ctx).top();
+            ctx.input_mut(|i| {
+                i.events
+                    .retain(|e| !matches!(e,Event::PointerButton{pos,pressed:true,..} if pos.y<top))
+            });
+        }
+        let Some(bar) = &mut self.search else {
+            return;
+        };
         if editing || open || bar.focused {
             if down {
                 ctx.memory_mut(|m| m.surrender_focus(field));

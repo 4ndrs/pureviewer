@@ -261,21 +261,21 @@ impl Gallery {
         {
             let remaining = since + 0.5 - ctx.input(|i| i.time);
             if remaining <= 0. {
-                Self::overlay(ctx, "Waiting for folder…".into());
+                self.overlay(ctx, "Waiting for folder…".into());
                 return;
             }
             ctx.request_repaint_after(std::time::Duration::from_secs_f64(remaining));
         }
-        Self::progress(ctx, count, "Loading…");
+        self.progress(ctx, count, "Loading…");
     }
 
-    fn progress(ctx: &egui::Context, count: usize, cue: &str) {
+    fn progress(&self, ctx: &egui::Context, count: usize, cue: &str) {
         let noun = if count == 1 { "image" } else { "images" };
-        Self::overlay(ctx, format!("{cue} {} {noun}", grouped_count(count)));
+        self.overlay(ctx, format!("{cue} {} {noun}", grouped_count(count)));
     }
 
-    pub fn overlay(ctx: &egui::Context, text: String) {
-        let window = ctx.content_rect();
+    pub fn overlay(&self, ctx: &egui::Context, text: String) {
+        let window = self.grid_rect(ctx);
         let painter = ctx
             .layer_painter(egui::LayerId::background())
             .with_clip_rect(window);
@@ -808,6 +808,7 @@ impl Gallery {
         if session.matches().len() == 0 {
             self.tiles.keep(ctx, None, 0..0);
             self.was_empty = true;
+            self.show_progress(ctx, session, receiving);
             ctx.layer_painter(egui::LayerId::background()).text(
                 window.center(),
                 egui::Align2::CENTER_CENTER,
@@ -918,18 +919,23 @@ impl Gallery {
         if let Some(last) = self.scrollbar.last_scroll {
             bar.paint(ctx, &painter, self.offset, expanded, now - last);
         }
+        self.show_progress(ctx, session, receiving);
+    }
+
+    fn show_progress(&self, ctx: &egui::Context, session: &Session, receiving: bool) {
+        let now = ctx.input(|i| i.time);
         if receiving || (session.extending() && session.pending_since().is_some()) {
             let cue = session
                 .pending_since()
                 .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
                 .unwrap_or("Loading…");
-            Self::progress(ctx, session.discovered_len(), cue);
+            self.progress(ctx, session.discovered_len(), cue);
         } else if let Some(at) = self.arrival_progress_at
             && now < at
         {
             ctx.request_repaint_after(Duration::from_secs_f64(at - now));
         } else if session.extending() {
-            Self::overlay(
+            self.overlay(
                 ctx,
                 format!(
                     "Sorting… {} / {}",
@@ -941,6 +947,7 @@ impl Gallery {
     }
 
     pub fn status(
+        &self,
         ctx: &egui::Context,
         session: &Session,
         show_position: bool,
@@ -950,23 +957,21 @@ impl Gallery {
             .pending_since()
             .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
         {
-            Self::overlay(ctx, cue.into());
-        } else if show_position {
-            if let Some(index) = session.matches().position(session.index()) {
-                Self::position(ctx, index, session.matches().len(), refresh);
-            }
+            self.overlay(ctx, cue.into());
+        } else if show_position && let Some(index) = session.matches().position(session.index()) {
+            self.position(ctx, index, session.matches().len(), refresh);
         } else if let Some(label) = refresh {
-            Self::overlay(ctx, label.into());
+            self.overlay(ctx, label.into());
         }
     }
 
-    pub fn position(ctx: &egui::Context, index: usize, total: usize, warning: Option<&str>) {
+    pub fn position(&self, ctx: &egui::Context, index: usize, total: usize, warning: Option<&str>) {
         let mut label = format!("{} of {}", grouped_count(index + 1), grouped_count(total));
         if let Some(warning) = warning {
             label.push('\n');
             label.push_str(warning);
         }
-        Self::overlay(ctx, label);
+        self.overlay(ctx, label);
     }
 }
 

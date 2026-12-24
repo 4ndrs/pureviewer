@@ -1020,6 +1020,7 @@ fn shows_position(frame: &egui::FullOutput, expected: &str) -> bool {
 fn gallery_position_groups_both_counts_and_fits_a_narrow_window() {
     let ctx = egui::Context::default();
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(96., 160.));
+    let gallery = viewer(&ctx, None).gallery;
     for (index, total, expected) in [
         (998, 999, "999 of 999"),
         (999, 1_000, "1,000 of 1,000"),
@@ -1031,7 +1032,7 @@ fn gallery_position_groups_both_counts_and_fits_a_narrow_window() {
                 screen_rect: Some(window),
                 ..Default::default()
             },
-            |ui| crate::gallery::Gallery::position(ui.ctx(), index, total, None),
+            |ui| gallery.position(ui.ctx(), index, total, None),
         );
         assert!(
             frame

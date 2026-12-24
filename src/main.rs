@@ -806,7 +806,7 @@ impl Viewer {
             }
             Err(error) => {
                 if let Some(label) = refresh {
-                    gallery::Gallery::overlay(ctx, label.into());
+                    self.gallery.overlay(ctx, label.into());
                 }
                 // Drain any worker from the previous session without uploading it.
                 self.loader.poll(ctx, Instant::now());
@@ -874,7 +874,7 @@ impl Viewer {
                     toggle_file_info(&mut self.show_file_info);
                 }
                 let show_position = self.show_file_info && (refresh.is_none() || refresh_failed);
-                gallery::Gallery::status(ctx, session, show_position, refresh);
+                self.gallery.status(ctx, session, show_position, refresh);
             }
             return;
         }
