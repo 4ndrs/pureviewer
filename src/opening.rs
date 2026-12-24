@@ -16,6 +16,7 @@ use std::{
 };
 
 const MAX_DISCOVERIES: usize = 2;
+const CHANGE_LIMIT: usize = 256;
 
 #[derive(Default)]
 pub struct Update {
@@ -257,13 +258,13 @@ impl Opening {
         let Some(arrivals) = &mut self.arrivals else {
             return false;
         };
-        if self.started_at.is_some() {
-            return false;
-        }
-        if hold || matches!(session, Ok(Some(s)) if !s.accepts_arrivals()) {
+        if self.started_at.is_some()
+            || hold
+            || matches!(session, Ok(Some(s)) if !s.accepts_arrivals())
+        {
             // Keep the grid still, but stop pending clipboard and file
             // gestures targeting names that have since been replaced.
-            while arrivals.waiting.len() < 256 {
+            while arrivals.waiting.len() < CHANGE_LIMIT {
                 let Some(change) = arrivals.watch.try_recv() else {
                     break;
                 };
@@ -293,7 +294,7 @@ impl Opening {
             return false;
         }
         let mut appended = false;
-        for _ in 0..256 {
+        for _ in 0..CHANGE_LIMIT {
             let Some(path) = arrivals
                 .waiting
                 .pop_front()
@@ -354,6 +355,12 @@ impl Opening {
         appended
     }
 
+    pub fn changes_full(&self) -> bool {
+        self.arrivals
+            .as_ref()
+            .is_some_and(|a| a.waiting.len() == CHANGE_LIMIT)
+    }
+
     pub fn folder_since(&self) -> Option<f64> {
         self.folder_since
     }
@@ -410,6 +417,28 @@ mod tests {
         };
         drop(opening);
         assert!(cancelled.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_stalled_walk_defers_removal_but_invalidates_the_visible_file_action() {
+        let ctx = egui::Context::default();
+        let mut opening = Opening {
+            started_at: Some(Instant::now()),
+            ..Default::default()
+        };
+        let send = opening.synthetic_arrivals();
+        let mut session = Ok(Some(Session::first_arrival(
+            "old.png".into(),
+            Sort::Original,
+        )));
+        send.send(Change::Remove("old.png".into())).unwrap();
+        let mut cancelled = false;
+        opening.receive_arrivals(&ctx, &mut session, true, |update, path, session| {
+            cancelled =
+                matches!(update, FileUpdate::Deferred { gone: true }) && path == session.current();
+        });
+        assert!(cancelled);
+        assert_eq!(session.unwrap().unwrap().len(), 1);
     }
 
     #[test]

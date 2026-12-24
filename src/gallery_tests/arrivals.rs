@@ -257,34 +257,40 @@ fn paired_rename_keeps_the_open_occurrence_and_reorders_only_its_cell() {
 
 #[test]
 fn delayed_removal_behind_an_arrival_cannot_offer_a_reused_name_to_a_drag() {
-    let path = PathBuf::from("tests/images/red.png");
-    let ctx = egui::Context::default();
-    let (mut v, send) = watched_gallery(&ctx, path.clone());
-    v.gallery.drag.accept = true;
-    gallery_page(&ctx, &mut v, 0.);
-    let pointer = |v: &mut Viewer, event| {
-        ctx.test_ui(
-            egui::RawInput {
-                events: vec![event],
-                ..Default::default()
+    for count in [1, 256] {
+        let path = PathBuf::from("tests/images/red.png");
+        let ctx = egui::Context::default();
+        let (mut v, send) = watched_gallery(&ctx, path.clone());
+        v.gallery.drag.accept = true;
+        gallery_page(&ctx, &mut v, 0.);
+        let pointer = |v: &mut Viewer, event| {
+            ctx.test_ui(
+                egui::RawInput {
+                    events: vec![event],
+                    ..Default::default()
+                },
+                |ui| v.draw(ui, None),
+            );
+        };
+        pointer(
+            &mut v,
+            Event::PointerButton {
+                pos: egui::pos2(45., 45.),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: Default::default(),
             },
-            |ui| v.draw(ui, None),
         );
-    };
-    pointer(
-        &mut v,
-        Event::PointerButton {
-            pos: egui::pos2(45., 45.),
-            button: egui::PointerButton::Primary,
-            pressed: true,
-            modifiers: Default::default(),
-        },
-    );
-    send.send("another.png".into()).unwrap();
-    send.send(crate::watch::Change::Remove(path)).unwrap();
-    pointer(&mut v, Event::PointerMoved(egui::pos2(95., 45.)));
-    assert!(v.gallery.drag.offered.is_empty());
-    assert!(v.gallery.visible);
+        for i in 0..count {
+            send.send(PathBuf::from(format!("other{i}.png")).into())
+                .unwrap();
+        }
+        draw(&ctx, &mut v, &[]);
+        send.send(crate::watch::Change::Remove(path)).unwrap();
+        pointer(&mut v, Event::PointerMoved(egui::pos2(95., 45.)));
+        assert!(v.gallery.drag.offered.is_empty());
+        assert!(v.gallery.visible);
+    }
 }
 
 #[test]
@@ -473,4 +479,59 @@ fn a_removed_cell_cannot_be_activated_by_releasing_an_old_press() {
         v.session.unwrap().unwrap().current(),
         std::path::Path::new("another.png")
     );
+}
+
+#[test]
+fn an_empty_watched_gallery_releases_the_deleted_cells_pending_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let (path, opened) = blocked_path(dir.path());
+    let ctx = egui::Context::default();
+    let (mut v, send) = watched_gallery(&ctx, path.clone());
+    gallery_page(&ctx, &mut v, 0.);
+    let writer = opened.recv_timeout(Duration::from_secs(3)).unwrap();
+    send.send(crate::watch::Change::Remove(path)).unwrap();
+    gallery_page(&ctx, &mut v, 0.);
+    drop(writer);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while v.gallery.draining() {
+        gallery_page(&ctx, &mut v, 0.);
+        assert!(
+            Instant::now() < deadline,
+            "deleted image still holds a thumbnail slot"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn hiding_and_moving_out_files_remove_their_cells_in_a_watched_gallery() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("watched");
+    std::fs::create_dir(&root).unwrap();
+    let first = root.join("a.png");
+    let last = root.join("b.png");
+    std::fs::copy("tests/images/red.png", &first).unwrap();
+    std::fs::copy("tests/images/red.png", &last).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(None);
+    v.startup = Some(OpenPaths::new(root.clone(), vec![], Depth::Shallow).sorted(Some(Sort::Name)));
+    wait_for(&ctx, &mut v, 2);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    assert!(!v.gallery.visible);
+    std::fs::rename(first, root.join(".hidden.png")).unwrap();
+    wait_for(&ctx, &mut v, 1);
+    assert!(v.gallery.visible);
+    assert_eq!(
+        v.session.as_ref().unwrap().as_ref().unwrap().current(),
+        last
+    );
+    std::fs::rename(last, dir.path().join("outside.png")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while v.session.is_ok() {
+        gallery_page(&ctx, &mut v, 0.);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(matches!(&v.session, Err(e) if e.reason == "No supported images in directory"));
 }

@@ -138,7 +138,9 @@ impl Gallery {
         if self.tiles.retired.len() != before {
             self.tiles.releases += 1;
         }
-        if !self.visible {
+        // The last cell can be removed with reads still in flight.
+        // An empty watched folder draws a placeholder instead of the grid.
+        if !self.visible || self.tiles.visible.is_empty() {
             self.tiles.poll(ctx);
         }
     }

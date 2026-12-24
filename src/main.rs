@@ -697,6 +697,12 @@ impl Viewer {
                     }
                 });
         appended |= arrived;
+        // A full deferred queue may hide a change to the pressed file.
+        // Discard pending file actions until we can check their targets.
+        let blocked = self.opening.changes_full();
+        if blocked {
+            self.copy.cancel();
+        }
         self.copy.poll(
             ctx,
             self.session.as_ref().ok().and_then(Option::as_ref),
@@ -779,7 +785,7 @@ impl Viewer {
         }
         if self.gallery.visible {
             self.loader.poll(ctx, Instant::now());
-            let menu_active = menu_was_open || self.menu.is_open();
+            let menu_active = menu_was_open || self.menu.is_open() || blocked;
             self.gallery.draw(
                 ctx,
                 tiled,

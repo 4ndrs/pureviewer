@@ -109,7 +109,11 @@ impl Pending {
                 check.retries = 0;
             }
             // Writes through a still-open file don't break a move pair.
-            let writing = immediate || matches!(event.kind, EventKind::Modify(ModifyKind::Data(_)));
+            let writing = immediate
+                || matches!(
+                    event.kind,
+                    EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_))
+                );
             if !writing || check.from.is_none() {
                 check.observed = now;
                 check.from = if destination { from.take() } else { None };
@@ -524,6 +528,10 @@ mod tests {
                         .add_path(directory.join("new.png"))));
                     let write = EventKind::Modify(ModifyKind::Data(notify::event::DataChange::Any));
                     event(Ok(Event::new(write).add_path(directory.join("new.png"))));
+                    let time = EventKind::Modify(ModifyKind::Metadata(
+                        notify::event::MetadataKind::WriteTime,
+                    ));
+                    event(Ok(Event::new(time).add_path(directory.join("new.png"))));
                     let close = EventKind::Access(AccessKind::Close(AccessMode::Write));
                     event(Ok(Event::new(close).add_path(directory.join("new.png"))));
                     Some(())

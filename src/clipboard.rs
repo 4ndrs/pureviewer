@@ -249,6 +249,11 @@ impl CopyImage {
         });
     }
 
+    pub fn cancel(&mut self) {
+        self.target = None;
+        self.pending = None;
+    }
+
     pub fn invalidate(&mut self, path: &Path) {
         if self
             .target
