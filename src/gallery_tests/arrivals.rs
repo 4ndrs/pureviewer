@@ -455,8 +455,13 @@ fn inserting_a_folder_segment_above_the_viewport_keeps_the_highlight_on_screen()
     let root = dir.path().to_owned();
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
-    let mut session = OpenPaths::new(root.clone(), vec!["a.png".into(), "b.png".into()], Depth::Shallow)
-        .open(&Default::default()).unwrap();
+    let mut session = OpenPaths::new(
+        root.clone(),
+        vec!["a.png".into(), "b.png".into()],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .unwrap();
     session.enable_roots(std::sync::Arc::new([(0, root.clone())].into()));
     v.session = Ok(Some(session));
     v.gallery.visible = true;
@@ -466,8 +471,13 @@ fn inserting_a_folder_segment_above_the_viewport_keeps_the_highlight_on_screen()
     changes.send(root.join("new.png").into()).unwrap();
     let frame = draw_at(&ctx, &mut v, &[], size);
     assert_eq!(v.session.unwrap().unwrap().index(), 2);
-    assert!(frame.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
-        if r.stroke.color == egui::Color32::LIGHT_GRAY && s.clip_rect.contains_rect(r.rect))));
+    assert!(
+        frame
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.stroke.color == egui::Color32::LIGHT_GRAY && s.clip_rect.contains_rect(r.rect)))
+    );
 }
 
 #[test]
