@@ -177,7 +177,8 @@ literal, including paths starting with a dash.
 One directory opens here automatically, including with `-r`. Files,
 multiple paths and pipelines start in image view unless you specify
 `-g` or `--gallery`. Combine the flags as `-rg` for recursive browsing.
-Press `g` to toggle between the gallery and image view. In windowed
+A new gallery asks for most of the available screen space. Resize it
+freely. Press `g` to switch views without changing the window size. In windowed
 image view, Escape also opens the gallery, even for a single file or an
 image that is still loading or failed to open. If a path appears more
 than once, the grid highlights the occurrence you were viewing.

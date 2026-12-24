@@ -2,6 +2,35 @@ use crate::{Viewer, ViewerConfig, finder};
 use eframe::egui::{self, ViewportCommand, ViewportId};
 use std::sync::{Arc, Mutex};
 
+pub fn screen_geometry(center: Option<egui::Pos2>) -> (Option<egui::Rect>, Option<egui::Vec2>) {
+    unsafe extern "C" {
+        fn pureviewer_screen_geometry(has_center: bool, x: f64, y: f64, geometry: *mut f32)
+        -> bool;
+    }
+    let mut geometry = [0.; 6];
+    let point = center.unwrap_or_default();
+    // SAFETY: called on the AppKit thread with space for six logical coordinates and dimensions.
+    if unsafe {
+        pureviewer_screen_geometry(
+            center.is_some(),
+            point.x.into(),
+            point.y.into(),
+            geometry.as_mut_ptr(),
+        )
+    } {
+        let [left, top, w, h, full_w, full_h] = geometry;
+        (
+            Some(egui::Rect::from_min_size(
+                egui::pos2(left, top),
+                egui::vec2(w, h),
+            )),
+            Some(egui::vec2(full_w, full_h)),
+        )
+    } else {
+        (None, None)
+    }
+}
+
 struct Child {
     id: ViewportId,
     viewer: Arc<Mutex<Option<Viewer>>>,
@@ -251,6 +280,49 @@ mod tests {
             info.events.push(egui::ViewportEvent::Close);
         }
         ctx.test_ui(input, |ui| cb(ui))
+    }
+
+    #[test]
+    fn finder_folder_sizes_its_own_window_after_an_explicit_gallery_launch() {
+        let ctx = egui::Context::default();
+        let image = Session::single_file("tests/images/red.png".into());
+        let mut app = app(&ctx, Some(image), None);
+        let root = app.root.as_mut().unwrap();
+        root.gallery.visible = true;
+        root.requested_size = true;
+        open("tests/images");
+        let drawn = draw(&ctx, &mut app, false);
+        assert!(
+            !drawn.viewport_output[&ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd, ViewportCommand::InnerSize(_)))
+        );
+        let (&id, child) = drawn
+            .viewport_output
+            .iter()
+            .find(|(id, _)| **id != ViewportId::ROOT)
+            .unwrap();
+        let callback = child.viewport_ui_cb.as_ref().unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let mut input = egui::RawInput {
+                viewport_id: id,
+                ..Default::default()
+            };
+            input.viewports.entry(id).or_default().monitor_size = Some(egui::vec2(1280., 800.));
+            let out = ctx.test_ui(input, |ui| callback(ui));
+            if out.viewport_output[&id]
+                .commands
+                .contains(&ViewportCommand::InnerSize(egui::vec2(1024., 640.)))
+            {
+                break;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "Finder window did not request its own size"
+            );
+        }
     }
 
     #[test]
