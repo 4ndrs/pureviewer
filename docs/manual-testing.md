@@ -148,6 +148,13 @@ for release-candidate results.
    Scroll away from the selection and choose **Shuffle**. Check for
    **Shuffling…** beside the count after a short delay. Restore
    **Original order** and confirm that the same row remains in view.
+   After discovery, narrow the gallery and enable Info. On a large list,
+   switch from **Name** to **Shuffle** while sorting, then cancel with
+   **Original order**. For slow operations, check that only the latest
+   cue replaces the position at the top left. The position should return
+   on cancellation or completion. Check that the cue leaves cells in place
+   and accepts clicks through to the grid. Repeat with Info off and verify
+   the cue clears without a position.
 9. Choose **Shuffle** while browsing one directory and relaunch. Check
    that the method persists with a fresh sequence. Change the order while
    browsing a list or pipe, then reopen the directory. It should still use

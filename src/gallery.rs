@@ -669,6 +669,17 @@ impl Gallery {
         }
     }
 
+    pub fn status(ctx: &egui::Context, session: &Session, show_info: bool) {
+        if let Some(cue) = session
+            .pending_since()
+            .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
+        {
+            Self::overlay(ctx, cue.into());
+        } else if show_info {
+            Self::position(ctx, session.index(), session.len());
+        }
+    }
+
     pub fn position(ctx: &egui::Context, index: usize, total: usize) {
         Self::overlay(
             ctx,
