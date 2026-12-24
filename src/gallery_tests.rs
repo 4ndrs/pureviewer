@@ -2242,3 +2242,4 @@ fn gallery_ignores_copy_hit_when_the_window_resizes_on_press() {
             .has_target(v.session.as_ref().unwrap().as_ref().unwrap())
     );
 }
+mod search;

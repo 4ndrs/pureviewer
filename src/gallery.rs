@@ -57,6 +57,8 @@ fn grouped_count(count: usize) -> String {
     digits
 }
 
+mod search;
+
 type Occurrence = (u64, usize);
 
 #[derive(Clone, Copy)]
@@ -88,6 +90,7 @@ struct CellPress {
 }
 
 pub struct Gallery {
+    search: Option<search::Bar>,
     pub visible: bool,
     was_empty: bool,
     arrival_progress_at: Option<f64>,
@@ -114,6 +117,7 @@ impl Gallery {
             .and_then(|s| s.read().ok())
             .map_or(256, |p| p.thumbnail_size);
         Self {
+            search: None,
             visible: false,
             was_empty: false,
             arrival_progress_at: None,
@@ -213,6 +217,7 @@ impl Gallery {
     }
 
     pub fn open_current(&mut self, ctx: &egui::Context, session: &Session) {
+        self.navigated(ctx);
         self.tiles.poll(ctx);
         let occurrence = session.current_occurrence();
         if self.tiles.order == Some(session.order_id)
@@ -517,7 +522,9 @@ impl Gallery {
 
     fn align_anchor(&mut self, session: &Session, grid: &Grid) {
         if let Some(anchor) = self.anchor
-            && let Some(index) = session.position_of(anchor.occurrence)
+            && let Some(index) = session
+                .position_of(anchor.occurrence)
+                .and_then(|i| session.matches().position(i))
         {
             // Keep the same occurrence across successive sub-row insertions.
             // Picking the new leftmost cell each time would slowly lose it.
@@ -534,7 +541,7 @@ impl Gallery {
             columns,
             edge,
         } = *grid;
-        let count = session.len();
+        let count = session.matches().len();
         let mut reveal = self.viewport != window.size();
         if reveal && !self.follow_top {
             self.align_anchor(session, grid);
@@ -563,7 +570,7 @@ impl Gallery {
                 } = event
                     && modifiers.is_none()
                 {
-                    let index = session.index();
+                    let index = session.matches().position(session.index()).unwrap();
                     let next = match key {
                         Key::Home => {
                             self.offset = 0.;
@@ -594,7 +601,10 @@ impl Gallery {
                         _ => continue,
                     };
                     self.follow_top = *key == Key::Home;
-                    session.select(next);
+                    session.select(session.matches().session_index(next));
+                    if let Some(bar) = &mut self.search {
+                        bar.moved();
+                    }
                     reveal = true;
                 }
             }
@@ -760,13 +770,13 @@ impl Gallery {
         session: &Session,
         pos: egui::Pos2,
     ) -> Option<(usize, crate::loading::SourceVersion)> {
-        let grid = Grid::new(ctx.content_rect(), self.size);
+        let grid = Grid::new(self.grid_rect(ctx), self.size);
         if !self.visible
             || self.viewport != grid.window.size()
             || self.was_empty
             || self.tiles.order != Some(session.order_id)
             || !grid.window.contains(pos)
-            || Scrollbar::new(ctx, &grid, session.len()).contains(pos)
+            || Scrollbar::new(ctx, &grid, session.matches().len()).contains(pos)
         {
             return None;
         }
@@ -775,6 +785,7 @@ impl Gallery {
             .visible
             .clone()
             .find(|&n| thumbnail_rect(grid.cell(n, self.offset)).contains(pos))?;
+        let index = session.matches().session_index(index);
         match self.tiles.loaded.get(&session.occurrence(index))? {
             Tile::Image(preview) if !preview.animated => Some((index, preview.version?)),
             _ => None,
@@ -792,9 +803,31 @@ impl Gallery {
     ) {
         let old_offset = self.offset;
         self.resize(ctx);
-        let window = ctx.content_rect();
+        let window = self.grid_rect(ctx);
         let grid = Grid::new(window, self.size);
+        if session.matches().len() == 0 {
+            self.tiles.keep(ctx, None, 0..0);
+            self.was_empty = true;
+            ctx.layer_painter(egui::LayerId::background()).text(
+                window.center(),
+                egui::Align2::CENTER_CENTER,
+                if session.searching() {
+                    "Searching…"
+                } else {
+                    "No matches"
+                },
+                egui::FontId::proportional(16.),
+                Color32::LIGHT_GRAY,
+            );
+            return;
+        }
+        if session.matches().position(session.index()).is_none() {
+            session.select(session.matches().session_index(0));
+        }
         let reveal = self.navigate(ctx, session, &grid);
+        if self.take_activation(ctx) {
+            self.visible = false;
+        }
         if !self.visible {
             self.activate_thumbnail(ctx, session);
             return;
@@ -802,8 +835,10 @@ impl Gallery {
         // Reflow may move the anchored occurrence away from the first column.
         // Only a subsequent scroll or clamp should pick a new leftmost cell.
         let aligned_offset = self.offset;
-        let bar = Scrollbar::new(ctx, &grid, session.len());
-        grid.clamp_offset(session.index(), &mut self.offset, reveal, bar.max_offset);
+        let bar = Scrollbar::new(ctx, &grid, session.matches().len());
+        let hits = session.matches();
+        let selected = hits.position(session.index()).unwrap();
+        grid.clamp_offset(selected, &mut self.offset, reveal, bar.max_offset);
         let before_pointer = self.offset;
         // A click queued before the first cells arrived has no target.
         let was_empty = std::mem::take(&mut self.was_empty);
@@ -816,8 +851,9 @@ impl Gallery {
             if !window.contains(pos) {
                 return None;
             }
-            grid.rows(session.len(), offset)
+            grid.rows(hits.len(), offset)
                 .find(|&n| thumbnail_rect(grid.cell(n, offset)).contains(pos))
+                .map(|n| hits.session_index(n))
                 .map(|n| (n, session.drag_file(n)))
         }) {
             session.select(n);
@@ -838,16 +874,16 @@ impl Gallery {
                 self.pressed_cell = None;
             }
         }
-        let visible = grid.rows(session.len(), self.offset);
+        let visible = grid.rows(hits.len(), self.offset);
         if !self.follow_top && (reveal || self.anchor.is_none() || self.offset != aligned_offset) {
             let index = if reveal && self.offset == before_pointer {
-                session.index()
+                selected
             } else {
                 visible.start
             };
             let top = grid.cell(index, self.offset).top() - window.top();
             self.anchor = Some(Anchor {
-                occurrence: session.occurrence(index),
+                occurrence: session.occurrence(hits.session_index(index)),
                 top,
                 edge: grid.edge,
             });
@@ -870,8 +906,8 @@ impl Gallery {
             self.tiles.paint(
                 &painter,
                 grid.cell(n, self.offset),
-                session.occurrence(n),
-                session.index() == n,
+                session.occurrence(hits.session_index(n)),
+                selected == n,
             );
         }
         let expanded = self.scrollbar.grab.is_some()
@@ -916,7 +952,9 @@ impl Gallery {
         {
             Self::overlay(ctx, cue.into());
         } else if show_position {
-            Self::position(ctx, session.index(), session.len(), refresh);
+            if let Some(index) = session.matches().position(session.index()) {
+                Self::position(ctx, index, session.matches().len(), refresh);
+            }
         } else if let Some(label) = refresh {
             Self::overlay(ctx, label.into());
         }
@@ -1235,7 +1273,10 @@ impl Tiles {
         }
         for job in &self.active {
             if !session
-                .and_then(|s| s.position_of(job.occurrence))
+                .and_then(|s| {
+                    s.position_of(job.occurrence)
+                        .and_then(|index| s.matches().position(index))
+                })
                 .is_some_and(|i| visible.contains(&i))
             {
                 job.cancelled.store(true, Ordering::Relaxed);
@@ -1260,7 +1301,10 @@ impl Tiles {
             .copied()
             .filter_map(|occurrence| {
                 let position = session
-                    .and_then(|s| s.position_of(occurrence))
+                    .and_then(|s| {
+                        s.position_of(occurrence)
+                            .and_then(|index| s.matches().position(index))
+                    })
                     .unwrap_or(usize::MAX);
                 (!self.visible.contains(&position))
                     .then_some((position.abs_diff(middle), occurrence))
@@ -1370,7 +1414,8 @@ impl Tiles {
         // Evict hidden textures immediately and retry once after retirement.
         if visible.clone().any(|i| {
             matches!(
-                self.loaded.get(&session.occurrence(i)),
+                self.loaded
+                    .get(&session.occurrence(session.matches().session_index(i))),
                 Some(Tile::Retry(_))
             )
         }) {
@@ -1381,6 +1426,7 @@ impl Tiles {
         }
         let mut started_retry = false;
         for index in visible {
+            let index = session.matches().session_index(index);
             // The previous read may still be blocked even after cancellation,
             // resize or session replacement. Keep every occurrence in the grid.
             if self

@@ -627,6 +627,10 @@ impl Viewer {
                 _ => {}
             }
         }
+        if let Ok(Some(session)) = &mut self.session {
+            self.gallery
+                .search_input(ctx, session, menu_was_open || self.menu.is_open());
+        }
         if !menu_was_open && !self.menu.is_open() {
             if can_refresh && menu::hard_refresh(ctx) {
                 self.gallery.cancel_pending(ctx);
@@ -828,6 +832,7 @@ impl Viewer {
             }
             appended = true;
         }
+        appended |= self.gallery.update_search(ctx, session, hold);
         self.gallery
             .update_arrival_progress(ctx, session, arrived && !was_extending);
         let discovering = receiving || self.gallery.showing_sort_progress(ctx, session);
@@ -849,7 +854,7 @@ impl Viewer {
                 ctx.request_repaint();
                 return;
             }
-        } else if switch {
+        } else if switch && session.matches().len() > 0 {
             self.gallery.open_current(ctx, session);
             return;
         }

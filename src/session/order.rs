@@ -984,6 +984,7 @@ impl Session {
             self.pending = None;
         }
         self.order = order;
+        self.reorder_matches();
         true
     }
 }

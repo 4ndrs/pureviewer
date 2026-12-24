@@ -5,8 +5,10 @@ use pureviewer::discovery::{Depth, Sort};
 use pureviewer::preferences::Store;
 use std::sync::{Arc, Mutex};
 mod order;
+mod search;
 use order::Order;
 pub use order::{SortUpdate, SortWorkers};
+pub use search::{FileType, Filter};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,
@@ -136,6 +138,7 @@ impl Live {
 }
 
 pub struct Session {
+    search: Option<search::Search>,
     images: Arc<Vec<PathBuf>>,
     live: Option<Live>,
     original: order::Original,
@@ -262,6 +265,7 @@ impl SelectionEntries {
         }
         let session_id = NEXT_ORDER.fetch_add(1, Ordering::Relaxed);
         let mut session = Session {
+            search: None,
             images: Arc::new(Vec::with_capacity(self.items.len())),
             live: None,
             original: Default::default(),
@@ -705,6 +709,9 @@ impl Session {
             });
         }
         self.index = self.position_of(selected).unwrap();
+        if !self.segments.is_empty() && arrivals.iter().any(|a| a.added) {
+            self.reorder_matches();
+        }
         arrivals
     }
 
@@ -762,6 +769,14 @@ impl Session {
             self.rotations.insert(to.to_owned(), rotation);
         }
         self.refresh_key(source);
+        if let Some(flag) = self
+            .search
+            .as_mut()
+            .and_then(|s| s.by_source.get_mut(source))
+        {
+            *flag = None;
+        }
+        self.reorder_matches();
         Some(((self.session_id, source), displaced))
     }
 
@@ -790,6 +805,7 @@ impl Session {
         self.rotations.remove(path);
         Arc::get_mut(&mut self.images).unwrap()[source] = PathBuf::new();
         self.hide(source);
+        self.reorder_matches();
         if current {
             self.view.reset_for_image_change();
         }
@@ -917,6 +933,7 @@ impl Session {
     pub fn single_file(path: PathBuf) -> Self {
         let session_id = NEXT_ORDER.fetch_add(1, Ordering::Relaxed);
         Self {
+            search: None,
             images: Arc::new(vec![path]),
             original: Default::default(),
             live: None,
@@ -978,20 +995,24 @@ impl Session {
 
     /// Return nearest neighbors first, with forward winning a distance tie.
     pub fn neighbors(&self, backward: usize, forward: usize) -> Vec<PathBuf> {
-        let count = self.len();
-        if count == 1 || (backward == 0 && forward == 0) {
+        let matches = self.matches();
+        let count = matches.len();
+        let Some(mut indices) = matches.adjacent(self.index) else {
+            return Vec::new();
+        };
+        if (count == 1 && matches.position(self.index).is_some()) || (backward == 0 && forward == 0)
+        {
             return Vec::new();
         }
         let mut remaining = [forward, backward];
-        let mut indices = [self.index; 2];
         let mut seen = [self.current()].into_iter().collect::<HashSet<_>>();
         let mut paths = Vec::new();
-        for _ in 1..count {
+        for _ in 0..count {
             if remaining == [0, 0] {
                 break;
             }
-            indices = [(indices[0] + 1) % count, (indices[1] + count - 1) % count];
-            for (index, available) in indices.into_iter().zip(&mut remaining) {
+            for (position, available) in indices.into_iter().zip(&mut remaining) {
+                let index = matches.session_index(position);
                 let path = self.image(index);
                 if *available > 0
                     && self.directory_error(self.source(index)).is_none()
@@ -1001,6 +1022,7 @@ impl Session {
                     *available -= 1;
                 }
             }
+            indices = [(indices[0] + 1) % count, (indices[1] + count - 1) % count];
         }
         paths
     }
@@ -1030,16 +1052,20 @@ impl Session {
         changed
     }
     fn navigate(&mut self, key: Key) -> bool {
-        let count = self.len();
-        if count == 1 {
+        let matches = self.matches();
+        let Some([next, previous]) = matches.adjacent(self.index) else {
             return false;
-        }
-        self.index = match key {
-            Key::ArrowRight | Key::Enter => (self.index + 1) % count,
-            Key::ArrowLeft => (self.index + count - 1) % count,
+        };
+        let position = match key {
+            Key::ArrowRight | Key::Enter => next,
+            Key::ArrowLeft => previous,
             _ => return false,
         };
-        self.view.reset_for_image_change();
+        let index = matches.session_index(position);
+        if index == self.index {
+            return false;
+        }
+        self.select(index);
         true
     }
 }
@@ -2401,5 +2427,197 @@ mod sort_tests {
         assert!(requests.recv_timeout(Duration::from_millis(50)).is_err());
         assert!(!session.update_sort(&ctx, false, &workers));
         assert_eq!(session.sort(), Sort::Name);
+    }
+}
+
+#[cfg(test)]
+mod search_tests {
+    use super::*;
+    #[test]
+    fn search_keeps_duplicates_in_published_order() {
+        let mut session = SelectionEntries {
+            items: [
+                "b/Ångström.jpg",
+                "Ångström/other.png",
+                "a/ångström.jpg",
+                "b/Ångström.jpg",
+            ]
+            .into_iter()
+            .map(|p| (p.into(), None))
+            .collect(),
+            ..Default::default()
+        }
+        .into_session()
+        .unwrap();
+        session.set_filter(Filter {
+            text: "ång".into(),
+            ..Default::default()
+        });
+        while session.searching() {
+            session.advance_search();
+        }
+        let matches = session.matches();
+        assert_eq!(matches.len(), 3);
+        assert_eq!(matches.session_index(0), 0);
+        assert_eq!(matches.session_index(1), 2);
+        assert_eq!(matches.session_index(2), 3);
+    }
+
+    #[test]
+    fn search_types_can_stand_alone_or_narrow_an_exact_path() {
+        let mut session = SelectionEntries {
+            items: [
+                "A/p.JPEG", "a/q.Jpg", "A/r.heif", "A/s.apng", "A/t.xyz", "A/u", "A/v.HEIC",
+                "A/w.jfif",
+            ]
+            .into_iter()
+            .map(|p| (p.into(), None))
+            .collect(),
+            ..Default::default()
+        }
+        .into_session()
+        .unwrap();
+        let mut filter = Filter::default();
+        filter.types = vec![FileType::Jpeg, FileType::Other];
+        let mut results = |query: Filter| {
+            session.set_filter(query);
+            while session.searching() {
+                session.advance_search();
+            }
+            let matches = session.matches();
+            (0..matches.len())
+                .map(|i| matches.session_index(i))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(results(filter.clone()), [0, 1, 4, 5, 7]);
+        filter.types = vec![FileType::Png, FileType::Heic, FileType::Jpeg];
+        filter.text = "A/".into();
+        filter.path = true;
+        filter.case = true;
+        assert_eq!(results(filter), [0, 2, 3, 6, 7]);
+        assert_eq!(results(Filter::default()), [0, 1, 2, 3, 4, 5, 6, 7]);
+    }
+
+    #[test]
+    fn search_follows_live_occurrences_as_a_sorted_folder_grows_and_changes() {
+        let mut session = Session::first_arrival("root/b.png".into(), Sort::Original);
+        let b = session.current_occurrence();
+        session.set_filter(Filter {
+            text: ".png".into(),
+            ..Default::default()
+        });
+        let results = |session: &mut Session| {
+            while session.searching() {
+                session.advance_search();
+            }
+            let hits = session.matches();
+            (0..hits.len())
+                .map(|i| session.occurrence(hits.session_index(i)))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(results(&mut session), [b]);
+        session.arrive("root/a.jpg".into());
+        let c = session.arrive("root/c.png".into()).occurrence;
+        assert_eq!(results(&mut session), [b, c]);
+        let ctx = egui::Context::default();
+        let workers = SortWorkers::default();
+        let wait = |session: &mut Session| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while !session.update_sort(&ctx, false, &workers) {
+                assert!(std::time::Instant::now() < deadline);
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        };
+        session.request_sort(Sort::Name);
+        wait(&mut session);
+        assert_eq!(results(&mut session), [b, c]);
+        let a = session.arrive("root/a.png".into()).occurrence;
+        wait(&mut session);
+        assert_eq!(results(&mut session), [a, b, c]);
+        session
+            .rename(Path::new("root/b.png"), Path::new("root/b.jpg"))
+            .unwrap();
+        assert_eq!(results(&mut session), [a, c]);
+        session.remove(Path::new("root/a.png")).unwrap();
+        assert_eq!(results(&mut session), [c]);
+    }
+
+    #[test]
+    fn search_publishes_partial_results_and_replaces_outdated_work() {
+        let mut session = SelectionEntries {
+            items: (0..80_000)
+                .map(|_| (PathBuf::from("first.jpg"), None))
+                .collect(),
+            ..Default::default()
+        }
+        .into_session()
+        .unwrap();
+        session.set_filter(Filter {
+            text: "first".into(),
+            ..Default::default()
+        });
+        session.advance_search();
+        assert!(session.searching());
+        assert!((1..80_000).contains(&session.matches().len()));
+        session.set_filter(Filter {
+            text: "second".into(),
+            ..Default::default()
+        });
+        session.append(SelectionEntries {
+            items: vec![("second.jpg".into(), None)],
+            ..Default::default()
+        });
+        while session.searching() {
+            session.advance_search();
+        }
+        assert_eq!(session.matches().len(), 1);
+        assert_eq!(session.matches().session_index(0), 80_000);
+        session.set_filter(Filter::default());
+        assert!(!session.searching());
+        assert_eq!(session.matches().len(), 80_001);
+    }
+
+    #[test]
+    fn search_browses_and_prefetches_matches_from_a_renamed_image() {
+        let mut session = Session::first_arrival("root/a.png".into(), Sort::Original);
+        let b = session.arrive("root/b.png".into()).occurrence;
+        session.arrive("root/c.jpg".into());
+        let d = session.arrive("root/d.png".into()).occurrence;
+        session.set_filter(Filter {
+            text: ".png".into(),
+            ..Default::default()
+        });
+        while session.searching() {
+            session.advance_search();
+        }
+        assert!(session.navigate(Key::ArrowRight));
+        assert_eq!(session.current_occurrence(), b);
+        assert!(session.navigate(Key::ArrowRight));
+        assert_eq!(session.current_occurrence(), d);
+        assert!(session.navigate(Key::ArrowLeft));
+        session
+            .rename(Path::new("root/b.png"), Path::new("root/b.jpg"))
+            .unwrap();
+        while session.searching() {
+            session.advance_search();
+        }
+        assert_eq!(session.current_occurrence(), b);
+        assert_eq!(
+            session.neighbors(1, 1),
+            [PathBuf::from("root/d.png"), PathBuf::from("root/a.png")]
+        );
+        assert!(session.navigate(Key::ArrowRight));
+        assert_eq!(session.current_occurrence(), d);
+        assert!(session.navigate(Key::Enter));
+        assert_eq!(session.current(), Path::new("root/a.png"));
+        session.set_filter(Filter {
+            text: "none".into(),
+            ..Default::default()
+        });
+        while session.searching() {
+            session.advance_search();
+        }
+        assert!(!session.navigate(Key::ArrowRight));
+        assert!(session.neighbors(1, 1).is_empty());
     }
 }
