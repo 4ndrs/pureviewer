@@ -25,6 +25,7 @@ mod session;
 #[cfg(test)]
 mod test_ui;
 mod view;
+mod watch;
 #[cfg(target_os = "linux")]
 mod wayland;
 mod window;
@@ -590,6 +591,8 @@ impl Viewer {
             return placeholder::waiting(ctx, started_at, tiled);
         }
 
+        let hold = menu_was_open || self.menu.is_open() || self.gallery.hold_order(ctx);
+        appended |= self.opening.receive_arrivals(ctx, &mut self.session, hold);
         // The backend supplies its texture limit with the first frame.
         let session = match &mut self.session {
             Ok(Some(session)) => session,
@@ -620,7 +623,6 @@ impl Viewer {
             }
         };
         let receiving = self.stdin.is_some() || self.opening.started_at().is_some();
-        let hold = menu_was_open || self.menu.is_open() || self.gallery.hold_order(ctx);
         if let Some(update) = session.poll_order(ctx, receiving, &self.sort_workers, hold) {
             match update {
                 session::SortUpdate::Changed => self.gallery.order_changed(session),
