@@ -324,12 +324,16 @@ mod tests {
             waiting_viewer(&ctx, Some(store), Modifiers::COMMAND | Modifiers::SHIFT);
         selection.send(dir.path().into()).unwrap();
         finish_opening(&ctx, &mut viewer);
-        let session = viewer.session.as_ref().unwrap().as_ref().unwrap();
+        let session = opened_session(&viewer);
         assert!(viewer.gallery.visible);
         assert_eq!(session.sort(), crate::Sort::Name);
         assert_eq!(session.len(), 2);
         assert_eq!(session.image(0), dir.path().join("2.png"));
         assert_eq!(session.image(1), dir.path().join("10.png"));
+    }
+
+    fn opened_session(viewer: &crate::Viewer) -> &crate::session::Session {
+        viewer.session.as_ref().unwrap().as_ref().unwrap()
     }
 
     fn finish_opening(ctx: &egui::Context, viewer: &mut crate::Viewer) {
@@ -361,12 +365,12 @@ mod tests {
             },
             |ui| viewer.draw(ui, None),
         );
-        assert!(selection.send("late-folder".into()).is_err());
+        let _ = selection.send("late-folder".into());
         finish_opening(&ctx, &mut viewer);
-        assert_eq!(
-            viewer.session.as_ref().unwrap().as_ref().unwrap().current(),
-            dropped
-        );
+        assert_eq!(opened_session(&viewer).current(), dropped);
+        let mut frame = eframe::Frame::_new_kittest();
+        let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, Some(&mut frame)));
+        assert_eq!(opened_session(&viewer).current(), dropped);
     }
 
     #[test]
@@ -380,7 +384,7 @@ mod tests {
         selection.send(image.clone()).unwrap();
         let mut frame = eframe::Frame::_new_kittest();
         let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, Some(&mut frame)));
-        let session = viewer.session.as_ref().unwrap().as_ref().unwrap();
+        let session = opened_session(&viewer);
         assert!(!viewer.gallery.visible);
         assert_eq!(session.current(), image);
         assert_eq!(session.len(), 1);
