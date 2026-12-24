@@ -699,9 +699,9 @@ impl Viewer {
         appended |= arrived;
         // A full deferred queue may hide a change to the pressed file.
         // Discard pending file actions until we can check their targets.
-        let blocked = self.opening.changes_full();
-        if blocked {
+        if self.opening.changes_full() {
             self.copy.cancel();
+            self.gallery.hold_all_cells();
         }
         self.copy.poll(
             ctx,
@@ -785,7 +785,7 @@ impl Viewer {
         }
         if self.gallery.visible {
             self.loader.poll(ctx, Instant::now());
-            let menu_active = menu_was_open || self.menu.is_open() || blocked;
+            let menu_active = menu_was_open || self.menu.is_open();
             self.gallery.draw(
                 ctx,
                 tiled,

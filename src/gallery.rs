@@ -83,6 +83,7 @@ pub struct Gallery {
     pub drag: crate::file_drag::Source,
     pressed_cell: Option<CellPress>,
     held_cells: HashMap<usize, bool>,
+    all_cells_held: bool,
     scrollbar: ScrollState,
 }
 
@@ -119,6 +120,7 @@ impl Gallery {
             drag: Default::default(),
             pressed_cell: None,
             held_cells: Default::default(),
+            all_cells_held: false,
             scrollbar: ScrollState::default(),
         }
     }
@@ -129,8 +131,14 @@ impl Gallery {
         *self.held_cells.entry(index).or_default() |= gone;
     }
 
+    pub fn hold_all_cells(&mut self) {
+        self.pressed_cell = None;
+        self.all_cells_held = true;
+    }
+
     pub fn begin_frame(&mut self, ctx: &egui::Context) {
         self.held_cells.clear();
+        self.all_cells_held = false;
         let before = self.tiles.retired.len();
         self.tiles
             .retired
@@ -577,6 +585,9 @@ impl Gallery {
                             self.follow_top = false;
                             self.anchor = None;
                             self.offset = self.scrollbar.press(bar, pos.y, self.offset, input.time);
+                            continue;
+                        }
+                        if self.all_cells_held {
                             continue;
                         }
                         let cancelled = last_wheel.is_some_and(|wheel| index < wheel);
