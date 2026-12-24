@@ -61,6 +61,8 @@ struct Arrivals {
 
 #[derive(Default)]
 pub struct Opening {
+    #[cfg(test)]
+    resume_after_folder: Option<mpsc::Receiver<()>>,
     refresh: Option<refresh::Run>,
     refresh_slots: Arc<AtomicUsize>,
     cached: refresh::Cached,
@@ -77,6 +79,13 @@ pub struct Opening {
 }
 
 impl Opening {
+    #[cfg(test)]
+    pub fn pause_after_folder(&mut self) -> mpsc::Sender<()> {
+        let (resume, wait) = mpsc::channel();
+        self.resume_after_folder = Some(wait);
+        resume
+    }
+
     pub fn can_refresh(&self) -> bool {
         self.arrivals.is_some()
     }
@@ -178,6 +187,8 @@ impl Opening {
         let watch_workers = self.watch_workers.clone();
         let watch_repaint = crate::window::Repaint::current(ctx);
         let store = self.store.clone();
+        #[cfg(test)]
+        let mut resume_after_folder = self.resume_after_folder.take();
         let buffered_images = self.buffered_images.clone();
         std::thread::spawn(move || {
             let send = |message| {
@@ -192,7 +203,14 @@ impl Opening {
                 store.as_ref(),
                 Some(&mut |batch| send(Message::Batch(batch))),
                 |progress| match progress {
-                    DiscoveryProgress::Folder => send(Message::Folder),
+                    DiscoveryProgress::Folder => {
+                        send(Message::Folder);
+                        #[cfg(test)]
+                        if let Some(wait) = resume_after_folder.take() {
+                            // Dropping the sender also releases discovery on test panic.
+                            let _ = wait.recv();
+                        }
+                    }
                     DiscoveryProgress::Watch(roots) => {
                         let paths = roots.paths();
                         let watch = watch_workers
