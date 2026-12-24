@@ -40,11 +40,9 @@ PureViewer skips dotfiles and, by default, subdirectories. A supported extension
 recognized image header makes a file eligible. Corrupt files with supported
 extensions keep their place in the sequence.
 
-To follow new screenshots, open one directory with
-`pview --sort newest ~/Pictures`. New images saved directly in that folder
-appear automatically, even if it started empty. Original and Shuffle append
-them without moving existing images. Recursive browsing, multiple inputs
-and paths from stdin keep their original scope.
+To follow new screenshots in one directory, open it with
+`pview --sort newest ~/Pictures`. New images saved directly in that
+directory appear automatically, even if it started empty.
 
 Saving over a file refreshes its thumbnail and the open image. A later
 write can change its position in either date order while keeping the
@@ -56,17 +54,33 @@ Deleting the open image, moving it out of the folder or giving it a
 hidden name returns you to the gallery. If the highlighted image
 disappears, the highlight moves to the next surviving image in the old
 order, or the previous one at the end. An empty folder continues to
-watch for new images. Reopen the folder to recover
+watch for new images. Reopen the directory or selection to recover
 [missed notifications](technical-notes.md#folder-notifications),
 particularly on network shares.
 
 Passing several paths starts a **selection** in one window. For example,
-`pview cats/ "favorite image.jpg" dogs/` opens the eligible images in
-`cats/`, then the explicit file, then the eligible images in `dogs/`.
-Each directory is expanded in place in shallow filesystem order. Repeated paths
-keep each occurrence. Empty directories are skipped. Unavailable entries keep
-their place with an error placeholder. If every selected directory is empty,
-the viewer shows the empty-directory explanation.
+`pview -g cats/ favorite.jpg dogs/` opens the gallery. Without `-g`, a
+command-line selection opens in image view. A single directory opens in
+the gallery by default.
+
+In Original order, the example shows the eligible images in `cats/`,
+then `favorite.jpg`, then the eligible images in `dogs/`. Each directory
+starts in shallow filesystem order. Repeating a file or directory keeps
+each occurrence. An empty directory contributes no initial cells.
+Unavailable inputs can show an error placeholder. If the selection
+contains only empty directories, the viewer shows the empty-directory
+explanation.
+
+PureViewer watches the direct children of each explicitly opened
+directory in a shallow selection. In Original order, new images go at
+the end of their directory’s group, including each group for a repeated
+directory. Name and date sorts place changes across the whole selection,
+with ties in source order. Shuffle appends new images and keeps the
+relative order of existing ones. Explicit file entries keep their
+places in the source order through folder changes, even when a file
+also appears in a directory’s group. Passing a file on its own adds
+only that file to the session. Recursive and standard-input browsing
+use snapshots of the directories they expand.
 
 Use `pview -r ~/Pictures` or `pview --recursive ~/Pictures` to include nested
 images. A single directory still opens in directory mode. Each directory in a

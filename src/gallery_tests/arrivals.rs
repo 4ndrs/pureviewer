@@ -142,6 +142,70 @@ fn replacing_a_loaded_thumbnail_retires_its_pixels_and_draws_the_new_size() {
 }
 
 #[test]
+fn a_held_rename_retires_the_explicit_copy_target_and_its_thumbnail_across_spellings() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    let explicit = dir.path().join("photo.png");
+    image::RgbImage::new(37, 37).save(&explicit).unwrap();
+    let root = dir
+        .path()
+        .strip_prefix(std::env::current_dir().unwrap())
+        .unwrap()
+        .to_owned();
+    let mut session = OpenPaths::new(root.clone(), vec![explicit.clone()], Depth::Shallow)
+        .open(&Default::default())
+        .unwrap();
+    session.enable_roots(std::sync::Arc::new([(0, root.clone())].into()));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session));
+    let send = v.opening.synthetic_arrivals();
+    draw_at(&ctx, &mut v, &[Key::End], egui::Vec2::splat(256.));
+    let old = wait_for_gallery_texture(&ctx, &mut v, 37);
+    let s = v.session.as_ref().unwrap().as_ref().unwrap();
+    assert_eq!(s.current(), explicit);
+    v.copy.target(
+        s,
+        Some((1, loading::SourceVersion::read(&explicit).unwrap())),
+        true,
+    );
+    assert!(v.copy.has_target(s));
+    let renamed = root.join("renamed.png");
+    std::fs::rename(&explicit, &renamed).unwrap();
+    send.send(crate::watch::Change::Rename {
+        from: root.join("photo.png"),
+        to: renamed.clone(),
+    })
+    .unwrap();
+    let pointer = |v: &mut Viewer, pressed| {
+        ctx.test_ui(
+            egui::RawInput {
+                events: vec![Event::PointerButton {
+                    pos: egui::pos2(45., 45.),
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                }],
+                ..Default::default()
+            },
+            |ui| v.draw(ui, None),
+        );
+    };
+    pointer(&mut v, true);
+    assert!(
+        !v.copy
+            .has_target(v.session.as_ref().unwrap().as_ref().unwrap())
+    );
+    pointer(&mut v, false);
+    assert!(v.gallery.visible);
+    let frame = gallery_page(&ctx, &mut v, 0.);
+    assert!(frame.textures_delta.free.contains(&old));
+    let s = v.session.unwrap().unwrap();
+    assert_eq!(s.current(), explicit);
+    assert_eq!(s.image(0), renamed);
+}
+
+#[test]
 fn replacing_an_open_image_supersedes_even_a_pending_same_path_read() {
     let path = PathBuf::from("tests/images/red.png");
     let ctx = egui::Context::default();
@@ -450,11 +514,42 @@ fn replacing_a_folder_discards_deferred_menu_targets_and_queued_renames() {
 }
 
 #[test]
+fn inserting_a_folder_segment_above_the_viewport_keeps_the_highlight_on_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_owned();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let mut session = OpenPaths::new(
+        root.clone(),
+        vec!["a.png".into(), "b.png".into()],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .unwrap();
+    session.enable_roots(std::sync::Arc::new([(0, root.clone())].into()));
+    v.session = Ok(Some(session));
+    v.gallery.visible = true;
+    let changes = v.opening.synthetic_arrivals();
+    let size = egui::Vec2::splat(256.);
+    draw_at(&ctx, &mut v, &[Key::End], size);
+    changes.send(root.join("new.png").into()).unwrap();
+    let frame = draw_at(&ctx, &mut v, &[], size);
+    assert_eq!(v.session.unwrap().unwrap().index(), 2);
+    assert!(
+        frame
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.stroke.color == egui::Color32::LIGHT_GRAY && s.clip_rect.contains_rect(r.rect)))
+    );
+}
+
+#[test]
 fn a_removed_cell_cannot_be_activated_by_releasing_an_old_press() {
     let path = PathBuf::from("tests/images/red.png");
     let ctx = egui::Context::default();
     let (mut v, send) = watched_gallery(&ctx, path.clone());
-    send.send("another.png".into()).unwrap();
+    send.send("tests/images/another.png".into()).unwrap();
     wait_for(&ctx, &mut v, 2);
     let pointer = |v: &mut Viewer, pressed| {
         ctx.test_ui(
@@ -477,7 +572,7 @@ fn a_removed_cell_cannot_be_activated_by_releasing_an_old_press() {
     wait_for(&ctx, &mut v, 1);
     assert_eq!(
         v.session.unwrap().unwrap().current(),
-        std::path::Path::new("another.png")
+        std::path::Path::new("tests/images/another.png")
     );
 }
 

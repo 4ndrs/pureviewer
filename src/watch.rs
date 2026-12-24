@@ -8,7 +8,7 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Condvar, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
@@ -24,6 +24,7 @@ struct Check {
     replaced: bool,
     observed: Instant,
     from: Option<PathBuf>,
+    to: Option<PathBuf>,
     due: Instant,
     deadline: Instant,
     retries: u8,
@@ -32,7 +33,9 @@ struct Check {
 #[derive(Default)]
 struct Pending {
     paths: HashMap<PathBuf, Check>,
-    probing: Option<(PathBuf, Check)>,
+    probing: HashMap<PathBuf, Check>,
+    identities: Arc<HashMap<PathBuf, (u64, u64)>>,
+    busy: BTreeSet<(u64, u64)>,
     // Reclaim a retry slot without scanning a full queue in the callback.
     retrying: BTreeSet<PathBuf>,
     missed: bool,
@@ -44,7 +47,12 @@ impl Pending {
         self.missed && !std::mem::replace(&mut self.warned, true)
     }
 
-    fn record(&mut self, directory: &Path, root: &Path, event: Event, now: Instant) -> bool {
+    fn record(
+        &mut self,
+        aliases: &HashMap<PathBuf, Vec<PathBuf>>,
+        event: Event,
+        now: Instant,
+    ) -> bool {
         self.missed |= event.need_rescan();
         let immediate = match event.kind {
             EventKind::Access(AccessKind::Close(AccessMode::Write)) => true,
@@ -58,71 +66,91 @@ impl Pending {
             EventKind::Modify(ModifyKind::Name(RenameMode::Both))
         ) && event.paths.len() == 2;
         let mut scheduled = false;
-        let mut from = None;
-        for (index, path) in event.paths.into_iter().enumerate() {
+        let mut sources = HashMap::new();
+        let same_directory = paired && event.paths[0].parent() == event.paths[1].parent();
+        for (index, path) in event.paths.iter().enumerate() {
             let Some(name) = path.file_name() else {
                 continue;
             };
-            if path.parent() != Some(directory) || name.as_encoded_bytes().starts_with(b".") {
+            let Some(roots) = path.parent().and_then(|directory| aliases.get(directory)) else {
+                continue;
+            };
+            if name.as_encoded_bytes().starts_with(b".") {
                 continue;
             }
-            let path = root.join(name);
-            if self.paths.len() == LIMIT && !self.paths.contains_key(&path) {
-                self.missed = true;
-                let Some(retry) = self.retrying.pop_first() else {
-                    continue;
+            // Within one folder, pair each spelling with itself. Across
+            // folders there is no unique pairing if either has aliases.
+            let pairable = paired && (same_directory || roots.len() == 1);
+            for (slot, root) in roots.iter().enumerate() {
+                let path = root.join(name);
+                if self.paths.len() == LIMIT && !self.paths.contains_key(&path) {
+                    self.missed = true;
+                    let Some(retry) = self.retrying.pop_first() else {
+                        continue;
+                    };
+                    self.paths.remove(&retry);
+                }
+                self.retrying.remove(&path);
+                scheduled = true;
+                // Keep the source queued for independent verification if the
+                // destination is hidden, superseded or ineligible.
+                let destination = paired && index == 1;
+                // The delivery worker may already be probing an earlier move
+                // when the next event for this name arrives.
+                if let Some((active, check)) = self.probing.remove_entry(&path) {
+                    self.paths.entry(active).or_insert(check);
+                }
+                let check = self.paths.entry(path.clone()).or_insert(Check {
+                    replaced: false,
+                    observed: now,
+                    from: None,
+                    to: None,
+                    due: now,
+                    deadline: now + Duration::from_secs(1),
+                    retries: 0,
+                });
+                // A → B → C displaced the old B. Following B → C would
+                // redirect the old B occurrence to an unrelated image.
+                if pairable && index == 0 && !check.replaced {
+                    sources.insert(slot, path.clone());
+                }
+                check.replaced |= destination
+                    || matches!(
+                        event.kind,
+                        EventKind::Modify(ModifyKind::Name(RenameMode::To))
+                            | EventKind::Remove(_)
+                            | EventKind::Create(_)
+                    );
+                if check.retries > 0 {
+                    check.deadline = now + Duration::from_secs(1);
+                    check.retries = 0;
+                }
+                // Writes through a still-open file don't break a move pair.
+                let writing = immediate
+                    || matches!(
+                        event.kind,
+                        EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_))
+                    );
+                if !writing || check.from.is_none() {
+                    check.observed = now;
+                    check.from = if destination && pairable {
+                        sources.remove(&slot)
+                    } else {
+                        None
+                    };
+                }
+                check.due = if immediate || destination || check.from.is_some() {
+                    now
+                } else {
+                    (now + QUIET).min(check.deadline)
                 };
-                self.paths.remove(&retry);
+                if destination
+                    && let Some(from) = check.from.clone()
+                    && let Some(source) = self.paths.get_mut(&from)
+                {
+                    source.to = Some(path);
+                }
             }
-            self.retrying.remove(&path);
-            scheduled = true;
-            // Keep the source queued for independent verification if the
-            // destination is hidden, superseded or ineligible.
-            let destination = paired && index == 1;
-            // The delivery worker may already be probing an earlier move
-            // when the next event for this name arrives.
-            if let Some((active, check)) = self.probing.take_if(|(active, _)| *active == path) {
-                self.paths.insert(active, check);
-            }
-            let check = self.paths.entry(path.clone()).or_insert(Check {
-                replaced: false,
-                observed: now,
-                from: None,
-                due: now,
-                deadline: now + Duration::from_secs(1),
-                retries: 0,
-            });
-            // A → B → C displaced the old B. Following B → C would
-            // redirect the old B occurrence to an unrelated image.
-            if paired && index == 0 && !check.replaced {
-                from = Some(path);
-            }
-            check.replaced |= destination
-                || matches!(
-                    event.kind,
-                    EventKind::Modify(ModifyKind::Name(RenameMode::To))
-                        | EventKind::Remove(_)
-                        | EventKind::Create(_)
-                );
-            if check.retries > 0 {
-                check.deadline = now + Duration::from_secs(1);
-                check.retries = 0;
-            }
-            // Writes through a still-open file don't break a move pair.
-            let writing = immediate
-                || matches!(
-                    event.kind,
-                    EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_))
-                );
-            if !writing || check.from.is_none() {
-                check.observed = now;
-                check.from = if destination { from.take() } else { None };
-            }
-            check.due = if immediate || destination || check.from.is_some() {
-                now
-            } else {
-                (now + QUIET).min(check.deadline)
-            };
         }
         scheduled
     }
@@ -141,9 +169,32 @@ impl Pending {
         self.paths.insert(path, check);
     }
 
+    // Serialize by physical folder, including aliases and both ends of a move.
+    fn folders(&self, path: &Path, check: &Check) -> [Option<(u64, u64)>; 2] {
+        [Some(path), check.from.as_deref()]
+            .map(|path| self.identities.get(path?.parent()?).copied())
+    }
+
     fn next(&self) -> Option<(&PathBuf, Instant)> {
         self.paths
             .iter()
+            .filter(|(path, check)| {
+                // Don't retire the source while the earlier destination
+                // check is waiting for its folder to become available.
+                if let Some(to) = check.to.as_ref().and_then(|to| self.paths.get(to))
+                    && to.from.as_ref() == Some(path)
+                    && to.observed == check.observed
+                    && to.due < check.due
+                {
+                    return false;
+                }
+                self.busy.is_empty()
+                    || self
+                        .folders(path, check)
+                        .into_iter()
+                        .flatten()
+                        .all(|id| !self.busy.contains(&id))
+            })
             .map(|(path, check)| (path, check.due))
             .min_by_key(|(_, due)| *due)
     }
@@ -196,28 +247,22 @@ pub struct Watch {
     _registration: mpsc::Sender<()>,
     arrivals: mpsc::Receiver<Change>,
     cancelled: Arc<AtomicBool>,
-    wake: mpsc::SyncSender<()>,
 }
 
 impl Drop for Watch {
     fn drop(&mut self) {
         self.cancelled.store(true, Ordering::Relaxed);
-        let _ = self.wake.try_send(());
     }
 }
 
 impl Watch {
-    fn channel(
-        wake: mpsc::SyncSender<()>,
-        registration: mpsc::Sender<()>,
-    ) -> (Self, mpsc::SyncSender<Change>) {
+    fn channel(registration: mpsc::Sender<()>) -> (Self, mpsc::SyncSender<Change>) {
         let (send, arrivals) = mpsc::sync_channel(256);
         (
             Self {
                 _registration: registration,
                 arrivals,
                 cancelled: Arc::default(),
-                wake,
             },
             send,
         )
@@ -225,7 +270,7 @@ impl Watch {
 
     #[cfg(test)]
     pub fn synthetic() -> (Self, mpsc::SyncSender<Change>) {
-        Self::channel(mpsc::sync_channel(1).0, mpsc::channel().0)
+        Self::channel(mpsc::channel().0)
     }
 
     pub fn try_recv(&mut self) -> Option<Change> {
@@ -235,25 +280,61 @@ impl Watch {
 
 impl WatchWorkers {
     // Register on the discovery thread before the first read_dir.
-    pub fn start(&self, root: &Path, repaint: Repaint) -> Option<Watch> {
-        self.start_with(
-            root,
+    pub fn start(
+        &self,
+        roots: &[PathBuf],
+        repaint: Repaint,
+        cancelled: &AtomicBool,
+    ) -> Option<Watch> {
+        self.start_many_with(
+            roots,
             repaint,
-            |directory, events| {
+            cancelled,
+            |directories, events| {
                 let mut watcher = notify::recommended_watcher(events).ok()?;
-                watcher.watch(directory, RecursiveMode::NonRecursive).ok()?;
+                // Batch additions so FSEvents only starts its stream once.
+                let mut paths = watcher.paths_mut();
+                let mut registered = false;
+                for directory in directories {
+                    if cancelled.load(Ordering::Relaxed) {
+                        return None;
+                    }
+                    registered |= paths.add(directory, RecursiveMode::NonRecursive).is_ok();
+                }
+                if !registered {
+                    return None;
+                }
+                paths.commit().ok()?;
                 Some(watcher)
             },
             Path::metadata,
         )
     }
 
+    #[cfg(test)]
     fn start_with<W: Send + 'static>(
         &self,
         root: &Path,
         repaint: Repaint,
         register: impl FnOnce(&Path, Box<dyn FnMut(notify::Result<Event>) + Send>) -> Option<W>,
-        metadata: impl Fn(&Path) -> std::io::Result<std::fs::Metadata> + Send + 'static,
+        metadata: impl Fn(&Path) -> std::io::Result<std::fs::Metadata> + Send + Sync + 'static,
+    ) -> Option<Watch> {
+        self.start_many_with(
+            &[root.to_owned()],
+            repaint,
+            &AtomicBool::new(false),
+            |directories, events| register(&directories[0], events),
+            metadata,
+        )
+    }
+
+    fn start_many_with<W: Send + 'static>(
+        &self,
+        roots: &[PathBuf],
+        repaint: Repaint,
+        cancelled: &AtomicBool,
+        register: impl FnOnce(&[PathBuf], Box<dyn FnMut(notify::Result<Event>) + Send>) -> Option<W>,
+        metadata: impl Fn(&Path) -> std::io::Result<std::fs::Metadata> + Send + Sync + 'static,
     ) -> Option<Watch> {
         // Count both halves until teardown AND any outstanding probe finish.
         // Leave discovery available even when both slots are stalled.
@@ -263,55 +344,99 @@ impl WatchWorkers {
             })
             .ok()?;
         let slot = Arc::new(Slot(self.0.clone()));
-        let canonical = root.canonicalize().ok()?;
-        let identity = directory_identity(root)?;
-        let root = root.to_owned();
+        let mut aliases: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
+        let mut identities = HashMap::new();
+        for root in roots {
+            if cancelled.load(Ordering::Relaxed) {
+                return None;
+            }
+            if identities.contains_key(root) {
+                continue;
+            }
+            let Some(identity) = directory_identity(root) else {
+                continue;
+            };
+            let Ok(canonical) = root.canonicalize() else {
+                continue;
+            };
+            aliases.entry(canonical).or_default().push(root.clone());
+            identities.insert(root.clone(), identity);
+        }
+        if aliases.is_empty() {
+            return None;
+        }
+        let directories = aliases.keys().cloned().collect::<Vec<_>>();
 
-        let (wake, wait) = mpsc::sync_channel(1);
+        let identities = Arc::new(identities);
         let (registration, stop) = mpsc::channel();
-        let (watch, send) = Watch::channel(wake.clone(), registration);
+        let (watch, send) = Watch::channel(registration);
         let cancelled = watch.cancelled.clone();
-        let directory = canonical.clone();
-        let pending = Arc::new(Mutex::new(Pending::default()));
+        let pending = Arc::new(Mutex::new(Pending {
+            identities: identities.clone(),
+            ..Default::default()
+        }));
+        let ready = Arc::new(Condvar::new());
+        let wake = ready.clone();
         let events = pending.clone();
         let watcher = register(
-            &canonical,
+            &directories,
             Box::new(move |result| {
                 let mut queue = events.lock().unwrap();
                 let scheduled = match result {
-                    Ok(event) => queue.record(&directory, &root, event, Instant::now()),
+                    Ok(event) => queue.record(&aliases, event, Instant::now()),
                     Err(_) => {
                         queue.missed = true;
                         false
                     }
                 };
                 if scheduled || (queue.missed && !queue.warned) {
-                    let _ = wake.try_send(());
+                    wake.notify_all();
                 }
             }),
         )?;
         let teardown = slot.clone();
+        let wake = ready.clone();
+        let stopping = pending.clone();
         std::thread::Builder::new()
             .spawn(move || {
                 let _ = stop.recv();
+                // Synchronize with the wait predicate off the UI thread.
+                drop(stopping.lock().unwrap());
+                wake.notify_all();
                 drop(watcher);
                 drop(teardown);
             })
             .ok()?;
-        // Never hold the callback lock across file I/O, delivery or shutdown.
-        std::thread::Builder::new()
-            .spawn(move || {
-                deliver(pending, wait, cancelled, send, repaint, metadata, identity);
-                drop(slot);
-            })
-            .ok()?;
+        // Reserve a second probe only for multi-folder selections. A blocked
+        // read holds its slot until every worker and the registration finish.
+        let delivery = Arc::new(Delivery {
+            pending,
+            ready,
+            cancelled,
+            send,
+            repaint,
+            metadata,
+            identities,
+        });
+        for _ in 0..directories.len().min(2) {
+            let delivery = delivery.clone();
+            let slot = slot.clone();
+            std::thread::Builder::new()
+                .spawn(move || {
+                    delivery.run();
+                    drop(slot);
+                })
+                .ok()?;
+        }
         Some(watch)
     }
 }
 
 fn directory_identity(path: &Path) -> Option<(u64, u64)> {
     let metadata = path.metadata().ok()?;
-    Some((metadata.dev(), metadata.ino()))
+    metadata
+        .is_dir()
+        .then_some((metadata.dev(), metadata.ino()))
 }
 
 // On case-insensitive macOS volumes both spellings can still stat after
@@ -330,37 +455,63 @@ fn obsolete_spelling(path: &Path, file: &std::fs::Metadata) -> bool {
         })
 }
 
-fn deliver(
+struct Delivery<M> {
     pending: Arc<Mutex<Pending>>,
-    wait: mpsc::Receiver<()>,
+    ready: Arc<Condvar>,
     cancelled: Arc<AtomicBool>,
     send: mpsc::SyncSender<Change>,
     repaint: Repaint,
-    metadata: impl Fn(&Path) -> std::io::Result<std::fs::Metadata>,
-    identity: (u64, u64),
-) {
-    while !cancelled.load(Ordering::Relaxed) {
-        let mut queue = pending.lock().unwrap();
-        queue.probing = None;
-        if queue.take_warning() {
-            drop(queue);
-            eprintln!("Some folder changes may have been missed. Reopen to refresh.");
-            continue;
-        }
-        let Some((path, check)) = queue.take_due(Instant::now()) else {
-            let next = queue.next().map(|(_, due)| due);
-            drop(queue);
-            if let Some(due) = next {
-                let _ = wait.recv_timeout(due.saturating_duration_since(Instant::now()));
-            } else {
-                let _ = wait.recv();
+    metadata: M,
+    identities: Arc<HashMap<PathBuf, (u64, u64)>>,
+}
+
+impl<M: Fn(&Path) -> std::io::Result<std::fs::Metadata>> Delivery<M> {
+    fn run(&self) {
+        let mut queue = self.pending.lock().unwrap();
+        while !self.cancelled.load(Ordering::Relaxed) {
+            if queue.take_warning() {
+                drop(queue);
+                eprintln!("Some folder changes may have been missed. Reopen to refresh.");
+                queue = self.pending.lock().unwrap();
+                continue;
             }
-            continue;
-        };
-        if check.replaced {
-            queue.probing = Some((path.clone(), check.clone()));
+            let Some((path, check)) = queue.take_due(Instant::now()) else {
+                queue = if let Some((_, due)) = queue.next() {
+                    self.ready
+                        .wait_timeout(queue, due.saturating_duration_since(Instant::now()))
+                        .unwrap()
+                        .0
+                } else {
+                    self.ready.wait(queue).unwrap()
+                };
+                continue;
+            };
+            let folders = queue.folders(&path, &check);
+            queue.busy.extend(folders.into_iter().flatten());
+            if check.replaced {
+                queue.probing.insert(path.clone(), check.clone());
+            }
+            drop(queue);
+            self.deliver(path.clone(), check);
+            queue = self.pending.lock().unwrap();
+            queue.probing.remove(&path);
+            for folder in folders.into_iter().flatten() {
+                queue.busy.remove(&folder);
+            }
+            self.ready.notify_all();
         }
-        drop(queue);
+    }
+
+    fn deliver(&self, path: PathBuf, check: Check) {
+        let Self {
+            pending,
+            metadata,
+            identities,
+            cancelled,
+            send,
+            repaint,
+            ..
+        } = self;
         let change = match metadata(&path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 Change::Remove(path.clone())
@@ -372,29 +523,35 @@ fn deliver(
             // first bytes arrive. Give empty saves a bounded grace period.
             Ok(file)
                 if (file.len() > 0 || check.retries == RETRIES)
-                    && crate::loading::is_candidate(&path, &cancelled) =>
+                    && crate::loading::is_candidate(&path, cancelled) =>
             {
                 Change::Upsert(path.clone())
             }
             Ok(_) if check.retries == RETRIES => Change::Remove(path.clone()),
             _ => {
                 pending.lock().unwrap().retry(path, check, Instant::now());
-                continue;
+                return;
             }
+        };
+        // A missing child of an unmounted or replaced folder is not a deletion.
+        let attached = |path: &Path| {
+            path.parent().is_some_and(|root| {
+                identities
+                    .get(root)
+                    .is_some_and(|id| directory_identity(root) == Some(*id))
+            })
         };
         let missing_source = check.from.filter(|from| {
             matches!(change, Change::Upsert(_))
                 && metadata(from).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                && (from.parent() == path.parent() || attached(from))
         });
-        // A missing child of an unmounted or replaced folder is not a deletion.
-        if cancelled.load(Ordering::Relaxed)
-            || path.parent().and_then(directory_identity) != Some(identity)
-        {
-            continue;
+        if cancelled.load(Ordering::Relaxed) || !attached(&path) {
+            return;
         }
         let mut queue = pending.lock().unwrap();
         if queue.paths.contains_key(&path) {
-            continue;
+            return;
         }
         let change = if let Some(from) = missing_source
             && queue
@@ -403,11 +560,14 @@ fn deliver(
                 .is_some_and(|source| source.observed == check.observed)
         {
             queue.paths.remove(&from);
-            Change::Rename { from, to: path }
+            Change::Rename {
+                from,
+                to: path.clone(),
+            }
         } else {
             change
         };
-        queue.probing = None;
+        queue.probing.remove(&path);
         drop(queue);
         if send.send(change).is_ok() {
             repaint.request();
@@ -419,6 +579,81 @@ fn deliver(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn one_watch_delivers_changes_from_distinct_shallow_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        let alias = dir.path().join("alias");
+        fs::create_dir_all(a.join("nested")).unwrap();
+        fs::create_dir(&b).unwrap();
+        std::os::unix::fs::symlink(&a, &alias).unwrap();
+        let roots = [
+            a.clone(),
+            dir.path().join("missing"),
+            b.clone(),
+            a.clone(),
+            alias.clone(),
+        ];
+        let watch = WatchWorkers::default()
+            .start(
+                &roots,
+                Repaint::current(&Default::default()),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+        for folder in [&a, &b, &a.join("nested")] {
+            fs::copy("tests/images/red.png", folder.join(".tmp")).unwrap();
+            fs::rename(folder.join(".tmp"), folder.join("same.png")).unwrap();
+        }
+        let nested = [a.join("nested"), alias.join("nested")];
+        let mut expected = [a, b, alias]
+            .map(|root| Change::Upsert(root.join("same.png")))
+            .to_vec();
+        while !expected.is_empty() {
+            let change = watch.arrivals.recv_timeout(Duration::from_secs(5)).unwrap();
+            // FSEvents may include the newly created child directory itself
+            // in the first batch. Its contents must still be ignored.
+            if matches!(&change, Change::Remove(path) if nested.contains(path)) {
+                continue;
+            }
+            assert!(expected.contains(&change), "unexpected {change:?}");
+            expected.retain(|item| item != &change);
+        }
+    }
+
+    #[test]
+    fn paired_moves_between_watched_roots_follow_only_a_verified_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        fs::create_dir(&a).unwrap();
+        fs::create_dir(&b).unwrap();
+        let from = a.join("old.png");
+        let to = b.join("new.png");
+        fs::copy("tests/images/red.png", &to).unwrap();
+        let watch = WatchWorkers::default()
+            .start_many_with(
+                &[a.clone(), b.clone()],
+                Repaint::current(&Default::default()),
+                &AtomicBool::new(false),
+                |_, mut event| {
+                    event(Ok(Event::new(EventKind::Modify(ModifyKind::Name(
+                        RenameMode::Both,
+                    )))
+                    .add_path(a.canonicalize().unwrap().join("old.png"))
+                    .add_path(b.canonicalize().unwrap().join("new.png"))));
+                    Some(())
+                },
+                Path::metadata,
+            )
+            .unwrap();
+        assert_eq!(
+            watch.arrivals.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Change::Rename { from, to }
+        );
+    }
 
     #[cfg(target_os = "macos")]
     #[test]
@@ -457,6 +692,7 @@ mod tests {
     fn overwritten_intermediate_name_cannot_be_followed_as_the_next_source() {
         for during_probe in [false, true] {
             let (send, deferred) = mpsc::channel();
+            let deferred = Mutex::new(deferred);
             let dir = tempfile::tempdir().unwrap();
             let root = dir.path();
             let a = root.join("a.png");
@@ -492,7 +728,7 @@ mod tests {
                     },
                     move |path| {
                         let result = path.metadata();
-                        if let Ok(mut rename) = deferred.try_recv() {
+                        if let Ok(mut rename) = deferred.lock().unwrap().try_recv() {
                             rename("b.png", "c.png");
                         }
                         result
@@ -657,6 +893,101 @@ mod tests {
         );
     }
 
+    fn stall_first_folder(
+        a: &Path,
+        b: &Path,
+    ) -> (
+        Watch,
+        impl FnMut(notify::Result<Event>) + use<>,
+        mpsc::Sender<()>,
+    ) {
+        let blocked = a.join("blocked.png");
+        let (events, callback) = mpsc::channel();
+        let (started, entered) = mpsc::channel();
+        let (release, stalled) = mpsc::channel::<()>();
+        let stalled = Mutex::new(stalled);
+        let watch = WatchWorkers::default()
+            .start_many_with(
+                &[a.to_owned(), b.to_owned()],
+                Repaint::current(&Default::default()),
+                &AtomicBool::new(false),
+                |_, event| events.send(event).ok(),
+                move |path| {
+                    if path == blocked {
+                        started.send(()).unwrap();
+                        let _ = stalled.lock().unwrap().recv();
+                    }
+                    path.metadata()
+                },
+            )
+            .unwrap();
+        let mut event = callback.recv().unwrap();
+        let close = EventKind::Access(AccessKind::Close(AccessMode::Write));
+        event(Ok(
+            Event::new(close).add_path(a.canonicalize().unwrap().join("blocked.png"))
+        ));
+        entered.recv_timeout(Duration::from_secs(2)).unwrap();
+        (watch, event, release)
+    }
+
+    #[test]
+    fn a_paired_move_waits_for_the_destination_folder_to_finish_probing() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let from = a.path().join("old.png");
+        let to = b.path().join("new.png");
+        fs::copy("tests/images/red.png", &to).unwrap();
+        let (watch, mut event, release) = stall_first_folder(b.path(), a.path());
+        event(Ok(Event::new(EventKind::Modify(ModifyKind::Name(
+            RenameMode::Both,
+        )))
+        .add_path(a.path().canonicalize().unwrap().join("old.png"))
+        .add_path(b.path().canonicalize().unwrap().join("new.png"))));
+        assert_eq!(
+            watch.arrivals.recv_timeout(QUIET * 2),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        drop(release);
+        assert_eq!(
+            watch.arrivals.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Change::Remove(b.path().join("blocked.png"))
+        );
+        assert_eq!(
+            watch.arrivals.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Change::Rename { from, to }
+        );
+    }
+
+    #[test]
+    fn a_stalled_folder_does_not_delay_another_folder() {
+        let a = tempfile::tempdir().unwrap();
+        let b = tempfile::tempdir().unwrap();
+        let healthy = b.path().join("healthy.png");
+        fs::copy("tests/images/red.png", &healthy).unwrap();
+        let (watch, mut event, release) = stall_first_folder(a.path(), b.path());
+        let mut close = |root: &Path, name: &str| {
+            let close = EventKind::Access(AccessKind::Close(AccessMode::Write));
+            event(Ok(
+                Event::new(close).add_path(root.canonicalize().unwrap().join(name))
+            ));
+        };
+        close(a.path(), "also-blocked.png");
+        close(b.path(), "healthy.png");
+        assert_eq!(
+            watch.arrivals.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Change::Upsert(healthy)
+        );
+        drop(release);
+        assert_eq!(
+            watch.arrivals.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Change::Remove(a.path().join("blocked.png"))
+        );
+        assert_eq!(
+            watch.arrivals.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Change::Remove(a.path().join("also-blocked.png"))
+        );
+    }
+
     #[test]
     fn replacing_stalled_probes_releases_registrations_and_bounds_workers() {
         let root = tempfile::tempdir().unwrap();
@@ -667,6 +998,7 @@ mod tests {
             let (registered, detached) = mpsc::channel::<()>();
             let (started, entered) = mpsc::channel();
             let (release, stalled) = mpsc::channel::<()>();
+            let stalled = Mutex::new(stalled);
             releases.push(release);
             let watch = workers
                 .start_with(
@@ -679,7 +1011,7 @@ mod tests {
                     },
                     move |path| {
                         started.send(()).unwrap();
-                        let _ = stalled.recv();
+                        let _ = stalled.lock().unwrap().recv();
                         path.metadata()
                     },
                 )
@@ -691,10 +1023,25 @@ mod tests {
                 Err(mpsc::RecvTimeoutError::Disconnected)
             );
         }
-        assert!(workers.start(root.path(), repaint()).is_none());
+        assert!(
+            workers
+                .start(
+                    &[root.path().to_owned()],
+                    repaint(),
+                    &AtomicBool::new(false)
+                )
+                .is_none()
+        );
         drop(releases);
         let deadline = Instant::now() + Duration::from_secs(2);
-        while workers.start(root.path(), repaint()).is_none() {
+        while workers
+            .start(
+                &[root.path().to_owned()],
+                repaint(),
+                &AtomicBool::new(false),
+            )
+            .is_none()
+        {
             assert!(Instant::now() < deadline);
             std::thread::yield_now();
         }
@@ -710,7 +1057,11 @@ mod tests {
         fs::create_dir(&gallery).unwrap();
         std::os::unix::fs::symlink(&gallery, &root).unwrap();
         let watch = WatchWorkers::default()
-            .start(&root, Repaint::current(&Default::default()))
+            .start(
+                std::slice::from_ref(&root),
+                Repaint::current(&Default::default()),
+                &AtomicBool::new(false),
+            )
             .unwrap();
         fs::copy("tests/images/red.png", root.join(".tmp")).unwrap();
         let image = root.join("Screen.PNG");
@@ -757,6 +1108,7 @@ mod tests {
     #[test]
     fn writes_coalesce_until_quiet_but_close_and_move_destinations_are_prompt() {
         let root = Path::new("/images");
+        let aliases = HashMap::from([(root.to_owned(), vec![root.to_owned()])]);
         let mut pending = Pending::default();
         let now = Instant::now();
         let later = now + Duration::from_millis(150);
@@ -772,21 +1124,19 @@ mod tests {
             (write, root.join("._a")),
             (write, root.join("child/x")),
         ] {
-            pending.record(root, root, Event::new(kind).add_path(path), now);
+            pending.record(&aliases, Event::new(kind).add_path(path), now);
         }
         let read = EventKind::Access(AccessKind::Open(AccessMode::Read));
         assert!(!pending.record(
-            root,
-            root,
+            &aliases,
             Event::new(read).add_path(root.join("read")),
             later
         ));
-        pending.record(root, root, Event::new(write).add_path(a.clone()), later);
-        pending.record(root, root, Event::new(close).add_path(b.clone()), later);
+        pending.record(&aliases, Event::new(write).add_path(a.clone()), later);
+        pending.record(&aliases, Event::new(close).add_path(b.clone()), later);
         assert_eq!(pending.take_due(later).unwrap().0, b);
         pending.record(
-            root,
-            root,
+            &aliases,
             Event::new(moved)
                 .add_path(root.join("tmp"))
                 .add_path(c.clone()),
@@ -809,7 +1159,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         let watch = WatchWorkers::default()
-            .start(root, Repaint::current(&Default::default()))
+            .start(
+                &[root.to_owned()],
+                Repaint::current(&Default::default()),
+                &AtomicBool::new(false),
+            )
             .unwrap();
         fs::write(root.join("note.txt"), b"plain text").unwrap();
         fs::write(root.join("empty.png"), []).unwrap();
@@ -829,19 +1183,19 @@ mod tests {
     #[test]
     fn new_screenshot_takes_priority_over_retries_when_the_queue_is_full() {
         let root = Path::new("/images");
+        let aliases = HashMap::from([(root.to_owned(), vec![root.to_owned()])]);
         let mut pending = Pending::default();
         let now = Instant::now();
         let close = EventKind::Access(AccessKind::Close(AccessMode::Write));
         for index in 0..LIMIT {
             let path = root.join(format!("pending{index}"));
-            pending.record(root, root, Event::new(close).add_path(path), now);
+            pending.record(&aliases, Event::new(close).add_path(path), now);
             let (path, check) = pending.take_due(now).unwrap();
             pending.retry(path, check, now);
         }
         let screenshot = root.join("screenshot.png");
         pending.record(
-            root,
-            root,
+            &aliases,
             Event::new(close).add_path(screenshot.clone()),
             now,
         );
@@ -856,20 +1210,19 @@ mod tests {
     #[test]
     fn overload_preserves_queued_paths_and_reports_loss_once() {
         let root = Path::new("/images");
+        let aliases = HashMap::from([(root.to_owned(), vec![root.to_owned()])]);
         let mut pending = Pending::default();
         let now = Instant::now();
         for index in 0..LIMIT + 2 {
             pending.record(
-                root,
-                root,
+                &aliases,
                 Event::new(EventKind::Any).add_path(root.join(index.to_string())),
                 now,
             );
         }
         assert!(pending.take_warning());
         pending.record(
-            root,
-            root,
+            &aliases,
             Event::new(EventKind::Any).add_path(root.join("another")),
             now,
         );

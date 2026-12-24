@@ -360,6 +360,35 @@ for release-candidate results.
    arrive, and verify that reopening shows missed images. See
    [folder notification limits](technical-notes.md#folder-notifications).
 
+### Live changes in a selection
+
+1. On macOS and native Wayland, create local scratch directories
+   `cats/`, `dogs/` and an empty `empty/`. Put a visible image in
+   each of the first two. Run
+   `pview -g cats/ cats/favorite.jpg empty/ dogs/ cats/` using one
+   of the images in `cats/` as `favorite.jpg`. Check the initial
+   Original order and repeat without `-g` to check image view.
+2. Add images to all three roots. Check that the first image in
+   `empty/` appears between the explicit file and the `dogs/` group.
+   A new image in `cats/` should appear once at the end of each
+   `cats/` group. Delete `cats/favorite.jpg` and check that its
+   folder occurrences disappear and its explicit entry remains.
+3. Switch between Name, Newest first and Oldest first. Save images in
+   several roots close together and verify global order and stable
+   ties using matching basenames and modification times. Check that
+   the same highlighted occurrence and scroll position survive the
+   changes where possible. Repeat during a gallery press or open
+   context menu and check that the pending target stays the same.
+   Check that Shuffle appends new images and Original restores the
+   directory groups.
+4. Repeat with a large collection while discovery is still in progress.
+   Detach a root by renaming it and check that a healthy root keeps
+   receiving changes. Drop a different collection during a write and
+   check that delayed changes leave the new gallery alone.
+5. Repeat with `-r` and with the paths supplied through stdin. Check
+   that file additions after directory discovery leave those
+   collections unchanged.
+
 ### Gallery scrollbar
 
 1. Scroll by wheel and check the thin thumb fades after a few seconds.

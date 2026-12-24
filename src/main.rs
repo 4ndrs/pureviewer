@@ -708,10 +708,11 @@ impl Viewer {
                     self.copy.invalidate(path);
                     match update {
                         opening::FileUpdate::Deferred { gone } => {
-                            if self.gallery.visible
-                                && let Some(index) = session.live_index(path)
-                            {
-                                self.gallery.hold_cell(index, gone);
+                            for index in session.live_indices(path) {
+                                self.copy.invalidate(session.image(index));
+                                if self.gallery.visible {
+                                    self.gallery.hold_cell(index, gone);
+                                }
                             }
                         }
                         opening::FileUpdate::Present(occurrence) => {
@@ -783,6 +784,10 @@ impl Viewer {
             return;
         }
         let receiving = self.stdin.is_some() || self.opening.started_at().is_some();
+        if arrived && session.sort() == Sort::Original {
+            // Earlier folders can grow above the current viewport.
+            self.gallery.order_extended(session, false);
+        }
         if let Some(update) = session.poll_order(ctx, receiving, &self.sort_workers, hold) {
             match update {
                 session::SortUpdate::Changed => self.gallery.order_changed(session),
