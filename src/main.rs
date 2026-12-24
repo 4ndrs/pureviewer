@@ -531,14 +531,17 @@ impl Viewer {
             self.copy.target(session, index, self.gallery.visible);
         }
         let mut chosen_sort = None;
-        if empty {
+        let can_refresh = self.opening.can_refresh();
+        if empty || (self.session.is_err() && can_refresh) {
             match self.menu.show_with_history(
                 ctx,
                 self.show_file_info,
                 self.recent.enabled(),
+                can_refresh,
                 menu::Mode::Empty,
                 self.background.settings(),
             ) {
+                Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
                 Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
                 Some(menu::Action::About) => self.menu.open_about(ctx),
@@ -553,6 +556,7 @@ impl Viewer {
                 ctx,
                 self.show_file_info,
                 self.recent.enabled(),
+                can_refresh,
                 match self.loader.playing() {
                     Some(playing) => menu::Mode::Animated(session.sort(), playing),
                     None => menu::Mode::Image(session.sort()),
@@ -589,6 +593,7 @@ impl Viewer {
                     #[cfg(target_os = "linux")]
                     self.drops.as_ref(),
                 ),
+                Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 None => session.handle_turns(ctx),
             }
         } else if let Ok(Some(session)) = &mut self.session
@@ -600,6 +605,7 @@ impl Viewer {
                 ctx,
                 self.show_file_info,
                 self.recent.enabled(),
+                can_refresh,
                 menu::Mode::Collection(session.sort(), self.copy.has_target(session)),
                 self.background.settings(),
             ) {
@@ -610,8 +616,12 @@ impl Viewer {
                 ),
                 Some(menu::Action::Sort(sort)) => chosen_sort = Some(sort),
                 Some(menu::Action::Reshuffle) => session.request_sort(Sort::Shuffle),
+                Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 _ => {}
             }
+        }
+        if !menu_was_open && !self.menu.is_open() && menu::shortcut(ctx, egui::Key::F5) {
+            self.opening.request_refresh(ctx);
         }
         if let Some(sort) = chosen_sort
             && let Ok(Some(session)) = &mut self.session
@@ -702,6 +712,11 @@ impl Viewer {
         // restart the delay or hide ongoing discovery progress.
         let was_extending = matches!(&self.session, Ok(Some(session)) if session.extending());
         let viewing_image = !self.gallery.visible;
+        self.opening.prepare_refresh(
+            self.session.as_ref().ok().and_then(Option::as_ref),
+            &self.gallery,
+            &self.loader,
+        );
         let arrived =
             self.opening
                 .receive_arrivals(ctx, &mut self.session, hold, |update, path, session| {
@@ -748,6 +763,10 @@ impl Viewer {
             self.gallery.visible,
         );
 
+        let refresh_failed = self.opening.refresh_failed();
+        let refresh =
+            placeholder::refresh_label(ctx, self.opening.refreshing_since(), refresh_failed);
+
         // The backend supplies its texture limit with the first frame.
         let session = match &mut self.session {
             Ok(Some(session)) => session,
@@ -772,6 +791,9 @@ impl Viewer {
                 return;
             }
             Err(error) => {
+                if let Some(label) = refresh {
+                    gallery::Gallery::overlay(ctx, label.into());
+                }
                 // Drain any worker from the previous session without uploading it.
                 self.loader.poll(ctx, Instant::now());
                 return placeholder::show(ctx, error, ctx.content_rect(), tiled);
@@ -821,11 +843,6 @@ impl Viewer {
             self.gallery.open_current(ctx, session);
             return;
         }
-        if !self.gallery.visible
-            && let Some(started) = session.pending_since()
-        {
-            placeholder::sorting(ctx, started, session.sort());
-        }
         if self.gallery.visible {
             self.loader.poll(ctx, Instant::now());
             let menu_active = menu_was_open || self.menu.is_open();
@@ -838,12 +855,18 @@ impl Viewer {
                 menu_active,
             );
             if self.gallery.visible && !discovering {
-                if !was_discovering && !menu_active && menu::file_info_shortcut(ctx) {
+                if !was_discovering && !menu_active && menu::shortcut(ctx, egui::Key::I) {
                     toggle_file_info(&mut self.show_file_info);
                 }
-                gallery::Gallery::status(ctx, session, self.show_file_info);
+                let show_position = self.show_file_info && (refresh.is_none() || refresh_failed);
+                gallery::Gallery::status(ctx, session, show_position, refresh);
             }
             return;
+        }
+        if let Some(label) = refresh {
+            placeholder::status(ctx, label);
+        } else if let Some(started) = session.pending_since() {
+            placeholder::sorting(ctx, started, session.sort());
         }
         let mut changed = std::mem::take(&mut self.initial_load);
         if session.handle_navigation(ctx) {
@@ -857,7 +880,7 @@ impl Viewer {
             if !image_menu_active
                 && !menu_was_open
                 && !self.menu.is_open()
-                && menu::file_info_shortcut(ctx)
+                && menu::shortcut(ctx, egui::Key::I)
             {
                 toggle_file_info(&mut self.show_file_info);
             }

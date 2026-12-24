@@ -125,6 +125,36 @@ impl Gallery {
         }
     }
 
+    pub fn refresh_sources(
+        &self,
+        session: &Session,
+    ) -> Vec<(std::path::PathBuf, Option<crate::loading::SourceVersion>)> {
+        let mut sources = Vec::new();
+        let mut add = |occurrence, version| {
+            if let Some(index) = session.position_of(occurrence) {
+                sources.push((session.image(index).to_owned(), version));
+            }
+        };
+        for (&occurrence, tile) in &self.tiles.loaded {
+            add(
+                occurrence,
+                match tile {
+                    Tile::Image(image) => image.version,
+                    _ => None,
+                },
+            );
+        }
+        if let Some((occurrence, preview)) = &self.preview {
+            add(*occurrence, preview.version);
+        }
+        for job in &self.tiles.active {
+            if !job.cancelled.load(Ordering::Relaxed) {
+                add(job.occurrence, None);
+            }
+        }
+        sources
+    }
+
     pub fn hold_cell(&mut self, index: usize, gone: bool) {
         // A replaced file can't be offered with its old drag preview.
         // Removal or rename also invalidates a pending click.
@@ -212,7 +242,7 @@ impl Gallery {
         Self::overlay(ctx, format!("{cue} {} {noun}", grouped_count(count)));
     }
 
-    fn overlay(ctx: &egui::Context, text: String) {
+    pub fn overlay(ctx: &egui::Context, text: String) {
         let window = ctx.content_rect();
         let painter = ctx
             .layer_painter(egui::LayerId::background())
@@ -795,22 +825,31 @@ impl Gallery {
         }
     }
 
-    pub fn status(ctx: &egui::Context, session: &Session, show_info: bool) {
+    pub fn status(
+        ctx: &egui::Context,
+        session: &Session,
+        show_position: bool,
+        refresh: Option<&str>,
+    ) {
         if let Some(cue) = session
             .pending_since()
             .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
         {
             Self::overlay(ctx, cue.into());
-        } else if show_info {
-            Self::position(ctx, session.index(), session.len());
+        } else if show_position {
+            Self::position(ctx, session.index(), session.len(), refresh);
+        } else if let Some(label) = refresh {
+            Self::overlay(ctx, label.into());
         }
     }
 
-    pub fn position(ctx: &egui::Context, index: usize, total: usize) {
-        Self::overlay(
-            ctx,
-            format!("{} of {}", grouped_count(index + 1), grouped_count(total)),
-        );
+    pub fn position(ctx: &egui::Context, index: usize, total: usize, warning: Option<&str>) {
+        let mut label = format!("{} of {}", grouped_count(index + 1), grouped_count(total));
+        if let Some(warning) = warning {
+            label.push('\n');
+            label.push_str(warning);
+        }
+        Self::overlay(ctx, label);
     }
 }
 

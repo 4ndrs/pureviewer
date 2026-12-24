@@ -90,14 +90,35 @@ pub fn show(ctx: &egui::Context, error: &LoadError, window: Rect, tiled: bool) {
     }
 }
 
+fn progress_due(ctx: &egui::Context, started: std::time::Instant) -> bool {
+    let delay = std::time::Duration::from_millis(150).saturating_sub(started.elapsed());
+    if !delay.is_zero() {
+        ctx.request_repaint_after(delay);
+        return false;
+    }
+    true
+}
+
+pub fn refresh_label(
+    ctx: &egui::Context,
+    started: Option<std::time::Instant>,
+    failed: bool,
+) -> Option<&'static str> {
+    if failed {
+        Some("Folder unavailable. Refresh to retry.")
+    } else {
+        started
+            .filter(|start| progress_due(ctx, *start))
+            .map(|_| "Refreshing…")
+    }
+}
+
 pub fn sorting_label(
     ctx: &egui::Context,
     started: std::time::Instant,
     sort: pureviewer::discovery::Sort,
 ) -> Option<&'static str> {
-    let delay = std::time::Duration::from_millis(150).saturating_sub(started.elapsed());
-    if !delay.is_zero() {
-        ctx.request_repaint_after(delay);
+    if !progress_due(ctx, started) {
         return None;
     }
     Some(if sort == pureviewer::discovery::Sort::Shuffle {
@@ -115,13 +136,21 @@ pub fn sorting(
     let Some(label) = sorting_label(ctx, started, sort) else {
         return;
     };
+    status(ctx, label);
+}
+
+pub fn status(ctx: &egui::Context, label: &str) {
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Middle,
-        egui::Id::unique("sort"),
+        egui::Id::unique("folder status"),
     ));
     let position = ctx.content_rect().right_top() + vec2(-10., 10.);
-    let galley =
-        painter.layout_no_wrap(label.to_owned(), FontId::proportional(14.), Color32::WHITE);
+    let galley = painter.layout(
+        label.to_owned(),
+        FontId::proportional(14.),
+        Color32::WHITE,
+        (ctx.content_rect().width() - 20.).max(1.),
+    );
     let rect = egui::Align2::RIGHT_TOP.anchor_size(position, galley.size());
     painter.rect_filled(rect.expand(5.), 4., Color32::from_black_alpha(180));
     painter.galley(rect.min, galley, Color32::WHITE);

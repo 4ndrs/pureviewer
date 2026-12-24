@@ -1045,7 +1045,7 @@ fn gallery_position_groups_both_counts_and_fits_a_narrow_window() {
                 screen_rect: Some(window),
                 ..Default::default()
             },
-            |ui| crate::gallery::Gallery::position(ui.ctx(), index, total),
+            |ui| crate::gallery::Gallery::position(ui.ctx(), index, total, None),
         );
         assert!(
             frame

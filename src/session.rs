@@ -63,6 +63,10 @@ impl RootSet {
         self.by_parent.keys().cloned().collect()
     }
 
+    pub fn file_key(&self, path: &Path) -> PathBuf {
+        self.base.join(path)
+    }
+
     fn segments(&self, path: &Path) -> &[usize] {
         path.parent()
             .and_then(|root| self.by_parent.get(root))
@@ -581,6 +585,32 @@ impl Session {
         {
             self.request_sort(self.sort());
         }
+    }
+
+    pub fn refresh_names(
+        &self,
+        root: &Path,
+        after: Option<&OsString>,
+        limit: usize,
+    ) -> Vec<OsString> {
+        use std::ops::Bound::{Excluded, Unbounded};
+        let Some(live) = &self.live else {
+            return Vec::new();
+        };
+        let Some(names) = live
+            .roots
+            .by_parent
+            .get(root)
+            .and_then(|segments| segments.first())
+            .and_then(|segment| live.names.get(segment))
+        else {
+            return Vec::new();
+        };
+        names
+            .range::<OsString, _>((after.map_or(Unbounded, Excluded), Unbounded))
+            .take(limit)
+            .map(|(name, _)| name.clone())
+            .collect()
     }
 
     pub fn live_indices(&self, path: &Path) -> impl Iterator<Item = usize> + '_ {
