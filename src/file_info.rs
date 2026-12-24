@@ -1,6 +1,6 @@
 mod fonts;
 
-use crate::loading::ImageMetadata;
+use crate::{clipboard::CopyImage, loading::ImageMetadata};
 use eframe::egui::{self, Color32, Context, Event, PointerButton, Sense};
 
 pub fn overlay_frame() -> egui::Frame {
@@ -56,12 +56,19 @@ fn clipboard_path(path: &std::path::Path) -> Option<&str> {
 }
 
 impl Hud {
-    pub fn show(&mut self, ctx: &Context, info: &FileInfo<'_>, menu_active: bool) {
+    pub fn show(
+        &mut self,
+        ctx: &Context,
+        info: &FileInfo<'_>,
+        menu_active: bool,
+        copy: &mut CopyImage,
+    ) {
         self.panel(
             ctx,
             info.source.absolute_path.as_deref(),
             Some(info.details()),
             menu_active,
+            copy,
         );
     }
 
@@ -70,8 +77,9 @@ impl Hud {
         ctx: &Context,
         path: &std::path::Path,
         menu_active: bool,
+        copy: &mut CopyImage,
     ) -> egui::Rect {
-        self.panel(ctx, Some(path), None, menu_active)
+        self.panel(ctx, Some(path), None, menu_active, copy)
     }
 
     fn panel(
@@ -80,6 +88,7 @@ impl Hud {
         path: Option<&std::path::Path>,
         details: Option<String>,
         menu_active: bool,
+        copy: &mut CopyImage,
     ) -> egui::Rect {
         let interactive = !menu_active && !self.dismissing_with_pointer;
         self.dismissing_with_pointer = !interactive && ctx.input(|i| i.pointer.primary_down());
@@ -166,7 +175,7 @@ impl Hud {
                                 }
                                 if let Some(path) = clipboard {
                                     if response.clicked() {
-                                        crate::clipboard::copy_text(ctx, path.to_owned());
+                                        copy.copy_path(ctx, path.to_owned());
                                     }
                                     response.surrender_focus();
                                 }
@@ -246,13 +255,14 @@ mod tests {
         let window = Rect::from_min_size(Pos2::ZERO, vec2(1080., 370.));
         let ctx = Context::default();
         let mut hud = Hud::default();
+        let mut copy = CopyImage::new(crate::memory::Budget::new(8 << 20));
         let mut draw = || {
             ctx.test_pass(
                 RawInput {
                     screen_rect: Some(window),
                     ..Default::default()
                 },
-                |ctx| hud.show(ctx, &info, false),
+                |ctx| hud.show(ctx, &info, false, &mut copy),
             )
         };
         draw();
@@ -299,6 +309,7 @@ mod tests {
         ctx.global_style_mut(|style| style.interaction.tooltip_delay = 0.);
         let mut time = 0.;
         let mut hud = Hud::default();
+        let mut copy = CopyImage::new(crate::memory::Budget::new(8 << 20));
         let mut menu = crate::menu::Menu::default();
         let mut view = crate::view::View::default();
         let mut draw = |events| {
@@ -314,7 +325,8 @@ mod tests {
                 |ctx| {
                     let menu_was_open = menu.is_open();
                     menu.show(ctx, true);
-                    hud.show(ctx, &info, menu_was_open || menu.is_open());
+                    hud.show(ctx, &info, menu_was_open || menu.is_open(), &mut copy);
+                    copy.poll(ctx, None, false);
                     view_rect = ctx.input(|i| view.update(vec2(800., 600.), window, 1., &i.events));
                     assert!(!view.take_window_drag(false));
                 },
@@ -387,6 +399,27 @@ mod tests {
                 .commands
                 .contains(&OutputCommand::CopyText(path.into()))
         );
+        let notices = |output: &egui::FullOutput| {
+            output
+                .shapes
+                .iter()
+                .filter(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == "Path copied"))
+                .count()
+        };
+        assert_eq!(notices(&output), 1);
+        for _ in 0..20 {
+            draw(vec![]);
+        }
+        draw(vec![click(true)]);
+        assert_eq!(notices(&draw(vec![click(false)]).0), 1);
+        for _ in 0..20 {
+            draw(vec![]);
+        }
+        assert_eq!(notices(&draw(vec![]).0), 1);
+        for _ in 0..10 {
+            draw(vec![]);
+        }
+        assert_eq!(notices(&draw(vec![]).0), 0);
         let (_, zoomed) = draw(vec![Event::MouseWheel {
             phase: egui::TouchPhase::Move,
             source: egui::MouseWheelSource::Unknown,

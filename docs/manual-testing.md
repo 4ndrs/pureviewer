@@ -550,18 +550,22 @@ for release-candidate results.
    visually aligned line in a mixed-script name such as `été やる気 猫.png`.
 2. Zoom, pan, rotate, and enter fullscreen. The panel should stay at the
    window's lower-left corner. Click the path and paste into a text editor.
-   Expect the complete path and no movement or zoom in the viewer. Repeat
-   with a long path. It should stay on one row when there is room, wrap
-   near the right edge as the window narrows, and preserve the filename
-   when directories are abbreviated.
+   Expect the complete path and no movement or zoom in the viewer.
+   Check that **Path copied** appears at the top center for three seconds.
+   Click again before it disappears. A single notice should last three seconds
+   from the latest click. Verify the panel stays open and keyboard shortcuts
+   still work. Repeat with a long path. It should stay on one row when
+   there is room, wrap near the right edge as the window narrows, and
+   preserve the filename when directories are abbreviated.
 3. Navigate in both directions. Drop another image or selection. The
    panel should follow the displayed image. An error placeholder carries
    no file information from the previous image.
    On macOS and Wayland, open a corrupt gallery cell and a missing file
    by relative path. Check the symbol, reason and filename remain visible
    with just the requested absolute path in the panel. Repeat the narrow
-   window copy check with a long mixed-script path. Drag outside the panel,
-   toggle fullscreen, navigate back to a valid image and verify its details.
+   window copy check with a long mixed-script path and confirm **Path copied**
+   appears here too. Drag outside the panel, toggle fullscreen, navigate
+   back to a valid image and verify its details.
    Press `i` on an error, quit and relaunch to verify the saved choice.
 4. Toggle **Options → Show File Info** and check its saved state after
    restarting. The context menu has a single File Info control.

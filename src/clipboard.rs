@@ -216,7 +216,7 @@ pub struct CopyImage {
     budget: Budget,
     target: Option<Target>,
     pending: Option<Pending>,
-    notice: Option<(Instant, &'static str)>,
+    notice: Option<(f64, &'static str)>,
     #[cfg(test)]
     pub copied: Option<Png>,
 }
@@ -254,6 +254,16 @@ impl CopyImage {
         self.pending = None;
     }
 
+    fn notify(&mut self, ctx: &egui::Context, message: &'static str) {
+        self.notice = Some((ctx.input(|i| i.time) + 3., message));
+    }
+
+    pub fn copy_path(&mut self, ctx: &egui::Context, path: String) {
+        copy_text(ctx, path);
+        self.pending = None;
+        self.notify(ctx, "Path copied");
+    }
+
     pub fn invalidate(&mut self, path: &Path) {
         if self
             .target
@@ -283,7 +293,7 @@ impl CopyImage {
         #[cfg(target_os = "linux")] listener: Option<&crate::wayland::Listener>,
     ) {
         let Some(target) = self.target.take() else {
-            self.notice = Some((Instant::now(), "Image unavailable"));
+            self.notify(ctx, "Image unavailable");
             ctx.request_repaint();
             return;
         };
@@ -296,7 +306,7 @@ impl CopyImage {
             #[cfg(target_os = "linux")]
             listener,
         ) else {
-            self.notice = Some((Instant::now(), UNAVAILABLE));
+            self.notify(ctx, UNAVAILABLE);
             return;
         };
         let (send, result) = mpsc::channel();
@@ -359,15 +369,15 @@ impl CopyImage {
                 }
                 pending.destination.publish(png)
             });
-            self.notice = Some((Instant::now(), published.err().unwrap_or("Image copied")));
+            self.notify(ctx, published.err().unwrap_or("Image copied"));
         }
-        if let Some((started, message)) = self.notice {
-            let remaining = Duration::from_secs(3).saturating_sub(started.elapsed());
-            if remaining.is_zero() {
+        if let Some((expires, message)) = self.notice {
+            let remaining = expires - ctx.input(|i| i.time);
+            if remaining <= 0. {
                 self.notice = None;
             } else {
                 status(ctx, message);
-                ctx.request_repaint_after(remaining);
+                ctx.request_repaint_after(Duration::from_secs_f64(remaining));
             }
         }
     }
@@ -527,12 +537,13 @@ mod tests {
 
     #[test]
     fn newer_window_and_text_copy_supersede_finished_but_unpublished_images() {
+        use crate::test_ui::TestContext;
         let _guard = COPY_TEST.lock().unwrap();
         let ctx = egui::Context::default();
         let session = Session::single_file("tests/images/red.png".into());
         let mut first = CopyImage::new(Budget::new(8 << 20));
         let mut second = CopyImage::new(Budget::new(8 << 20));
-        for copy in [&mut first, &mut second] {
+        let finish_image = |copy: &mut CopyImage| {
             copy.target(
                 &session,
                 Some((0, loading::SourceVersion::read(session.current()).unwrap())),
@@ -548,11 +559,43 @@ mod tests {
                 assert!(Instant::now() < deadline);
                 std::thread::yield_now();
             }
-        }
+        };
+        finish_image(&mut first);
+        finish_image(&mut second);
         first.poll(&ctx, Some(&session), false);
         assert!(first.copied.is_none());
-        copy_text(&ctx, "new path".into());
-        second.poll(&ctx, Some(&session), false);
+        let unrelated = ctx.test_pass(Default::default(), |ctx| {
+            copy_text(ctx, "email".into());
+            second.poll(ctx, Some(&session), false);
+        });
+        assert!(second.copied.is_none());
+        assert!(
+            !unrelated
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(_)))
+        );
+
+        finish_image(&mut second);
+        let output = ctx.test_pass(Default::default(), |ctx| {
+            second.copy_path(ctx, "/photo.png".into());
+            second.poll(ctx, Some(&session), false);
+        });
+        assert!(
+            output
+                .platform_output
+                .commands
+                .contains(&egui::OutputCommand::CopyText("/photo.png".into()))
+        );
+        let messages: Vec<_> = output
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some(t.galley.text()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(messages, ["Path copied"]);
         assert!(second.copied.is_none());
     }
 }
