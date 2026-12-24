@@ -178,6 +178,21 @@ for release-candidate results.
     stay available as new batches change their positions. Compare the
     final order with a launch that received all the same paths at once.
 
+## Gallery activation
+
+1. On macOS and Wayland, open two windows side by side. Highlight a cell
+   in one gallery and focus the other window. With click-to-focus, click
+   a different cell in the inactive gallery. The gallery should keep the
+   original highlight. Click again immediately and check the clicked image opens.
+2. Repeat with pointer-driven focus. Once the gallery has focus, a single
+   click should open the image. Record whether a quick entry and click
+   needs another click. Focus and press can arrive together or separately.
+3. Refocus the other window before each check. Try a right-click, a
+   [file drag](#drag-a-thumbnail-to-another-app), a scrollbar drag, and
+   window drags from a gap, the background and a cell with Command or Alt.
+   Each should work on the first press without opening a cell. After a
+   focus-only click, check that arrows and Enter still open the chosen image.
+
 ## Gallery preview handoff
 
 1. Open a slow, large portrait or landscape with `pview -g`. Wait for a
