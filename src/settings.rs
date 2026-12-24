@@ -32,7 +32,7 @@ pub struct Dialog {
     draft: Option<Draft>,
     error: Option<String>,
     category: Category,
-    previous_focus: Option<egui::Id>,
+    pub previous_focus: Option<egui::Id>,
 }
 
 impl Dialog {
@@ -73,9 +73,6 @@ impl Dialog {
             || (!response.any_popup_open
                 && (escape || (!dirty && response.backdrop_response.clicked())))
         {
-            if let Some(id) = self.previous_focus {
-                ctx.memory_mut(|m| m.request_focus(id));
-            }
             ctx.request_repaint();
             return saved.map_or(Outcome::Cancelled, Outcome::Saved);
         }
@@ -189,6 +186,7 @@ impl Dialog {
                 Ok(prefs) => saved = Some(prefs),
                 Err(error) => {
                     self.error = Some(match error.kind() {
+                        std::io::ErrorKind::InvalidData => "Check preferences.toml".into(),
                         std::io::ErrorKind::WouldBlock => "Busy. Retry Save.".into(),
                         std::io::ErrorKind::Other => error.to_string(),
                         _ => "Cannot save preferences.".into(),

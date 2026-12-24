@@ -136,8 +136,16 @@ impl Store {
     pub fn save_settings(&self, original: Settings, draft: Settings) -> io::Result<Settings> {
         let lock = self.lock_file()?;
         lock.try_lock().map_err(io::Error::from)?;
-        let mut doc = self.document()?;
-        let current = Self::parse(&doc)?.settings();
+        let mut doc = self.document().map_err(|error| {
+            if error.kind() == io::ErrorKind::Other {
+                io::Error::new(io::ErrorKind::InvalidData, error)
+            } else {
+                error
+            }
+        })?;
+        let current = Self::parse(&doc)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
+            .settings();
         fn conflicts<T: Eq>(before: T, now: T, edit: T) -> bool {
             before != edit && before != now && now != edit
         }

@@ -337,6 +337,7 @@ impl ViewerConfig {
             gallery: gallery::Gallery::new(self.store.clone(), self.budget.clone()),
             menu: Default::default(),
             settings: None,
+            restore_focus: None,
             copy: clipboard::CopyImage::new(self.budget.clone()),
             session: Ok(None),
             startup: None,
@@ -377,6 +378,7 @@ struct Viewer {
     tiling: hyprland::Tiling,
     menu: menu::Menu,
     settings: Option<settings::Dialog>,
+    restore_focus: Option<egui::Id>,
     session: Result<Option<session::Session>, loading::LoadError>,
     opening: opening::Opening,
     stdin: Option<path_stream::PathStream>,
@@ -483,7 +485,11 @@ impl Viewer {
         // Keep prompts and status text on black until an image is available.
         let painter = ctx.layer_painter(egui::LayerId::background());
         let base = painter.rect_filled(ctx.content_rect(), 0., Color32::BLACK);
-        if self.settings.is_none() && !self.menu.is_open() && settings::shortcut(ctx) {
+        if self.settings.is_none()
+            && !self.menu.is_open()
+            && !self.background.editing()
+            && settings::shortcut(ctx)
+        {
             self.settings = Some(settings::Dialog::open(ctx, self.store.as_ref()));
         }
         if self.settings.is_some() {
@@ -540,15 +546,18 @@ impl Viewer {
         self.background.interact(ctx);
         let menu_was_open = self.menu.is_open() || self.settings.is_some();
         if let Some(dialog) = &mut self.settings {
-            match dialog.show(ctx, self.store.as_ref()) {
-                settings::Outcome::Open => {}
-                settings::Outcome::Cancelled => self.settings = None,
-                settings::Outcome::Saved(prefs) => {
-                    self.settings = None;
+            let outcome = dialog.show(ctx, self.store.as_ref());
+            if !matches!(outcome, settings::Outcome::Open) {
+                self.restore_focus = dialog.previous_focus;
+                self.settings = None;
+                if let settings::Outcome::Saved(prefs) = outcome {
                     self.apply_settings(prefs);
                 }
             }
-            ctx.input_mut(|input| input.events.clear());
+            ctx.input_mut(|input| {
+                input.events.clear();
+                input.smooth_scroll_delta = egui::Vec2::ZERO;
+            });
         }
         let toggle_file_info = |visible: &mut bool| {
             *visible = !*visible;
@@ -670,6 +679,15 @@ impl Viewer {
                     self.settings = Some(settings::Dialog::open(ctx, self.store.as_ref()))
                 }
                 _ => {}
+            }
+        }
+        // egui blocks the underlying field until the last modal frame retires.
+        if let Some(id) = self.restore_focus {
+            if ctx.memory(|m| m.top_modal_layer().is_some()) {
+                ctx.request_repaint();
+            } else {
+                ctx.memory_mut(|m| m.request_focus(id));
+                self.restore_focus = None;
             }
         }
         self.gallery.search_input(

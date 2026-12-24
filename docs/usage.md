@@ -200,7 +200,7 @@ view when the result arrives. If you press Home while the sort is
 pending during discovery, the gallery follows the top instead. Choose
 **Original order** to cancel a pending sort and keep your scroll position.
 
-Only a menu choice made while browsing one directory changes
+A **Sort by** choice made while browsing one directory also changes
 `directory_sort`. It applies to future single-directory sessions,
 including recursive launches. Opening a selection or reading a pipe
 leaves this preference alone.
@@ -509,9 +509,33 @@ in [installation](install.md#path-fonts).
 
 ## Preferences
 
-To change image memory or prefetch settings, close PureViewer, create the parent
-directory if needed, and edit the UTF-8 `preferences.toml` file for your
-system.
+Right-click in the gallery, image view or empty window and choose
+**Settings…**. The shortcut is Command+, on macOS and Ctrl+, on Linux.
+Use Tab and Shift+Tab to move between controls.
+
+- **Loading → Load nearby images** can speed up navigation by reading images
+  ahead of time. This uses memory and can increase traffic on network drives.
+  Set **Forward** to 2 and **Backward** to 1 to request the next two images
+  and the previous one. The strip illustrates up to three on each side.
+  **Reset to 0** switches both directions off without changing the budget.
+- **Loading → Image memory (MiB)** sets the budget for the next process
+  launch. Windows in the same process share it. Separate launches have
+  independent budgets. Quit and reopen PureViewer to apply a change.
+- **Gallery** sets the preferred [thumbnail size](#thumbnail-gallery).
+- **Folders** sets the [sort order](#sort-a-collection) for the next single
+  folder. Your current collection keeps its order. An explicit `--sort`
+  still takes priority.
+
+Choose **Save** to apply the nearby counts and thumbnail size to this
+window. Other windows pick them up on focus. **Cancel**, × or Escape
+discards unsaved edits. Escape closes an open choice list first. Clicking
+outside leaves unsaved edits open. If saving fails, the dialog keeps your
+edits so you can retry.
+
+### Preferences file
+
+To edit the UTF-8 `preferences.toml` file directly, close PureViewer first.
+Create the parent directory if needed.
 
 | Platform | Path |
 | --- | --- |
@@ -530,7 +554,7 @@ integers with a default of zero. Prefetch decodes nearby images in directory or 
 navigation order, including wraparound. PureViewer may keep fewer than
 requested under memory pressure. Single-image mode always loads on demand.
 
-PureViewer reads preferences at launch. Invalid preferences cause a terminal
+PureViewer reads the file at launch. Invalid preferences cause a terminal
 error and restore the defaults for that launch. See [image memory and texture
 limits](technical-notes.md#image-memory-and-texture-limits) for what the
 budget covers.

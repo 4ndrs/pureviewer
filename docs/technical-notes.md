@@ -102,7 +102,8 @@ paste. Persistence after exit depends on a clipboard manager.
 The preferences store also validates `remember_recent_images` (defaults
 to `true`), [directory order](usage.md#sort-a-collection) and
 [thumbnail size](usage.md#thumbnail-gallery). Directory order and thumbnail
-size changes take effect immediately. Each window queues the latest value
+size changes made with the existing quick controls take effect immediately.
+Each window queues the latest value
 of each preference, including the gallery window size, while the file is
 locked. On close the viewer waits up to 150 ms per writer.
 A preference may remain unsaved if the lock or filesystem is still unavailable.
@@ -110,6 +111,14 @@ A preference may remain unsaved if the lock or filesystem is still unavailable.
 Store API writes take a lock in the preferences directory, validate the
 current preferences, and atomically replace the TOML file. Invalid preferences
 block API writes and history recording until corrected.
+
+[Settings](usage.md#preferences) reads the saved values on open and checks
+them again under the lock on Save. It writes changed fields together,
+preserving comments and unrelated edits. A busy lock or conflicting edit
+to the same field leaves the draft open. Changing nearby counts updates
+the decode queue for the current image and cancels obsolete requests.
+Windows reload these counts and the thumbnail size on focus. The image
+memory budget stays fixed for the lifetime of the process.
 
 The recent-image list is a separate local file. It stores absolute native
 path bytes and a generation used to reject records queued before clear or

@@ -28,6 +28,10 @@ impl Canvas {
         ctx.request_repaint();
     }
 
+    pub fn editing(&self) -> bool {
+        self.menu.is_some()
+    }
+
     pub fn dismiss(&mut self) {
         self.menu = None;
     }

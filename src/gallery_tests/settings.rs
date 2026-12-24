@@ -263,3 +263,121 @@ fn settings_apply_to_focused_and_new_windows_and_cancel_obsolete_neighbors() {
         }
     }
 }
+
+#[test]
+fn settings_returns_focus_to_gallery_search_and_consumes_dismissal_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    draw(key(Key::G, Modifiers::NONE));
+    draw(key(Key::Slash, Modifiers::NONE));
+    draw(vec![Event::Text("t".into())]);
+    draw(shortcut());
+    draw(vec![]);
+    let out = draw(vec![]);
+    draw(click(button_in_row(&out, "Forward", "+")));
+    let mut events = key(Key::Escape, Modifiers::NONE);
+    events.extend(key(Key::G, Modifiers::NONE));
+    events.push(Event::Text("q".into()));
+    events.push(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        source: egui::MouseWheelSource::Unknown,
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::COMMAND,
+        delta: vec2(0., 180.),
+    });
+    draw(events);
+    draw(vec![]);
+    let out = draw(vec![Event::Text("h".into())]);
+    assert!(ctx.egui_wants_keyboard_input());
+    label(&out, "th");
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 2);
+    assert_eq!(store.read().unwrap().prefetch_forward, 0);
+    assert_eq!(store.read().unwrap().thumbnail_size, 256);
+}
+
+#[test]
+fn settings_shortcut_leaves_the_custom_color_editor_in_charge() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
+    frame(&ctx, &mut v, LARGE, key(Key::G, Modifiers::NONE));
+    v.background.open(&ctx);
+    frame(&ctx, &mut v, LARGE, vec![]);
+    frame(&ctx, &mut v, LARGE, shortcut());
+    let out = frame(&ctx, &mut v, LARGE, vec![]);
+    label(&out, "Hex");
+    assert!(
+        !out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Settings"))
+    );
+}
+
+#[test]
+fn settings_escape_dismisses_dropdown_before_discarding_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    draw(key(Key::G, Modifiers::NONE));
+    draw(shortcut());
+    draw(vec![]);
+    let mut out = draw(vec![]);
+    draw(click(button_in_row(&out, "Forward", "+")));
+    for title in ["Gallery", "256 pt"] {
+        draw(click(label(&out, title).center()));
+        out = draw(vec![]);
+    }
+    label(&out, "128 pt");
+    draw(key(Key::Escape, Modifiers::NONE));
+    out = draw(vec![]);
+    label(&out, "Thumbnail size");
+    assert!(
+        !out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="128 pt"))
+    );
+    draw(key(Key::Escape, Modifiers::NONE));
+    out = draw(vec![]);
+    assert!(
+        !out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Settings"))
+    );
+    assert_eq!(store.read().unwrap().prefetch_forward, 0);
+}
+
+#[test]
+fn settings_keeps_draft_on_save_error_until_cancel_or_close() {
+    for cancel in ["Cancel", "×"] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let path = dir.path().join("preferences.toml");
+        let store = Store::new(path.clone());
+        let mut v = viewer(&ctx, Some(store));
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        draw(key(Key::G, Modifiers::NONE));
+        draw(shortcut());
+        draw(vec![]);
+        let mut out = draw(vec![]);
+        draw(click(button_in_row(&out, "Forward", "+")));
+        out = draw(vec![]);
+        std::fs::write(&path, "broken = [").unwrap();
+        draw(click(label(&out, "Save").center()));
+        out = draw(vec![]);
+        label(&out, "1 ahead · 0 behind");
+        label(&out, "Check preferences.toml");
+        draw(click(label(&out, cancel).center()));
+        out = draw(vec![]);
+        assert!(
+            !out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Settings"))
+        );
+        assert_eq!(std::fs::read_to_string(path).unwrap(), "broken = [");
+    }
+}

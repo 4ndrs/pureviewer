@@ -341,7 +341,8 @@ impl Menu {
         items.insert(before_about.unwrap_or(items.len()), settings);
         let refresh = (Entry::Run(Action::Refresh), "Refresh", "F5", false);
         match mode {
-            Mode::Empty | Mode::Collection(..) if can_refresh => items.push(refresh),
+            Mode::Empty if can_refresh => items.insert(0, refresh),
+            Mode::Collection(..) if can_refresh => items.push(refresh),
             Mode::Image(_) | Mode::Animated(..) if can_refresh => {
                 let about = items.len() - 2;
                 items.insert(about, refresh);
@@ -655,7 +656,7 @@ mod tests {
                 false,
                 &["Options", "Settings…", "|", "About PureViewer"],
             ),
-            (Mode::Empty, true, &["Settings…", "Refresh"]),
+            (Mode::Empty, true, &["Refresh", "Settings…"]),
             (
                 Mode::Collection(sort, false),
                 false,
