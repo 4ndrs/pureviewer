@@ -312,6 +312,30 @@ for release-candidate results.
     **Options → Show File Info**, restart with a folder and verify that
     the position returns after discovery.
 
+### New images in one folder
+
+1. On macOS and native Wayland, open an empty scratch folder with
+   `pview --sort newest`. Save an image there, then publish another by
+   renaming a hidden temporary file. Each thumbnail should appear once at
+   the top. Try a slow copy with a pause halfway through. Confirm the
+   completed thumbnail appears. Hidden files and nested images stay out.
+   With **Show File Info** on, check that a quick save updates the position
+   without a flash of **Sorting…**. If sorting a burst takes over 150 ms,
+   the count should replace the position until the grid catches up.
+2. Repeat with a large local collection. Scroll partway down, open the
+   context menu and save another image. The menu target should stay put.
+   Close it and check the same row and highlight remain in view. Repeat
+   during a cell press, a file drag and a scrollbar drag. Press Home and
+   check that the next new first image becomes highlighted.
+3. Open and zoom an image, then save another. Check the current image and
+   zoom stay put. Return to the gallery. Check Name, Oldest first, Original
+   and Shuffle with new files. Original and Shuffle keep earlier cells
+   in place. Drop a different folder during discovery and check subsequent
+   saves in the old folder leave the new gallery alone.
+4. On a mounted share record which same-client and remote-client writes
+   arrive, and verify that reopening shows missed images. See
+   [folder notification limits](technical-notes.md#folder-notifications).
+
 ### Gallery scrollbar
 
 1. Scroll by wheel and check the thin thumb fades after a few seconds.

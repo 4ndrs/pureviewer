@@ -500,6 +500,69 @@ fn pause_sort_reads(v: &mut Viewer) -> std::sync::mpsc::Sender<()> {
     release
 }
 
+fn live_date_gallery(
+    ctx: &egui::Context,
+) -> (
+    Viewer,
+    std::sync::mpsc::SyncSender<PathBuf>,
+    std::sync::mpsc::Sender<()>,
+) {
+    let mut v = viewer(ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::first_arrival(
+        "first.png".into(),
+        Sort::Newest,
+    )));
+    let send = v.opening.synthetic_arrivals();
+    let release = pause_sort_reads(&mut v);
+    gallery_frame_at(ctx, &mut v, Some(1.));
+    (v, send, release)
+}
+
+#[test]
+fn fast_arrivals_skip_sort_progress_and_leave_no_repaint_timer() {
+    use std::time::Duration;
+    let ctx = egui::Context::default();
+    let (mut v, send, release) = live_date_gallery(&ctx);
+    send.send("slow.png".into()).unwrap();
+    let first = gallery_frame_at(&ctx, &mut v, Some(2.));
+    assert!(!shows_position(&first, "Sorting… 1 / 2"));
+    release.send(()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let frame = gallery_frame_at(&ctx, &mut v, Some(2.050));
+        assert!(!shows_position(&frame, "Sorting… 1 / 2"));
+        if gallery_session(&v).len() == 2
+            && frame.viewport_output[&egui::ViewportId::ROOT].repaint_delay == Duration::MAX
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "gallery did not become idle");
+        std::thread::yield_now();
+    }
+}
+
+#[test]
+fn live_arrivals_keep_the_position_until_the_first_wait_reaches_150_ms() {
+    let ctx = egui::Context::default();
+    let (mut v, send, release) = live_date_gallery(&ctx);
+    v.show_file_info = true;
+    send.send("slow.png".into()).unwrap();
+    let frame = gallery_frame_at(&ctx, &mut v, Some(2.));
+    assert!(shows_position(&frame, "1 of 1"));
+    assert!(!shows_position(&frame, "Sorting… 1 / 2"));
+    send.send("another.png".into()).unwrap();
+    let frame = gallery_frame_at(&ctx, &mut v, Some(2.149));
+    assert!(shows_position(&frame, "1 of 1"));
+    assert!(!shows_position(&frame, "Sorting… 1 / 3"));
+    let frame = gallery_frame_at(&ctx, &mut v, Some(2.150));
+    assert!(shows_position(&frame, "Sorting… 1 / 3"));
+    assert!(!shows_position(&frame, "1 of 1"));
+    release.send(()).unwrap();
+    wait_for_cells(&ctx, &mut v, 3);
+    assert!(shows_position(&gallery_frame(&ctx, &mut v), "1 of 3"));
+}
+
 #[test]
 fn after_eof_the_gallery_shows_applied_sort_progress_then_restores_the_position() {
     use std::io::Write;

@@ -1,8 +1,10 @@
+use crate::watch::{Watch, WatchWorkers};
 use crate::{
     loading::LoadError,
     session::{DiscoveryProgress, OpenPaths, SelectionBatch, Session},
 };
 use eframe::egui;
+use pureviewer::discovery::Sort;
 use std::{
     path::PathBuf,
     sync::{
@@ -23,6 +25,8 @@ pub struct Update {
 
 enum Message {
     Folder,
+    Watch(Watch),
+    EmptyFolder(Sort),
     Batch(SelectionBatch),
     Done(Result<Option<Box<Session>>, LoadError>),
 }
@@ -39,10 +43,18 @@ impl Drop for Discovery {
     }
 }
 
+struct Arrivals {
+    watch: Watch,
+    waiting: Option<PathBuf>,
+    empty: Option<Sort>,
+}
+
 #[derive(Default)]
 pub struct Opening {
     store: Option<pureviewer::preferences::Store>,
     active: Vec<Discovery>,
+    arrivals: Option<Arrivals>,
+    watch_workers: WatchWorkers,
     latest: Option<OpenPaths>,
     buffered_images: Arc<AtomicUsize>,
     started_at: Option<Instant>,
@@ -59,6 +71,7 @@ impl Opening {
 
     pub fn submit(&mut self, paths: OpenPaths, ctx: &egui::Context) {
         self.started_at = Some(Instant::now());
+        self.arrivals = None;
         self.folder_since = None;
         for discovery in &self.active {
             discovery.cancelled.store(true, Ordering::Relaxed);
@@ -81,6 +94,9 @@ impl Opening {
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let repaint = crate::window::Repaint::current(ctx);
+        let watch_workers = self.watch_workers.clone();
+        let watch_root = paths.single_shallow_path().then(|| first.clone());
+        let watch_repaint = crate::window::Repaint::current(ctx);
         let store = self.store.clone();
         let buffered_images = self.buffered_images.clone();
         std::thread::spawn(move || {
@@ -89,17 +105,32 @@ impl Opening {
                     repaint.request();
                 }
             };
-            let opened = paths.discover(
+            let mut watching = false;
+            let mut watch_repaint = Some(watch_repaint);
+            let mut opened = paths.discover(
                 &worker_cancelled,
                 store.as_ref(),
                 Some(&mut |batch| send(Message::Batch(batch))),
                 |progress| match progress {
-                    DiscoveryProgress::Folder => send(Message::Folder),
+                    DiscoveryProgress::Folder => {
+                        send(Message::Folder);
+                        if let Some(root) = &watch_root
+                            && let Some(watch) =
+                                watch_workers.start(root, watch_repaint.take().unwrap())
+                        {
+                            watching = true;
+                            send(Message::Watch(watch));
+                        }
+                    }
+                    DiscoveryProgress::EmptyFolder(sort) => send(Message::EmptyFolder(sort)),
                     DiscoveryProgress::BufferedImage => {
                         buffered_images.fetch_add(1, Ordering::Relaxed);
                     }
                 },
             );
+            if watching && let Ok(Some(session)) = &mut opened {
+                session.enable_arrivals();
+            }
             send(Message::Done(opened.map(|s| s.map(Box::new))));
         });
         self.active.push(Discovery {
@@ -128,6 +159,20 @@ impl Opening {
             while received < limit && started.elapsed() < std::time::Duration::from_millis(1) {
                 match discovery.result.try_recv() {
                     Ok(Message::Folder) => update.folder |= !cancelled,
+                    Ok(Message::Watch(watch)) => {
+                        if !cancelled {
+                            self.arrivals = Some(Arrivals {
+                                watch,
+                                waiting: None,
+                                empty: None,
+                            });
+                        }
+                    }
+                    Ok(Message::EmptyFolder(sort)) => {
+                        if !cancelled && let Some(arrivals) = &mut self.arrivals {
+                            arrivals.empty = Some(sort);
+                        }
+                    }
                     Ok(Message::Batch(entries)) => {
                         let entries = entries.take();
                         received += entries.len();
@@ -136,6 +181,11 @@ impl Opening {
                                 current.append(entries);
                             } else {
                                 *current = entries.into_session();
+                                if self.arrivals.is_some()
+                                    && let Some(first) = current
+                                {
+                                    first.enable_arrivals();
+                                }
                             }
                             update.appended = true;
                         }
@@ -144,7 +194,12 @@ impl Opening {
                         if !cancelled {
                             match result {
                                 Ok(Some(complete)) => *session = Ok(Some(*complete)),
-                                Err(error) => *session = Err(error),
+                                Err(error) => {
+                                    if self.arrivals.as_ref().is_some_and(|a| a.empty.is_none()) {
+                                        self.arrivals = None;
+                                    }
+                                    *session = Err(error);
+                                }
                                 Ok(None) => {}
                             }
                             self.started_at = None;
@@ -153,6 +208,7 @@ impl Opening {
                     }
                     Err(TryRecvError::Disconnected) => {
                         if !cancelled {
+                            self.arrivals = None;
                             *session =
                                 Err(LoadError::new(&discovery.first, "Could not open selection"));
                             self.started_at = None;
@@ -170,6 +226,61 @@ impl Opening {
         }
         self.start_latest(ctx);
         update
+    }
+
+    #[cfg(test)]
+    pub fn synthetic_arrivals(&mut self) -> mpsc::SyncSender<PathBuf> {
+        let (watch, send) = Watch::synthetic();
+        self.arrivals = Some(Arrivals {
+            watch,
+            waiting: None,
+            empty: None,
+        });
+        send
+    }
+
+    // Wait for the walk to finish. Its batches have priority for Original
+    // order, and a path observed by both producers gets one occurrence.
+    pub fn receive_arrivals(
+        &mut self,
+        ctx: &egui::Context,
+        session: &mut Result<Option<Session>, LoadError>,
+        hold: bool,
+        mut received: impl FnMut((u64, usize)),
+    ) -> bool {
+        let Some(arrivals) = &mut self.arrivals else {
+            return false;
+        };
+        if self.started_at.is_some() {
+            return false;
+        }
+        let mut appended = false;
+        for _ in 0..128 {
+            let Some(path) = arrivals
+                .waiting
+                .take()
+                .or_else(|| arrivals.watch.try_recv())
+            else {
+                return appended;
+            };
+            if hold || matches!(session, Ok(Some(s)) if !s.accepts_arrivals()) {
+                arrivals.waiting = Some(path);
+                ctx.request_repaint_after(std::time::Duration::from_millis(80));
+                return appended;
+            }
+            if let Some(sort) = arrivals.empty.take() {
+                let first = Session::first_arrival(path, sort);
+                received(first.current_occurrence());
+                *session = Ok(Some(first));
+                appended = true;
+            } else if let Ok(Some(current)) = session {
+                let arrival = current.arrive(path);
+                received(arrival.occurrence);
+                appended |= arrival.added;
+            }
+        }
+        ctx.request_repaint();
+        appended
     }
 
     pub fn folder_since(&self) -> Option<f64> {
@@ -240,17 +351,23 @@ mod tests {
                 cancelled: Arc::new(AtomicBool::new(false)),
                 result,
             }],
+            started_at: Some(Instant::now()),
             ..Opening::default()
         };
+        let mut session = Ok(None);
+        let (watch, arrivals) = Watch::synthetic();
+        stalled.send(Message::Watch(watch)).unwrap();
+        opening.update(&ctx, &mut session);
+        arrivals.send("queued.png".into()).unwrap();
         let latest = OpenPaths::new(
             "local.png".into(),
             vec![],
             pureviewer::discovery::Depth::Shallow,
         );
         opening.submit(latest, &ctx);
+        assert!(arrivals.send("late.png".into()).is_err());
 
         let deadline = Instant::now() + Duration::from_secs(2);
-        let mut session = Ok(None);
         let opened = loop {
             opening.update(&ctx, &mut session);
             if opening.started_at().is_none() {
@@ -264,6 +381,10 @@ mod tests {
         };
         assert_eq!(opened.current(), std::path::Path::new("local.png"));
 
+        // A watch that only finishes registration after the replacement
+        // belongs to the superseded discovery as well.
+        let (late_watch, late_arrivals) = Watch::synthetic();
+        stalled.send(Message::Watch(late_watch)).unwrap();
         stalled
             .send(Message::Done(Ok(Some(Box::new(Session::single_file(
                 "stale.png".into(),
@@ -271,6 +392,7 @@ mod tests {
             .unwrap();
         let mut session = Ok(Some(opened));
         opening.update(&ctx, &mut session);
+        assert!(late_arrivals.send("stale.png".into()).is_err());
         assert_eq!(
             session.unwrap().unwrap().current(),
             std::path::Path::new("local.png")

@@ -253,6 +253,13 @@ impl Order {
         })
     }
 
+    pub fn append_shuffled(&mut self, source: usize) {
+        if self.sort == Sort::Shuffle {
+            self.positions.push(source);
+            self.sources.push(source);
+        }
+    }
+
     pub fn source(&self, index: usize) -> usize {
         self.sources.get(index).copied().unwrap_or(index)
     }
@@ -481,12 +488,13 @@ impl Session {
         hold: bool,
     ) -> bool {
         let visible = self.len();
+        let live = self.live_names.is_some() && self.sort() != Sort::Shuffle;
         let Some(pending) = &mut self.pending else {
             return false;
         };
         if let Some(feed) = &mut pending.feed {
             feed.push(&self.images);
-            if !discovering && feed.sent == self.images.len() {
+            if !discovering && !live && feed.sent == self.images.len() {
                 pending.feed = None;
                 if visible == self.images.len() && pending.sort == self.order.sort {
                     self.pending = None;
@@ -495,7 +503,11 @@ impl Session {
             }
         }
         if hold {
-            ctx.request_repaint_after(Duration::from_millis(80));
+            // A live feed stays open even when the displayed order is complete.
+            // The watcher will wake the viewer for the next arrival.
+            if !live || pending.sort != self.order.sort || visible < self.images.len() {
+                ctx.request_repaint_after(Duration::from_millis(80));
+            }
             return false;
         }
         let mut order = if pending.sort == Sort::Original {
@@ -524,7 +536,9 @@ impl Session {
                 ctx,
                 &self.images,
                 pending,
-                discovering || (visible < self.images.len() && pending.sort != Sort::Shuffle),
+                discovering
+                    || live
+                    || (visible < self.images.len() && pending.sort != Sort::Shuffle),
             );
             if let Some(feed) = &mut pending.feed {
                 feed.push(&self.images);
@@ -544,7 +558,8 @@ impl Session {
         if order.sort != self.order.sort || order.sort == Sort::Shuffle {
             self.order_id = NEXT_ORDER.fetch_add(1, Ordering::Relaxed);
         }
-        if order.sort == Sort::Original || !discovering && order.sources.len() == self.images.len()
+        if order.sort == Sort::Original
+            || !discovering && !live && order.sources.len() == self.images.len()
         {
             self.pending = None;
         }
