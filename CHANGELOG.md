@@ -4,6 +4,20 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.7.0]
+
+- Search the current gallery with `/`, **Command+F** on macOS or **Ctrl+F**
+  on Linux. Type part of a filename to see matches as you type. Use
+  **Path** to include folder names, **Match Case** to match capitalization
+  or **Type** to filter by file extension, even with no search text.
+- Press **Down** to focus the grid and **Enter** to open the highlighted
+  match. Use **Left** and **Right** to browse matches. Returning to the
+  gallery keeps your search. With menus closed, press **Escape** in the
+  gallery to clear all filters and close search.
+- Choose **Open Folder** in an empty window to browse a folder in the
+  same window using your saved sort order. Press **Command+Shift+O** on
+  macOS or **Ctrl+Shift+O** on Linux.
+
 ## [0.6.0]
 
 - If a replaced image still looks stale after Refresh, try **Hard Refresh**
