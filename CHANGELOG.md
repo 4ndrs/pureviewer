@@ -14,11 +14,12 @@ See the [installation guide](docs/install.md) for setup and build instructions.
   in non-recursive mode. A network share may still return stale data.
 - The gallery fits whole columns across the window as you resize it
   without changing your preferred thumbnail size.
-- Click a thumbnail in an inactive gallery to focus the window without
-  changing the selection. Click again to open the image.
+- A click that focuses the gallery usually leaves the selection in place.
+  Click again to open the thumbnail. If moving the pointer already
+  focused the gallery, one click still opens it.
 - **Path copied** briefly confirms when you copy a path from **File Info**,
   even if the image failed to open.
-- Menu separators now appear only between visible groups of commands.
+- The right-click menu now shows separators only between visible groups.
 
 ## [0.5.0]
 
