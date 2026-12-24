@@ -751,13 +751,18 @@ Use a disposable profile and a folder with enough images to scroll.
 2. Switch between Loading, Gallery and Folders at normal size and in a
    320 × 260 window at high display scale. Expect a fixed title above the
    controls, a sidebar or tabs, and a stationary footer. Scroll through
-   Loading. Only the current category should scroll.
+   Loading. Only the current category should scroll. Try 320 × 128, then
+   shrink further. Enlarge the window and confirm your draft is intact.
 3. Set Forward to 2 and Backward to 1. Check the strip and reset to zero.
    Try an invalid count and confirm Save stays disabled. Edit a valid count,
    click outside and expect the draft to remain. Open the Gallery size
    list and press Escape twice. The first press closes the list, the next
    discards the draft and returns focus. Verify no navigation, zoom,
-   window movement or change to fullscreen or search.
+   window movement or change to fullscreen or search. Repeat from the
+   context menu with search focused. In a zoomed image, open Settings
+   during a pan, release over the dialog and dismiss it. Wheel zoom should
+   use the latest pointer position and moving the pointer alone should
+   leave the image in place.
 4. Save a new thumbnail size, counts and default folder order. Check that
    the current image and gallery position stay anchored. Switch to another
    window, then open a new one. Check the updated preferences and the next

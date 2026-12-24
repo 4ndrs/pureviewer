@@ -511,7 +511,8 @@ in [installation](install.md#path-fonts).
 
 Right-click in the gallery, image view or empty window and choose
 **Settings…**. The shortcut is Command+, on macOS and Ctrl+, on Linux.
-Use Tab and Shift+Tab to move between controls.
+Use Tab and Shift+Tab to move between controls. If the window is too small
+for Settings, enlarge it to continue editing or press Escape to cancel.
 
 - **Loading → Load nearby images** can speed up navigation by reading images
   ahead of time. This uses memory and can increase traffic on network drives.

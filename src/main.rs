@@ -315,7 +315,7 @@ struct ViewerConfig {
 impl ViewerConfig {
     fn viewer(&self, ctx: &egui::Context, viewport: egui::ViewportId) -> Viewer {
         let mut prefetch = self.prefetch;
-        let (show_file_info, background, custom, gallery_size) = self
+        let (show_file_info, background, custom, gallery_size, directory_sort) = self
             .store
             .as_ref()
             .and_then(|store| store.read().ok())
@@ -326,6 +326,7 @@ impl ViewerConfig {
                     p.background,
                     p.background_color,
                     p.gallery_window_size,
+                    p.directory_sort,
                 )
             })
             .unwrap_or_default();
@@ -338,6 +339,7 @@ impl ViewerConfig {
             menu: Default::default(),
             settings: None,
             restore_focus: None,
+            preference_notice_until: 0.,
             copy: clipboard::CopyImage::new(self.budget.clone()),
             session: Ok(None),
             startup: None,
@@ -349,6 +351,7 @@ impl ViewerConfig {
             sort_workers: Default::default(),
             directory_sort: preference_writer::PreferenceWriter::new(
                 self.store.clone(),
+                directory_sort,
                 pureviewer::preferences::Store::try_set_directory_sort,
             ),
             show_file_info,
@@ -379,6 +382,7 @@ struct Viewer {
     menu: menu::Menu,
     settings: Option<settings::Dialog>,
     restore_focus: Option<egui::Id>,
+    preference_notice_until: f64,
     session: Result<Option<session::Session>, loading::LoadError>,
     opening: opening::Opening,
     stdin: Option<path_stream::PathStream>,
@@ -423,9 +427,50 @@ impl eframe::App for Viewer {
 }
 
 impl Viewer {
-    fn apply_settings(&mut self, prefs: pureviewer::preferences::Settings) {
+    fn apply_settings(
+        &mut self,
+        prefs: pureviewer::preferences::Settings,
+        pending: settings::Pending,
+    ) {
         self.prefetch = [prefs.backward, prefs.forward];
-        self.gallery.apply_thumbnail_size(prefs.thumbnail_size);
+        if !pending.thumbnail {
+            self.gallery.apply_thumbnail_size(prefs.thumbnail_size);
+        }
+        if !pending.sort {
+            self.directory_sort.observe(prefs.directory_sort);
+        }
+    }
+
+    fn sync_preferences(&mut self, ctx: &egui::Context) -> settings::Pending {
+        // Snapshot before reading. An in-flight writer can finish during the read.
+        let thumbnail = self.gallery.poll_thumbnail_size();
+        let sort = self.directory_sort.poll();
+        let conflict = thumbnail.conflict || sort.conflict;
+        let pending = settings::Pending {
+            thumbnail: thumbnail.pending,
+            sort: sort.pending,
+        };
+        let now = ctx.input(|i| i.time);
+        if conflict {
+            self.preference_notice_until = now + 3.;
+        }
+        if self.preference_notice_until > now {
+            placeholder::status(ctx, "Preferences changed elsewhere. Using saved defaults.");
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(
+                self.preference_notice_until - now,
+            ));
+        }
+        if pending.sort || pending.thumbnail {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        if (conflict || ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))))
+            && let Some(store) = &self.store
+            && let Ok(prefs) = store.read()
+        {
+            self.background.reload(&prefs);
+            self.apply_settings(prefs.settings(), pending);
+        }
+        pending
     }
 
     fn draw(&mut self, ui: &mut egui::Ui, frame: Option<&mut eframe::Frame>) {
@@ -536,22 +581,21 @@ impl Viewer {
             });
         });
         let previous_prefetch = self.prefetch;
-        if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true)))
-            && let Some(store) = &self.store
-            && let Ok(prefs) = store.read()
-        {
-            self.background.reload(&prefs);
-            self.apply_settings(prefs.settings());
-        }
+        let pending = self.sync_preferences(ctx);
         self.background.interact(ctx);
         let menu_was_open = self.menu.is_open() || self.settings.is_some();
         if let Some(dialog) = &mut self.settings {
-            let outcome = dialog.show(ctx, self.store.as_ref());
+            if let Ok(Some(session)) = &mut self.session {
+                session
+                    .view
+                    .suspend_pan(ctx.input(|i| i.pointer.latest_pos()));
+            }
+            let outcome = dialog.show(ctx, self.store.as_ref(), pending);
             if !matches!(outcome, settings::Outcome::Open) {
                 self.restore_focus = dialog.previous_focus;
                 self.settings = None;
                 if let settings::Outcome::Saved(prefs) = outcome {
-                    self.apply_settings(prefs);
+                    self.apply_settings(prefs, pending);
                 }
             }
             ctx.input_mut(|input| {
@@ -583,6 +627,7 @@ impl Viewer {
             self.copy.target(session, index, self.gallery.visible);
         }
         let mut chosen_sort = None;
+        let mut open_settings = false;
         let can_refresh = self.opening.can_refresh();
         if empty || (self.session.is_err() && can_refresh) {
             match self.menu.show_with_history(
@@ -594,9 +639,7 @@ impl Viewer {
                 self.background.settings(),
             ) {
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
-                Some(menu::Action::Settings) => {
-                    self.settings = Some(settings::Dialog::open(ctx, self.store.as_ref()))
-                }
+                Some(menu::Action::Settings) => open_settings = true,
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
                 Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
                 Some(menu::Action::About) => self.menu.open_about(ctx),
@@ -649,9 +692,7 @@ impl Viewer {
                     self.drops.as_ref(),
                 ),
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
-                Some(menu::Action::Settings) => {
-                    self.settings = Some(settings::Dialog::open(ctx, self.store.as_ref()))
-                }
+                Some(menu::Action::Settings) => open_settings = true,
                 None => session.handle_turns(ctx),
             }
         } else if let Ok(Some(session)) = &mut self.session
@@ -675,11 +716,14 @@ impl Viewer {
                 Some(menu::Action::Sort(sort)) => chosen_sort = Some(sort),
                 Some(menu::Action::Reshuffle) => session.request_sort(Sort::Shuffle),
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
-                Some(menu::Action::Settings) => {
-                    self.settings = Some(settings::Dialog::open(ctx, self.store.as_ref()))
-                }
+                Some(menu::Action::Settings) => open_settings = true,
                 _ => {}
             }
+        }
+        if open_settings {
+            let mut dialog = settings::Dialog::open(ctx, self.store.as_ref());
+            dialog.previous_focus = self.menu.previous_focus;
+            self.settings = Some(dialog);
         }
         // egui blocks the underlying field until the last modal frame retires.
         if let Some(id) = self.restore_focus {

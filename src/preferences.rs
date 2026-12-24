@@ -167,11 +167,8 @@ impl Store {
                 "Settings changed elsewhere. Reopen Settings to review.",
             ));
         }
-        let mut replace = |key: &str, mut value: toml_edit::Value| {
-            if let Some(old) = doc.get(key).and_then(toml_edit::Item::as_value) {
-                *value.decor_mut() = old.decor().clone();
-            }
-            doc[key] = toml_edit::Item::Value(value);
+        let mut replace = |key: &str, value: toml_edit::Value| {
+            Self::replace_value(&mut doc, key, value);
         };
         if draft.forward != original.forward {
             replace("prefetch_forward", (draft.forward as i64).into());
@@ -197,12 +194,53 @@ impl Store {
         self.save("directory_sort", toml_edit::value(sort.name()))
     }
 
-    pub fn try_set_directory_sort(&self, sort: Sort) -> io::Result<()> {
-        self.try_save("directory_sort", toml_edit::value(sort.name()))
+    pub fn try_set_directory_sort(&self, expected: Sort, sort: Sort) -> io::Result<Sort> {
+        self.try_set_if_unchanged(
+            expected,
+            sort,
+            |p| p.directory_sort,
+            "directory_sort",
+            sort.name().into(),
+        )
     }
 
-    pub fn try_set_thumbnail_size(&self, size: u32) -> io::Result<()> {
-        self.try_save("thumbnail_size", toml_edit::value(i64::from(size)))
+    pub fn try_set_thumbnail_size(&self, expected: u32, size: u32) -> io::Result<u32> {
+        self.try_set_if_unchanged(
+            expected,
+            size,
+            |p| p.thumbnail_size,
+            "thumbnail_size",
+            i64::from(size).into(),
+        )
+    }
+
+    /// Check only the queued field, under the same lock as Settings. Return the winning value.
+    fn try_set_if_unchanged<T: Eq>(
+        &self,
+        expected: T,
+        requested: T,
+        field: fn(&Preferences) -> T,
+        key: &str,
+        value: toml_edit::Value,
+    ) -> io::Result<T> {
+        let lock = self.lock_file()?;
+        lock.try_lock().map_err(io::Error::from)?;
+        let mut doc = self.document()?;
+        let current = field(&Self::parse(&doc)?);
+        if current != expected || current == requested {
+            return Ok(current);
+        }
+        Self::replace_value(&mut doc, key, value);
+        Self::parse(&doc)?;
+        self.write_document(&doc)?;
+        Ok(requested)
+    }
+
+    fn replace_value(doc: &mut toml_edit::DocumentMut, key: &str, mut value: toml_edit::Value) {
+        if let Some(old) = doc.get(key).and_then(toml_edit::Item::as_value) {
+            *value.decor_mut() = old.decor().clone();
+        }
+        doc[key] = toml_edit::Item::Value(value);
     }
 
     pub fn try_set_gallery_window_size(&self, size: [u32; 2]) -> io::Result<()> {

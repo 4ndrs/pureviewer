@@ -28,6 +28,7 @@ pub enum Mode {
 #[derive(Default)]
 pub struct Menu {
     position: Option<egui::Pos2>,
+    pub previous_focus: Option<egui::Id>,
     selected: usize,
     submenu: Option<Submenu>,
     option_selected: usize,
@@ -306,6 +307,10 @@ impl Menu {
             Submenu::Options => options,
         };
         if let Some(pos) = secondary_press(ctx) {
+            // Capture the active field before the menu disables the search bar.
+            if self.position.is_none() {
+                self.previous_focus = ctx.memory(|m| m.focused());
+            }
             // A secondary click can arrive before the window receives focus.
             if !ctx.input(|i| i.focused) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

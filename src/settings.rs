@@ -22,6 +22,12 @@ enum Category {
     Folders,
 }
 
+#[derive(Clone, Copy)]
+pub struct Pending {
+    pub thumbnail: bool,
+    pub sort: bool,
+}
+
 pub enum Outcome {
     Open,
     Cancelled,
@@ -49,20 +55,32 @@ impl Dialog {
         }
     }
 
-    pub fn show(&mut self, ctx: &Context, store: Option<&Store>) -> Outcome {
+    pub fn show(&mut self, ctx: &Context, store: Option<&Store>, pending: Pending) -> Outcome {
         let mut saved = None;
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
-        let size =
-            (ctx.content_rect().size() - vec2(36., 36.)).clamp(vec2(1., 1.), vec2(534., 484.));
+        let viewport = ctx.content_rect().size();
+        let too_small = viewport.x < 236. || viewport.y < 128.;
+        let short = viewport.y < 200. || too_small;
+        let margin = if short { 4 } else { 12 };
+        let inset = if short { 14. } else { 36. };
+        let size = (viewport - egui::Vec2::splat(inset)).clamp(vec2(1., 1.), vec2(534., 484.));
         let frame = egui::Frame::new()
-            .inner_margin(12)
+            .inner_margin(margin)
             .corner_radius(11)
             .fill(Color32::from_gray(32))
             .stroke((1., Color32::from_gray(70)));
         let response = egui::Modal::new(egui::Id::unique("Settings"))
             .frame(frame)
             .show(ctx, |ui| {
-                saved = self.contents(ui, size, store);
+                if too_small {
+                    ui.set_width(size.x.min(230.));
+                    ui.vertical_centered(|ui| {
+                        ui.label("Enlarge window for Settings");
+                        ui.weak("Esc to cancel");
+                    });
+                } else {
+                    saved = self.contents(ui, size, store, short, pending);
+                }
             });
         let dirty = self
             .draft
@@ -84,6 +102,8 @@ impl Dialog {
         ui: &mut Ui,
         size: egui::Vec2,
         store: Option<&Store>,
+        short: bool,
+        pending: Pending,
     ) -> Option<Settings> {
         let mut saved = None;
         ui.visuals_mut().widgets.noninteractive.fg_stroke.color = Color32::from_gray(215);
@@ -97,13 +117,16 @@ impl Dialog {
         ui.set_max_size(size);
         let area = ui.min_rect();
         let compact = size.x < 480. || size.y < 190.;
-        let title = Rect::from_min_size(area.min, vec2(area.width(), 26.));
+        let control = if short { 20. } else { 26. };
+        let gap = if short { 4. } else { 10. };
+        let row = control + gap;
+        let title = Rect::from_min_size(area.min, vec2(area.width(), control));
         let mut header = region(ui, title, Layout::left_to_right(Align::Center));
         header.heading(egui::RichText::new("Settings").strong());
         header.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
                 .add_sized(
-                    [26., 26.],
+                    [control, control],
                     egui::Button::new(egui::RichText::new("×").size(18.)).frame(false),
                 )
                 .clicked()
@@ -111,15 +134,15 @@ impl Dialog {
                 ui.close();
             }
         });
-        let body = Rect::from_min_max(area.min + vec2(0., 36.), area.max - vec2(0., 38.));
+        let body = Rect::from_min_max(area.min + vec2(0., row), area.max - vec2(0., row + 2.));
         let (nav, content) = if compact {
-            let (top, bottom) = body.split_top_bottom_at_y(body.top() + 27.);
-            (top, bottom.shrink2(vec2(0., 6.)))
+            let (top, bottom) = body.split_top_bottom_at_y(body.top() + control + 1.);
+            (top, bottom.shrink2(vec2(0., gap * 0.6)))
         } else {
             let (left, right) = body.split_left_right_at_x(body.left() + 119.);
             (left, right.shrink2(vec2(10., 0.)))
         };
-        for y in [body.top() - 5., body.bottom() + 5.] {
+        for y in [body.top() - gap / 2., body.bottom() + gap / 2.] {
             ui.painter()
                 .hline(area.x_range(), y, (1., Color32::from_gray(60)));
         }
@@ -145,7 +168,7 @@ impl Dialog {
         ] {
             if tabs
                 .add_sized(
-                    [width, 26.],
+                    [width, control],
                     egui::Button::new(title).selected(category == self.category),
                 )
                 .clicked()
@@ -168,7 +191,10 @@ impl Dialog {
                     );
                 }
             });
-        let footer = Rect::from_min_max(egui::pos2(area.left(), area.bottom() - 28.), area.max);
+        let footer = Rect::from_min_max(
+            egui::pos2(area.left(), area.bottom() - control - 2.),
+            area.max,
+        );
         let mut actions = region(ui, footer, Layout::right_to_left(Align::Center));
         let edits = self
             .draft
@@ -177,12 +203,20 @@ impl Dialog {
         if actions
             .add_enabled(
                 edits.is_some(),
-                egui::Button::new("Save").min_size(vec2(65., 28.)),
+                egui::Button::new("Save").min_size(vec2(65., control + 2.)),
             )
             .clicked()
             && let (Some(store), Some(draft), Some(edits)) = (store, &self.draft, edits)
         {
-            match store.save_settings(draft.original, edits) {
+            let saving_queued_field = pending.thumbnail
+                && edits.thumbnail_size != draft.original.thumbnail_size
+                || pending.sort && edits.directory_sort != draft.original.directory_sort;
+            let result = if saving_queued_field {
+                Err(std::io::ErrorKind::WouldBlock.into())
+            } else {
+                store.save_settings(draft.original, edits)
+            };
+            match result {
                 Ok(prefs) => saved = Some(prefs),
                 Err(error) => {
                     self.error = Some(match error.kind() {
@@ -195,7 +229,7 @@ impl Dialog {
             }
         }
         if actions
-            .add_sized([65., 28.], egui::Button::new("Cancel"))
+            .add_sized([65., control + 2.], egui::Button::new("Cancel"))
             .clicked()
         {
             ui.close();

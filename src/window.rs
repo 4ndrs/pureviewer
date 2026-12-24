@@ -34,7 +34,9 @@ impl GallerySize {
     pub fn new(preferred: Option<[u32; 2]>, store: Option<Store>) -> Self {
         Self {
             preferred,
-            writer: PreferenceWriter::new(store, Store::try_set_gallery_window_size),
+            writer: PreferenceWriter::new(store, preferred.unwrap_or_default(), |s, _, value| {
+                s.try_set_gallery_window_size(value).map(|()| value)
+            }),
             previous: None,
         }
     }

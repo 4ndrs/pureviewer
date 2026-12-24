@@ -8,33 +8,64 @@ use std::{
     time::Duration,
 };
 
+pub struct Status {
+    pub pending: bool,
+    pub conflict: bool,
+}
+
+struct Queue<T> {
+    saved: T,
+    latest: Option<T>,
+    conflict: bool,
+}
+
 /// A window keeps only the latest pending choice while another process
 /// holds the preferences lock. Replacing a session never joins the writer.
 pub struct PreferenceWriter<T> {
     store: Option<Store>,
-    write: fn(&Store, T) -> std::io::Result<()>,
-    latest: Arc<Mutex<Option<T>>>,
+    write: fn(&Store, T, T) -> std::io::Result<T>,
+    queue: Arc<Mutex<Queue<T>>>,
     notify: Option<mpsc::SyncSender<()>>,
     done: Option<mpsc::Receiver<()>>,
     cancelled: Arc<AtomicBool>,
 }
 
-impl<T: Copy + Send + 'static> PreferenceWriter<T> {
-    pub fn new(store: Option<Store>, write: fn(&Store, T) -> std::io::Result<()>) -> Self {
+impl<T: Copy + Eq + Send + 'static> PreferenceWriter<T> {
+    pub fn new(
+        store: Option<Store>,
+        saved: T,
+        write: fn(&Store, T, T) -> std::io::Result<T>,
+    ) -> Self {
         Self {
             store,
             write,
-            latest: Arc::default(),
+            queue: Arc::new(Mutex::new(Queue {
+                saved,
+                latest: None,
+                conflict: false,
+            })),
             notify: None,
             done: None,
             cancelled: Arc::default(),
         }
     }
 
+    pub fn poll(&mut self) -> Status {
+        let mut queue = self.queue.lock().unwrap();
+        Status {
+            pending: queue.latest.is_some(),
+            conflict: std::mem::take(&mut queue.conflict),
+        }
+    }
+
+    pub fn observe(&mut self, value: T) {
+        self.queue.lock().unwrap().saved = value;
+    }
+
     pub fn save(&mut self, value: T) {
         if let Some(store) = self.store.take() {
             let (notify, requests) = mpsc::sync_channel(1);
-            let latest = self.latest.clone();
+            let queue = self.queue.clone();
             let write = self.write;
             self.notify = Some(notify);
             let (finished, done) = mpsc::channel();
@@ -47,20 +78,37 @@ impl<T: Copy + Send + 'static> PreferenceWriter<T> {
                             return;
                         }
                         // Release the queue lock before touching the filesystem.
-                        let Some(value) = latest.lock().unwrap().take() else {
-                            break;
+                        let (before, value) = {
+                            let queued = queue.lock().unwrap();
+                            let Some(value) = queued.latest else {
+                                break;
+                            };
+                            (queued.saved, value)
                         };
-                        match write(&store, value) {
+                        let result = match write(&store, before, value) {
+                            Ok(saved) => Some(saved),
                             Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                                // A more recent request takes precedence on retry.
-                                latest.lock().unwrap().get_or_insert(value);
                                 std::thread::sleep(Duration::from_millis(10));
+                                continue;
                             }
                             Err(error) => {
                                 eprintln!("Cannot save PureViewer preference: {error}");
+                                None
+                            }
+                        };
+                        let mut queued = queue.lock().unwrap();
+                        if let Some(saved) = result {
+                            // A second quick change must expect the first one's committed value.
+                            queued.saved = saved;
+                            if saved != value && queued.latest != Some(saved) {
+                                queued.conflict = true;
+                                queued.latest = None;
                                 break;
                             }
-                            Ok(()) => break,
+                        }
+                        if queued.latest == Some(value) {
+                            queued.latest = None;
+                            break;
                         }
                     }
                 }
@@ -68,7 +116,7 @@ impl<T: Copy + Send + 'static> PreferenceWriter<T> {
             });
         }
         if let Some(notify) = &self.notify {
-            *self.latest.lock().unwrap() = Some(value);
+            self.queue.lock().unwrap().latest = Some(value);
             let _ = notify.try_send(());
         }
     }
