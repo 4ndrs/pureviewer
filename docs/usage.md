@@ -247,9 +247,9 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   including animation, even if another cell has the outline. PureViewer
   offers one file for copying and leaves the grid and selection in place.
   The destination decides whether it can read or upload the file.
-  On macOS, the picture under the pointer comes from the cached thumbnail
-  when available. Dropping back into the same viewer leaves the grid open.
-  You can cancel with Escape where supported.
+  On macOS and native Wayland, a preview of the pressed thumbnail
+  follows the pointer when the thumbnail is ready. Dropping back into the
+  same viewer leaves the grid open. You can cancel with Escape where supported.
 - Left-drag empty space around, between or below thumbnails to move the
   gallery window. To start over a thumbnail, hold
   Command on macOS or Alt on Linux while starting the drag.

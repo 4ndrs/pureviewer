@@ -11,7 +11,7 @@ pub struct Source {
     pub offered: Vec<PathBuf>,
     #[cfg(test)]
     pub accept: bool,
-    #[cfg(all(test, target_os = "macos"))]
+    #[cfg(test)]
     pub preview: Option<egui::ColorImage>,
 }
 
@@ -68,12 +68,7 @@ impl Source {
         })
     }
 
-    pub fn start(
-        &mut self,
-        ctx: &egui::Context,
-        file: File,
-        #[cfg(target_os = "macos")] preview: Option<&egui::ColorImage>,
-    ) {
+    pub fn start(&mut self, ctx: &egui::Context, file: File, preview: Option<&egui::ColorImage>) {
         let Ok(path) = std::path::absolute(file.path) else {
             return;
         };
@@ -85,7 +80,7 @@ impl Source {
         {
             return;
         }
-        #[cfg(all(test, target_os = "macos"))]
+        #[cfg(test)]
         {
             self.preview = preview.cloned();
         }
@@ -95,7 +90,7 @@ impl Source {
         let started = self
             .wayland
             .as_mut()
-            .is_some_and(|drag| drag.start(file.token, &path));
+            .is_some_and(|drag| drag.start(file.token, &path, preview));
         #[cfg(target_os = "macos")]
         let started = if !cfg!(test) {
             use std::{ffi::CString, os::unix::ffi::OsStrExt};
