@@ -82,9 +82,13 @@ use snapshots of the directories they expand.
 
 Press **F5** or choose **Refresh** from the right-click menu in the
 gallery or image view to check explicitly opened shallow folders for
-missed changes. The action is also available for empty and unavailable
-folders. The check runs in the background. You can keep browsing the
-last usable grid, and the same occurrence stays selected if it survives.
+missed changes. This includes empty folders and folders that become
+unavailable after opening. A path already missing when opened is
+handled as an unavailable input.
+
+The check runs in the background. You can keep browsing the last
+usable grid. A surviving occurrence stays highlighted unless the
+[gallery is following the top](#thumbnail-gallery).
 
 If **Folder unavailable. Refresh to retry.** appears, restore access and
 try Refresh again. PureViewer can also recover automatically when it
@@ -252,8 +256,9 @@ until the count appears.
 
 In **Name**, **Newest first**, and **Oldest first**, the gallery follows
 the top during discovery and as new images arrive. The first cell stays
-highlighted until you scroll, navigate or open an image. Press Home to
-follow the top again. Later sorted batches preserve your
+highlighted until you scroll, navigate, open an image or change the
+sort. Scrolling stops following even at the top. Hovering keeps the
+current behavior. Press Home to follow the top again. Later sorted batches preserve your
 place and the selected occurrence, including repeated paths. The grid
 holds steady during a press, while a context menu is open, or while you
 drag the scrollbar or a file. An open image stays selected as the order

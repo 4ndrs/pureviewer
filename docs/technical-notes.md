@@ -511,9 +511,17 @@ discards its outstanding refresh work.
 
 Manual Refresh also works when native watches are unavailable. It
 compares the explicit shallow roots with the session off-thread and
-applies changes using the live ordering and identity rules. If a
-root cannot be read, it keeps its last usable entries and the viewer
-offers a retry. There are no periodic scans or scans on window focus.
+applies changes using the live ordering and identity rules. When
+sorting by date, Refresh may also compare modification times across
+the directory in the background. If a root cannot be read, it keeps
+its last usable entries and the viewer offers a retry.
+
+If a folder path now resolves to a different device, Refresh treats it
+as unavailable. This keeps the previous entries when a mount disappears
+and reveals the local mountpoint underneath. Reopen the folder to adopt
+an intended mount with a different device ID.
+
+There are no periodic scans or scans on window focus.
 Native notifications can omit changes silently, especially writes
 from another client on a network share. Use
 [Refresh](usage.md#open-files-and-directories) for these missed changes.

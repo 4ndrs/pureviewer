@@ -545,7 +545,7 @@ impl WatchWorkers {
     }
 }
 
-fn directory_identity(path: &Path) -> Option<(u64, u64)> {
+pub fn directory_identity(path: &Path) -> Option<(u64, u64)> {
     let metadata = path.metadata().ok()?;
     metadata
         .is_dir()

@@ -46,6 +46,7 @@ pub struct KnownImage {
 
 #[derive(Debug, Default, PartialEq)]
 pub struct RootSet {
+    pub(crate) devices: HashMap<PathBuf, u64>,
     folders: BTreeMap<usize, PathBuf>,
     by_parent: HashMap<PathBuf, Vec<usize>>,
     base: PathBuf,
@@ -58,6 +59,7 @@ impl RootSet {
             by_parent.entry(root.clone()).or_default().push(segment);
         }
         Self {
+            devices: HashMap::new(),
             folders,
             by_parent,
             base,
@@ -392,9 +394,13 @@ impl OpenPaths {
             .enumerate();
         while let Some((index, path)) = inputs.next() {
             check_discovery(path, cancelled)?;
+            let identity = roots
+                .is_none()
+                .then(|| crate::watch::directory_identity(path))
+                .flatten();
             let directory = roots
                 .as_ref()
-                .map_or_else(|| path.is_dir(), |r| r.folders.contains_key(&index));
+                .map_or(identity.is_some(), |r| r.folders.contains_key(&index));
             if directory && !selection {
                 progress(DiscoveryProgress::Folder);
                 entries.directory = true;
@@ -408,21 +414,24 @@ impl OpenPaths {
                 // Register as a set before the first enumeration. Leading file
                 // arguments have already been published in streaming modes.
                 let mut folders = BTreeMap::from([(index, path.clone())]);
-                let mut seen = HashSet::from([path]);
+                // Remember the original device even without native notifications.
+                let mut devices = HashMap::from([(path.clone(), identity.unwrap().0)]);
                 for (i, candidate) in inputs.clone() {
                     check_discovery(candidate, cancelled)?;
-                    if seen.contains(candidate) {
+                    if devices.contains_key(candidate) {
                         repeated.insert(candidate.clone(), None);
                         folders.insert(i, candidate.clone());
-                    } else if candidate.is_dir() {
-                        seen.insert(candidate);
+                    } else if let Some((device, _)) = crate::watch::directory_identity(candidate) {
+                        devices.insert(candidate.clone(), device);
                         folders.insert(i, candidate.clone());
                     }
                 }
                 // Capture the working directory on the discovery thread.
                 // Joining inputs to it preserves '..' without following symlinks.
                 let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-                let folders = Arc::new(RootSet::new(folders, base));
+                let mut set = RootSet::new(folders, base);
+                set.devices = devices;
+                let folders = Arc::new(set);
                 progress(DiscoveryProgress::Watch(folders.clone()));
                 roots = Some(folders);
             }
@@ -480,7 +489,14 @@ impl OpenPaths {
                     selection,
                     cancelled,
                     add,
-                )?;
+                )
+                .inspect_err(|_| {
+                    // A shallow directory can disappear between classification
+                    // and read_dir. Keep the known root available for retry.
+                    if roots.is_some() && !selection && !cancelled.load(Ordering::Relaxed) {
+                        progress(DiscoveryProgress::EmptyFolder(sort));
+                    }
+                })?;
             } else {
                 add((path.clone(), None));
             }
@@ -755,6 +771,19 @@ impl Session {
     pub fn remove(&mut self, path: &Path) -> Option<Removal> {
         let source = self.take_folder_source(path)?;
         Some(self.remove_source(path, source))
+    }
+
+    pub fn has_directory_errors(&self) -> bool {
+        !self.unreadable_directories.is_empty()
+    }
+
+    pub fn retire_directory_error(&mut self, root: &Path) -> Option<Removal> {
+        let index = self
+            .unreadable_directories
+            .iter()
+            .position(|(source, _)| self.images[*source] == root)?;
+        let (source, _) = self.unreadable_directories.remove(index);
+        Some(self.remove_source(root, source))
     }
 
     fn remove_source(&mut self, path: &Path, source: usize) -> Removal {

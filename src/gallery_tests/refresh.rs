@@ -236,3 +236,56 @@ fn switching_folders_discards_refresh_results_held_for_the_open_menu() {
     assert!(!shows(&frame, "Refresh"));
     assert_eq!(v.session.unwrap().unwrap().current(), replacement);
 }
+
+#[test]
+fn overlapping_refreshes_keep_a_large_gallery_stable_under_the_menu_and_include_a_late_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("source.png");
+    std::fs::copy("tests/images/red.png", &source).unwrap();
+    let save = |n| std::fs::hard_link(&source, dir.path().join(format!("{n}.png"))).unwrap();
+    for n in 0..4096 {
+        save(n);
+    }
+    let ctx = egui::Context::default();
+    let mut v = silent_gallery(&ctx, dir.path());
+    v.show_file_info = true;
+    let size = egui::vec2(512., 256.);
+    assert!(shows(&draw_at(&ctx, &mut v, &[], size), "1 of 4,097"));
+    for n in 4096..4696 {
+        save(n);
+    }
+    draw(&ctx, &mut v, &[Key::F5, Key::End]);
+    context_menu(&ctx, &mut v);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let frame = draw_at(&ctx, &mut v, &[], size);
+        assert!(shows(&frame, "Refresh"));
+        let session = v.session.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!((session.index(), session.len()), (4096, 4097));
+        if shows(&frame, "Refreshing…") {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    draw(&ctx, &mut v, &[Key::Escape]);
+    while v.session.as_ref().unwrap().as_ref().unwrap().len() == 4097 {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    // The first listing is complete, but more of its results are still queued.
+    assert!(v.session.as_ref().unwrap().as_ref().unwrap().len() < 4697);
+    save(4696);
+    draw(&ctx, &mut v, &[Key::F5, Key::Home]);
+    while !shows(&draw_at(&ctx, &mut v, &[], size), "1 of 4,698") {
+        assert!(Instant::now() < deadline, "late save missing after refresh");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    draw(&ctx, &mut v, &[Key::End]);
+    assert_eq!(
+        v.session.unwrap().unwrap().current(),
+        dir.path().join("4696.png")
+    );
+}

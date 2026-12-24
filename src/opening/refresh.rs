@@ -1,10 +1,10 @@
 use super::*;
 use crate::loading::SourceVersion;
 use crate::session::KnownImage;
+use crate::watch::directory_identity;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     ffi::OsString,
-    os::unix::fs::MetadataExt,
     path::Path,
 };
 
@@ -57,38 +57,81 @@ impl Drop for Slot {
 }
 
 enum Output {
-    Watch(Watch),
     Changes(Vec<Change>),
-    Done(u64),
+    Done { uncovered: bool },
 }
 
 #[derive(Default)]
 pub(super) struct Recovery {
+    #[cfg(test)]
+    pub delay: Option<mpsc::Receiver<Watch>>,
     pub replacement: Option<Watch>,
-    devices: HashMap<PathBuf, u64>,
     pub attempts: usize,
+}
+
+pub(super) fn same_devices(roots: &Roots, watch: &Watch) -> bool {
+    let registration = watch.registration();
+    roots.devices.iter().all(|(path, expected)| {
+        registration
+            .device(path)
+            .is_none_or(|device| device == *expected)
+    })
 }
 
 struct Registration {
     roots: Roots,
     previous: crate::watch::Registration,
     workers: WatchWorkers,
-    replacing: AtomicBool,
+    pending: Option<mpsc::Receiver<Option<Watch>>>,
+    catch_up: Vec<PathBuf>,
+    installed: bool,
+    attempted: bool,
 }
 
 impl Registration {
+    // Installing one native stream can touch every mount. It has its own
+    // bounded WatchWorkers slots, independent of the listing workers.
     fn restore(
-        &self,
-        root: &PathBuf,
-        repaint: crate::window::Repaint,
-        cancelled: &AtomicBool,
-    ) -> Option<Watch> {
-        if self.previous.covers(std::slice::from_ref(root))
-            || self.replacing.swap(true, Ordering::Relaxed)
-        {
-            return None;
+        &mut self,
+        ctx: &egui::Context,
+        cancelled: &Arc<AtomicBool>,
+        recovery: &mut Recovery,
+    ) {
+        if self.attempted || recovery.attempts >= 2 {
+            return;
         }
-        self.workers.start(&self.roots.paths(), repaint, cancelled)
+        self.attempted = true;
+        let (send, receive) = mpsc::channel();
+        self.pending = Some(receive);
+        #[cfg(test)]
+        let delay = recovery.delay.take();
+        let registered = crate::window::Repaint::current(ctx);
+        let changes = crate::window::Repaint::current(ctx);
+        let workers = self.workers.clone();
+        let roots = self.roots.clone();
+        let cancelled = cancelled.clone();
+        let _ = std::thread::Builder::new().spawn(move || {
+            let register = || {
+                #[cfg(test)]
+                if let Some(wait) = delay {
+                    return wait.recv().ok();
+                }
+                // A healthy sibling may trigger registration while another
+                // mount has exposed a local directory at the same path.
+                let mut paths = roots.paths();
+                paths.retain(|root| {
+                    !cancelled.load(Ordering::Relaxed)
+                        && roots.devices.get(root).is_none_or(|&expected| {
+                            directory_identity(root).is_some_and(|(device, _)| device == expected)
+                        })
+                });
+                workers
+                    .start(&paths, changes, &cancelled)
+                    .filter(|watch| same_devices(&roots, watch))
+            };
+            let _ = send.send(register());
+            registered.request();
+        });
     }
 }
 
@@ -120,13 +163,14 @@ impl Job {
 }
 
 pub(super) struct Run {
-    registration: Arc<Registration>,
+    registration: Registration,
     cached: Arc<Cached>,
     pub started: Instant,
     todo: Vec<PathBuf>,
     jobs: Vec<Job>,
     cancelled: Arc<AtomicBool>,
     ready: VecDeque<Change>,
+    pub recovered: Option<PathBuf>,
     touched: HashSet<PathBuf>,
 }
 
@@ -145,18 +189,22 @@ impl Run {
     ) -> Self {
         let roots = &arrivals.roots;
         Self {
-            registration: Arc::new(Registration {
+            registration: Registration {
                 roots: roots.clone(),
                 previous: arrivals.watch.registration(),
                 workers,
-                replacing: AtomicBool::new(arrivals.recovery.attempts >= 2),
-            }),
+                pending: None,
+                catch_up: Vec::new(),
+                installed: false,
+                attempted: false,
+            },
             cached: Arc::new(cached),
             started,
             todo: roots.paths(),
             jobs: Vec::new(),
             cancelled: Arc::default(),
             ready: VecDeque::new(),
+            recovered: None,
             touched: HashSet::new(),
         }
     }
@@ -169,6 +217,20 @@ impl Run {
         failed: &mut bool,
         recovery: &mut Recovery,
     ) -> bool {
+        if let Some(pending) = &self.registration.pending {
+            match pending.try_recv() {
+                Ok(Some(watch)) => {
+                    self.registration.pending = None;
+                    self.registration.installed = true;
+                    recovery.replacement = Some(watch);
+                    // Cover saves between the first listing and installation.
+                    self.todo.append(&mut self.registration.catch_up);
+                    ctx.request_repaint();
+                }
+                Ok(None) | Err(TryRecvError::Disconnected) => self.registration.pending = None,
+                Err(TryRecvError::Empty) => {}
+            }
+        }
         while self.jobs.len() < MAX_ACTIVE && !self.todo.is_empty() {
             if slots
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
@@ -194,32 +256,29 @@ impl Run {
             });
             let cancelled = self.cancelled.clone();
             let cached = self.cached.clone();
-            let registration = self.registration.clone();
-            let repaint = crate::window::Repaint::current(ctx);
-            let device = recovery
+            let previous = self.registration.previous.clone();
+            let installed = self.registration.installed;
+            let device = self
+                .registration
+                .roots
                 .devices
                 .get(&root)
                 .copied()
-                .or_else(|| registration.previous.device(&root));
-            if let Some(device) = device {
-                recovery.devices.insert(root.clone(), device);
-            }
+                .or_else(|| previous.device(&root));
             let _ = std::thread::Builder::new().spawn(move || {
-                let Some(before) = identity(&root) else {
+                // Close the channel before the slot wakes the UI on failure.
+                let (output, slot) = &(output, slot);
+                let Some(before) = directory_identity(&root) else {
                     return;
                 };
-                let watch = registration.restore(&root, repaint, &cancelled);
-                let Some(changes) =
-                    reconcile(&root, &cancelled, input, &slot, &cached, before, device)
+                if device.is_some_and(|old| old != before.0) {
+                    return;
+                }
+                let uncovered = !installed && !previous.covers(std::slice::from_ref(&root));
+                let Some(changes) = reconcile(&root, &cancelled, input, slot, &cached, before)
                 else {
                     return;
                 };
-                if let Some(watch) = watch {
-                    if output.send(Output::Watch(watch)).is_err() {
-                        return;
-                    }
-                    slot.repaint.request();
-                }
                 let mut changes = changes.into_iter();
                 while changes.len() != 0 {
                     let page = changes.by_ref().take(CHANGE_LIMIT).collect();
@@ -228,12 +287,13 @@ impl Run {
                     }
                     slot.repaint.request();
                 }
-                let _ = output.send(Output::Done(before.0));
+                let _ = output.send(Output::Done { uncovered });
             });
         }
         self.jobs.retain_mut(|job| {
             job.feed(session);
-            if !self.ready.is_empty() || recovery.replacement.is_some() {
+            if !self.ready.is_empty() || self.recovered.is_some() || recovery.replacement.is_some()
+            {
                 return true;
             }
             match job.output.try_recv() {
@@ -242,13 +302,18 @@ impl Run {
                     ctx.request_repaint();
                     true
                 }
-                Ok(Output::Watch(watch)) => {
-                    recovery.replacement = Some(watch);
-                    ctx.request_repaint();
-                    true
-                }
-                Ok(Output::Done(device)) => {
-                    recovery.devices.insert(job.root.clone(), device);
+                Ok(Output::Done { uncovered }) => {
+                    if session.is_none_or(Session::has_directory_errors) {
+                        self.recovered = Some(job.root.clone());
+                    }
+                    if uncovered {
+                        if self.registration.installed {
+                            self.todo.push(job.root.clone());
+                        } else {
+                            self.registration.catch_up.push(job.root.clone());
+                            self.registration.restore(ctx, &self.cancelled, recovery);
+                        }
+                    }
                     false
                 }
                 Err(TryRecvError::Disconnected) => {
@@ -264,7 +329,12 @@ impl Run {
         {
             ctx.request_repaint();
         }
-        self.jobs.is_empty() && self.todo.is_empty() && self.ready.is_empty()
+        self.jobs.is_empty()
+            && self.todo.is_empty()
+            && self.ready.is_empty()
+            && self.registration.pending.is_none()
+            && recovery.replacement.is_none()
+            && self.recovered.is_none()
     }
 
     pub fn observe(&mut self, change: &Change) {
@@ -295,11 +365,6 @@ impl Run {
     }
 }
 
-fn identity(root: &Path) -> Option<(u64, u64)> {
-    let dir = root.metadata().ok()?;
-    dir.is_dir().then(|| (dir.dev(), dir.ino()))
-}
-
 fn reconcile(
     root: &Path,
     cancelled: &AtomicBool,
@@ -307,7 +372,6 @@ fn reconcile(
     slot: &Slot,
     cached: &Cached,
     before: (u64, u64),
-    device: Option<u64>,
 ) -> Option<Vec<Change>> {
     let mut previous = HashMap::new();
     loop {
@@ -318,7 +382,6 @@ fn reconcile(
         previous.extend(page.into_iter().map(|entry| (entry.name, entry.time)));
         slot.repaint.request();
     }
-    let mut found = false;
     let mut changes = Vec::new();
     pureviewer::discovery::visit_directory_images(
         root,
@@ -326,7 +389,6 @@ fn reconcile(
         cancelled,
         |path| crate::loading::is_candidate(path, cancelled),
         |path| {
-            found = true;
             let old = previous.remove(path.file_name().unwrap());
             if old.is_none()
                 || cached.changed(&path)
@@ -339,18 +401,17 @@ fn reconcile(
         },
     )
     .ok()?;
-    // An unmounted share can reveal an empty local mount point instead
-    // of failing read_dir. Never report that as a mass deletion.
-    if (!found && device.is_some_and(|old| old != before.0))
-        || identity(root)? != before
-        || cancelled.load(Ordering::Relaxed)
-    {
+    if directory_identity(root)? != before || cancelled.load(Ordering::Relaxed) {
         return None;
     }
+    // Choose a surviving neighbor in the previous order before appending
+    // new files, even when the selection was the last image.
+    let upserts = changes.len();
     changes.extend(
         previous
             .into_keys()
             .map(|name| Change::Remove(root.join(name))),
     );
+    changes.rotate_left(upserts);
     Some(changes)
 }
