@@ -667,7 +667,7 @@ impl Viewer {
                 tiled,
                 session,
                 self.loader.draining(),
-                discovering,
+                receiving,
                 menu_active,
             );
             if self.gallery.visible && !discovering {

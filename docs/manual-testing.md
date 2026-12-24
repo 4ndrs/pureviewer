@@ -245,10 +245,13 @@ for release-candidate results.
     grid and highlight stay in place when the count disappears. Repeat
     in a narrow window and check that the count stays readable and the
     menu opens above it.
-11. Repeat with `--sort name` and expect the count to advance as
-    sorted batches fill the grid. Check that the count clears
-    when discovery ends, a file replaces the folder, or an empty or
-    unreadable folder shows its explanation.
+11. Repeat with `--sort name` on a large synthetic list. Check that
+    **Loading…** counts discovered paths while input is open, including
+    paths awaiting sorting. If sorting is still catching up at EOF,
+    check that **Sorting…** shows the sorted grid count over the final
+    discovered total. The first count should advance until the overlay
+    clears. Repeat with a date sort and check that replacing the
+    selection clears the old progress.
 12. With fresh settings, expect no position after discovery. Press `i` to
     show the highlighted cell’s position without moving the grid. Navigate
     through repeated and failed cells, sort and shuffle. Check the position
@@ -256,8 +259,9 @@ for release-candidate results.
     Info in image view. Return with Escape and then repeat with `g`. The
     position should reappear each time.
 13. With **Show File Info** on, replace the collection with a large folder.
-    Press `i` during discovery. Only the loading count should appear, then
-    the position should replace it automatically. Press `i` with the gallery
+    Press `i` while the progress overlay is visible. The position should
+    replace the overlay automatically when discovery and any remaining
+    progressive sorting finish. Press `i` with the gallery
     menu open and confirm the setting stays on. Close the menu, press `i`,
     open an image and check that File Info is hidden. Enable it from
     **Options → Show File Info**, restart with a folder and verify that

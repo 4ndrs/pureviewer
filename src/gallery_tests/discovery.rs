@@ -284,6 +284,83 @@ fn wait_for_cells(ctx: &egui::Context, v: &mut Viewer, count: usize) {
     }
 }
 
+fn pause_sort_reads(v: &mut Viewer) -> std::sync::mpsc::Sender<()> {
+    let (release, wait) = std::sync::mpsc::channel();
+    let wait = std::sync::Mutex::new(wait);
+    v.sort_workers = session::SortWorkers::new(move |path| {
+        if path == std::path::Path::new("slow.png") {
+            wait.lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(8))
+                .ok()?;
+        }
+        Some(std::time::UNIX_EPOCH)
+    });
+    release
+}
+
+#[test]
+fn after_eof_the_gallery_shows_applied_sort_progress_then_restores_the_position() {
+    use std::io::Write;
+    let ctx = egui::Context::default();
+    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Newest);
+    let release = pause_sort_reads(&mut v);
+    v.show_file_info = true;
+    producer
+        .write_all(b"first.png\0slow.png\0slow.png\0")
+        .unwrap();
+    wait_for_label(&ctx, &mut v, "Loading… 3 images");
+    drop(producer);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while v.stdin.is_some() {
+        gallery_frame(&ctx, &mut v);
+        assert!(Instant::now() < deadline);
+    }
+    let frame = gallery_frame(&ctx, &mut v);
+    assert_eq!(discovery_label(&frame), None);
+    assert!(shows_position(&frame, "Sorting… 1 / 3"));
+    assert!(!shows_position(&frame, "1 of 1"));
+    release.send(()).unwrap();
+    wait_for_cells(&ctx, &mut v, 2);
+    let frame = gallery_frame(&ctx, &mut v);
+    assert!(shows_position(&frame, "Sorting… 2 / 3"));
+    assert!(!shows_position(&frame, "1 of 2"));
+    release.send(()).unwrap();
+    wait_for_cells(&ctx, &mut v, 3);
+    let frame = gallery_frame(&ctx, &mut v);
+    assert!(shows_position(&frame, "1 of 3"));
+    assert!(!frame.shapes.iter().any(
+        |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().starts_with("Sorting…"))
+    ));
+}
+
+#[test]
+fn gallery_groups_thousands_in_both_stages_and_counts_repeated_paths() {
+    use std::io::Write;
+    let ctx = egui::Context::default();
+    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Oldest);
+    let release = pause_sort_reads(&mut v);
+    producer.write_all(&b"repeat.png\0".repeat(1024)).unwrap();
+    wait_for_cells(&ctx, &mut v, 1024);
+    let frame = gallery_frame(&ctx, &mut v);
+    assert_eq!(discovery_label(&frame), Some("Loading… 1,024 images"));
+    producer.write_all(b"slow.png\0").unwrap();
+    producer.write_all(&b"repeat.png\0".repeat(1023)).unwrap();
+    wait_for_label(&ctx, &mut v, "Loading… 2,048 images");
+    drop(producer);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while v.stdin.is_some() {
+        gallery_frame(&ctx, &mut v);
+        assert!(Instant::now() < deadline);
+    }
+    assert!(shows_position(
+        &gallery_frame(&ctx, &mut v),
+        "Sorting… 1,024 / 2,048"
+    ));
+    release.send(()).unwrap();
+    wait_for_cells(&ctx, &mut v, 2048);
+}
+
 #[test]
 fn sorted_gallery_follows_the_first_tile_before_eof_until_navigation_and_resumes_on_home() {
     use std::io::Write;

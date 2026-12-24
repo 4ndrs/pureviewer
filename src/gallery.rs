@@ -46,6 +46,16 @@ pub fn switch_requested(ctx: &egui::Context, visible: bool) -> bool {
     })
 }
 
+fn grouped_count(count: usize) -> String {
+    let mut digits = count.to_string();
+    let mut end = digits.len();
+    while end > 3 {
+        end -= 3;
+        digits.insert(end, ',');
+    }
+    digits
+}
+
 type Occurrence = (u64, usize);
 
 struct CellPress {
@@ -166,7 +176,7 @@ impl Gallery {
 
     fn progress(ctx: &egui::Context, count: usize, cue: &str) {
         let noun = if count == 1 { "image" } else { "images" };
-        Self::overlay(ctx, format!("{cue} {count} {noun}"));
+        Self::overlay(ctx, format!("{cue} {} {noun}", grouped_count(count)));
     }
 
     fn overlay(ctx: &egui::Context, text: String) {
@@ -543,7 +553,7 @@ impl Gallery {
         tiled: bool,
         session: &mut Session,
         draining: bool,
-        discovering: bool,
+        receiving: bool,
         menu_active: bool,
     ) {
         let old_offset = self.offset;
@@ -631,12 +641,21 @@ impl Gallery {
         if let Some(last) = self.scrollbar.last_scroll {
             bar.paint(ctx, &painter, self.offset, expanded, now - last);
         }
-        if discovering {
+        if receiving || (session.extending() && session.pending_since().is_some()) {
             let cue = session
                 .pending_since()
                 .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
                 .unwrap_or("Loading…");
             Self::progress(ctx, session.discovered_len(), cue);
+        } else if session.extending() {
+            Self::overlay(
+                ctx,
+                format!(
+                    "Sorting… {} / {}",
+                    grouped_count(session.published_images()),
+                    grouped_count(session.discovered_len())
+                ),
+            );
         }
     }
 

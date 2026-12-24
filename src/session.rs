@@ -34,7 +34,8 @@ pub struct Session {
     pub order_id: u64,
     pub view: crate::view::View,
     rotations: HashMap<PathBuf, Rotation>,
-    unreadable_directories: HashMap<usize, LoadError>,
+    // Appended in source order so prefix counts need only a binary search.
+    unreadable_directories: Vec<(usize, LoadError)>,
 }
 
 /// A group of paths expanded in place, with errors tied to individual occurrences.
@@ -151,7 +152,7 @@ impl SelectionEntries {
             order_id: session_id,
             view: Default::default(),
             rotations: HashMap::new(),
-            unreadable_directories: HashMap::new(),
+            unreadable_directories: Vec::new(),
         };
         let sort = self.sort;
         session.append(self);
@@ -324,7 +325,7 @@ impl Session {
         images.reserve(entries.items.len());
         for (path, error) in entries.items {
             if let Some(error) = error {
-                self.unreadable_directories.insert(images.len(), error);
+                self.unreadable_directories.push((images.len(), error));
             }
             images.push(path);
         }
@@ -333,6 +334,23 @@ impl Session {
     pub fn discovered_len(&self) -> usize {
         self.images.len() - self.unreadable_directories.len()
     }
+
+    pub fn published_images(&self) -> usize {
+        // Each published order is a permutation of a contiguous source prefix.
+        let end = self.len();
+        end - self
+            .unreadable_directories
+            .partition_point(|(source, _)| *source < end)
+    }
+
+    fn directory_error(&self, source: usize) -> Option<&LoadError> {
+        let index = self
+            .unreadable_directories
+            .binary_search_by_key(&source, |(index, _)| *index)
+            .ok()?;
+        Some(&self.unreadable_directories[index].1)
+    }
+
     pub fn receive_budget(&self) -> usize {
         if self.order.sort == Sort::Original {
             128
@@ -346,7 +364,9 @@ impl Session {
 
     pub fn drag_file(&self, index: usize) -> Option<&Path> {
         let source = self.order.source(index);
-        (!self.unreadable_directories.contains_key(&source)).then(|| self.images[source].as_path())
+        self.directory_error(source)
+            .is_none()
+            .then(|| self.images[source].as_path())
     }
 
     pub fn index(&self) -> usize {
@@ -372,8 +392,7 @@ impl Session {
         self.image(self.index)
     }
     pub fn current_open_error(&self) -> Option<&LoadError> {
-        self.unreadable_directories
-            .get(&self.order.source(self.index))
+        self.directory_error(self.order.source(self.index))
     }
 
     pub fn single_file(path: PathBuf) -> Self {
@@ -388,7 +407,7 @@ impl Session {
             order_id: session_id,
             view: Default::default(),
             rotations: HashMap::new(),
-            unreadable_directories: HashMap::new(),
+            unreadable_directories: Vec::new(),
         }
     }
 
@@ -452,9 +471,7 @@ impl Session {
             for (index, available) in indices.into_iter().zip(&mut remaining) {
                 let path = self.image(index);
                 if *available > 0
-                    && !self
-                        .unreadable_directories
-                        .contains_key(&self.order.source(index))
+                    && self.directory_error(self.order.source(index)).is_none()
                     && seen.insert(path)
                 {
                     paths.push(path.to_owned());
@@ -971,6 +988,42 @@ mod tests {
         assert_eq!(
             result.err().unwrap().reason,
             "No supported images in directory"
+        );
+    }
+
+    #[test]
+    fn sorting_progress_excludes_directory_errors_on_both_sides_of_the_published_prefix() {
+        let missing = Path::new("unreadable");
+        let error = || {
+            (
+                missing.to_owned(),
+                Some(LoadError::new(missing, "Could not read directory")),
+            )
+        };
+        let mut session = SelectionEntries {
+            items: vec![
+                error(),
+                ("one.png".into(), None),
+                error(),
+                ("two.png".into(), None),
+            ],
+            sort: Sort::Name,
+            ..Default::default()
+        }
+        .into_session()
+        .unwrap();
+        assert_eq!(session.discovered_len(), 2);
+        assert!(session.current_open_error().is_some());
+        let ctx = egui::Context::default();
+        let mut gallery = crate::gallery::Gallery::new(None, crate::memory::Budget::new(32 << 20));
+        gallery.visible = true;
+        let frame = ctx.test_pass(Default::default(), |ctx| {
+            gallery.draw(ctx, false, &mut session, false, false, false)
+        });
+        assert!(
+            frame.shapes.iter().any(
+                |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Sorting… 0 / 2")
+            )
         );
     }
 

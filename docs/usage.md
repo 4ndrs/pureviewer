@@ -181,11 +181,13 @@ image view, Escape also opens the gallery, even for a single file or an
 image that is still loading or failed to open. If a path appears more
 than once, the grid highlights the occurrence you were viewing.
 
-The top-left count starts at zero and tracks discovered image paths,
-including repeated paths, regardless of thumbnail loading. The count
-floats over the thumbnails. Click or scroll through it as usual.
-When loading ends, the count disappears without moving the grid. Replacing
-the selection also clears the count.
+While the gallery discovers paths, the top-left overlay shows
+**Loading… 42 images**. The count includes repeated paths and updates
+independently of thumbnail loading. If progressive sorting is still
+catching up after discovery, the overlay shows **Sorting… 56 / 80**,
+with the number of images in the sorted grid followed by the total
+discovered. You can click or scroll through the overlay. It disappears
+when the grid catches up, and replacing the selection clears it.
 
 During discovery in **Name**, **Newest first**, and **Oldest first**, the
 gallery follows the top, with the first cell highlighted, until you
@@ -198,9 +200,9 @@ rows arrive during a drag.
 
 With **Show File Info** enabled, the gallery shows the highlighted cell’s
 position in the current order, such as **18 of 120**. Repeated paths and
-unavailable thumbnails each occupy a position. During discovery the gallery
-shows only the loading count and ignores `i`. The position appears
-automatically when discovery finishes.
+unavailable thumbnails each occupy a position. While the progress overlay
+is visible, the gallery ignores `i`. The position appears automatically
+when progress finishes.
 
 Press `i` after discovery in the gallery or in image view to toggle the
 same saved [Show File Info setting](#file-information).
