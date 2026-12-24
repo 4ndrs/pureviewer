@@ -11,7 +11,16 @@ enum Place {
     },
 }
 
+const OPEN_TIME: f64 = 0.20;
+const CLOSE_TIME: f64 = 0.15;
+
+fn field_id() -> egui::Id {
+    egui::Id::unique("gallery filter")
+}
+
 pub(super) struct Bar {
+    started_at: f64,
+    bounds: Rect,
     previous: Option<Place>,
     session: Option<u64>,
     filter: Filter,
@@ -35,6 +44,67 @@ const TYPES: [(FileType, &str); 9] = [
 ];
 
 impl Bar {
+    fn progress(&self, now: f64, closing: bool) -> f64 {
+        let elapsed = now - self.started_at;
+        if closing {
+            1. - (elapsed / CLOSE_TIME).clamp(0., 1.)
+        } else {
+            (elapsed / OPEN_TIME).clamp(0., 1.)
+        }
+    }
+
+    fn show(&mut self, ctx: &egui::Context, now: f64, menu: bool, closing: bool) {
+        let progress = self.progress(now, closing);
+        if closing || progress < 1. {
+            ctx.request_repaint();
+        }
+        let slide = egui::emath::easing::quadratic_out(progress as f32);
+        let window = ctx.content_rect();
+        let width = (window.width() - 32.).clamp(1., 600.);
+        let travel = if window.width() < 320. { 70. } else { 46. };
+        let previous = self.bounds;
+        self.bounds = egui::Area::new(egui::Id::unique("gallery search"))
+            .fixed_pos(egui::pos2(
+                window.center().x - width / 2. - 8.,
+                window.top() + 8. - travel * (1. - slide),
+            ))
+            .fade_in(false)
+            .enabled(!menu && !closing)
+            .interactable(!closing)
+            .constrain(false)
+            .movable(false)
+            .show(ctx, |ui| {
+                ui.set_opacity(progress as f32);
+                crate::file_info::overlay_frame()
+                    .corner_radius(16)
+                    .inner_margin(7)
+                    .show(ui, |ui| {
+                        ui.set_width(width);
+                        if window.width() < 320. {
+                            self.field(ui, width - 10.);
+                            ui.horizontal(|ui| self.controls(ui));
+                        } else {
+                            ui.horizontal(|ui| {
+                                self.field(ui, width - 190.);
+                                self.controls(ui);
+                            });
+                        }
+                    });
+            })
+            .response
+            .rect;
+        // A press targets the last painted panel. Cover its new position
+        // too while it moves, including the inactive dismissal frames.
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+                !matches!(event,
+                    Event::PointerButton { pos, pressed: true, .. }
+                        if self.bounds.contains(*pos) || previous.contains(*pos)
+                )
+            });
+        });
+    }
+
     fn controls(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().item_spacing.x = 4.;
         self.dirty |= ui
@@ -71,10 +141,12 @@ impl Bar {
                     });
             });
     }
-    fn field(&mut self, ui: &mut egui::Ui, field: egui::Id, width: f32) {
+
+    fn field(&mut self, ui: &mut egui::Ui, width: f32) {
         let response = ui.add(
             egui::TextEdit::singleline(&mut self.filter.text)
-                .id(field)
+                .id(field_id())
+                .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 3)))
                 .return_key(None)
                 .desired_width(width.max(1.))
                 .hint_text(if self.filter.path {
@@ -123,18 +195,26 @@ fn consume_typing(ctx: &egui::Context) {
 }
 
 impl Gallery {
-    pub fn grid_rect(&self, ctx: &egui::Context) -> Rect {
+    pub(super) fn search_bounds(&self) -> Rect {
+        self.search
+            .as_ref()
+            .or(self.closing_search.as_deref())
+            .map_or(Rect::NOTHING, |bar| bar.bounds)
+    }
+
+    pub fn notice_rect(&self, ctx: &egui::Context) -> Rect {
         let mut rect = ctx.content_rect();
-        if self.search.is_some() {
-            rect.min.y = (rect.min.y + if rect.width() < 320. { 80. } else { 52. })
-                .min((rect.max.y - 1.).max(rect.min.y));
-        }
+        rect.min.y = self
+            .search_bounds()
+            .bottom()
+            .clamp(rect.top(), rect.bottom());
         rect
     }
 
     pub fn reset_search(&mut self, ctx: &egui::Context) {
+        self.closing_search = None;
         if self.search.take().is_some() {
-            ctx.memory_mut(|m| m.surrender_focus(egui::Id::unique("gallery filter")));
+            ctx.memory_mut(|m| m.surrender_focus(field_id()));
             egui::Popup::close_all(ctx);
         }
     }
@@ -149,7 +229,8 @@ impl Gallery {
         if !self.visible {
             return;
         }
-        let field = egui::Id::unique("gallery filter");
+        let now = ctx.input(|i| i.time);
+        let field = field_id();
         let popup = egui::Popup::is_any_open(ctx);
         let editing = self.search.as_ref().is_some_and(|s| s.focused);
         let open = !menu
@@ -174,7 +255,7 @@ impl Gallery {
             });
         if open {
             if self.search.is_none() {
-                // The new bar moves the grid below the point of a queued press.
+                // A gesture begun before opening search belongs to the old view.
                 self.pressed_cell = None;
                 self.scrollbar.grab = None;
                 ctx.input_mut(|input| {
@@ -191,6 +272,11 @@ impl Gallery {
                 });
             }
             self.search.get_or_insert_with(|| Bar {
+                started_at: self
+                    .closing_search
+                    .take()
+                    .map_or(now, |bar| now - OPEN_TIME * bar.progress(now, true)),
+                bounds: Rect::NOTHING,
                 previous: session.as_deref().filter(|s| s.len() > 0).map(|session| {
                     Place::Initial {
                         occurrence: session.current_occurrence(),
@@ -215,7 +301,11 @@ impl Gallery {
             && ctx.input_mut(|i| take_press(i, egui::Modifiers::NONE, Key::Escape))
         {
             consume_dialog_input(ctx);
-            let previous = self.search.take().unwrap().previous;
+            let mut bar = self.search.take().unwrap();
+            let previous = bar.previous.take();
+            bar.started_at = now - CLOSE_TIME * (1. - bar.progress(now, false));
+            self.closing_search = Some(Box::new(bar));
+            self.dismiss_search(ctx, now);
             ctx.memory_mut(|m| m.surrender_focus(field));
             let Some(session) = session else {
                 return;
@@ -250,12 +340,10 @@ impl Gallery {
             }
             return;
         }
-        let slide = ctx.animate_bool_with_time(
-            egui::Id::unique("gallery search slide"),
-            self.search.is_some(),
-            0.14,
-        );
-        let Some(bar) = &mut self.search else { return };
+        let Some(bar) = &mut self.search else {
+            self.dismiss_search(ctx, now);
+            return;
+        };
         let down =
             editing && ctx.input_mut(|i| take_press(i, egui::Modifiers::NONE, Key::ArrowDown));
         // Preserve the occurrence that was highlighted when Enter arrived.
@@ -267,33 +355,7 @@ impl Gallery {
                 enter && !self.was_empty && s.len() > 0 && s.matches().position(s.index()).is_some()
             })
             .map(Session::current_occurrence);
-        let window = ctx.content_rect();
-        let width = (window.width() - 32.).clamp(1., 600.);
-        egui::Area::new(egui::Id::unique("gallery search"))
-            .fixed_pos(egui::pos2(
-                window.center().x - width / 2. - 8.,
-                window.top() + 8. - 38. * (1. - slide),
-            ))
-            .enabled(!menu)
-            .constrain(false)
-            .movable(false)
-            .show(ctx, |ui| {
-                crate::file_info::overlay_frame()
-                    .corner_radius(16)
-                    .inner_margin(7)
-                    .show(ui, |ui| {
-                        ui.set_width(width);
-                        if window.width() < 320. {
-                            bar.field(ui, field, width - 10.);
-                            ui.horizontal(|ui| bar.controls(ui));
-                        } else {
-                            ui.horizontal(|ui| {
-                                bar.field(ui, field, width - 190.);
-                                bar.controls(ui);
-                            });
-                        }
-                    });
-            });
+        bar.show(ctx, now, menu, false);
         // egui also processes the release as an outside click. It still
         // belongs to the grid that was visible before the shortcut.
         let released = bar.opening_press && ctx.input(|i| !i.pointer.primary_down());
@@ -306,16 +368,7 @@ impl Gallery {
         }
         if popup || egui::Popup::is_any_open(ctx) {
             consume_dialog_input(ctx);
-        } else {
-            let top = self.grid_rect(ctx).top();
-            ctx.input_mut(|i| {
-                i.events
-                    .retain(|e| !matches!(e,Event::PointerButton{pos,pressed:true,..} if pos.y<top))
-            });
         }
-        let Some(bar) = &mut self.search else {
-            return;
-        };
         if bar.dirty {
             bar.activate = None;
         }
@@ -328,11 +381,21 @@ impl Gallery {
         }
     }
 
+    fn dismiss_search(&mut self, ctx: &egui::Context, now: f64) {
+        if let Some(bar) = &mut self.closing_search {
+            if bar.progress(now, true) > 0. {
+                bar.show(ctx, now, false, true);
+            } else {
+                self.closing_search = None;
+            }
+        }
+    }
+
     pub fn navigated(&mut self, ctx: &egui::Context, session: &Session) {
         if let Some(bar) = &mut self.search {
             bar.moved(session.current_occurrence());
             bar.focused = false;
-            ctx.memory_mut(|m| m.surrender_focus(egui::Id::unique("gallery filter")));
+            ctx.memory_mut(|m| m.surrender_focus(field_id()));
         }
     }
 

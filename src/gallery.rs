@@ -91,6 +91,7 @@ struct CellPress {
 
 pub struct Gallery {
     search: Option<search::Bar>,
+    closing_search: Option<Box<search::Bar>>,
     pub visible: bool,
     was_empty: bool,
     arrival_progress_at: Option<f64>,
@@ -118,6 +119,7 @@ impl Gallery {
             .map_or(256, |p| p.thumbnail_size);
         Self {
             search: None,
+            closing_search: None,
             visible: false,
             was_empty: false,
             arrival_progress_at: None,
@@ -193,8 +195,8 @@ impl Gallery {
     pub fn begin_frame(&mut self, ctx: &egui::Context) {
         // Copy and the context menu inspect secondary presses before the
         // search controls run. Only the grid can supply a file target.
-        if self.visible && self.search.is_some() {
-            let grid = self.grid_rect(ctx);
+        if self.visible && (self.search.is_some() || self.closing_search.is_some()) {
+            let bounds = self.search_bounds();
             let popup = egui::Popup::is_any_open(ctx);
             ctx.input_mut(|input| {
                 input.events.retain(|event| match event {
@@ -202,7 +204,7 @@ impl Gallery {
                         button: egui::PointerButton::Secondary,
                         pos,
                         ..
-                    } => !popup && grid.contains(*pos),
+                    } => !popup && !bounds.contains(*pos),
                     _ => true,
                 });
             });
@@ -298,7 +300,7 @@ impl Gallery {
     }
 
     pub fn overlay(&self, ctx: &egui::Context, text: String) {
-        let window = self.grid_rect(ctx);
+        let window = ctx.content_rect();
         let painter = ctx
             .layer_painter(egui::LayerId::background())
             .with_clip_rect(window);
@@ -310,12 +312,17 @@ impl Gallery {
             Color32::WHITE,
             available.width().max(1.),
         );
-        let rect = Rect::from_min_size(available.min, label.size());
+        let mut rect = Rect::from_min_size(available.min, label.size());
+        let search = self.search_bounds();
+        if search.expand(8.).intersects(rect + frame.total_margin()) {
+            rect = rect.translate(Vec2::new(0., search.bottom() - window.top()));
+        }
         painter.add(frame.paint(rect));
         painter.galley(rect.min, label, Color32::WHITE);
     }
 
     pub fn close(&mut self, ctx: &egui::Context) {
+        self.closing_search = None;
         if let Some(bar) = &mut self.search {
             bar.pending_move = None;
         }
@@ -812,7 +819,7 @@ impl Gallery {
         session: &Session,
         pos: egui::Pos2,
     ) -> Option<(usize, crate::loading::SourceVersion)> {
-        let grid = Grid::new(self.grid_rect(ctx), self.size);
+        let grid = Grid::new(ctx.content_rect(), self.size);
         if !self.visible
             || self.viewport != grid.window.size()
             || self.was_empty
@@ -845,14 +852,14 @@ impl Gallery {
     ) {
         let old_offset = self.offset;
         self.resize(ctx);
-        let window = self.grid_rect(ctx);
+        let window = ctx.content_rect();
         let grid = Grid::new(window, self.size);
         if session.matches().len() == 0 {
             self.tiles.keep(ctx, None, 0..0);
             self.was_empty = true;
             self.show_progress(ctx, session, receiving);
             ctx.layer_painter(egui::LayerId::background()).text(
-                window.center(),
+                self.notice_rect(ctx).center(),
                 egui::Align2::CENTER_CENTER,
                 if session.searching() {
                     "Searching…"
@@ -890,8 +897,9 @@ impl Gallery {
             self.pressed_cell = None;
             self.scrollbar.grab = None;
         }
+        let search = self.search_bounds();
         if let Some(n) = self.pointer_input(ctx, &bar, tiled, reveal, allow_click, |pos, offset| {
-            if !window.contains(pos) {
+            if !window.contains(pos) || search.contains(pos) {
                 return None;
             }
             grid.rows(hits.len(), offset)

@@ -342,8 +342,9 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
 ### Search the gallery
 
 Press `/`, Command+F on macOS or Ctrl+F on Linux to focus the search
-field. Type part of a filename, including its extension if useful. The
-grid updates as you type. Repeated paths keep their separate cells in the
+field. The bar floats over the top of the gallery and leaves the grid
+in place. Type part of a filename, including its extension if useful.
+The grid updates as you type. Repeated paths keep their separate cells in the
 [current order](#sort-a-collection). Search uses paths already in the
 session and picks up new matches as images arrive.
 

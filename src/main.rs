@@ -816,7 +816,7 @@ impl Viewer {
                 }
                 // Drain any worker from the previous session without uploading it.
                 self.loader.poll(ctx, Instant::now());
-                return placeholder::show(ctx, error, self.gallery.grid_rect(ctx), tiled);
+                return placeholder::show(ctx, error, self.gallery.notice_rect(ctx), tiled);
             }
         };
         if viewing_image && self.gallery.visible {

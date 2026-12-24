@@ -340,10 +340,15 @@ mixed-case names, repeated paths, long folder names and an image with
 no extension. See [search controls](usage.md#search-the-gallery).
 
 1. Scroll away from the top and highlight a repeated occurrence. Open
-   search by keyboard. Check the slide, text focus and layout in wide and
-   narrow windows with Info enabled. Type `qfig+-`. The window, thumbnail
-   size and Info setting should stay unchanged. Enter on **No matches**
-   should keep the gallery open. Escape restores the earlier position.
+   search by keyboard with Info enabled. The bar should slide down and
+   fade in above the grid. Check that the tiles and scrollbar stay put,
+   the focused field has a caret and no inner border, and Info remains
+   legible in narrow windows. Type `qfig+-` immediately. The window,
+   thumbnail size and Info setting should stay unchanged. Enter on
+   **No matches** should keep the gallery open. Escape should slide the
+   bar up, fade it out and restore the earlier position. In a wide
+   window reopen search and click an exposed thumbnail beside the bar.
+   Check that the clicked image opens, then return to the gallery.
 2. Find an image by part of its folder name using Path. Toggle Match Case.
    Clear the text, check two types and confirm both groups appear. Try
    Other. Escape should dismiss the Type menu before clearing search.
