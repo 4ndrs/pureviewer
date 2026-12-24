@@ -35,6 +35,7 @@ use loader::{Content, Loader};
 use pureviewer::discovery::{Depth, Sort};
 use session::OpenPaths;
 use std::{path::PathBuf, time::Instant};
+use window::Layout;
 
 const PRODUCT_NAME: &str = "PureViewer";
 const LOADING_SIZE: [f32; 2] = [480., 280.];
@@ -144,16 +145,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     use pureviewer::preferences::{DEFAULT_MEMORY_BUDGET_MIB, MIB, Store};
-    let (budget_mib, prefetch) = match Store::for_user().and_then(|store| store.read()) {
-        Ok(preferences) => (
-            preferences.memory_budget_mib,
-            [preferences.prefetch_backward, preferences.prefetch_forward],
-        ),
-        Err(error) => {
-            eprintln!("Cannot load PureViewer preferences: {error}");
-            (DEFAULT_MEMORY_BUDGET_MIB, [0, 0])
-        }
-    };
+    let (budget_mib, prefetch, gallery_size) =
+        match Store::for_user().and_then(|store| store.read()) {
+            Ok(preferences) => (
+                preferences.memory_budget_mib,
+                [preferences.prefetch_backward, preferences.prefetch_forward],
+                preferences.gallery_window_size,
+            ),
+            Err(error) => {
+                eprintln!("Cannot load PureViewer preferences: {error}");
+                (DEFAULT_MEMORY_BUDGET_MIB, [0, 0], None)
+            }
+        };
     let budget = memory::Budget::new(budget_mib * MIB);
     let viewport = egui::ViewportBuilder::default()
         .with_app_id("pureviewer")
@@ -181,13 +184,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rotated: output.rotated,
     });
     #[cfg(target_os = "linux")]
-    let viewport = match (&initial_selection, output) {
-        _ if gallery => wayland_gallery_viewport(viewport, startup_monitor),
-        (Some(paths), Some(output)) if paths.single_shallow_path() => viewport.with_inner_size(
-            startup_size(&paths.first, output.display, output.scale, budget.clone()),
+    let (viewport, requested_size) = match &initial_selection {
+        _ if gallery => (
+            wayland_gallery_viewport(viewport, startup_monitor, gallery_size),
+            true,
         ),
-        _ => viewport,
+        Some(paths) => wayland_path_viewport(
+            viewport,
+            paths,
+            startup_monitor.zip(output.map(|output| output.scale)),
+            gallery_size,
+            budget.clone(),
+        ),
+        None => (viewport, false),
     };
+    #[cfg(not(target_os = "linux"))]
+    let requested_size = gallery;
     #[cfg(target_os = "macos")]
     let child_viewport = viewport.clone().with_title(PRODUCT_NAME);
     let options = eframe::NativeOptions {
@@ -197,7 +209,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         window_builder: Some(Box::new(move |viewport| {
             if gallery {
                 let (usable, monitor) = macos::screen_geometry(None);
-                gallery_viewport(viewport, usable, monitor)
+                gallery_viewport(viewport, usable, monitor, gallery_size)
             } else {
                 viewport
             }
@@ -215,7 +227,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let mut viewer = config.viewer(&cc.egui_ctx, egui::ViewportId::ROOT);
         viewer.gallery.visible = gallery;
-        viewer.requested_size = gallery;
+        viewer.requested_size = requested_size;
         viewer.startup = initial_selection;
         viewer.stdin = stdin.map(|(separator, sort)| {
             path_stream::PathStream::from_stdin(&cc.egui_ctx, separator).sorted(sort)
@@ -223,7 +235,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(target_os = "linux")]
         {
             viewer.startup_monitor = startup_monitor;
-            viewer.tiling = hyprland::Tiling::start();
+            viewer.tiling = hyprland::Tiling::start(cc.egui_ctx.clone());
             viewer.drops = drops.map(|mut listener| {
                 viewer.gallery.drag.wayland = listener.outbound.take();
                 listener.attach(cc.egui_ctx.clone())
@@ -256,9 +268,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 fn wayland_gallery_viewport(
     viewport: egui::ViewportBuilder,
     startup: Option<window::StartupMonitor>,
+    preferred: Option<[u32; 2]>,
 ) -> egui::ViewportBuilder {
     // eframe would clamp against winit's untransformed mode a second time.
-    let viewport = gallery_viewport(viewport, None, startup.map(|hint| hint.size));
+    let viewport = gallery_viewport(viewport, None, startup.map(|hint| hint.size), preferred);
     if startup.is_some_and(|hint| hint.rotated) {
         viewport.with_clamp_size_to_monitor_size(false)
     } else {
@@ -272,7 +285,7 @@ fn explicit_rotated_gallery_avoids_the_raw_mode_height_limit() {
         size: egui::vec2(1080., 1920.),
         rotated: true,
     };
-    let viewport = wayland_gallery_viewport(Default::default(), Some(portrait));
+    let viewport = wayland_gallery_viewport(Default::default(), Some(portrait), None);
     assert_eq!(viewport.inner_size, Some(egui::vec2(864., 1536.)));
     assert_eq!(viewport.clamp_size_to_monitor_size, Some(false));
 }
@@ -281,8 +294,9 @@ fn gallery_viewport(
     viewport: egui::ViewportBuilder,
     usable: Option<egui::Rect>,
     monitor: Option<egui::Vec2>,
+    preferred: Option<[u32; 2]>,
 ) -> egui::ViewportBuilder {
-    let (size, position) = window::gallery_placement(usable, monitor);
+    let (size, position) = window::gallery_placement(usable, monitor, preferred);
     let viewport = viewport.with_inner_size(size);
     match position {
         Some(origin) => viewport.with_position(origin),
@@ -299,11 +313,18 @@ struct ViewerConfig {
 
 impl ViewerConfig {
     fn viewer(&self, ctx: &egui::Context, viewport: egui::ViewportId) -> Viewer {
-        let (show_file_info, background, custom) = self
+        let (show_file_info, background, custom, gallery_size) = self
             .store
             .as_ref()
             .and_then(|store| store.read().ok())
-            .map(|p| (p.show_file_info, p.background, p.background_color))
+            .map(|p| {
+                (
+                    p.show_file_info,
+                    p.background,
+                    p.background_color,
+                    p.gallery_window_size,
+                )
+            })
             .unwrap_or_default();
         Viewer {
             #[cfg(target_os = "linux")]
@@ -333,6 +354,7 @@ impl ViewerConfig {
             retry_after_gallery: false,
             requested_size: false,
             startup_monitor: None,
+            gallery_size: window::GallerySize::new(gallery_size, self.store.clone()),
             first_window_size: None,
             first_window_origin: None,
             background: background::Canvas::new(self.alpha, background, custom),
@@ -366,6 +388,7 @@ struct Viewer {
     retry_after_gallery: bool,
     requested_size: bool,
     startup_monitor: Option<window::StartupMonitor>,
+    gallery_size: window::GallerySize,
     first_window_size: Option<egui::Vec2>,
     first_window_origin: Option<egui::Pos2>,
     background: background::Canvas,
@@ -395,24 +418,40 @@ impl eframe::App for Viewer {
 impl Viewer {
     fn draw(&mut self, ui: &mut egui::Ui, frame: Option<&mut eframe::Frame>) {
         #[cfg(target_os = "linux")]
-        let tiled = {
-            if let (Some(drag), Some(frame)) = (&mut self.gallery.drag.wayland, frame.as_deref()) {
-                drag.update(frame, ui.ctx());
-            }
-            self.tiling.is_tiled()
-        };
+        if let (Some(drag), Some(frame)) = (&mut self.gallery.drag.wayland, frame.as_deref()) {
+            drag.update(frame, ui.ctx());
+        }
+        #[cfg(target_os = "linux")]
+        let layout = self.tiling.layout();
         #[cfg(not(target_os = "linux"))]
-        let tiled = false;
-        self.draw_with_tiling(ui, frame, tiled);
+        let layout = Layout::Unknown;
+        #[cfg(target_os = "macos")]
+        let live_resize = Some(macos::take_live_resize(ui.ctx()));
+        #[cfg(not(target_os = "macos"))]
+        let live_resize = None;
+        self.draw_with_window(ui, frame, layout, live_resize);
     }
 
-    fn draw_with_tiling(
+    fn draw_with_window(
         &mut self,
         ui: &mut egui::Ui,
         frame: Option<&mut eframe::Frame>,
-        tiled: bool,
+        layout: Layout,
+        live_resize: Option<bool>,
     ) {
         let ctx = ui.ctx();
+        let tiled = layout == Layout::Tiled;
+        // Hyprland sets the XDG maximized flag to hide client decorations.
+        // Only a confirmed floating window can disregard that flag.
+        let managed = tiled
+            || layout == Layout::MaximizedOrFullscreen
+            || ctx.input(|i| {
+                let viewport = i.viewport();
+                viewport.fullscreen == Some(true)
+                    || (viewport.maximized == Some(true) && layout != Layout::Floating)
+            });
+        self.gallery_size
+            .observe(ctx, self.gallery.visible, managed, live_resize);
         // A slow folder can be identified after the user has moved or resized the window.
         self.first_window_size
             .get_or_insert_with(|| ctx.viewport_rect().size());
@@ -629,16 +668,15 @@ impl Viewer {
             self.gallery.visible = true;
             self.gallery.reveal();
             if !self.requested_size {
-                let managed = tiled
-                    || ctx.input(|i| {
-                        let viewport = i.viewport();
-                        viewport.fullscreen == Some(true) || viewport.maximized == Some(true)
-                    });
                 if !managed
                     && self.first_window_size == Some(ctx.viewport_rect().size())
                     && self.first_window_origin == origin()
                 {
-                    window::place_folder_gallery(ctx, self.startup_monitor);
+                    window::place_folder_gallery(
+                        ctx,
+                        self.startup_monitor,
+                        self.gallery_size.preferred,
+                    );
                 }
                 self.requested_size = true;
             }
@@ -914,53 +952,104 @@ impl Viewer {
 }
 
 #[cfg(any(test, target_os = "linux"))]
-fn startup_size(
-    path: &std::path::Path,
-    display: [f32; 2],
-    scale: f32,
-    budget: memory::Budget,
-) -> [f32; 2] {
-    // Slow storage must not hold up the first frame indefinitely.
-    let path = path.to_owned();
-    let (sender, pending) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        if let Some(size) = loading::display_dimensions(&path, &budget) {
-            let _ = sender.send(size);
-        }
-    });
-    size_from_probe(pending, display, scale)
+enum StartupSize {
+    Gallery,
+    Image([f32; 2]),
 }
 
 #[cfg(any(test, target_os = "linux"))]
-fn size_from_probe(
-    pending: std::sync::mpsc::Receiver<[f32; 2]>,
-    display: [f32; 2],
-    scale: f32,
-) -> [f32; 2] {
-    pending
-        .recv_timeout(std::time::Duration::from_millis(100))
-        .map(|image| view::initial_size(image, scale, display))
-        .unwrap_or(LOADING_SIZE)
+fn wayland_path_viewport(
+    viewport: egui::ViewportBuilder,
+    paths: &OpenPaths,
+    output: Option<(window::StartupMonitor, f32)>,
+    preferred: Option<[u32; 2]>,
+    budget: memory::Budget,
+) -> (egui::ViewportBuilder, bool) {
+    let Some((path, depth)) = paths.single_path() else {
+        return (viewport, false);
+    };
+    let path = path.to_owned();
+    let (sender, pending) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // Hyprland can advertise tiled edges for floating windows. winit then
+        // ignores later size requests, so recognize a lone folder before mapping.
+        if path.is_dir() {
+            let _ = sender.send(StartupSize::Gallery);
+        } else if depth == Depth::Shallow
+            && let Some((monitor, scale)) = output
+            && let Some(image) = loading::display_dimensions(&path, &budget)
+        {
+            let size = view::initial_size(image, scale, monitor.size.into());
+            let _ = sender.send(StartupSize::Image(size));
+        }
+    });
+    viewport_from_probe(
+        viewport,
+        pending,
+        output.map(|(monitor, _)| monitor),
+        preferred,
+    )
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn viewport_from_probe(
+    viewport: egui::ViewportBuilder,
+    pending: std::sync::mpsc::Receiver<StartupSize>,
+    monitor: Option<window::StartupMonitor>,
+    preferred: Option<[u32; 2]>,
+) -> (egui::ViewportBuilder, bool) {
+    // Slow storage must not hold up the first frame indefinitely.
+    match pending.recv_timeout(std::time::Duration::from_millis(100)) {
+        Ok(StartupSize::Gallery) => (wayland_gallery_viewport(viewport, monitor, preferred), true),
+        Ok(StartupSize::Image(size)) => (viewport.with_inner_size(size), false),
+        Err(_) => (viewport, false),
+    }
 }
 
 #[test]
-fn first_window_uses_oriented_pixels_before_the_first_frame() {
-    let path = std::path::Path::new("tests/images/corners-rotate.png");
-    assert_eq!(
-        startup_size(
-            path,
-            [2560., 1440.],
-            1.,
-            memory::Budget::new(loading::BUDGET)
+fn wayland_image_startup_ignores_gallery_preferences_and_preserves_fallbacks() {
+    let image = "tests/images/corners-rotate.png";
+    let monitor = window::StartupMonitor {
+        size: egui::vec2(2560., 1440.),
+        rotated: false,
+    };
+    let output = Some((monitor, 1.));
+    for (first, rest, depth, display, expected) in [
+        (image, vec![], Depth::Shallow, output, [2., 3.]),
+        (image, vec![], Depth::Shallow, None, LOADING_SIZE),
+        (image, vec![], Depth::Recursive, output, LOADING_SIZE),
+        (
+            "tests/images",
+            vec![image.into()],
+            Depth::Shallow,
+            output,
+            LOADING_SIZE,
         ),
-        [2., 3.]
-    );
+    ] {
+        let paths = OpenPaths::new(first.into(), rest, depth);
+        let (viewport, requested) = wayland_path_viewport(
+            egui::ViewportBuilder::default().with_inner_size(LOADING_SIZE),
+            &paths,
+            display,
+            Some([900, 600]),
+            memory::Budget::new(loading::BUDGET),
+        );
+        assert_eq!(viewport.inner_size, Some(expected.into()));
+        assert!(!requested);
+    }
 }
 
 #[test]
 fn slow_metadata_keeps_the_loading_window() {
     let (_sender, pending) = std::sync::mpsc::channel();
-    assert_eq!(size_from_probe(pending, [2560., 1440.], 1.), [480., 280.]);
+    let (viewport, requested) = viewport_from_probe(
+        egui::ViewportBuilder::default().with_inner_size(LOADING_SIZE),
+        pending,
+        None,
+        Some([900, 600]),
+    );
+    assert_eq!(viewport.inner_size, Some(egui::vec2(480., 280.)));
+    assert!(!requested);
 }
 
 #[test]
@@ -1101,6 +1190,7 @@ fn explicit_gallery_uses_the_work_area_before_the_full_monitor() {
             egui::vec2(1512., 920.),
         )),
         Some(egui::vec2(1512., 982.)),
+        None,
     );
     assert_eq!(viewport.inner_size, Some(egui::vec2(1285., 782.)));
     assert_eq!(viewport.position, Some(egui::pos2(-1286.5, 101.)));
@@ -1118,7 +1208,58 @@ fn gallery_respects_small_monitors_and_falls_back_only_without_valid_geometry() 
         (None, invalid, [960., 640.]),
     ] {
         let usable = usable.map(|size| egui::Rect::from_min_size(egui::Pos2::ZERO, size));
-        let viewport = gallery_viewport(Default::default(), usable, monitor);
+        let viewport = gallery_viewport(Default::default(), usable, monitor, None);
         assert_eq!(viewport.inner_size, Some(expected.into()));
+    }
+}
+
+#[test]
+fn explicit_gallery_centers_the_preferred_size_within_screen_margins() {
+    let area = egui::Rect::from_min_size(egui::pos2(-1400., 32.), egui::vec2(1400., 920.));
+    let viewport = gallery_viewport(Default::default(), Some(area), None, Some([1380, 1200]));
+    assert_eq!(viewport.inner_size, Some(egui::vec2(1380., 874.)));
+    assert_eq!(viewport.position, Some(egui::pos2(-1390., 55.)));
+}
+
+#[test]
+fn explicit_gallery_limits_saved_dimensions_without_display_geometry() {
+    let viewport = wayland_gallery_viewport(Default::default(), None, Some([5000, 500]));
+    assert_eq!(viewport.inner_size, Some(egui::vec2(960., 500.)));
+}
+
+#[test]
+fn wayland_folder_opens_at_gallery_size_before_any_compositor_resize() {
+    let monitor = window::StartupMonitor {
+        size: egui::vec2(1920., 1080.),
+        rotated: false,
+    };
+    let portrait = window::StartupMonitor {
+        size: egui::vec2(1080., 1920.),
+        rotated: true,
+    };
+    for (output, preferred, expected) in [
+        (Some((monitor, 1.)), None, [1536., 864.]),
+        (Some((portrait, 2.)), Some([960, 1550]), [960., 1550.]),
+        (None, None, [960., 640.]),
+        (None, Some([920, 680]), [920., 640.]),
+    ] {
+        for depth in [Depth::Shallow, Depth::Recursive] {
+            let paths = OpenPaths::new("tests/images".into(), vec![], depth);
+            let (viewport, requested) = wayland_path_viewport(
+                egui::ViewportBuilder::default().with_inner_size(LOADING_SIZE),
+                &paths,
+                output,
+                preferred,
+                memory::Budget::new(loading::BUDGET),
+            );
+            assert_eq!(viewport.inner_size, Some(expected.into()));
+            if output.is_some_and(|(monitor, _)| monitor.rotated) {
+                assert_eq!(viewport.clamp_size_to_monitor_size, Some(false));
+            }
+            assert!(
+                requested,
+                "folder discovery must not resize this window again"
+            );
+        }
     }
 }

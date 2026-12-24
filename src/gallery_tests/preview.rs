@@ -431,8 +431,11 @@ fn gif_playback_waits_for_preview_memory_without_a_second_decode() {
 #[test]
 fn first_image_does_not_enlarge_to_fill_the_temporary_loading_window() {
     for accepted in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+        store.try_set_gallery_window_size([1100, 700]).unwrap();
         let ctx = egui::Context::default();
-        let mut v = viewer(&ctx, None);
+        let mut v = viewer(&ctx, Some(store.clone()));
         v.session = Ok(Some(session::Session::single_file("wide.png".into())));
         v.loader = loader::immediate(Ok((
             egui::ColorImage::filled([320, 160], Color32::RED),
@@ -475,5 +478,13 @@ fn first_image_does_not_enlarge_to_fill_the_temporary_loading_window() {
             displayed_mesh(&enlarged).unwrap().calc_bounds().size(),
             egui::vec2(800., 400.)
         );
+        assert!(
+            !enlarged.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd, ViewportCommand::InnerSize(_)))
+        );
+        drop(v);
+        assert_eq!(store.read().unwrap().gallery_window_size, Some([1100, 700]));
     }
 }

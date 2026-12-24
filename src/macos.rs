@@ -2,6 +2,17 @@ use crate::{Viewer, ViewerConfig, finder};
 use eframe::egui::{self, ViewportCommand, ViewportId};
 use std::sync::{Arc, Mutex};
 
+pub fn take_live_resize(ctx: &egui::Context) -> bool {
+    unsafe extern "C" {
+        fn pureviewer_take_live_resize() -> bool;
+    }
+    // Finder children have no Frame handle. Only the focused viewport can
+    // consume a resize from AppKit's key window, even when windows overlap.
+    ctx.input(|i| i.viewport().focused == Some(true))
+        // SAFETY: AppKit checks the main thread and returns a scalar only.
+        && unsafe { pureviewer_take_live_resize() }
+}
+
 pub fn screen_geometry(center: Option<egui::Pos2>) -> (Option<egui::Rect>, Option<egui::Vec2>) {
     unsafe extern "C" {
         fn pureviewer_screen_geometry(has_center: bool, x: f64, y: f64, geometry: *mut f32)
@@ -290,6 +301,10 @@ mod tests {
         let root = app.root.as_mut().unwrap();
         root.gallery.visible = true;
         root.requested_size = true;
+        let dir = tempfile::tempdir().unwrap();
+        let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+        store.try_set_gallery_window_size([1110, 710]).unwrap();
+        app.config.store = Some(store);
         open("tests/images");
         let drawn = draw(&ctx, &mut app, false);
         assert!(
@@ -314,7 +329,7 @@ mod tests {
             let out = ctx.test_ui(input, |ui| callback(ui));
             if out.viewport_output[&id]
                 .commands
-                .contains(&ViewportCommand::InnerSize(egui::vec2(1024., 640.)))
+                .contains(&ViewportCommand::InnerSize(egui::vec2(1110., 710.)))
             {
                 break;
             }

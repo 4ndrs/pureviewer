@@ -739,7 +739,7 @@ fn check_window_drag(ctx: &egui::Context, viewer: &mut Viewer) {
     } else {
         egui::Modifiers::ALT
     };
-    for tiled in [false, true, false] {
+    for layout in [Layout::Unknown, Layout::Tiled, Layout::Floating] {
         for modifiers in [egui::Modifiers::NONE, modifier] {
             for pressed in [true, false] {
                 let input = egui::RawInput {
@@ -755,12 +755,13 @@ fn check_window_drag(ctx: &egui::Context, viewer: &mut Viewer) {
                     }],
                     ..Default::default()
                 };
-                let output = ctx.test_ui(input, |ui| viewer.draw_with_tiling(ui, None, tiled));
+                let output =
+                    ctx.test_ui(input, |ui| viewer.draw_with_window(ui, None, layout, None));
                 assert_eq!(
                     output.viewport_output[&egui::ViewportId::ROOT]
                         .commands
                         .contains(&ViewportCommand::StartDrag),
-                    pressed && (!tiled || modifiers == modifier)
+                    pressed && (layout != Layout::Tiled || modifiers == modifier)
                 );
             }
         }
@@ -814,7 +815,9 @@ fn fitted_image_tracks_tiling_without_a_resize() {
         ],
         ..Default::default()
     };
-    let output = ctx.test_ui(input, |ui| v.draw_with_tiling(ui, None, true));
+    let output = ctx.test_ui(input, |ui| {
+        v.draw_with_window(ui, None, Layout::Tiled, None)
+    });
     assert!(
         !output.viewport_output[&egui::ViewportId::ROOT]
             .commands

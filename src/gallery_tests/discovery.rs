@@ -32,7 +32,7 @@ fn single_folder_defaults_to_gallery_but_file_and_selection_still_open_directly(
 }
 
 #[test]
-fn folder_gallery_requests_a_fraction_of_its_logical_monitor_once() {
+fn folder_gallery_requests_its_logical_size_once() {
     use egui::vec2;
     let landscape = vec2(1920., 1080.);
     let portrait = window::StartupMonitor {
@@ -43,32 +43,64 @@ fn folder_gallery_requests_a_fraction_of_its_logical_monitor_once() {
         size: vec2(800., 600.),
         rotated: false,
     };
-    for (depth, tiled, hint, monitor, expected) in [
+    let saved = Some([1017, 805]);
+    for (depth, layout, hint, monitor, preferred, expected) in [
         (
             Depth::Shallow,
-            false,
+            Layout::Unknown,
+            portrait,
+            landscape,
+            saved,
+            Some(vec2(1017., 805.)),
+        ),
+        (
+            Depth::Recursive,
+            Layout::Unknown,
+            small,
+            small.size,
+            saved,
+            Some(vec2(760., 570.)),
+        ),
+        (
+            Depth::Shallow,
+            Layout::Unknown,
             small,
             egui::Vec2::ZERO,
+            None,
             Some(vec2(640., 480.)),
         ),
         (
             Depth::Shallow,
-            false,
+            Layout::Unknown,
             portrait,
             landscape,
+            None,
             Some(vec2(864., 1536.)),
         ),
         (
             Depth::Recursive,
-            false,
+            Layout::Unknown,
             portrait,
             vec2(1200., 900.),
+            None,
             Some(vec2(960., 720.)),
         ),
-        (Depth::Shallow, true, portrait, landscape, None),
+        (
+            Depth::Shallow,
+            Layout::Tiled,
+            portrait,
+            landscape,
+            saved,
+            None,
+        ),
     ] {
         let ctx = egui::Context::default();
-        let mut v = viewer(&ctx, None);
+        let dir = tempfile::tempdir().unwrap();
+        let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+        if let Some(size) = preferred {
+            store.try_set_gallery_window_size(size).unwrap();
+        }
+        let mut v = viewer(&ctx, Some(store.clone()));
         v.session = Ok(None);
         v.startup_monitor = Some(hint);
         // The native window position can become available after the first frame.
@@ -89,7 +121,7 @@ fn folder_gallery_requests_a_fraction_of_its_logical_monitor_once() {
                 vec2(480., 280.),
             ));
             root.native_pixels_per_point = Some(2.);
-            let output = ctx.test_ui(input, |ui| v.draw_with_tiling(ui, None, tiled));
+            let output = ctx.test_ui(input, |ui| v.draw_with_window(ui, None, layout, None));
             for command in &output.viewport_output[&egui::ViewportId::ROOT].commands {
                 if let egui::ViewportCommand::InnerSize(size) = command {
                     sizes.push(*size);
@@ -101,6 +133,8 @@ fn folder_gallery_requests_a_fraction_of_its_logical_monitor_once() {
             assert!(Instant::now() < deadline);
         }
         assert_eq!(sizes, expected.as_slice());
+        drop(v);
+        assert_eq!(store.read().unwrap().gallery_window_size, preferred);
     }
 }
 
@@ -1162,4 +1196,262 @@ fn populated_gallery_sort_cues_replace_position_until_cancelled() {
         .unwrap()
         .request_sort(Sort::Original);
     assert!(shows_position(&draw_at(&ctx, &mut v, &[], size), "1 of 4"));
+}
+
+#[test]
+fn gallery_resize_is_remembered_in_points_and_image_resizes_leave_it_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    draw(&ctx, &mut v, &[Key::G]);
+    for (time, width) in [(0.1, 960.), (1., 960.), (2., 880.), (2.1, 917.), (3., 917.)] {
+        let input = window_input(time, width);
+        ctx.test_ui(input, |ui| {
+            v.draw_with_window(ui, None, Layout::Unknown, None)
+        });
+    }
+    draw_at(&ctx, &mut v, &[Key::G], egui::vec2(917., 570.));
+    for (time, width) in [(4., 917.), (5., 480.), (6., 480.)] {
+        ctx.test_ui(window_input(time, width), |ui| {
+            v.draw_with_window(ui, None, Layout::Unknown, None)
+        });
+    }
+    drop(v);
+    assert_eq!(store.read().unwrap().gallery_window_size, Some([917, 570]));
+}
+
+fn window_input(time: f64, width: f32) -> egui::RawInput {
+    let mut input = egui::RawInput {
+        time: Some(time),
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(width, 570.),
+        )),
+        ..Default::default()
+    };
+    let viewport = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+    viewport.native_pixels_per_point = Some(2.);
+    viewport.monitor_size = Some(egui::vec2(1280., 800.));
+    viewport.focused = Some(true);
+    input
+}
+
+#[test]
+fn startup_display_changes_and_managed_resizes_keep_the_preferred_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    store.try_set_gallery_window_size([1400, 980]).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    v.gallery.visible = true;
+    v.requested_size = true;
+    for (time, width) in [
+        (0., 480.),
+        // The first compositor response can arrive late on a busy system.
+        (0.5, 1216.),
+        (0.6, 1200.),
+        (1., 1200.),
+        (2., 750.),
+        (3., 800.),
+        (4., 1280.),
+        (5., 1000.),
+        (6., 1270.),
+        (7., 1100.),
+        (8., 680.),
+        (9., 710.),
+        (10., 710.),
+    ] {
+        let mut input = window_input(time, width);
+        let info = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+        info.fullscreen = Some(time == 4.);
+        info.maximized = Some(time == 6.);
+        if time >= 8. {
+            info.monitor_size = Some(egui::vec2(800., 600.));
+        }
+        if time >= 9. {
+            info.native_pixels_per_point = Some(1.);
+        }
+        let layout = if time == 2. {
+            Layout::Tiled
+        } else {
+            Layout::Unknown
+        };
+        let output = ctx.test_ui(input, |ui| v.draw_with_window(ui, None, layout, None));
+        assert!(
+            !output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd, ViewportCommand::InnerSize(_)))
+        );
+    }
+    drop(v);
+    assert_eq!(store.read().unwrap().gallery_window_size, Some([1400, 980]));
+}
+
+#[test]
+fn only_a_completed_native_gallery_resize_affects_other_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    draw(&ctx, &mut v, &[Key::G]);
+    for (time, width, resized) in [(1., 870., false), (1.1, 960., true), (2., 720., false)] {
+        ctx.test_ui(window_input(time, width), |ui| {
+            v.draw_with_window(ui, None, Layout::Unknown, Some(resized))
+        });
+    }
+    draw_at(&ctx, &mut v, &[Key::G], egui::vec2(720., 570.));
+    ctx.test_ui(window_input(3., 600.), |ui| {
+        v.draw_with_window(ui, None, Layout::Unknown, Some(true))
+    });
+    drop(v);
+
+    let ctx = egui::Context::default();
+    let mut next = viewer(&ctx, Some(store));
+    next.session = Ok(None);
+    next.startup = Some(OpenPaths::new(
+        "tests/images".into(),
+        vec![],
+        Depth::Shallow,
+    ));
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let out = ctx.test_ui(window_input(4., 480.), |ui| next.draw(ui, None));
+        if let Some(size) = out.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .find_map(|command| {
+                if let ViewportCommand::InnerSize(size) = command {
+                    Some(*size)
+                } else {
+                    None
+                }
+            })
+        {
+            assert_eq!(size, egui::vec2(960., 570.));
+            break;
+        }
+        assert!(Instant::now() < deadline);
+    }
+}
+
+fn floating_frame(ctx: &egui::Context, v: &mut Viewer, time: f64, size: [f32; 2], focused: bool) {
+    let mut input = egui::RawInput {
+        time: Some(time),
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size.into())),
+        focused,
+        ..Default::default()
+    };
+    let info = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+    info.native_pixels_per_point = Some(1.);
+    info.monitor_size = Some(egui::vec2(2560., 1440.));
+    info.focused = Some(focused);
+    info.maximized = Some(false);
+    info.fullscreen = Some(false);
+    ctx.test_ui(input, |ui| {
+        v.draw_with_window(ui, None, Layout::Unknown, None)
+    });
+}
+
+#[test]
+fn first_floating_folder_resize_after_refocus_is_saved_before_close() {
+    check_floating_resize(true);
+}
+
+#[test]
+fn floating_resize_that_begins_before_refocus_saves_the_last_focused_size() {
+    check_floating_resize(false);
+}
+
+fn check_floating_resize(focused_at_start: bool) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    v.session = Ok(None);
+    v.startup = Some(OpenPaths::new(
+        "tests/images".into(),
+        vec![],
+        Depth::Shallow,
+    ));
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while !v.gallery.visible {
+        floating_frame(&ctx, &mut v, 0., LOADING_SIZE, true);
+        assert!(Instant::now() < deadline);
+    }
+    floating_frame(&ctx, &mut v, 0.1, LOADING_SIZE, true);
+    floating_frame(&ctx, &mut v, 1., LOADING_SIZE, true);
+    floating_frame(&ctx, &mut v, 3., LOADING_SIZE, false);
+    floating_frame(&ctx, &mut v, 5., LOADING_SIZE, focused_at_start);
+    floating_frame(&ctx, &mut v, 5.05, [595., 310.], focused_at_start);
+    for (time, size) in [
+        (5.1, [940., 450.]),
+        (5.2, [1088., 528.]),
+        (8., [1088., 528.]),
+    ] {
+        floating_frame(&ctx, &mut v, time, size, true);
+    }
+    let deadline = Instant::now() + std::time::Duration::from_secs(1);
+    while store.read().unwrap().gallery_window_size != Some([1088, 528]) {
+        assert!(
+            Instant::now() < deadline,
+            "gallery size still {:?}",
+            store.read().unwrap().gallery_window_size
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn background_window_changes_do_not_replace_the_preferred_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    store.try_set_gallery_window_size([950, 560]).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    draw(&ctx, &mut v, &[Key::G]);
+    floating_frame(&ctx, &mut v, 0.1, [950., 560.], true);
+    floating_frame(&ctx, &mut v, 1., [950., 560.], true);
+    floating_frame(&ctx, &mut v, 2., [700., 550.], false);
+    floating_frame(&ctx, &mut v, 3., [700., 550.], false);
+    floating_frame(&ctx, &mut v, 4., [700., 550.], true);
+    drop(v);
+    assert_eq!(store.read().unwrap().gallery_window_size, Some([950, 560]));
+}
+
+#[test]
+fn only_verified_floating_galleries_override_the_wayland_maximized_flag() {
+    for (layout, maximized, fullscreen, expected) in [
+        (Layout::Floating, true, false, Some([1039, 643])),
+        (Layout::Unknown, true, false, None),
+        (Layout::Tiled, false, false, None),
+        (Layout::Floating, true, true, None),
+        (Layout::MaximizedOrFullscreen, false, false, None),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(store.clone()));
+        v.gallery.visible = true;
+        v.requested_size = true;
+        for (time, size) in [
+            (0.02, [2048., 1152.]),
+            (1., [2048., 1152.]),
+            (8., [1290., 810.]),
+            (8.1, [1039., 643.]),
+            (9., [1039., 643.]),
+        ] {
+            let mut input = window_input(time, size[0]);
+            input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size.into()));
+            let info = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+            info.native_pixels_per_point = Some(1.);
+            info.monitor_size = Some(egui::vec2(2560., 1440.));
+            info.maximized = Some(maximized);
+            info.fullscreen = Some(fullscreen);
+            ctx.test_ui(input, |ui| v.draw_with_window(ui, None, layout, None));
+        }
+        drop(v);
+        assert_eq!(store.read().unwrap().gallery_window_size, expected);
+    }
 }

@@ -185,8 +185,16 @@ literal, including paths starting with a dash.
 One directory opens here automatically, including with `-r`. Files,
 multiple paths and pipelines start in image view unless you specify
 `-g` or `--gallery`. Combine the flags as `-rg` for recursive browsing.
-A new gallery asks for most of the available screen space. Resize it
-freely. Press `g` to switch views without changing the window size. In windowed
+
+The first gallery asks for most of the available screen space. Resize a
+floating gallery to set the size for future galleries on this computer.
+PureViewer remembers the width and height in logical points across windows
+and restarts. A smaller screen can limit the opening size without replacing
+your preference. Opening an image still uses its dimensions. Resizing in
+image view leaves the gallery preference alone. See
+[window sizing](technical-notes.md#loading-and-window-sizing) for platform limits.
+
+Press `g` to switch views without changing the window size. In windowed
 image view, Escape also opens the gallery, even for a single file or an
 image that is still loading or failed to open. If a path appears more
 than once, the grid highlights the occurrence you were viewing.

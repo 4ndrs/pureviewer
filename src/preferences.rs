@@ -13,6 +13,7 @@ pub struct Preferences {
     pub background_color: [u8; 3],
     pub remember_recent_images: bool,
     pub thumbnail_size: u32,
+    pub gallery_window_size: Option<[u32; 2]>,
     pub memory_budget_mib: u64,
     pub prefetch_backward: usize,
     pub prefetch_forward: usize,
@@ -92,6 +93,18 @@ impl Store {
             background_color,
             remember_recent_images,
             thumbnail_size,
+            gallery_window_size: doc.get("gallery_window_size").and_then(|item| {
+                let size = item.as_array()?;
+                let dimension = |i| {
+                    u32::try_from(size.get(i)?.as_integer()?)
+                        .ok()
+                        .filter(|&n| n > 0)
+                };
+                if size.len() != 2 {
+                    return None;
+                }
+                Some([dimension(0)?, dimension(1)?])
+            }),
             memory_budget_mib,
             prefetch_backward: prefetch_count("prefetch_backward")?,
             prefetch_forward: prefetch_count("prefetch_forward")?,
@@ -108,6 +121,14 @@ impl Store {
 
     pub fn try_set_thumbnail_size(&self, size: u32) -> io::Result<()> {
         self.try_save("thumbnail_size", toml_edit::value(i64::from(size)))
+    }
+
+    pub fn try_set_gallery_window_size(&self, size: [u32; 2]) -> io::Result<()> {
+        if size.contains(&0) {
+            return Err(io::Error::other("invalid gallery_window_size"));
+        }
+        let array = toml_edit::Array::from_iter(size.map(i64::from));
+        self.try_save("gallery_window_size", toml_edit::value(array))
     }
 
     pub fn set_show_file_info(&self, enabled: bool) -> io::Result<()> {
