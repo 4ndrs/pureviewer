@@ -477,7 +477,7 @@ fn live_date_gallery(
     ctx: &egui::Context,
 ) -> (
     Viewer,
-    std::sync::mpsc::SyncSender<PathBuf>,
+    std::sync::mpsc::SyncSender<crate::watch::Change>,
     std::sync::mpsc::Sender<()>,
 ) {
     let mut v = viewer(ctx, None);

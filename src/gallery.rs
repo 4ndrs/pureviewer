@@ -339,18 +339,51 @@ impl Gallery {
                 .is_none_or(|at| ctx.input(|i| i.time) >= at)
     }
 
-    pub fn arrived(&mut self, occurrence: Occurrence) {
-        // A trailing write can race a failed decode or an in-flight read.
-        // Leave successful thumbnails alone, including nearby cached cells.
-        if matches!(self.tiles.loaded.get(&occurrence), Some(Tile::Image(_))) {
-            return;
+    fn invalidate(&mut self, ctx: &egui::Context, occurrence: Occurrence) {
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|(id, _)| *id == occurrence)
+        {
+            self.clear_preview(ctx);
         }
         for job in &self.tiles.active {
             if job.occurrence == occurrence {
                 job.cancelled.store(true, Ordering::Relaxed);
             }
         }
-        self.tiles.loaded.remove(&occurrence);
+        if let Some(Tile::Image(preview)) = self.tiles.loaded.remove(&occurrence) {
+            self.tiles
+                .retired
+                .push((ctx.cumulative_frame_nr(), preview.hold));
+            ctx.request_repaint();
+        }
+        self.tiles.writes.retain(|(id, _, _)| *id != occurrence);
+    }
+
+    pub fn removed(
+        &mut self,
+        ctx: &egui::Context,
+        session: &Session,
+        removal: crate::session::Removal,
+    ) {
+        self.invalidate(ctx, removal.occurrence);
+        if session.len() == 0 {
+            self.close(ctx);
+            self.visible = true;
+            self.reveal();
+            return;
+        }
+        if let Some((id, top)) = self.anchor
+            && id == removal.occurrence
+        {
+            self.anchor = removal.neighbor.map(|next| (next, top));
+        }
+        self.restore_anchor(session);
+    }
+
+    pub fn arrived(&mut self, ctx: &egui::Context, occurrence: Occurrence) {
+        self.invalidate(ctx, occurrence);
         if self.tiles.writes.len() == 256 {
             self.tiles.writes.pop_front();
         }
@@ -361,11 +394,17 @@ impl Gallery {
         if !self.visible {
             return;
         }
+        if self.follow_top {
+            session.select(0);
+        }
+        self.restore_anchor(session);
+    }
+
+    fn restore_anchor(&mut self, session: &Session) {
         // A new order can replace every visible cell without changing the range.
         self.tiles.visible = 0..0;
         if self.follow_top {
             self.offset = 0.;
-            session.select(0);
         } else if let Some((occurrence, top)) = self.anchor
             && let Some(index) = session.position_of(occurrence)
         {

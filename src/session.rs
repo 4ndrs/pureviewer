@@ -30,9 +30,16 @@ pub struct Arrival {
     pub added: bool,
 }
 
+pub struct Removal {
+    pub occurrence: (u64, usize),
+    pub current: bool,
+    pub neighbor: Option<(u64, usize)>,
+}
+
 pub struct Session {
     images: Arc<Vec<PathBuf>>,
     live_names: Option<BTreeMap<OsString, usize>>,
+    removed: order::Gaps,
     order: Order,
     directory: bool,
     pending: Option<order::Pending>,
@@ -152,6 +159,7 @@ impl SelectionEntries {
         let mut session = Session {
             images: Arc::new(Vec::with_capacity(self.items.len())),
             live_names: None,
+            removed: Default::default(),
             order: Order::default(),
             directory: self.directory,
             pending: None,
@@ -389,6 +397,51 @@ impl Session {
         }
     }
 
+    pub fn rename(&mut self, from: &Path, to: &Path) -> Option<((u64, usize), Option<Removal>)> {
+        if from == to {
+            return None;
+        }
+        let source = self.live_names.as_mut()?.remove(from.file_name()?)?;
+        let displaced = self.remove(to);
+        self.live_names
+            .as_mut()
+            .unwrap()
+            .insert(to.file_name().unwrap().to_owned(), source);
+        Arc::get_mut(&mut self.images).unwrap()[source] = to.to_owned();
+        if let Some(rotation) = self.rotations.remove(from) {
+            self.rotations.insert(to.to_owned(), rotation);
+        }
+        self.refresh_key(source);
+        Some(((self.session_id, source), displaced))
+    }
+
+    pub fn remove(&mut self, path: &Path) -> Option<Removal> {
+        let source = self.live_names.as_mut()?.remove(path.file_name()?)?;
+        let occurrence = (self.session_id, source);
+        let position = self.position_of(occurrence);
+        let current = position == Some(self.index);
+        self.rotations.remove(path);
+        Arc::get_mut(&mut self.images).unwrap()[source] = PathBuf::new();
+        self.hide(source);
+        if current {
+            self.view.reset_for_image_change();
+        }
+        let neighbor = position.filter(|_| self.len() > 0).map(|pos| {
+            let next = pos.min(self.len() - 1);
+            if current {
+                self.index = next;
+            } else if pos < self.index {
+                self.index -= 1;
+            }
+            self.occurrence(next)
+        });
+        Some(Removal {
+            occurrence,
+            current,
+            neighbor,
+        })
+    }
+
     pub fn append(&mut self, entries: SelectionEntries) {
         let images = Arc::get_mut(&mut self.images).expect("no sort during discovery");
         images.reserve(entries.items.len());
@@ -407,15 +460,16 @@ impl Session {
     }
 
     pub fn discovered_len(&self) -> usize {
-        self.images.len() - self.unreadable_directories.len()
+        self.images.len() - self.removed.len() - self.unreadable_directories.len()
     }
 
     pub fn published_images(&self) -> usize {
-        // Each published order is a permutation of a contiguous source prefix.
-        let end = self.len();
-        end - self
-            .unreadable_directories
-            .partition_point(|(source, _)| *source < end)
+        // The raw prefix includes slots retired by later notifications.
+        let end = self.raw_len();
+        self.len()
+            - self
+                .unreadable_directories
+                .partition_point(|(source, _)| *source < end)
     }
 
     fn directory_error(&self, source: usize) -> Option<&LoadError> {
@@ -434,11 +488,11 @@ impl Session {
         }
     }
     pub fn image(&self, index: usize) -> &Path {
-        &self.images[self.order.source(index)]
+        &self.images[self.source(index)]
     }
 
     pub fn drag_file(&self, index: usize) -> Option<&Path> {
-        let source = self.order.source(index);
+        let source = self.source(index);
         self.directory_error(source)
             .is_none()
             .then(|| self.images[source].as_path())
@@ -456,7 +510,7 @@ impl Session {
 
     /// Stable across sorting, even when the same path occurs more than once.
     pub fn occurrence(&self, index: usize) -> (u64, usize) {
-        (self.session_id, self.order.source(index))
+        (self.session_id, self.source(index))
     }
 
     pub fn current_occurrence(&self) -> (u64, usize) {
@@ -467,7 +521,7 @@ impl Session {
         self.image(self.index)
     }
     pub fn current_open_error(&self) -> Option<&LoadError> {
-        self.directory_error(self.order.source(self.index))
+        self.directory_error(self.source(self.index))
     }
 
     pub fn single_file(path: PathBuf) -> Self {
@@ -475,6 +529,7 @@ impl Session {
         Self {
             images: Arc::new(vec![path]),
             live_names: None,
+            removed: Default::default(),
             order: Order::default(),
             directory: false,
             pending: None,
@@ -547,7 +602,7 @@ impl Session {
             for (index, available) in indices.into_iter().zip(&mut remaining) {
                 let path = self.image(index);
                 if *available > 0
-                    && self.directory_error(self.order.source(index)).is_none()
+                    && self.directory_error(self.source(index)).is_none()
                     && seen.insert(path)
                 {
                     paths.push(path.to_owned());

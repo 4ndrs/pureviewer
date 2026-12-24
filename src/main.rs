@@ -443,11 +443,6 @@ impl Viewer {
             self.requested_size = true;
         }
 
-        self.copy.poll(
-            ctx,
-            self.session.as_ref().ok().and_then(Option::as_ref),
-            self.gallery.visible,
-        );
         let empty = matches!(self.session, Ok(None))
             && self.opening.started_at().is_none()
             && self.stdin.is_none();
@@ -668,12 +663,37 @@ impl Viewer {
         // Delay only a new backlog of live arrivals. More arrivals must not
         // restart the delay or hide ongoing discovery progress.
         let was_extending = matches!(&self.session, Ok(Some(session)) if session.extending());
-        let arrived = self
-            .opening
-            .receive_arrivals(ctx, &mut self.session, hold, |occurrence| {
-                self.gallery.arrived(occurrence);
-            });
+        let arrived =
+            self.opening
+                .receive_arrivals(ctx, &mut self.session, hold, |update, path, session| {
+                    self.copy.invalidate(path);
+                    self.loader.invalidate(path);
+                    match update {
+                        opening::FileUpdate::Present(occurrence) => {
+                            self.gallery.arrived(ctx, occurrence);
+                            if session.current_occurrence() == occurrence && !self.gallery.visible {
+                                self.initial_load = true;
+                            }
+                        }
+                        opening::FileUpdate::Removed(removal) => {
+                            if removal.current && !self.gallery.visible {
+                                self.loader.clear(ctx);
+                                self.recent.no_current_image();
+                                self.initial_load = true;
+                                self.gallery.visible = true;
+                                self.gallery.reveal();
+                            }
+                            self.gallery.removed(ctx, session, removal);
+                        }
+                    }
+                });
         appended |= arrived;
+        self.copy.poll(
+            ctx,
+            self.session.as_ref().ok().and_then(Option::as_ref),
+            self.gallery.visible,
+        );
+
         // The backend supplies its texture limit with the first frame.
         let session = match &mut self.session {
             Ok(Some(session)) => session,

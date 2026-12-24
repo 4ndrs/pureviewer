@@ -120,12 +120,47 @@ impl Drop for SortSlot {
     }
 }
 
+// A removal must not renumber later occurrences or rebuild a large
+// permutation on the UI thread. Store just the holes in each ordering.
+#[derive(Default)]
+pub(super) struct Gaps(Vec<usize>);
+
+impl Gaps {
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    fn insert(&mut self, raw: usize) {
+        let at = self.0.partition_point(|&gap| gap < raw);
+        self.0.insert(at, raw);
+    }
+
+    fn before(&self, raw: usize) -> usize {
+        self.0.partition_point(|&gap| gap < raw)
+    }
+
+    fn expand(&self, visible: usize) -> usize {
+        // gap - index is the number of visible items before each hole.
+        let (mut lo, mut hi) = (0, self.len());
+        while lo < hi {
+            let mid = lo + (hi - lo) / 2;
+            if self.0[mid] - mid <= visible {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        visible + lo
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Order {
     pub sort: Sort,
     // These are inverse permutations. Both stay empty in source order.
     sources: Vec<usize>,
     positions: Vec<usize>,
+    hidden: Gaps,
     revision: u64,
 }
 
@@ -258,6 +293,7 @@ impl Order {
             sort,
             sources,
             positions,
+            hidden: Default::default(),
             revision: 0,
         })
     }
@@ -269,8 +305,11 @@ impl Order {
         }
     }
 
-    pub fn source(&self, index: usize) -> usize {
-        self.sources.get(index).copied().unwrap_or(index)
+    fn hide_removed(&mut self, removed: impl Iterator<Item = usize>) {
+        self.hidden
+            .0
+            .extend(removed.map(|source| self.positions[source]));
+        self.hidden.0.sort_unstable();
     }
 }
 
@@ -356,7 +395,11 @@ fn progressive(
             if sort == Sort::Name {
                 names[source] = path;
             } else {
-                times[source] = read(&path).ok_or(());
+                times[source] = if path.as_os_str().is_empty() {
+                    Err(())
+                } else {
+                    read(&path).ok_or(())
+                };
             }
             if source < previous.len() {
                 changed.insert(source);
@@ -372,7 +415,11 @@ fn progressive(
                 if sort == Sort::Name {
                     names.push(path);
                 } else {
-                    times.push(read(&path).ok_or(()));
+                    times.push(if path.as_os_str().is_empty() {
+                        Err(())
+                    } else {
+                        read(&path).ok_or(())
+                    });
                 }
             }
             let count = names.len().max(times.len());
@@ -435,9 +482,44 @@ impl Session {
         }
     }
 
+    fn gaps(&self) -> &Gaps {
+        if self.order.sort == Sort::Original {
+            &self.removed
+        } else {
+            &self.order.hidden
+        }
+    }
+
+    pub(super) fn source(&self, index: usize) -> usize {
+        let raw = self.gaps().expand(index);
+        self.order.sources.get(raw).copied().unwrap_or(raw)
+    }
+
     pub fn position_of(&self, (session, source): (u64, usize)) -> Option<usize> {
-        (session == self.session_id && source < self.len())
-            .then(|| self.order.positions.get(source).copied().unwrap_or(source))
+        if session != self.session_id
+            || source >= self.raw_len()
+            || self.removed.0.binary_search(&source).is_ok()
+        {
+            return None;
+        }
+        let raw = self.order.positions.get(source).copied().unwrap_or(source);
+        Some(raw - self.gaps().before(raw))
+    }
+
+    pub(super) fn hide(&mut self, source: usize) {
+        self.removed.insert(source);
+        if let Some(&raw) = self.order.positions.get(source) {
+            self.order.hidden.insert(raw);
+        }
+        self.refresh_key(source);
+        if self.len() == 0 && self.images.len() > self.removed.len() {
+            // The only published item vanished while another sort key is
+            // blocked. Keep the remaining paths usable in source order.
+            self.order = Order::default();
+            if let Some(pending) = &mut self.pending {
+                pending.visible_at_request = self.images.len();
+            }
+        }
     }
 
     pub fn sort(&self) -> Sort {
@@ -473,6 +555,7 @@ impl Session {
             sort,
             sources: vec![0],
             positions: vec![0],
+            hidden: Default::default(),
             revision: 0,
         };
     }
@@ -489,7 +572,7 @@ impl Session {
         }
         self.pending = Some(Pending {
             sort,
-            visible_at_request: self.len(),
+            visible_at_request: self.raw_len(),
             started: Instant::now(),
             cancelled: Arc::default(),
             result: None,
@@ -498,6 +581,11 @@ impl Session {
     }
 
     pub fn len(&self) -> usize {
+        let end = self.raw_len();
+        end - self.gaps().before(end)
+    }
+
+    pub(super) fn raw_len(&self) -> usize {
         if self.order.sort != Sort::Original {
             return self.order.sources.len();
         }
@@ -511,7 +599,7 @@ impl Session {
     }
 
     pub fn extending(&self) -> bool {
-        self.len() < self.images.len()
+        self.len() < self.images.len() - self.removed.len()
     }
 
     pub fn poll_order(
@@ -554,7 +642,7 @@ impl Session {
         workers: &SortWorkers,
         hold: bool,
     ) -> bool {
-        let visible = self.len();
+        let visible = self.raw_len();
         let live = self.live_names.is_some() && self.sort() != Sort::Shuffle;
         let Some(pending) = &mut self.pending else {
             return false;
@@ -627,14 +715,23 @@ impl Session {
             }
             return false;
         };
+        if order.sort != Sort::Original {
+            let count = self.removed.before(order.positions.len());
+            order.hide_removed(self.removed.0[..count].iter().copied());
+        }
         // The user may have moved to another occurrence while the worker was sorting.
         if keep_current {
-            let source = self.order.source(self.index);
-            self.index = order.positions.get(source).copied().unwrap_or(source);
+            let source = self.source(self.index);
+            let raw = order.positions.get(source).copied().unwrap_or(source);
             if order.sort == Sort::Shuffle {
-                order.sources.swap(0, self.index);
-                order.positions.swap(source, order.sources[self.index]);
+                let first = order.hidden.expand(0);
+                order.positions.swap(source, order.sources[first]);
+                order.sources.swap(first, raw);
                 self.index = 0;
+            } else if order.sort == Sort::Original {
+                self.index = raw - self.removed.before(raw);
+            } else {
+                self.index = raw - order.hidden.before(raw);
             }
         }
         if order.sort != self.order.sort || order.sort == Sort::Shuffle {

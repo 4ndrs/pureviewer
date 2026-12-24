@@ -249,6 +249,23 @@ impl CopyImage {
         });
     }
 
+    pub fn invalidate(&mut self, path: &Path) {
+        if self
+            .target
+            .as_ref()
+            .is_some_and(|target| target.path == path)
+        {
+            self.target = None;
+        }
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|job| job.target.path == path)
+        {
+            self.pending = None;
+        }
+    }
+
     pub fn has_target(&self, session: &Session) -> bool {
         self.target
             .as_ref()
