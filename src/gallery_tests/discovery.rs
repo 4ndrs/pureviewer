@@ -919,3 +919,46 @@ fn gallery_and_image_view_share_saved_file_info() {
     draw(&ctx, &mut reopened, &[Key::I]);
     assert!(!store.read().unwrap().show_file_info);
 }
+
+#[test]
+fn populated_gallery_sort_cues_replace_position_until_cancelled() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
+    let size = egui::vec2(128., 160.);
+    let initial = draw_at(&ctx, &mut v, &[Key::G], size);
+    let origin = initial
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "1 of 4" => Some(t.pos),
+            _ => None,
+        })
+        .unwrap();
+    for (sort, cue) in [(Sort::Name, "Sorting…"), (Sort::Shuffle, "Shuffling…")] {
+        v.session
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .request_sort(sort);
+        std::thread::sleep(std::time::Duration::from_millis(160));
+        let frame = draw_at(&ctx, &mut v, &[], size);
+        let labels: Vec<_> = frame
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((t.galley.text(), t.pos)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(labels, [(cue, origin)]);
+    }
+    v.session
+        .as_mut()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .request_sort(Sort::Original);
+    assert!(shows_position(&draw_at(&ctx, &mut v, &[], size), "1 of 4"));
+}

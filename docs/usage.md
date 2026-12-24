@@ -141,8 +141,9 @@ current occurrence first. Only the method is remembered. A new launch
 in Shuffle starts with a new random order.
 
 You can keep browsing while discovery runs. A pending sort shows
-**Sorting…** or **Shuffling…** after a short delay. In the gallery this
-appears beside the running count. The latest choice takes effect as
+**Sorting…** or **Shuffling…** after a short delay. In the gallery the cue
+appears at the top left beside the count during discovery. After discovery
+it temporarily replaces the position if Info is enabled. The latest choice takes effect as
 results become available for that method. When you choose another sort
 method in the gallery, the grid brings the highlighted occurrence into
 view when the result arrives. If you press Home while the sort is
@@ -257,9 +258,9 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   including animation, even if another cell has the outline. PureViewer
   offers one file for copying and leaves the grid and selection in place.
   The destination decides whether it can read or upload the file.
-  On macOS, the picture under the pointer comes from the cached thumbnail
-  when available. Dropping back into the same viewer leaves the grid open.
-  You can cancel with Escape where supported.
+  On macOS and native Wayland, a preview of the pressed thumbnail
+  follows the pointer when the thumbnail is ready. Dropping back into the
+  same viewer leaves the grid open. You can cancel with Escape where supported.
 - Left-drag empty space around, between or below thumbnails to move the
   gallery window. To start over a thumbnail, hold
   Command on macOS or Alt on Linux while starting the drag.

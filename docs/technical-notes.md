@@ -246,7 +246,12 @@ offers. A missing or mismatched native press cancels the gesture.
 If the pointer and window event queues disagree, dragging out resumes
 on the first new press after their counts match again. Losing focus clears
 unmatched presses. Touch input cannot start a Wayland file drag.
-The compositor and destination determine cursor feedback on Wayland.
+The drag icon uses the pressed cell’s cached pixels in a shared memory
+buffer at twice the surface resolution, up to 96 logical units per side.
+A missing thumbnail or unavailable icon surface leaves the file offer
+intact. The icon is released on drop or cancellation, even if the
+destination requests the URI later. The compositor and destination
+determine cursor feedback.
 
 During a scrollbar drag the grid keeps painting cached cells. New thumbnail
 jobs resume on release or after 100 ms without movement. Wheel scrolling

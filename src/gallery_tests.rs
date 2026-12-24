@@ -1794,7 +1794,6 @@ fn gallery_matches_each_release_to_its_press_before_processing_later_events() {
 
 mod discovery;
 
-#[cfg(target_os = "macos")]
 #[test]
 fn gallery_drag_shows_the_cached_pressed_picture_but_offers_the_original_file() {
     let dir = tempfile::tempdir().unwrap();

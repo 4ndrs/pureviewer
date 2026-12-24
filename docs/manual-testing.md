@@ -148,6 +148,13 @@ for release-candidate results.
    Scroll away from the selection and choose **Shuffle**. Check for
    **Shuffling…** beside the count after a short delay. Restore
    **Original order** and confirm that the same row remains in view.
+   After discovery, narrow the gallery and enable Info. On a large list,
+   switch from **Name** to **Shuffle** while sorting, then cancel with
+   **Original order**. For slow operations, check that only the latest
+   cue replaces the position at the top left. The position should return
+   on cancellation or completion. Check that the cue leaves cells in place
+   and accepts clicks through to the grid. Repeat with Info off and verify
+   the cue clears without a position.
 9. Choose **Shuffle** while browsing one directory and relaunch. Check
    that the method persists with a fresh sequence. Change the order while
    browsing a list or pipe, then reopen the directory. It should still use
@@ -314,8 +321,12 @@ for release-candidate results.
    mounted share. Record names, sizes and SHA-256 digests before testing.
 2. Scroll the grid so a row is partly visible. Leave another cell selected.
    Start dragging from the partial row and pause over another cell before
-   leaving the window. On macOS, check that the drag image shows the
+   leaving the window. On both platforms, check that the drag image shows the
    loaded picture you pressed with the correct orientation and proportions.
+   On Wayland, repeat at different display scales. Check the preview stays
+   beside the pointer at a readable size and disappears on every release
+   or cancellation. Try a thumbnail still loading. The drag should start
+   without waiting for a preview.
    Continue into an offline Firefox drop page that prevents navigation
    and reports file count, name, size and SHA-256 from the dropped bytes
    without uploading them. Expect one original file matching all recorded
@@ -323,7 +334,8 @@ for release-candidate results.
    Compare the copy and original.
 3. Try Escape, a rejecting target, a drop back into PureViewer and a file
    removed after discovery. Check the original collection, selection and
-   scroll position stay unchanged.
+   scroll position stay unchanged. Check that you can drag again and paste
+   an image copied before the drag.
 4. On macOS, open two folders separately from Finder in the same running
    [PureViewer app](#macos-finder-windows). Keep the first gallery visible
    and drag a thumbnail into the second window. Both windows should stay

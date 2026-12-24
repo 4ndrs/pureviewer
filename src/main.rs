@@ -660,7 +660,7 @@ impl Viewer {
             self.gallery.open_current(ctx, session);
             return;
         }
-        if !(discovering && self.gallery.visible)
+        if !self.gallery.visible
             && let Some(started) = session.pending_since()
         {
             placeholder::sorting(ctx, started, session.sort());
@@ -680,9 +680,7 @@ impl Viewer {
                 if !was_discovering && !menu_active && menu::file_info_shortcut(ctx) {
                     toggle_file_info(&mut self.show_file_info);
                 }
-                if self.show_file_info {
-                    gallery::Gallery::position(ctx, session.index(), session.len());
-                }
+                gallery::Gallery::status(ctx, session, self.show_file_info);
             }
             return;
         }

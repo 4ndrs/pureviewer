@@ -3,10 +3,7 @@ use std::{
     io::Write,
     os::fd::OwnedFd,
     path::Path,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Weak},
 };
 use wayland_client::protocol::{
     wl_data_source::{self, WlDataSource},
@@ -16,15 +13,21 @@ use wayland_client::protocol::{
 };
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
+mod icon;
 mod pairing;
+
+struct Drag {
+    icon: Option<icon::Icon>,
+}
 
 struct DragOffer {
     payload: String,
-    dragging: Arc<AtomicBool>,
+    dragging: Weak<Mutex<Option<Drag>>>,
 }
 
 pub struct Outbound {
-    dragging: Arc<AtomicBool>,
+    dragging: Arc<Mutex<Option<Drag>>>,
+    icons: Option<icon::Factory>,
     manager: WlDataDeviceManager,
     device: WlDataDevice,
     transfers: QueueHandle<State>,
@@ -76,6 +79,7 @@ impl Outbound {
         let _: WlSeat = globals.bind(&queue.handle(), 3..=5, ()).ok()?;
         Some(Self {
             dragging: Arc::default(),
+            icons: icon::Factory::bind(globals, &transfers),
             manager,
             device,
             transfers,
@@ -105,7 +109,7 @@ impl Outbound {
                 })
             })
         {
-            self.dragging.store(false, Ordering::Relaxed);
+            self.dragging.lock().unwrap().take();
         }
         // The observer can run ahead of winit. Reject a release/repress at
         // the same coordinates if the two queues disagree on the batch.
@@ -122,10 +126,10 @@ impl Outbound {
     }
 
     pub fn active(&self) -> bool {
-        self.dragging.load(Ordering::Relaxed)
+        self.dragging.lock().unwrap().is_some()
     }
 
-    pub fn start(&mut self, token: u64, path: &Path) -> bool {
+    pub fn start(&mut self, token: u64, path: &Path, preview: Option<&egui::ColorImage>) -> bool {
         if self.queue.dispatch_pending(&mut self.pointer).is_err() {
             return false;
         }
@@ -142,16 +146,25 @@ impl Outbound {
             return false;
         };
         self.pointer.press = None;
-        self.dragging = Arc::new(AtomicBool::new(true));
+        let icon = preview.and_then(|image| self.icons.as_ref()?.create(image, &self.transfers));
+        // A late cancellation must only retire its own drag. The UI also
+        // releases the icon on replacement or shutdown without a callback.
+        self.dragging = Arc::new(Mutex::new(Some(Drag { icon })));
         let offer = DragOffer {
             payload,
-            dragging: self.dragging.clone(),
+            dragging: Arc::downgrade(&self.dragging),
         };
         let source = self.manager.create_data_source(&self.transfers, offer);
         source.offer(MIME.to_owned());
         source.offer(marker());
         source.set_actions(DndAction::Copy);
-        self.device.start_drag(Some(&source), surface, None, serial);
+        let drag = self.dragging.lock().unwrap();
+        let icon = drag.as_ref().and_then(|drag| drag.icon.as_ref());
+        self.device
+            .start_drag(Some(&source), surface, icon.map(|i| &i.surface), serial);
+        if let Some(icon) = icon {
+            icon.show();
+        }
         true
     }
 }
@@ -261,10 +274,13 @@ impl Dispatch<WlDataSource, DragOffer> for State {
                 let _ = send(fd, &offer.payload);
             }
             // DropPerformed can precede one or more requests for the URI.
-            Event::DndDropPerformed => offer.dragging.store(false, Ordering::Relaxed),
-            Event::Cancelled | Event::DndFinished => {
-                offer.dragging.store(false, Ordering::Relaxed);
-                source.destroy();
+            Event::DndDropPerformed | Event::Cancelled | Event::DndFinished => {
+                if let Some(dragging) = offer.dragging.upgrade() {
+                    dragging.lock().unwrap().take();
+                }
+                if !matches!(event, Event::DndDropPerformed) {
+                    source.destroy();
+                }
             }
             _ => {}
         }
