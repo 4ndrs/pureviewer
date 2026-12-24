@@ -614,3 +614,59 @@ fn same_window_save_preserves_pending_size_and_keeps_a_conflicting_draft() {
         assert_eq!(prefs.prefetch_forward, usize::from(!change_size));
     }
 }
+
+#[test]
+fn settings_conflict_is_readable_above_the_actions_in_small_windows() {
+    for size in [vec2(320., 260.), vec2(236., 260.), vec2(236., 128.)] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let store = Store::new(dir.path().join("preferences.toml"));
+        let mut v = viewer(&ctx, Some(store.clone()));
+        let mut draw = |size, events| frame(&ctx, &mut v, size, events);
+        draw(LARGE, key(Key::G, Modifiers::NONE));
+        draw(LARGE, shortcut());
+        draw(LARGE, vec![]);
+        let out = draw(LARGE, vec![]);
+        draw(LARGE, click(button_in_row(&out, "Forward", "+")));
+        let original = store.read().unwrap().settings();
+        let mut other = original;
+        other.forward = 2;
+        store.save_settings(original, other).unwrap();
+        draw(size, vec![]);
+        draw(size, vec![]);
+        let out = draw(size, vec![]);
+        let save = label(&out, "Save");
+        let cancel = label(&out, "Cancel");
+        let heading = label(&out, "Load nearby images").center();
+        draw(
+            size,
+            vec![
+                Event::PointerMoved(heading),
+                Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    source: egui::MouseWheelSource::Trackpad,
+                    phase: egui::TouchPhase::Move,
+                    modifiers: Modifiers::NONE,
+                    delta: vec2(0., -80.),
+                },
+            ],
+        );
+        let scrolled = draw(size, vec![]);
+        assert!(!scrolled.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text() == "Load nearby images" && s.clip_rect.contains_rect(t.visual_bounding_rect()))));
+        draw(size, click(save.center()));
+        let out = draw(size, vec![]);
+        let error = label(
+            &out,
+            "Settings changed elsewhere. Reopen Settings to review.",
+        );
+        assert!(Rect::from_min_size(Pos2::ZERO, size).contains_rect(error));
+        assert!(error.bottom() < save.top());
+        assert_eq!(label(&out, "Save"), save);
+        assert_eq!(label(&out, "Cancel"), cancel);
+        draw(LARGE, vec![]);
+        let out = draw(LARGE, vec![]);
+        label(&out, "1 ahead · 0 behind");
+        assert_eq!(store.read().unwrap().prefetch_forward, 2);
+    }
+}

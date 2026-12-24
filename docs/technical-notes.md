@@ -107,7 +107,8 @@ Each window queues the latest value
 of each preference, including the gallery window size, while the file is
 locked. On close the viewer waits up to 150 ms per writer.
 A preference may remain unsaved if the lock or filesystem is still unavailable.
-A queued size or sort change checks the last saved value under the lock.
+A queued thumbnail size or directory sort change checks the last saved
+value under the lock.
 If another window has changed that field, its saved choice wins. The
 viewer shows a notice and reloads the defaults without reordering the
 current collection. Regaining focus preserves a pending thumbnail change.

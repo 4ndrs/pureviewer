@@ -177,11 +177,14 @@ impl Dialog {
             }
         }
         let mut page = region(ui, content, Layout::top_down(Align::Min));
-        egui::ScrollArea::vertical()
+        let scroll = egui::ScrollArea::vertical()
             .id_salt(self.category)
             .min_scrolled_height(1.)
             .show(&mut page, |ui| {
                 ui.spacing_mut().item_spacing.y = 9.;
+                if let Some(error) = &self.error {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
                 if let Some(draft) = &mut self.draft {
                     draft.page(ui, self.category);
                 } else {
@@ -219,6 +222,9 @@ impl Dialog {
             match result {
                 Ok(prefs) => saved = Some(prefs),
                 Err(error) => {
+                    // Reveal the wrapped message even when Save was pressed at the bottom.
+                    egui::containers::scroll_area::State::default().store(ui.ctx(), scroll.id);
+                    ui.ctx().request_repaint();
                     self.error = Some(match error.kind() {
                         std::io::ErrorKind::InvalidData => "Check preferences.toml".into(),
                         std::io::ErrorKind::WouldBlock => "Busy. Retry Save.".into(),
@@ -234,10 +240,6 @@ impl Dialog {
         {
             ui.close();
         }
-        if let Some(error) = &self.error {
-            actions.colored_label(actions.visuals().error_fg_color, error);
-        }
-
         saved
     }
 }
