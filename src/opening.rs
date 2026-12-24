@@ -121,7 +121,7 @@ impl Opening {
                 |progress| match progress {
                     DiscoveryProgress::Folder => send(Message::Folder),
                     DiscoveryProgress::Watch(roots) => {
-                        let paths = roots.values().cloned().collect::<Vec<_>>();
+                        let paths = roots.paths();
                         if let Some(watch) = watch_workers.start(
                             &paths,
                             watch_repaint.take().unwrap(),
@@ -325,7 +325,11 @@ impl Opening {
                 Change::Remove(path) => {
                     if let Ok(Some(current)) = session {
                         for id in current.fixed_occurrences(&path) {
-                            received(FileUpdate::Present(id), &path, current);
+                            received(
+                                FileUpdate::Present(id),
+                                current.occurrence_path(id),
+                                current,
+                            );
                         }
                         while let Some(removal) = current.remove(&path) {
                             received(FileUpdate::Removed(removal), &path, current);
@@ -344,7 +348,11 @@ impl Opening {
                 Change::Rename { from, to } => {
                     if let Ok(Some(current)) = session {
                         for id in current.fixed_occurrences(&from) {
-                            received(FileUpdate::Present(id), &from, current);
+                            received(
+                                FileUpdate::Present(id),
+                                current.occurrence_path(id),
+                                current,
+                            );
                         }
                         while let Some((id, displaced)) = current.rename(&from, &to) {
                             if let Some(removal) = displaced {
@@ -373,7 +381,11 @@ impl Opening {
                 appended = true;
             } else if let Ok(Some(current)) = session {
                 for arrival in current.arrive_all(&path) {
-                    received(FileUpdate::Present(arrival.occurrence), &path, current);
+                    received(
+                        FileUpdate::Present(arrival.occurrence),
+                        current.occurrence_path(arrival.occurrence),
+                        current,
+                    );
                     appended |= arrival.added;
                 }
             }

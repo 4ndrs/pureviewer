@@ -462,6 +462,12 @@ change. An unavailable registration leaves discovery usable, and a
 detached or replaced root retains its previous entries while reachable
 roots can continue receiving changes.
 
+A watch uses one file-check worker for one distinct directory and two
+for multiple distinct directories. When one check stalls, the other
+worker can still handle an independent directory. If both workers
+stall, updates can wait. Initial discovery can also wait for directory
+metadata.
+
 A paired move can preserve the occurrence if the source is gone and the
 destination qualifies. Separate notifications, including the usual
 macOS rename events, cannot establish identity. The worker checks those

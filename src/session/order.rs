@@ -684,8 +684,12 @@ impl Session {
         }
     }
 
+    pub(super) fn segmented_original(&self, sort: Sort) -> bool {
+        sort == Sort::Original && !self.segments.is_empty()
+    }
+
     fn gaps(&self) -> &Gaps {
-        if self.order.sort == Sort::Original && !self.segments.is_empty() {
+        if self.segmented_original(self.order.sort) {
             &self.original.hidden
         } else if self.order.sort == Sort::Original {
             &self.removed
@@ -696,7 +700,7 @@ impl Session {
 
     pub(super) fn source(&self, index: usize) -> usize {
         let raw = self.gaps().expand(index);
-        if self.order.sort == Sort::Original && !self.segments.is_empty() {
+        if self.segmented_original(self.order.sort) {
             self.original.source(raw)
         } else {
             self.order.sources.get(raw).copied().unwrap_or(raw)
@@ -710,7 +714,7 @@ impl Session {
         {
             return None;
         }
-        let raw = if self.order.sort == Sort::Original && !self.segments.is_empty() {
+        let raw = if self.segmented_original(self.order.sort) {
             self.original.position(self.segments[source])
         } else {
             self.order.positions.get(source).copied().unwrap_or(source)
@@ -942,7 +946,7 @@ impl Session {
                 order.positions.swap(source, order.sources[first]);
                 order.sources.swap(first, raw);
                 self.index = 0;
-            } else if order.sort == Sort::Original && !self.segments.is_empty() {
+            } else if self.segmented_original(order.sort) {
                 let position = self.original.position(self.segments[source]);
                 self.index = position - self.original.hidden.before(position);
             } else if order.sort == Sort::Original {

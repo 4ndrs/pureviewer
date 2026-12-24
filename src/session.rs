@@ -37,7 +37,45 @@ pub struct Removal {
 }
 
 // Directory arguments keep their input positions, including repeated and empty roots.
-pub type Roots = Arc<BTreeMap<usize, PathBuf>>;
+pub type Roots = Arc<RootSet>;
+
+#[derive(Debug, Default, PartialEq)]
+pub struct RootSet {
+    folders: BTreeMap<usize, PathBuf>,
+    by_parent: HashMap<PathBuf, Vec<usize>>,
+    base: PathBuf,
+}
+
+impl RootSet {
+    fn new(folders: BTreeMap<usize, PathBuf>, base: PathBuf) -> Self {
+        let mut by_parent = HashMap::<_, Vec<_>>::new();
+        for (&segment, root) in &folders {
+            by_parent.entry(root.clone()).or_default().push(segment);
+        }
+        Self {
+            folders,
+            by_parent,
+            base,
+        }
+    }
+
+    pub fn paths(&self) -> Vec<PathBuf> {
+        self.by_parent.keys().cloned().collect()
+    }
+
+    fn segments(&self, path: &Path) -> &[usize] {
+        path.parent()
+            .and_then(|root| self.by_parent.get(root))
+            .map_or(&[], Vec::as_slice)
+    }
+}
+
+#[cfg(test)]
+impl<const N: usize> From<[(usize, PathBuf); N]> for RootSet {
+    fn from(folders: [(usize, PathBuf); N]) -> Self {
+        Self::new(folders.into(), std::env::current_dir().unwrap())
+    }
+}
 
 struct Live {
     roots: Roots,
@@ -49,7 +87,7 @@ struct Live {
 
 impl Live {
     fn add(&mut self, segment: usize, path: &Path, source: usize) {
-        if self.roots.contains_key(&segment)
+        if self.roots.folders.contains_key(&segment)
             && let Some(name) = path.file_name()
         {
             self.names
@@ -57,23 +95,30 @@ impl Live {
                 .or_default()
                 .insert(name.to_owned(), source);
         } else {
-            self.fixed.entry(path.to_owned()).or_default().push(source);
+            self.fixed
+                .entry(self.roots.base.join(path))
+                .or_default()
+                .push(source);
         }
     }
 
-    fn segments(&self, path: &Path) -> Vec<usize> {
-        self.roots
-            .iter()
-            .filter_map(|(&segment, root)| (path.parent() == Some(root)).then_some(segment))
-            .collect()
+    fn fixed_sources(&self, path: &Path) -> Vec<usize> {
+        if self.fixed.is_empty() {
+            return Vec::new();
+        }
+        self.fixed
+            .get(&self.roots.base.join(path))
+            .cloned()
+            .unwrap_or_default()
     }
 
     fn sources(&self, path: &Path) -> Vec<usize> {
-        let mut sources = self.fixed.get(path).cloned().unwrap_or_default();
+        let mut sources = self.fixed_sources(path);
         sources.extend(
-            self.segments(path)
-                .into_iter()
-                .filter_map(|i| self.names.get(&i)?.get(path.file_name()?).copied()),
+            self.roots
+                .segments(path)
+                .iter()
+                .filter_map(|i| self.names.get(i)?.get(path.file_name()?).copied()),
         );
         sources
     }
@@ -340,7 +385,7 @@ impl OpenPaths {
             check_discovery(path, cancelled)?;
             let directory = roots
                 .as_ref()
-                .map_or_else(|| path.is_dir(), |r| r.contains_key(&index));
+                .map_or_else(|| path.is_dir(), |r| r.folders.contains_key(&index));
             if directory && !selection {
                 progress(DiscoveryProgress::Folder);
                 entries.directory = true;
@@ -365,7 +410,10 @@ impl OpenPaths {
                         folders.insert(i, candidate.clone());
                     }
                 }
-                let folders = Arc::new(folders);
+                // Capture the working directory on the discovery thread.
+                // Joining inputs to it preserves '..' without following symlinks.
+                let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+                let folders = Arc::new(RootSet::new(folders, base));
                 progress(DiscoveryProgress::Watch(folders.clone()));
                 roots = Some(folders);
             }
@@ -467,24 +515,25 @@ impl Session {
     }
 
     pub fn from_empty(path: PathBuf, sort: Sort, roots: Roots) -> Option<Self> {
-        let segments: Vec<_> = roots
-            .iter()
-            .filter_map(|(&segment, root)| (path.parent() == Some(root)).then_some(segment))
-            .collect();
-        if !roots.is_empty() && segments.is_empty() {
+        let segments = roots.segments(&path);
+        if !roots.folders.is_empty() && segments.is_empty() {
             return None;
         }
-        let directory = roots.len() <= 1;
+        let directory = roots.folders.len() <= 1;
         let mut session = SelectionEntries {
             items: (0..segments.len().max(1))
                 .map(|_| (path.clone(), None))
                 .collect(),
-            segments: if directory { Vec::new() } else { segments },
+            segments: if directory {
+                Vec::new()
+            } else {
+                segments.to_vec()
+            },
             directory,
             sort,
         }
         .into_session()?;
-        if roots.is_empty() {
+        if roots.folders.is_empty() {
             session.enable_arrivals();
         } else {
             session.enable_roots(roots);
@@ -499,14 +548,14 @@ impl Session {
             && !self.keys_backlogged()
             // A segmented insertion could move the selected item past the
             // frozen Original prefix while the requested sort is pending.
-            && !(self.pending.is_some() && self.order.sort == Sort::Original && !self.segments.is_empty())
+            && !(self.pending.is_some() && self.segmented_original(self.order.sort))
             && !(self.pending.is_some() && self.sort() == Sort::Shuffle)
     }
 
     // Called on the first streamed batch or on the worker for buffered input.
     pub fn enable_arrivals(&mut self) {
         let root = self.images[0].parent().unwrap().to_owned();
-        self.enable_roots(Arc::new(BTreeMap::from([(0, root)])));
+        self.enable_roots(Arc::new(RootSet::new([(0, root)].into(), PathBuf::new())));
     }
 
     pub fn enable_roots(&mut self, roots: Roots) {
@@ -545,9 +594,10 @@ impl Session {
 
     fn take_folder_source(&mut self, path: &Path) -> Option<usize> {
         let live = self.live.as_mut()?;
-        live.segments(path)
-            .into_iter()
-            .find_map(|i| live.names.get_mut(&i)?.remove(path.file_name()?))
+        live.roots
+            .segments(path)
+            .iter()
+            .find_map(|i| live.names.get_mut(i)?.remove(path.file_name()?))
     }
 
     #[cfg(test)]
@@ -556,26 +606,36 @@ impl Session {
     }
 
     pub fn arrive_all(&mut self, path: &Path) -> Vec<Arrival> {
-        let live = self.live.as_ref().unwrap();
-        let segments = live.segments(path);
+        let roots = self.live.as_ref().unwrap().roots.clone();
+        let segments = roots.segments(path);
         if segments.is_empty() {
             return Vec::new();
         }
         let selected = self.current_occurrence();
-        let mut arrivals = Vec::new();
-        let mut present = HashSet::new();
-        for source in live.sources(path) {
-            present.insert(self.segments.get(source).map_or(0, |key| key.0));
-            if matches!(self.sort(), Sort::Newest | Sort::Oldest) {
-                self.refresh_key(source);
-            }
-            arrivals.push(Arrival {
-                occurrence: (self.session_id, source),
+        let mut arrivals: Vec<_> = self
+            .fixed_occurrences(path)
+            .into_iter()
+            .map(|occurrence| Arrival {
+                occurrence,
                 added: false,
-            });
-        }
-        for segment in segments {
-            if present.contains(&segment) {
+            })
+            .collect();
+        for &segment in segments {
+            if let Some(&source) = self
+                .live
+                .as_ref()
+                .unwrap()
+                .names
+                .get(&segment)
+                .and_then(|names| names.get(path.file_name()?))
+            {
+                if matches!(self.sort(), Sort::Newest | Sort::Oldest) {
+                    self.refresh_key(source);
+                }
+                arrivals.push(Arrival {
+                    occurrence: (self.session_id, source),
+                    added: false,
+                });
                 continue;
             }
             let images = Arc::get_mut(&mut self.images).unwrap();
@@ -601,8 +661,7 @@ impl Session {
         let sources = self
             .live
             .as_ref()
-            .and_then(|live| live.fixed.get(path))
-            .cloned()
+            .map(|live| live.fixed_sources(path))
             .unwrap_or_default();
         sources
             .into_iter()
@@ -617,10 +676,9 @@ impl Session {
 
     pub fn can_pair(&self, from: &Path, to: &Path) -> bool {
         from.parent() == to.parent()
-            || self
-                .live
-                .as_ref()
-                .is_some_and(|live| live.segments(from).len() == 1 && live.segments(to).len() == 1)
+            || self.live.as_ref().is_some_and(|live| {
+                live.roots.segments(from).len() == 1 && live.roots.segments(to).len() == 1
+            })
     }
 
     pub fn rename(&mut self, from: &Path, to: &Path) -> Option<((u64, usize), Option<Removal>)> {
@@ -633,7 +691,7 @@ impl Session {
         let destination = if from.parent() == to.parent() {
             old
         } else {
-            live.segments(to)[0]
+            live.roots.segments(to)[0]
         };
         let displaced = live
             .names
@@ -751,6 +809,12 @@ impl Session {
     }
     pub fn image(&self, index: usize) -> &Path {
         &self.images[self.source(index)]
+    }
+
+    // A changed occurrence can still be waiting for its sorted position.
+    pub fn occurrence_path(&self, (session, source): (u64, usize)) -> &Path {
+        debug_assert_eq!(session, self.session_id);
+        &self.images[source]
     }
 
     pub fn drag_file(&self, index: usize) -> Option<&Path> {
@@ -1552,6 +1616,67 @@ mod sort_tests {
     use super::*;
     use crate::test_ui::TestContext;
     use pureviewer::discovery::Sort;
+
+    #[test]
+    fn a_rewrite_updates_every_spelling_of_the_file_in_date_order() {
+        use std::time::{Duration, Instant, UNIX_EPOCH};
+        let dir = tempfile::tempdir_in(".").unwrap();
+        let absolute = dir.path().join("photo.png");
+        let cwd = std::env::current_dir().unwrap();
+        let relative = absolute.strip_prefix(&cwd).unwrap().to_owned();
+        let root = Path::new(".").join(relative.parent().unwrap());
+        let watched = root.join("photo.png");
+        std::fs::write(&absolute, []).unwrap();
+        let paths = OpenPaths::new(
+            root,
+            vec!["other.png".into(), relative.clone(), absolute.clone()],
+            Depth::Shallow,
+        );
+        let mut roots = None;
+        let mut s = paths
+            .discover(&Default::default(), None, None, |progress| {
+                if let DiscoveryProgress::Watch(folders) = progress {
+                    roots = Some(folders);
+                }
+            })
+            .unwrap()
+            .unwrap();
+        s.enable_roots(roots.unwrap());
+        s.select(3);
+        let selected = s.current_occurrence();
+        let saved = Arc::new(AtomicBool::new(false));
+        let updated = saved.clone();
+        let workers = SortWorkers::new(move |path| {
+            let time = if path.ends_with("other.png") {
+                2
+            } else if updated.load(Ordering::Relaxed) {
+                3
+            } else {
+                1
+            };
+            Some(UNIX_EPOCH + Duration::from_secs(time))
+        });
+        let ctx = egui::Context::default();
+        let wait = |s: &mut Session| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !s.update_sort(&ctx, false, &workers) {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        s.request_sort(Sort::Newest);
+        wait(&mut s);
+        assert_eq!(s.image(0), Path::new("other.png"));
+        saved.store(true, Ordering::Relaxed);
+        s.arrive_all(&watched);
+        wait(&mut s);
+        assert_eq!(s.image(0).as_os_str(), watched.as_os_str());
+        assert_eq!(s.image(1).as_os_str(), relative.as_os_str());
+        assert_eq!(s.image(2).as_os_str(), absolute.as_os_str());
+        assert_eq!(s.current_occurrence(), selected);
+        assert_eq!(s.index(), 2);
+        assert_eq!(s.len(), 4);
+    }
 
     #[test]
     fn late_folder_ties_keep_argument_order_across_global_sorts_and_shuffle() {

@@ -142,6 +142,70 @@ fn replacing_a_loaded_thumbnail_retires_its_pixels_and_draws_the_new_size() {
 }
 
 #[test]
+fn a_held_rename_retires_the_explicit_copy_target_and_its_thumbnail_across_spellings() {
+    let dir = tempfile::tempdir_in(".").unwrap();
+    let explicit = dir.path().join("photo.png");
+    image::RgbImage::new(37, 37).save(&explicit).unwrap();
+    let root = dir
+        .path()
+        .strip_prefix(std::env::current_dir().unwrap())
+        .unwrap()
+        .to_owned();
+    let mut session = OpenPaths::new(root.clone(), vec![explicit.clone()], Depth::Shallow)
+        .open(&Default::default())
+        .unwrap();
+    session.enable_roots(std::sync::Arc::new([(0, root.clone())].into()));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session));
+    let send = v.opening.synthetic_arrivals();
+    draw_at(&ctx, &mut v, &[Key::End], egui::Vec2::splat(256.));
+    let old = wait_for_gallery_texture(&ctx, &mut v, 37);
+    let s = v.session.as_ref().unwrap().as_ref().unwrap();
+    assert_eq!(s.current(), explicit);
+    v.copy.target(
+        s,
+        Some((1, loading::SourceVersion::read(&explicit).unwrap())),
+        true,
+    );
+    assert!(v.copy.has_target(s));
+    let renamed = root.join("renamed.png");
+    std::fs::rename(&explicit, &renamed).unwrap();
+    send.send(crate::watch::Change::Rename {
+        from: root.join("photo.png"),
+        to: renamed.clone(),
+    })
+    .unwrap();
+    let pointer = |v: &mut Viewer, pressed| {
+        ctx.test_ui(
+            egui::RawInput {
+                events: vec![Event::PointerButton {
+                    pos: egui::pos2(45., 45.),
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                }],
+                ..Default::default()
+            },
+            |ui| v.draw(ui, None),
+        );
+    };
+    pointer(&mut v, true);
+    assert!(
+        !v.copy
+            .has_target(v.session.as_ref().unwrap().as_ref().unwrap())
+    );
+    pointer(&mut v, false);
+    assert!(v.gallery.visible);
+    let frame = gallery_page(&ctx, &mut v, 0.);
+    assert!(frame.textures_delta.free.contains(&old));
+    let s = v.session.unwrap().unwrap();
+    assert_eq!(s.current(), explicit);
+    assert_eq!(s.image(0), renamed);
+}
+
+#[test]
 fn replacing_an_open_image_supersedes_even_a_pending_same_path_read() {
     let path = PathBuf::from("tests/images/red.png");
     let ctx = egui::Context::default();

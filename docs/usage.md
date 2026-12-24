@@ -67,8 +67,9 @@ In Original order, the example shows the eligible images in `cats/`,
 then `favorite.jpg`, then the eligible images in `dogs/`. Each directory
 starts in shallow filesystem order. Repeating a file or directory keeps
 each occurrence. An empty directory contributes no initial cells.
-Unavailable inputs can show an error placeholder. If every selected
-directory is empty, the viewer shows the empty-directory explanation.
+Unavailable inputs can show an error placeholder. If the selection
+contains only empty directories, the viewer shows the empty-directory
+explanation.
 
 PureViewer watches the direct children of each explicitly opened
 directory in a shallow selection. In Original order, new images go at
