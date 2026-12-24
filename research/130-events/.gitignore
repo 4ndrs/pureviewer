@@ -1,0 +1,6 @@
+/target/
+/native
+/fixture/
+*.writer
+*.notify
+*.native
