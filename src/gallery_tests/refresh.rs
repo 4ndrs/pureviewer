@@ -374,10 +374,22 @@ fn hard_refresh_renews_a_silent_watch_even_when_the_folder_is_unchanged() {
 
 #[test]
 fn hard_refresh_reloads_the_open_explicit_file_in_a_mixed_selection_without_rotating() {
+    check_explicit_reload("outside.png");
+}
+
+#[test]
+fn hard_refresh_reloads_a_hidden_explicit_file_without_adding_it_to_the_folder() {
+    check_explicit_reload("watched/.private.png");
+}
+
+fn check_explicit_reload(relative: &str) {
     let dir = tempfile::tempdir().unwrap();
     let folder = dir.path().join("watched");
     std::fs::create_dir(&folder).unwrap();
-    let explicit = dir.path().join("outside.png");
+    image::RgbImage::new(31, 31)
+        .save(folder.join("visible.png"))
+        .unwrap();
+    let explicit = dir.path().join(relative);
     image::RgbImage::new(37, 19).save(&explicit).unwrap();
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
@@ -406,6 +418,7 @@ fn hard_refresh_reloads_the_open_explicit_file_in_a_mixed_selection_without_rota
         std::thread::sleep(Duration::from_millis(2));
     }
     let session = v.session.unwrap().unwrap();
+    assert_eq!(session.len(), 2);
     assert_eq!(session.current(), explicit);
     assert_eq!(session.rotation(), Default::default());
 }

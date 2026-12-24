@@ -398,6 +398,19 @@ fn reconcile(
         previous.extend(page.into_iter().map(|entry| (entry.name, entry.time)));
         slot.repaint.request();
     }
+    if force {
+        // Explicit files can be absent from the folder index (e.g. dotfiles).
+        // If the listing skips one, Remove refreshes its fixed occurrences
+        // without ever adding an occurrence to the folder.
+        let parent = cached.roots.file_key(root);
+        for path in cached.versions.keys() {
+            if path.parent() == Some(&parent)
+                && let Some(name) = path.file_name()
+            {
+                previous.entry(name.to_owned()).or_insert(None);
+            }
+        }
+    }
     let mut changes = Vec::new();
     pureviewer::discovery::visit_directory_images(
         root,
