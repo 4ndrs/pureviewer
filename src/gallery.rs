@@ -70,6 +70,7 @@ struct CellPress {
 pub struct Gallery {
     pub visible: bool,
     was_empty: bool,
+    arrival_progress_at: Option<f64>,
     tiles: Tiles,
     preview: Option<(Occurrence, Preview)>,
     writer: PreferenceWriter<u32>,
@@ -93,6 +94,7 @@ impl Gallery {
         Self {
             visible: false,
             was_empty: false,
+            arrival_progress_at: None,
             preview: None,
             tiles: Tiles {
                 budget,
@@ -210,6 +212,7 @@ impl Gallery {
     }
 
     pub fn close(&mut self, ctx: &egui::Context) {
+        self.arrival_progress_at = None;
         self.follow_top = true;
         self.anchor = None;
         self.scrollbar = ScrollState::default();
@@ -314,6 +317,26 @@ impl Gallery {
         } else if session.sort() != pureviewer::discovery::Sort::Original {
             self.reveal();
         }
+    }
+
+    pub fn update_arrival_progress(
+        &mut self,
+        ctx: &egui::Context,
+        session: &Session,
+        started: bool,
+    ) {
+        if !session.extending() || session.pending_since().is_some() {
+            self.arrival_progress_at = None;
+        } else if started {
+            self.arrival_progress_at = Some(ctx.input(|i| i.time) + 0.150);
+        }
+    }
+
+    pub fn showing_sort_progress(&self, ctx: &egui::Context, session: &Session) -> bool {
+        session.extending()
+            && self
+                .arrival_progress_at
+                .is_none_or(|at| ctx.input(|i| i.time) >= at)
     }
 
     pub fn arrived(&mut self, occurrence: Occurrence) {
@@ -671,6 +694,10 @@ impl Gallery {
                 .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
                 .unwrap_or("Loading…");
             Self::progress(ctx, session.discovered_len(), cue);
+        } else if let Some(at) = self.arrival_progress_at
+            && now < at
+        {
+            ctx.request_repaint_after(Duration::from_secs_f64(at - now));
         } else if session.extending() {
             Self::overlay(
                 ctx,

@@ -201,6 +201,11 @@ with the number of images in the sorted grid followed by the total
 discovered. You can click or scroll through the overlay. It disappears
 when the grid catches up, and replacing the selection clears it.
 
+Once the grid has caught up, new files can appear without flashing the
+sorting count. The count appears only if sorting those arrivals takes
+150 ms or longer. With **Show File Info** on, the position stays visible
+until the count appears.
+
 In **Name**, **Newest first**, and **Oldest first**, the gallery follows
 the top during discovery and as new images arrive. The first cell stays
 highlighted until you scroll, navigate or open an image. Press Home to

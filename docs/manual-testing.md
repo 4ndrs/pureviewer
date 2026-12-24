@@ -302,6 +302,9 @@ for release-candidate results.
    renaming a hidden temporary file. Each thumbnail should appear once at
    the top. Try a slow copy with a pause halfway through. Confirm the
    completed thumbnail appears. Hidden files and nested images stay out.
+   With **Show File Info** on, check that a quick save updates the position
+   without a flash of **Sorting…**. If sorting a burst takes over 150 ms,
+   the count should replace the position until the grid catches up.
 2. Repeat with a large local collection. Scroll partway down, open the
    context menu and save another image. The menu target should stay put.
    Close it and check the same row and highlight remain in view. Repeat

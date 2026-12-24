@@ -363,6 +363,39 @@ mod tests {
     }
 
     #[test]
+    fn data_writes_and_close_deliver_a_screenshot_once_without_a_create_event() {
+        use notify::event::DataChange;
+        let root = tempfile::tempdir().unwrap();
+        let image = root.path().join("screenshot.png");
+        let watch = WatchWorkers::default()
+            .start_with(
+                root.path(),
+                Repaint::current(&Default::default()),
+                |directory, mut event| {
+                    fs::copy("tests/images/red.png", &image).unwrap();
+                    let write = EventKind::Modify(ModifyKind::Data(DataChange::Any));
+                    let close = EventKind::Access(AccessKind::Close(AccessMode::Write));
+                    for kind in [write, write, close] {
+                        event(Ok(
+                            Event::new(kind).add_path(directory.join("screenshot.png"))
+                        ));
+                    }
+                    Some(())
+                },
+                Path::metadata,
+            )
+            .unwrap();
+        assert_eq!(
+            watch.arrivals.recv_timeout(Duration::from_secs(2)).unwrap(),
+            image
+        );
+        assert_eq!(
+            watch.arrivals.recv_timeout(QUIET * 2),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+    }
+
+    #[test]
     fn writes_coalesce_until_quiet_but_close_and_move_destinations_are_prompt() {
         let root = Path::new("/images");
         let mut pending = Pending::default();

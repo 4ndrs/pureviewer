@@ -606,7 +606,7 @@ impl Viewer {
         // Input queued while loading still belongs to discovery on its final frame.
         let was_discovering = self.stdin.is_some()
             || self.opening.started_at().is_some()
-            || matches!(&self.session, Ok(Some(session)) if session.extending());
+            || matches!(&self.session, Ok(Some(session)) if self.gallery.showing_sort_progress(ctx, session));
         let mut requested_at = self.opening.started_at().filter(|_| self.initial_load);
         let mut appended = false;
         if let Some(stdin) = &mut self.stdin {
@@ -665,11 +665,15 @@ impl Viewer {
         }
 
         let hold = menu_was_open || self.menu.is_open() || self.gallery.hold_order(ctx);
-        appended |= self
+        // Delay only a new backlog of live arrivals. More arrivals must not
+        // restart the delay or hide ongoing discovery progress.
+        let was_extending = matches!(&self.session, Ok(Some(session)) if session.extending());
+        let arrived = self
             .opening
             .receive_arrivals(ctx, &mut self.session, hold, |occurrence| {
                 self.gallery.arrived(occurrence);
             });
+        appended |= arrived;
         // The backend supplies its texture limit with the first frame.
         let session = match &mut self.session {
             Ok(Some(session)) => session,
@@ -710,7 +714,9 @@ impl Viewer {
             }
             appended = true;
         }
-        let discovering = receiving || session.extending();
+        self.gallery
+            .update_arrival_progress(ctx, session, arrived && !was_extending);
+        let discovering = receiving || self.gallery.showing_sort_progress(ctx, session);
         let switch = !menu_was_open
             && !self.menu.is_open()
             && gallery::switch_requested(ctx, self.gallery.visible);
