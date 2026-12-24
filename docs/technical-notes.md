@@ -422,30 +422,43 @@ For one non-recursive directory, the discovery worker registers a native
 `notify` watch before enumeration. It watches direct children, including
 when the folder starts empty. The viewer processes queued names after
 the walk, matching exact basenames against the session to avoid duplicate
-cells. The progressive sort worker keeps its keys and merges additions
-without rereading the directory.
+cells. A worker checks the affected paths and compares the root’s device
+and inode with the original directory before reporting a change. If the
+root is unreachable or replaced, the viewer keeps the previous collection.
 
-Newest first and Oldest first use the modification time read when the
-worker first sorts a new path. A slow save can still be in progress at
-that point. The thumbnail can recover as the write finishes, but later
-writes do not change the file’s sort key. Reopen the folder or switch
-to another sort and back to read the final modification times.
+A paired move can preserve the occurrence if the source is gone and the
+destination qualifies. Separate notifications, including the usual
+macOS rename events, cannot establish identity. The worker checks those
+names independently. On case-insensitive macOS volumes, when both
+spellings are reported, it checks the stored name to retire an obsolete
+ASCII spelling of an ordinary file with one link. This check excludes
+symlinks, hard links and changes involving non-ASCII case folding.
+Reopen the directory if a spelling change was missed.
 
-A close after writing or an explicit move destination can trigger an
+The sort worker keeps earlier keys and merges changed entries and new
+paths into the previous order. A later save refreshes just the affected
+modification time. Stale results cannot undo a newer change. Removing a
+file releases its path and leaves an empty slot so other occurrences
+keep their identity. Slot and order storage can grow with the number
+of distinct arrivals during a long session. Emptying or reopening the
+folder releases that history.
+
+A close after writing or a paired move destination can trigger an
 immediate check. Other writes normally wait for 200 ms of quiet per path,
 with a one-second limit on deferral. Incomplete files and failed visible
-thumbnails get up to four retries with increasing delays. Offscreen images
-still wait for a visible cell before thumbnail decoding.
+thumbnails or open images get up to four retries with increasing delays.
+Offscreen images still wait for a visible cell before thumbnail decoding.
 
 Closing a window or replacing its folder drops the receiver and releases
 the native watch in the background, independently of any blocked file
 read. Each window has two watch slots. A slot stays occupied until both
 the native watch and outstanding file checks finish. If both slots are
-busy, the next folder opens without automatic additions. Reopen it once
+busy, the next folder opens without automatic updates. Reopen it once
 the stalled operations finish to restore notifications.
 
-The watcher can queue 1,024 paths for checking and 256 ready paths for
-delivery. At capacity, fresh names take priority over retries. Detected
+The watcher can queue 1,024 paths for checking and 256 ready changes for
+delivery. The viewer can hold another 256 changes during input or while
+a sort catches up. At capacity, fresh names take priority over retries. Detected
 event loss prints a warning once per watch. An unavailable watch leaves
 ordinary discovery and browsing usable. PureViewer does not poll the
 directory. Filesystems can silently omit notifications, especially for

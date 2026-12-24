@@ -44,8 +44,20 @@ To follow new screenshots, open one directory with
 `pview --sort newest ~/Pictures`. New images saved directly in that folder
 appear automatically, even if it started empty. Original and Shuffle append
 them without moving existing images. Recursive browsing, multiple inputs
-and paths from stdin keep their original scope. Reopen the folder to pick
-up changes to existing images or recover [missed notifications](technical-notes.md#folder-notifications),
+and paths from stdin keep their original scope.
+
+Saving over a file refreshes its thumbnail and the open image. A later
+write can change its position in either date order while keeping the
+same image highlighted. A confirmed rename keeps the image open. When
+the system reports the two names separately, PureViewer treats them
+as a removal and an addition.
+
+Deleting the open image, moving it out of the folder or giving it a
+hidden name returns you to the gallery. If the highlighted image
+disappears, the highlight moves to the next surviving image in the old
+order, or the previous one at the end. An empty folder continues to
+watch for new images. Reopen the folder to recover
+[missed notifications](technical-notes.md#folder-notifications),
 particularly on network shares.
 
 Passing several paths starts a **selection** in one window. For example,
@@ -214,8 +226,9 @@ place and the selected occurrence, including repeated paths. The grid
 holds steady during a press, while a context menu is open, or while you
 drag the scrollbar or a file. An open image stays selected as the order
 changes. During initial discovery in Original order, the grid follows the
-scrollbar thumb as rows arrive during a drag. Automatic additions after
-discovery wait for the drag to finish.
+scrollbar thumb as rows arrive during a drag. Automatic changes after
+discovery wait for the drag to finish. If the source changes before a
+drag or **Copy Image** can start, try again on the updated thumbnail.
 
 With **Show File Info** enabled, the gallery shows the highlighted cell’s
 position in the current order, such as **1,234 of 1,000,000**. Repeated paths
