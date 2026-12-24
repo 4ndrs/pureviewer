@@ -1389,6 +1389,28 @@ mod sort_tests {
     }
 
     #[test]
+    fn holding_an_up_to_date_live_order_needs_no_repaint_timer() {
+        use std::time::Duration;
+        let mut session = Session::first_arrival("z.png".into(), Sort::Original);
+        settle(&mut session, Sort::Name);
+        let ctx = egui::Context::default();
+        let workers = SortWorkers::default();
+        for _ in 0..3 {
+            let _ = ctx.test_pass(Default::default(), |_| {});
+        }
+        let held_frame = |session: &mut Session| {
+            let frame = ctx.test_pass(Default::default(), |ctx| {
+                assert!(session.poll_order(ctx, false, &workers, true).is_none());
+            });
+            frame.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+        };
+        assert_eq!(held_frame(&mut session), Duration::MAX);
+        session.arrive("a.png".into());
+        assert_ne!(held_frame(&mut session), Duration::MAX);
+        assert_eq!(session.len(), 1);
+    }
+
+    #[test]
     fn live_shuffle_keeps_every_existing_position_then_original_appends_in_arrival_order() {
         let mut session = SelectionEntries {
             items: (0..80_000)

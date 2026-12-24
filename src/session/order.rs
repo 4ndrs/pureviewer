@@ -503,7 +503,11 @@ impl Session {
             }
         }
         if hold {
-            ctx.request_repaint_after(Duration::from_millis(80));
+            // A live feed stays open even when the displayed order is complete.
+            // The watcher will wake the viewer for the next arrival.
+            if !live || pending.sort != self.order.sort || visible < self.images.len() {
+                ctx.request_repaint_after(Duration::from_millis(80));
+            }
             return false;
         }
         let mut order = if pending.sort == Sort::Original {

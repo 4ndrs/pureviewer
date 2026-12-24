@@ -1,4 +1,4 @@
-use crate::watch::Watch;
+use crate::watch::{Watch, WatchWorkers};
 use crate::{
     loading::LoadError,
     session::{DiscoveryProgress, OpenPaths, SelectionBatch, Session},
@@ -54,6 +54,7 @@ pub struct Opening {
     store: Option<pureviewer::preferences::Store>,
     active: Vec<Discovery>,
     arrivals: Option<Arrivals>,
+    watch_workers: WatchWorkers,
     latest: Option<OpenPaths>,
     buffered_images: Arc<AtomicUsize>,
     started_at: Option<Instant>,
@@ -93,6 +94,7 @@ impl Opening {
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let repaint = crate::window::Repaint::current(ctx);
+        let watch_workers = self.watch_workers.clone();
         let watch_root = paths.single_shallow_path().then(|| first.clone());
         let watch_repaint = crate::window::Repaint::current(ctx);
         let store = self.store.clone();
@@ -113,7 +115,8 @@ impl Opening {
                     DiscoveryProgress::Folder => {
                         send(Message::Folder);
                         if let Some(root) = &watch_root
-                            && let Some(watch) = Watch::start(root, watch_repaint.take().unwrap())
+                            && let Some(watch) =
+                                watch_workers.start(root, watch_repaint.take().unwrap())
                         {
                             watching = true;
                             send(Message::Watch(watch));

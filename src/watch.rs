@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
     time::{Duration, Instant},
@@ -120,7 +120,21 @@ impl Pending {
     }
 }
 
+#[derive(Clone, Default)]
+pub struct WatchWorkers(Arc<AtomicUsize>);
+
+struct Slot(Arc<AtomicUsize>);
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
 pub struct Watch {
+    // Disconnecting this channel releases the native watcher independently
+    // of blocked file reads. The UI never joins either worker.
+    _registration: mpsc::Sender<()>,
     arrivals: mpsc::Receiver<PathBuf>,
     cancelled: Arc<AtomicBool>,
     wake: mpsc::SyncSender<()>,
@@ -134,10 +148,14 @@ impl Drop for Watch {
 }
 
 impl Watch {
-    fn channel(wake: mpsc::SyncSender<()>) -> (Self, mpsc::SyncSender<PathBuf>) {
+    fn channel(
+        wake: mpsc::SyncSender<()>,
+        registration: mpsc::Sender<()>,
+    ) -> (Self, mpsc::SyncSender<PathBuf>) {
         let (send, arrivals) = mpsc::sync_channel(256);
         (
             Self {
+                _registration: registration,
                 arrivals,
                 cancelled: Arc::default(),
                 wake,
@@ -148,49 +166,86 @@ impl Watch {
 
     #[cfg(test)]
     pub fn synthetic() -> (Self, mpsc::SyncSender<PathBuf>) {
-        Self::channel(mpsc::sync_channel(1).0)
-    }
-
-    // Register on the discovery thread before the first read_dir.
-    pub fn start(root: &Path, repaint: Repaint) -> Option<Self> {
-        let canonical = root.canonicalize().ok()?;
-        let root = root.to_owned();
-
-        let (wake, wait) = mpsc::sync_channel(1);
-        let (watch, send) = Self::channel(wake.clone());
-        let cancelled = watch.cancelled.clone();
-        let directory = canonical.clone();
-        let pending = Arc::new(Mutex::new(Pending::default()));
-        let events = pending.clone();
-        let mut watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
-            let mut queue = events.lock().unwrap();
-            let scheduled = match result {
-                Ok(event) => queue.record(&directory, &root, event, Instant::now()),
-                Err(_) => {
-                    queue.missed = true;
-                    false
-                }
-            };
-            if scheduled || (queue.missed && !queue.warned) {
-                let _ = wake.try_send(());
-            }
-        })
-        .ok()?;
-        watcher
-            .watch(&canonical, RecursiveMode::NonRecursive)
-            .ok()?;
-        // Never hold the callback lock across file I/O, delivery or shutdown.
-        std::thread::Builder::new()
-            .spawn(move || {
-                deliver(pending, wait, cancelled, send, repaint);
-                drop(watcher);
-            })
-            .ok()?;
-        Some(watch)
+        Self::channel(mpsc::sync_channel(1).0, mpsc::channel().0)
     }
 
     pub fn try_recv(&mut self) -> Option<PathBuf> {
         self.arrivals.try_recv().ok()
+    }
+}
+
+impl WatchWorkers {
+    // Register on the discovery thread before the first read_dir.
+    pub fn start(&self, root: &Path, repaint: Repaint) -> Option<Watch> {
+        self.start_with(
+            root,
+            repaint,
+            |directory, events| {
+                let mut watcher = notify::recommended_watcher(events).ok()?;
+                watcher.watch(directory, RecursiveMode::NonRecursive).ok()?;
+                Some(watcher)
+            },
+            Path::metadata,
+        )
+    }
+
+    fn start_with<W: Send + 'static>(
+        &self,
+        root: &Path,
+        repaint: Repaint,
+        register: impl FnOnce(&Path, Box<dyn FnMut(notify::Result<Event>) + Send>) -> Option<W>,
+        metadata: impl Fn(&Path) -> std::io::Result<std::fs::Metadata> + Send + 'static,
+    ) -> Option<Watch> {
+        // Count both halves until teardown AND any outstanding probe finish.
+        // Leave discovery available even when both slots are stalled.
+        self.0
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                (count < 2).then_some(count + 1)
+            })
+            .ok()?;
+        let slot = Arc::new(Slot(self.0.clone()));
+        let canonical = root.canonicalize().ok()?;
+        let root = root.to_owned();
+
+        let (wake, wait) = mpsc::sync_channel(1);
+        let (registration, stop) = mpsc::channel();
+        let (watch, send) = Watch::channel(wake.clone(), registration);
+        let cancelled = watch.cancelled.clone();
+        let directory = canonical.clone();
+        let pending = Arc::new(Mutex::new(Pending::default()));
+        let events = pending.clone();
+        let watcher = register(
+            &canonical,
+            Box::new(move |result| {
+                let mut queue = events.lock().unwrap();
+                let scheduled = match result {
+                    Ok(event) => queue.record(&directory, &root, event, Instant::now()),
+                    Err(_) => {
+                        queue.missed = true;
+                        false
+                    }
+                };
+                if scheduled || (queue.missed && !queue.warned) {
+                    let _ = wake.try_send(());
+                }
+            }),
+        )?;
+        let teardown = slot.clone();
+        std::thread::Builder::new()
+            .spawn(move || {
+                let _ = stop.recv();
+                drop(watcher);
+                drop(teardown);
+            })
+            .ok()?;
+        // Never hold the callback lock across file I/O, delivery or shutdown.
+        std::thread::Builder::new()
+            .spawn(move || {
+                deliver(pending, wait, cancelled, send, repaint, metadata);
+                drop(slot);
+            })
+            .ok()?;
+        Some(watch)
     }
 }
 
@@ -200,6 +255,7 @@ fn deliver(
     cancelled: Arc<AtomicBool>,
     send: mpsc::SyncSender<PathBuf>,
     repaint: Repaint,
+    metadata: impl Fn(&Path) -> std::io::Result<std::fs::Metadata>,
 ) {
     while !cancelled.load(Ordering::Relaxed) {
         let mut queue = pending.lock().unwrap();
@@ -219,7 +275,10 @@ fn deliver(
             continue;
         };
         drop(queue);
-        let metadata = path.metadata();
+        let metadata = metadata(&path);
+        if cancelled.load(Ordering::Relaxed) {
+            return;
+        }
         if metadata.as_ref().is_ok_and(|m| !m.is_file()) {
             continue;
         }
@@ -244,11 +303,56 @@ mod tests {
     use std::fs;
 
     #[test]
+    fn replacing_stalled_probes_releases_registrations_and_bounds_workers() {
+        let root = tempfile::tempdir().unwrap();
+        let workers = WatchWorkers::default();
+        let repaint = || Repaint::current(&Default::default());
+        let mut releases = Vec::new();
+        for _ in 0..2 {
+            let (registered, detached) = mpsc::channel::<()>();
+            let (started, entered) = mpsc::channel();
+            let (release, stalled) = mpsc::channel::<()>();
+            releases.push(release);
+            let watch = workers
+                .start_with(
+                    root.path(),
+                    repaint(),
+                    |directory, mut event| {
+                        let close = EventKind::Access(AccessKind::Close(AccessMode::Write));
+                        event(Ok(Event::new(close).add_path(directory.join("pending.png"))));
+                        Some(registered)
+                    },
+                    move |path| {
+                        started.send(()).unwrap();
+                        let _ = stalled.recv();
+                        path.metadata()
+                    },
+                )
+                .unwrap();
+            entered.recv_timeout(Duration::from_secs(2)).unwrap();
+            drop(watch);
+            assert_eq!(
+                detached.recv_timeout(Duration::from_secs(2)),
+                Err(mpsc::RecvTimeoutError::Disconnected)
+            );
+        }
+        assert!(workers.start(root.path(), repaint()).is_none());
+        drop(releases);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while workers.start(root.path(), repaint()).is_none() {
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    }
+
+    #[test]
     fn atomic_save_in_an_empty_folder_preserves_the_explicit_root() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("link");
         std::os::unix::fs::symlink(dir.path(), &root).unwrap();
-        let watch = Watch::start(&root, Repaint::current(&Default::default())).unwrap();
+        let watch = WatchWorkers::default()
+            .start(&root, Repaint::current(&Default::default()))
+            .unwrap();
         fs::copy("tests/images/red.png", root.join(".tmp")).unwrap();
         let image = root.join("Screen.PNG");
         fs::rename(root.join(".tmp"), &image).unwrap();
@@ -306,7 +410,9 @@ mod tests {
     fn slow_save_ignores_empty_and_unsupported_files_then_recognizes_content() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        let watch = Watch::start(root, Repaint::current(&Default::default())).unwrap();
+        let watch = WatchWorkers::default()
+            .start(root, Repaint::current(&Default::default()))
+            .unwrap();
         fs::write(root.join("note.txt"), b"plain text").unwrap();
         fs::write(root.join("empty.png"), []).unwrap();
         let path = root.join("screenshot");
