@@ -1340,6 +1340,15 @@ fn floating_frame(ctx: &egui::Context, v: &mut Viewer, time: f64, size: [f32; 2]
 
 #[test]
 fn first_floating_folder_resize_after_refocus_is_saved_before_close() {
+    check_floating_resize(true);
+}
+
+#[test]
+fn floating_resize_that_begins_before_refocus_saves_the_last_focused_size() {
+    check_floating_resize(false);
+}
+
+fn check_floating_resize(focused_at_start: bool) {
     let dir = tempfile::tempdir().unwrap();
     let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
     let ctx = egui::Context::default();
@@ -1358,9 +1367,9 @@ fn first_floating_folder_resize_after_refocus_is_saved_before_close() {
     floating_frame(&ctx, &mut v, 0.1, LOADING_SIZE, true);
     floating_frame(&ctx, &mut v, 1., LOADING_SIZE, true);
     floating_frame(&ctx, &mut v, 3., LOADING_SIZE, false);
-    floating_frame(&ctx, &mut v, 5., LOADING_SIZE, true);
+    floating_frame(&ctx, &mut v, 5., LOADING_SIZE, focused_at_start);
+    floating_frame(&ctx, &mut v, 5.05, [595., 310.], focused_at_start);
     for (time, size) in [
-        (5.05, [595., 310.]),
         (5.1, [940., 450.]),
         (5.2, [1088., 528.]),
         (8., [1088., 528.]),

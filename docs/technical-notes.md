@@ -243,9 +243,10 @@ Only a focused gallery can save a new window size. On macOS, AppKit signals
 the end of a live resize in the key window. On Wayland, the window backend
 does not identify the cause of a resize. PureViewer waits for 250 ms of
 stable geometry on gallery entry and after display or scale changes.
-A focus change alone preserves that settled size. Resizing in the background
-restarts the wait without saving. A focused resize is saved after a 250 ms
-pause or when leaving the gallery. Known tiled, maximized and fullscreen
+After that, background resizes update the baseline without saving. If
+focus returns during a drag, subsequent size changes count. A focused
+resize is saved after a 250 ms pause or when leaving the gallery.
+Known tiled, maximized and fullscreen
 layouts suppress recording. A resize during settling may be missed,
 and a later compositor adjustment or an undetected tiled layout can
 look like a manual resize.

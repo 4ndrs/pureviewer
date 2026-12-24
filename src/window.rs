@@ -78,13 +78,13 @@ impl GallerySize {
         });
         if geometry.size != size {
             geometry.size = size;
-            // Keyboard focus can return just before a compositor resize.
-            // Keep the settled baseline across focus changes, but never
-            // promote a resize observed in the background to a user choice.
+            // Keyboard focus can return partway through a compositor drag.
+            // Once settled, use background sizes only as a baseline for
+            // the next focused change.
             geometry.state = match geometry.state {
                 ResizeState::Settling(_) => ResizeState::Settling(now),
                 _ if focused == Some(true) => ResizeState::Dragging(now),
-                _ => ResizeState::Settling(now),
+                _ => ResizeState::Idle,
             };
         }
         let changed_at = match geometry.state {
