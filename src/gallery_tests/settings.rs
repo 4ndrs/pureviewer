@@ -1,0 +1,204 @@
+use super::*;
+use crate::test_ui::TestOutput;
+use egui::{Modifiers, Pos2, Rect, Vec2, vec2};
+use pureviewer::preferences::Store;
+
+fn key(key: Key, modifiers: Modifiers) -> Vec<Event> {
+    [true, false]
+        .map(|pressed| Event::Key {
+            key,
+            modifiers,
+            pressed,
+            repeat: false,
+            physical_key: None,
+        })
+        .to_vec()
+}
+
+fn shortcut() -> Vec<Event> {
+    key(
+        Key::Comma,
+        if cfg!(target_os = "macos") {
+            Modifiers::MAC_CMD
+        } else {
+            Modifiers::CTRL
+        },
+    )
+}
+
+fn click(pos: Pos2) -> Vec<Event> {
+    let mut events = vec![Event::PointerMoved(pos)];
+    events.extend([true, false].map(|pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }));
+    events
+}
+
+fn label(frame: &TestOutput, label: &str) -> Rect {
+    frame
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t)
+                if t.galley.text() == label
+                    && s.clip_rect.contains_rect(t.visual_bounding_rect()) =>
+            {
+                Some(t.visual_bounding_rect())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing visible label {label}"))
+}
+
+fn frame(ctx: &egui::Context, viewer: &mut Viewer, size: Vec2, events: Vec<Event>) -> TestOutput {
+    let input = egui::RawInput {
+        events,
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+        ..Default::default()
+    };
+    let out = ctx.test_ui(input, |ui| viewer.draw(ui, None));
+    assert!(
+        !out.viewport_output
+            .values()
+            .flat_map(|v| &v.commands)
+            .any(|command| matches!(
+                command,
+                ViewportCommand::InnerSize(_) | ViewportCommand::StartDrag | ViewportCommand::Close
+            ))
+    );
+    out
+}
+
+#[test]
+fn settings_categories_keep_controls_fixed_in_regular_and_narrow_windows() {
+    for size in [vec2(960., 680.), vec2(320., 260.)] {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
+        let mut draw = |events| frame(&ctx, &mut v, size, events);
+        draw(key(Key::G, Modifiers::NONE));
+        draw(shortcut());
+        draw(vec![]);
+        let mut frame = draw(vec![]);
+        let positions = |frame: &TestOutput| {
+            [
+                "Settings", "Loading", "Gallery", "Folders", "Cancel", "Save",
+            ]
+            .map(|s| label(frame, s))
+        };
+        let initial = positions(&frame);
+        label(&frame, "Load nearby images");
+        for (tab, text) in [
+            ("Gallery", "Thumbnail size"),
+            ("Folders", "Default folder order"),
+            ("Loading", "Load nearby images"),
+        ] {
+            draw(click(label(&frame, tab).center()));
+            frame = draw(vec![]);
+            assert_eq!(positions(&frame), initial);
+            label(&frame, text);
+        }
+    }
+}
+
+const LARGE: Vec2 = vec2(960., 680.);
+
+fn button_in_row(frame: &TestOutput, row: &str, action: &str) -> Pos2 {
+    let y = label(frame, row).center().y;
+    frame
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t)
+                if t.galley.text() == action
+                    && (t.visual_bounding_rect().center().y - y).abs() < 5. =>
+            {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("missing {action} for {row}"))
+}
+
+#[test]
+fn settings_stages_counts_and_memory_until_save_and_resets_only_counts() {
+    let ctx = egui::Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    draw(shortcut());
+    draw(vec![]);
+    let mut out = draw(vec![]);
+    label(&out, "Off (default)");
+    for row in ["Forward", "Forward", "Backward", "Image memory (MiB)"] {
+        draw(click(button_in_row(&out, row, "+")));
+        out = draw(vec![]);
+    }
+    label(&out, "2 ahead · 1 behind");
+    draw(click(egui::pos2(5., 5.)));
+    out = draw(vec![]);
+    assert!(!path.exists());
+    draw(click(label(&out, "Save").center()));
+    let prefs = store.read().unwrap();
+    assert_eq!(
+        (
+            prefs.prefetch_forward,
+            prefs.prefetch_backward,
+            prefs.memory_budget_mib
+        ),
+        (2, 1, 513)
+    );
+    draw(vec![]);
+    draw(shortcut());
+    out = draw(vec![]);
+    draw(click(label(&out, "Reset to 0").center()));
+    out = draw(vec![]);
+    label(&out, "Off (default)");
+    draw(click(label(&out, "Save").center()));
+    let prefs = store.read().unwrap();
+    assert_eq!(
+        (
+            prefs.prefetch_forward,
+            prefs.prefetch_backward,
+            prefs.memory_budget_mib
+        ),
+        (0, 0, 513)
+    );
+}
+
+#[test]
+fn settings_gallery_and_folder_edits_save_together_without_resorting() {
+    let ctx = egui::Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    draw(key(Key::G, Modifiers::NONE));
+    let before = outline(&draw(vec![]));
+    draw(shortcut());
+    draw(vec![]);
+    let mut out = draw(vec![]);
+    for title in [
+        "Gallery",
+        "256 pt",
+        "128 pt",
+        "Folders",
+        "Original order",
+        "Newest first",
+        "Save",
+    ] {
+        draw(click(label(&out, title).center()));
+        draw(vec![]);
+        out = draw(vec![]);
+    }
+    let saved = store.read().unwrap();
+    assert_eq!(saved.directory_sort, Sort::Newest);
+    assert_eq!(saved.thumbnail_size, 128);
+    assert!(outline(&out).width() < before.width());
+    assert_eq!(v.session.unwrap().unwrap().sort(), Sort::Original);
+}

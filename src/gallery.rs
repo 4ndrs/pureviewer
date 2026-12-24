@@ -337,6 +337,13 @@ impl Gallery {
         ctx.request_repaint();
     }
 
+    pub fn apply_thumbnail_size(&mut self, size: u32) {
+        if self.size != size {
+            self.size = size;
+            self.reveal();
+        }
+    }
+
     fn resize(&mut self, ctx: &egui::Context) {
         let previous = self.size;
         ctx.input(|i| {

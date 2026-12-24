@@ -22,6 +22,7 @@ mod preference_writer;
 mod recent;
 mod rotation;
 mod session;
+mod settings;
 #[cfg(test)]
 mod test_ui;
 mod view;
@@ -333,6 +334,7 @@ impl ViewerConfig {
             tiling: Default::default(),
             gallery: gallery::Gallery::new(self.store.clone(), self.budget.clone()),
             menu: Default::default(),
+            settings: None,
             copy: clipboard::CopyImage::new(self.budget.clone()),
             session: Ok(None),
             startup: None,
@@ -372,6 +374,7 @@ struct Viewer {
     #[cfg(target_os = "linux")]
     tiling: hyprland::Tiling,
     menu: menu::Menu,
+    settings: Option<settings::Dialog>,
     session: Result<Option<session::Session>, loading::LoadError>,
     opening: opening::Opening,
     stdin: Option<path_stream::PathStream>,
@@ -473,6 +476,12 @@ impl Viewer {
         // Keep prompts and status text on black until an image is available.
         let painter = ctx.layer_painter(egui::LayerId::background());
         let base = painter.rect_filled(ctx.content_rect(), 0., Color32::BLACK);
+        if self.settings.is_none() && !self.menu.is_open() && settings::shortcut(ctx) {
+            self.settings = Some(settings::Dialog::open(ctx, self.store.as_ref()));
+        }
+        if self.settings.is_some() {
+            ctx.input_mut(|input| input.raw.dropped_files.clear());
+        }
         let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
         if let Some(paths) = OpenPaths::from_drop(&files) {
             self.gallery.clear_preview(ctx);
@@ -514,7 +523,20 @@ impl Viewer {
             });
         });
         self.background.interact(ctx);
-        let menu_was_open = self.menu.is_open();
+        let menu_was_open = self.menu.is_open() || self.settings.is_some();
+        let previous_prefetch = self.prefetch;
+        if let Some(dialog) = &mut self.settings {
+            match dialog.show(ctx, self.store.as_ref()) {
+                settings::Outcome::Open => {}
+                settings::Outcome::Cancelled => self.settings = None,
+                settings::Outcome::Saved(prefs) => {
+                    self.settings = None;
+                    self.prefetch = [prefs.backward, prefs.forward];
+                    self.gallery.apply_thumbnail_size(prefs.thumbnail_size);
+                }
+            }
+            ctx.input_mut(|input| input.events.clear());
+        }
         let toggle_file_info = |visible: &mut bool| {
             *visible = !*visible;
             if let Some(store) = &self.store
@@ -953,7 +975,7 @@ impl Viewer {
                 session.neighbors(backward, forward),
                 requested_at.unwrap_or_else(Instant::now),
             );
-        } else if appended {
+        } else if appended || self.prefetch != previous_prefetch {
             let [backward, forward] = self.prefetch;
             self.loader.update_neighbors(
                 session.order_id,
