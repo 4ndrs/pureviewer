@@ -594,6 +594,9 @@ stable ID. The snapshot and request are separate, so switching workspaces
 between them can still move the viewer. A successful reply alone cannot
 confirm a change. The worker reads the same window's state again and
 follows external pin and layout changes. The action is unavailable while
-awaiting confirmation or when support or state is uncertain.
+awaiting confirmation or when support or state is uncertain. An open
+menu keeps the row in place but disables it during a recheck. An event
+arriving during the final check cancels the request. Reopen the menu
+to check the current state before trying again.
 
 See [Keep a reference visible](usage.md#keep-a-reference-visible) for the controls.

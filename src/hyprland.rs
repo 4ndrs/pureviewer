@@ -147,18 +147,29 @@ impl ViewerWindow {
 fn watch(dir: &Path, pid: u32, mut done: &UnixStream, observer: &Observer) -> io::Result<()> {
     // Subscribe before requesting the snapshot so changes in flight are queued.
     let mut events = BufReader::new(connect(&dir.join(".socket2.sock"))?);
-    let mut viewer = snapshot(dir, pid)?;
-    let mut supported = None;
+    let mut cached_support = None;
+    let mut refresh = || -> io::Result<_> {
+        let viewer = snapshot(dir, pid)?;
+        // Cache only a definite version. Retry a lost reply on the next
+        // relevant snapshot, even if the viewer started out tiled.
+        if cached_support.is_none()
+            && viewer
+                .as_ref()
+                .is_some_and(|w| w.layout() == Layout::Floating && w.pin.is_some())
+        {
+            observer.publish(Layout::Floating, None);
+            cached_support = supports_pin(dir);
+        }
+        Ok((viewer, cached_support == Some(true)))
+    };
+    let (mut viewer, mut supported) = refresh()?;
     // Socket2 does not acknowledge subscriptions. Reconcile once even if
     // already mapped, in case a change preceded the compositor's accept.
     let mut retry = Some(Instant::now() + Duration::from_secs(1));
     loop {
         if retry.is_some_and(|deadline| Instant::now() >= deadline) {
             retry = None;
-            if supported == Some(false) {
-                supported = None;
-            }
-            viewer = snapshot(dir, pid)?;
+            (viewer, supported) = refresh()?;
         }
         let layout = viewer
             .as_ref()
@@ -166,13 +177,7 @@ fn watch(dir: &Path, pid: u32, mut done: &UnixStream, observer: &Observer) -> io
         let pin = viewer
             .as_ref()
             .and_then(|v| v.pin)
-            .filter(|_| layout == Layout::Floating)
-            .filter(|_| {
-                *supported.get_or_insert_with(|| {
-                    observer.publish(layout, None);
-                    supports_pin(dir)
-                })
-            });
+            .filter(|_| supported && layout == Layout::Floating);
         observer.publish(layout, pin);
         if events.buffer().is_empty() {
             let mut fds = [
@@ -220,7 +225,7 @@ fn watch(dir: &Path, pid: u32, mut done: &UnixStream, observer: &Observer) -> io
                 }) =>
             {
                 observer.publish(layout, None);
-                viewer = snapshot(dir, pid)?;
+                (viewer, supported) = refresh()?;
             }
             "changefloatingmode" => {
                 if let Some(window) = &mut viewer
@@ -240,12 +245,12 @@ fn watch(dir: &Path, pid: u32, mut done: &UnixStream, observer: &Observer) -> io
                     // Stop overriding XDG maximization while we wait for IPC.
                     observer.publish(Layout::Unknown, None);
                 }
-                viewer = snapshot(dir, pid)?;
+                (viewer, supported) = refresh()?;
             }
             "openwindow" if viewer.is_none() || data.split(',').nth(2) == Some("pureviewer") => {
-                viewer = snapshot(dir, pid)?;
+                (viewer, supported) = refresh()?;
             }
-            "closewindow" if viewer.is_none() => viewer = snapshot(dir, pid)?,
+            "closewindow" if viewer.is_none() => (viewer, supported) = refresh()?,
             "closewindow" if address(data) == viewer.as_ref().map(|w| w.id) => viewer = None,
             _ => {}
         }
@@ -277,7 +282,7 @@ fn address(text: &str) -> Option<u64> {
         .filter(|&value| value != 0)
 }
 
-fn supports_pin(dir: &Path) -> bool {
+fn supports_pin(dir: &Path) -> Option<bool> {
     #[derive(serde::Deserialize)]
     struct Version {
         version: String,
@@ -285,7 +290,7 @@ fn supports_pin(dir: &Path) -> bool {
     query(dir, "j/version")
         .ok()
         .and_then(|reply| serde_json::from_slice::<Version>(&reply).ok())
-        .is_some_and(|v| v.version == "0.57.2")
+        .map(|v| v.version == "0.57.2")
 }
 
 fn change_pin(
@@ -304,15 +309,14 @@ fn change_pin(
     {
         return Ok(current);
     }
-    // A disconnect or closing viewer invalidates the snapshot. Never
-    // carry an action across event connections.
-    for socket in [events, done] {
-        let flags = net::RecvFlags::PEEK | net::RecvFlags::DONTWAIT;
-        match net::recv(socket, &mut [0], flags) {
-            Ok((_, 0)) => return Err(io::ErrorKind::NotConnected.into()),
-            Err(e) if e != rustix::io::Errno::AGAIN => return Err(e.into()),
-            _ => {}
-        }
+    // A queued event can invalidate the snapshot or mask a disconnect.
+    // Abort and resubscribe before accepting any more requests.
+    let mut fds = [
+        PollFd::new(events, PollFlags::IN),
+        PollFd::new(done, PollFlags::IN),
+    ];
+    if poll(&mut fds, Some(&Timespec::default()))? != 0 {
+        return Err(io::ErrorKind::NotConnected.into());
     }
     let action = if request.checked { "disable" } else { "enable" };
     let command = format!(

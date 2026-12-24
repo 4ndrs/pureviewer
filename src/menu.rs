@@ -12,6 +12,7 @@ enum Submenu {
 #[derive(Clone, Copy)]
 enum Entry {
     Run(Action),
+    Pin,
     Open(Submenu),
 }
 use crate::rotation::Turn;
@@ -29,6 +30,7 @@ pub enum Mode {
 #[derive(Default)]
 pub struct Menu {
     pin: Option<Pin>,
+    pin_row: bool,
     position: Option<egui::Pos2>,
     selected: usize,
     submenu: Option<Submenu>,
@@ -151,10 +153,22 @@ pub fn secondary_press(ctx: &Context) -> Option<egui::Pos2> {
 
 impl Menu {
     pub fn set_pin(&mut self, ctx: &Context, pin: Option<Pin>) {
-        // Never let an in-flight click or Enter fall through to Close if
-        // the compositor changes the action under an open menu.
-        if self.pin != pin && self.submenu.is_none() && self.position.take().is_some() {
-            ctx.input_mut(|i| i.events.retain(pointer_tracking));
+        // A press on an old checkbox must not activate its replacement.
+        // Leave the row disabled until the gesture is over.
+        if self.position.is_some() && self.pin != pin {
+            let (held, activate) = ctx.input(|i| {
+                (
+                    i.pointer.primary_down(),
+                    i.pointer.primary_released() || i.key_pressed(Key::Enter),
+                )
+            });
+            if held || activate {
+                self.pin = None;
+                if !held {
+                    ctx.request_repaint();
+                }
+                return;
+            }
         }
         self.pin = pin;
     }
@@ -321,6 +335,9 @@ impl Menu {
             if !ctx.input(|i| i.focused) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
+            // Keep the row positions and keyboard selection stable while
+            // the compositor rechecks the viewer's eligibility.
+            self.pin_row = self.pin.is_some();
             self.position = Some(pos);
             self.selected = 0;
             self.submenu = None;
@@ -345,7 +362,7 @@ impl Menu {
             }
             _ => {}
         }
-        if let Some(pin) = self.pin {
+        if self.pin_row {
             let at = items
                 .iter()
                 .position(|row| matches!(row.0, Entry::Run(Action::Close)))
@@ -355,7 +372,7 @@ impl Menu {
             } else {
                 "Pin Across Workspaces"
             };
-            items.insert(at, (Entry::Run(Action::TogglePin(pin)), label, "", true));
+            items.insert(at, (Entry::Pin, label, "", true));
         }
         self.selected = self.selected.min(items.len() - 1);
 
@@ -402,6 +419,9 @@ impl Menu {
                                     self.submenu = Some(submenu);
                                     self.option_selected = 0;
                                 }
+                                Entry::Pin if *key == Key::Enter => {
+                                    action = self.pin.map(Action::TogglePin)
+                                }
                                 Entry::Run(command) if *key == Key::Enter => action = Some(command),
                                 _ => continue,
                             }
@@ -437,8 +457,8 @@ impl Menu {
                                 }
                                 let selected = n == self.selected;
                                 let size = egui::vec2(ui.available_width(), 22.);
-                                let response = if let Entry::Run(Action::TogglePin(pin)) = item {
-                                    checkbox(ui, label, pin.checked, selected)
+                                let response = if let Entry::Pin = item {
+                                    checkbox(ui, label, self.pin.map(|pin| pin.checked), selected)
                                 } else {
                                     let button = if shortcut.is_empty() {
                                         egui::Button::new(label).wrap()
@@ -466,6 +486,7 @@ impl Menu {
                                                 (self.submenu != Some(submenu)).then_some(submenu);
                                             self.option_selected = 0;
                                         }
+                                        Entry::Pin => action = self.pin.map(Action::TogglePin),
                                         Entry::Run(command) => action = Some(command),
                                     }
                                 }
@@ -549,14 +570,19 @@ impl Menu {
     }
 }
 
-fn checkbox(ui: &mut egui::Ui, label: &str, mut checked: bool, selected: bool) -> egui::Response {
+fn checkbox(ui: &mut egui::Ui, label: &str, state: Option<bool>, selected: bool) -> egui::Response {
     ui.scope(|ui| {
+        let mut checked = state.unwrap_or(false);
+        if state.is_none() {
+            ui.disable();
+        }
         if selected {
             ui.visuals_mut().widgets.inactive.bg_fill = ui.visuals().selection.bg_fill;
         }
         ui.add_sized(
             [ui.available_width(), 22.],
-            egui::Checkbox::new(&mut checked, (label, egui::Atom::grow())),
+            egui::Checkbox::new(&mut checked, (label, egui::Atom::grow()))
+                .indeterminate(state.is_none()),
         )
     })
     .inner
@@ -571,10 +597,8 @@ fn choice_row(
     selected: bool,
     custom: [u8; 3],
 ) -> egui::Response {
-    if kind == Submenu::Options
-        && let Some(checked) = check
-    {
-        return checkbox(ui, label, checked, selected);
+    if kind == Submenu::Options && check.is_some() {
+        return checkbox(ui, label, check, selected);
     }
     let row = [ui.available_width(), 22.];
     ui.scope(|ui| {

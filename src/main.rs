@@ -563,7 +563,7 @@ impl Viewer {
         let mut toggle_pin = |pin: window::Pin| self.always_on_top.set(ctx, !pin.checked);
         let mut chosen_sort = None;
         let can_refresh = self.opening.can_refresh();
-        if empty || (self.session.is_err() && (can_refresh || pin.is_some())) {
+        if empty || (self.session.is_err() && (can_refresh || pin.is_some() || menu_was_open)) {
             match self.menu.show_with_history(
                 ctx,
                 self.show_file_info,

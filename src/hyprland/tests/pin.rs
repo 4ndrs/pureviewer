@@ -192,17 +192,22 @@ fn rechecks_before_dispatch_and_rejects_stale_confirmation_or_failure() {
 
 #[test]
 fn disconnect_during_preflight_cannot_execute_an_old_request() {
-    let server = start_request();
-    let mut query = client_query(&server.commands);
-    drop(server.events);
-    write!(query, "[{CLIENT}]").unwrap();
-    drop(query);
-    wait_for(|| server.viewer.layout() == Layout::Unknown);
-    server.commands.set_nonblocking(true).unwrap();
-    assert_eq!(
-        server.commands.accept().unwrap_err().kind(),
-        io::ErrorKind::WouldBlock
-    );
+    for queued in [false, true] {
+        let mut server = start_request();
+        let mut query = client_query(&server.commands);
+        if queued {
+            server.events.write_all(b"closewindow>>ab\n").unwrap();
+        }
+        drop(server.events);
+        write!(query, "[{CLIENT}]").unwrap();
+        drop(query);
+        wait_for(|| server.viewer.layout() == Layout::Unknown);
+        server.commands.set_nonblocking(true).unwrap();
+        assert_eq!(
+            server.commands.accept().unwrap_err().kind(),
+            io::ErrorKind::WouldBlock
+        );
+    }
 }
 
 #[test]
@@ -248,6 +253,29 @@ fn version_probe_does_not_delay_layout_and_a_missing_response_can_recover() {
     assert_eq!(server.viewer.layout(), Layout::Floating);
     assert!(server.viewer.pin().is_none());
     drop(probe);
+    reply(commands, &format!("[{CLIENT}]"));
+    respond(commands, "j/version", VERSION);
+    wait_for(|| server.viewer.pin().is_some());
+}
+
+#[test]
+fn first_version_probe_after_startup_can_recover_at_the_next_layout_refresh() {
+    let mut server = Compositor::start();
+    let commands = &server.commands;
+    let tiled = CLIENT.replace("floating\":true", "floating\":false");
+    // Stay tiled through the one-time startup reconciliation.
+    for _ in 0..2 {
+        reply(commands, &format!("[{tiled}]"));
+    }
+    server
+        .events
+        .write_all(b"changefloatingmode>>ab,1\n")
+        .unwrap();
+    reply(commands, &format!("[{CLIENT}]"));
+    respond(commands, "j/version", "");
+    assert!(server.viewer.pin().is_none());
+
+    server.events.write_all(b"fullscreen>>0\n").unwrap();
     reply(commands, &format!("[{CLIENT}]"));
     respond(commands, "j/version", VERSION);
     wait_for(|| server.viewer.pin().is_some());
@@ -362,4 +390,98 @@ fn gallery_menu_only_dispatches_a_confirmed_hyprland_action() {
         egui::Shape::Text(t) if t.galley.text() == "Pin Across Workspaces"))
     );
     let _preflight = client_query(&server.commands);
+}
+
+#[test]
+fn fullscreen_rechecks_leave_the_open_menu_in_place_and_cancel_stale_pin_input() {
+    use crate::{ViewerConfig, memory, test_ui::TestContext};
+    use eframe::egui::{self, Event, Key, PointerButton};
+    let ctx = Context::default();
+    let mut viewer = ViewerConfig {
+        store: None,
+        budget: memory::Budget::new(4 << 20),
+        prefetch: [0; 2],
+        alpha: false,
+    }
+    .viewer(&ctx, ViewportId::ROOT);
+    let mut server = Compositor::start();
+    reply(&server.commands, &format!("[{CLIENT}]"));
+    respond(&server.commands, "j/version", VERSION);
+    wait_for(|| server.viewer.pin().is_some());
+    viewer.tiling = server.viewer;
+    let frame = |v: &mut crate::Viewer, events| {
+        ctx.test_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| v.draw(ui, None),
+        )
+    };
+    let button = |pos, button, pressed| Event::PointerButton {
+        pos,
+        button,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let key = |key| Event::Key {
+        key,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+        physical_key: None,
+    };
+    let label = |frame: &egui::FullOutput, text| {
+        frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == text => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {text}"))
+    };
+    let pos = egui::pos2(40., 40.);
+    frame(
+        &mut viewer,
+        [true, false]
+            .map(|pressed| button(pos, PointerButton::Secondary, pressed))
+            .to_vec(),
+    );
+    let opened = frame(&mut viewer, vec![]);
+    let pin = label(&opened, "Pin Across Workspaces");
+    let close = label(&opened, "Close");
+    frame(&mut viewer, vec![Event::PointerMoved(pin)]);
+    frame(&mut viewer, vec![button(pin, PointerButton::Primary, true)]);
+
+    // Another app enters fullscreen during the press. The old click
+    // must not land on Close or toggle a newly reconfirmed pin.
+    server.events.write_all(b"fullscreen>>1\n").unwrap();
+    let mut pending = client_query(&server.commands);
+    let uncertain = frame(&mut viewer, vec![]);
+    assert_eq!(label(&uncertain, "Pin Across Workspaces"), pin);
+    assert_eq!(label(&uncertain, "Close"), close);
+    write!(pending, "[{CLIENT}]").unwrap();
+    drop(pending);
+    wait_for(|| viewer.tiling.pin().is_some());
+    frame(&mut viewer, vec![]);
+    frame(
+        &mut viewer,
+        vec![button(pin, PointerButton::Primary, false)],
+    );
+    assert_eq!(label(&frame(&mut viewer, vec![]), "Close"), close);
+
+    // While the next query is pending, Enter on the pin row does
+    // nothing. Navigation and activation of unrelated rows still work.
+    server.events.write_all(b"fullscreen>>0\n").unwrap();
+    let _pending = client_query(&server.commands);
+    frame(&mut viewer, vec![key(Key::Enter)]);
+    let out = frame(&mut viewer, vec![key(Key::ArrowDown), key(Key::Enter)]);
+    assert!(
+        out.viewport_output[&ViewportId::ROOT]
+            .commands
+            .contains(&egui::ViewportCommand::Close)
+    );
 }
