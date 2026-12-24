@@ -357,7 +357,7 @@ for release-candidate results.
    message followed by a usable new thumbnail. Replace the collection
    during a write and confirm late changes leave the new gallery alone.
 8. On a mounted share record which same-client and remote-client writes
-   arrive, and verify that reopening shows missed images. See
+   arrive, and verify that Refresh shows missed images. See
    [folder notification limits](technical-notes.md#folder-notifications).
 
 ### Live changes in a selection
@@ -388,6 +388,32 @@ for release-candidate results.
 5. Repeat with `-r` and with the paths supplied through stdin. Check
    that file additions after directory discovery leave those
    collections unchanged.
+
+### Refresh shallow folders
+
+1. In a private scratch directory on macOS or native Wayland, create
+   two folders named `before/` and `after/` and a relative symlink
+   named `view` pointing to `before/`. Put a copy of the same visible
+   image in both folders under the same name. Put a second, visibly
+   different image only in `after/`. Open `view` alongside a separate
+   healthy scratch folder with `pview -g view healthy/`.
+2. Highlight the shared image, remove the scratch symlink and press F5.
+   Check that the existing cells stay usable and
+   **Folder unavailable. Refresh to retry.** appears. Add an image to
+   the healthy root during the retry and verify it appears.
+3. Recreate `view` pointing to `after/`. If the native backend reports
+   the replacement and reconciliation already happened, record that
+   automatic recovery. Otherwise check that the new image remains
+   absent until you right-click and choose **Refresh**. Check that the
+   warning clears, the shared image stays highlighted, and subsequent
+   saves in `after/` appear through the renewed watch.
+4. Repeat with an empty scratch root and use its context menu to refresh.
+   In a large collection, repeat with F5 from image view while a write
+   is in progress. Navigate during the check and verify that the
+   surviving current image stays selected and the new image appears
+   once. In the gallery, hold a cell press during a refresh and check
+   that the pending target stays the same. Replace the collection during
+   another refresh and check that late results leave the new view alone.
 
 ### Gallery scrollbar
 

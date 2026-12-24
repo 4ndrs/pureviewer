@@ -974,6 +974,7 @@ fn gallery_page(ctx: &egui::Context, v: &mut Viewer, pages: f32) -> crate::test_
 mod arrivals;
 mod multi_folder;
 mod preview;
+mod refresh;
 mod scrollbar;
 
 fn wait_for_gallery_texture(ctx: &egui::Context, v: &mut Viewer, edge: usize) -> egui::TextureId {

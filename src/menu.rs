@@ -39,6 +39,7 @@ pub enum Action {
     Animation(Command),
     Sort(Sort),
     Reshuffle,
+    Refresh,
     Rotate(Turn),
     Fit,
     Actual,
@@ -106,15 +107,15 @@ pub fn animation_shortcuts(ctx: &Context, blocked: bool, mut apply: impl FnMut(C
     })
 }
 
-pub fn file_info_shortcut(ctx: &Context) -> bool {
+pub fn shortcut(ctx: &Context, shortcut: Key) -> bool {
     !ctx.egui_wants_keyboard_input()
         && !egui::Popup::is_any_open(ctx)
         && ctx.memory(|m| m.top_modal_layer().is_none())
         && ctx.input(|i| {
             i.events.iter().any(|e| {
                 matches!(e, egui::Event::Key {
-                        key: Key::I, pressed: true, repeat: false, modifiers, ..
-                    } if modifiers.is_none())
+                        key, pressed: true, repeat: false, modifiers, ..
+                    } if *key == shortcut && modifiers.is_none())
             })
         })
 }
@@ -148,6 +149,7 @@ impl Menu {
             ctx,
             show_file_info,
             true,
+            false,
             Mode::Image(Sort::Original),
             (Background::Black, [0; 3]),
         )
@@ -158,6 +160,7 @@ impl Menu {
         ctx: &Context,
         show_file_info: bool,
         history_enabled: bool,
+        can_refresh: bool,
         mode: Mode,
         (current, custom): (Background, [u8; 3]),
     ) -> Option<Action> {
@@ -225,6 +228,7 @@ impl Menu {
             Mode::Animated(..) => &items[..],
             Mode::Image(_) => &items[2..],
             Mode::Collection(..) => &items[8..9],
+            Mode::Empty if can_refresh => &[],
             Mode::Empty => &items[9..],
         };
 
@@ -299,13 +303,22 @@ impl Menu {
             self.option_selected = 0;
         }
         let Some(pos) = self.position else {
-            return (!empty && file_info_shortcut(ctx)).then_some(Action::ToggleFileInfo);
+            return (!empty && shortcut(ctx, Key::I)).then_some(Action::ToggleFileInfo);
         };
         let mut items = items.to_vec();
         let copy = (Entry::Run(Action::CopyImage), "Copy Image", "", true);
         match mode {
             Mode::Image(_) => items.insert(8, copy),
             Mode::Collection(_, true) => items.push(copy),
+            _ => {}
+        }
+        let refresh = (Entry::Run(Action::Refresh), "Refresh", "F5", false);
+        match mode {
+            Mode::Empty | Mode::Collection(..) if can_refresh => items.push(refresh),
+            Mode::Image(_) | Mode::Animated(..) if can_refresh => {
+                let about = items.len() - 2;
+                items.insert(about, refresh);
+            }
             _ => {}
         }
         self.selected = self.selected.min(items.len() - 1);
@@ -788,6 +801,7 @@ mod tests {
                             ctx,
                             false,
                             true,
+                            false,
                             Mode::Image(sort),
                             (Background::Black, [0; 3]),
                         );
@@ -865,6 +879,7 @@ mod tests {
                         ctx,
                         true,
                         true,
+                        false,
                         if empty {
                             Mode::Empty
                         } else {
@@ -1221,6 +1236,7 @@ mod tests {
                         ctx,
                         false,
                         true,
+                        false,
                         Mode::Animated(Sort::Original, true),
                         (Background::Black, [0; 3]),
                     );

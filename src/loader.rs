@@ -276,6 +276,45 @@ impl Loader {
         matches!(self.content, Content::Error(_))
     }
 
+    pub fn refresh_sources(
+        &self,
+        current: &Path,
+    ) -> Vec<(PathBuf, Option<loading::SourceVersion>)> {
+        let mut sources = Vec::new();
+        if let Some(displayed) = &self.displayed {
+            sources.push((displayed.path.clone(), displayed.metadata.version));
+        }
+        if self.showing_error() {
+            sources.push((current.to_owned(), None));
+        }
+        if let Some(request) = &self.wanted {
+            sources.push((
+                request.path.clone(),
+                request
+                    .ready
+                    .as_ref()
+                    .and_then(|pixels| pixels.metadata.version),
+            ));
+        }
+        if let Some(active) = &self.prefetch.active {
+            sources.push((active.job.path.clone(), None));
+        }
+        sources.extend(
+            self.prefetch
+                .cached
+                .iter()
+                .map(|(path, pixels)| (path.clone(), pixels.metadata.version)),
+        );
+        sources.extend(
+            self.prefetch
+                .failed
+                .iter()
+                .cloned()
+                .map(|path| (path, None)),
+        );
+        sources
+    }
+
     pub fn file_info(&self) -> Option<FileInfo<'_>> {
         let displayed = self.displayed.as_ref()?;
         Some(FileInfo {

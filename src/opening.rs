@@ -17,6 +17,7 @@ use std::{
 
 const MAX_DISCOVERIES: usize = 2;
 const CHANGE_LIMIT: usize = 256;
+mod refresh;
 
 #[derive(Default)]
 pub struct Update {
@@ -51,6 +52,7 @@ pub enum FileUpdate {
 }
 
 struct Arrivals {
+    recovery: refresh::Recovery,
     watch: Watch,
     roots: Roots,
     waiting: std::collections::VecDeque<Change>,
@@ -59,6 +61,11 @@ struct Arrivals {
 
 #[derive(Default)]
 pub struct Opening {
+    refresh: Option<refresh::Run>,
+    refresh_slots: Arc<AtomicUsize>,
+    cached: refresh::Cached,
+    refresh_requested: Option<Instant>,
+    refresh_failed: bool,
     store: Option<pureviewer::preferences::Store>,
     active: Vec<Discovery>,
     arrivals: Option<Arrivals>,
@@ -70,6 +77,68 @@ pub struct Opening {
 }
 
 impl Opening {
+    pub fn can_refresh(&self) -> bool {
+        self.arrivals.is_some()
+    }
+
+    pub fn request_refresh(&mut self, ctx: &egui::Context) {
+        if let Some(arrivals) = &mut self.arrivals {
+            arrivals.recovery.attempts = 0;
+            self.refresh_requested.get_or_insert_with(Instant::now);
+            ctx.request_repaint();
+        }
+    }
+
+    pub fn refreshing_since(&self) -> Option<Instant> {
+        self.refresh
+            .as_ref()
+            .map(|run| run.started)
+            .or(self.refresh_requested)
+    }
+
+    #[cfg(test)]
+    pub fn refreshing(&self) -> bool {
+        self.refreshing_since().is_some()
+    }
+
+    pub fn refresh_failed(&self) -> bool {
+        self.refresh_failed
+    }
+
+    pub fn prepare_refresh(
+        &mut self,
+        session: Option<&Session>,
+        gallery: &crate::gallery::Gallery,
+        loader: &crate::loader::Loader,
+    ) {
+        let Some(arrivals) = &mut self.arrivals else {
+            return;
+        };
+        if arrivals.watch.take_rescan() {
+            self.refresh_requested.get_or_insert_with(Instant::now);
+        }
+        let starting = self.refresh_requested.is_some()
+            && self.refresh.is_none()
+            && self.started_at.is_none()
+            && arrivals.waiting.is_empty();
+        if (starting || arrivals.recovery.replacement.is_some())
+            && let Some(s) = session
+        {
+            let cached = refresh::Cached::new(
+                arrivals.roots.clone(),
+                gallery
+                    .refresh_sources(s)
+                    .into_iter()
+                    .chain(loader.refresh_sources(s.current())),
+            );
+            if let Some(run) = &mut self.refresh {
+                run.cached = Arc::new(cached);
+            } else {
+                self.cached = cached;
+            }
+        }
+    }
+
     pub fn new(store: Option<pureviewer::preferences::Store>) -> Self {
         Self {
             store,
@@ -78,6 +147,10 @@ impl Opening {
     }
 
     pub fn submit(&mut self, paths: OpenPaths, ctx: &egui::Context) {
+        self.cached = Default::default();
+        self.refresh = None;
+        self.refresh_requested = None;
+        self.refresh_failed = false;
         self.started_at = Some(Instant::now());
         self.arrivals = None;
         self.folder_since = None;
@@ -122,14 +195,16 @@ impl Opening {
                     DiscoveryProgress::Folder => send(Message::Folder),
                     DiscoveryProgress::Watch(roots) => {
                         let paths = roots.paths();
-                        if let Some(watch) = watch_workers.start(
-                            &paths,
-                            watch_repaint.take().unwrap(),
-                            &worker_cancelled,
-                        ) {
-                            watching = Some(roots.clone());
-                            send(Message::Watch(watch, roots));
-                        }
+                        let watch = watch_workers
+                            .start(
+                                &paths,
+                                &roots.devices,
+                                watch_repaint.take().unwrap(),
+                                &worker_cancelled,
+                            )
+                            .unwrap_or_else(Watch::inactive);
+                        watching = Some(roots.clone());
+                        send(Message::Watch(watch, roots));
                     }
                     DiscoveryProgress::EmptyFolder(sort) => send(Message::EmptyFolder(sort)),
                     DiscoveryProgress::BufferedImage => {
@@ -176,6 +251,7 @@ impl Opening {
                                 current.enable_roots(roots.clone());
                             }
                             self.arrivals = Some(Arrivals {
+                                recovery: Default::default(),
                                 watch,
                                 roots,
                                 waiting: Default::default(),
@@ -212,6 +288,7 @@ impl Opening {
                                 Err(error) => {
                                     if self.arrivals.as_ref().is_some_and(|a| a.empty.is_none()) {
                                         self.arrivals = None;
+                                        self.refresh_requested = None;
                                     }
                                     *session = Err(error);
                                 }
@@ -224,6 +301,7 @@ impl Opening {
                     Err(TryRecvError::Disconnected) => {
                         if !cancelled {
                             self.arrivals = None;
+                            self.refresh_requested = None;
                             *session =
                                 Err(LoadError::new(&discovery.first, "Could not open selection"));
                             self.started_at = None;
@@ -245,12 +323,22 @@ impl Opening {
 
     #[cfg(test)]
     pub fn synthetic_arrivals(&mut self) -> mpsc::SyncSender<crate::watch::Change> {
+        self.silent_folders(Default::default(), None)
+    }
+
+    #[cfg(test)]
+    pub fn silent_folders(
+        &mut self,
+        roots: Roots,
+        empty: Option<Sort>,
+    ) -> mpsc::SyncSender<Change> {
         let (watch, send) = Watch::synthetic();
         self.arrivals = Some(Arrivals {
+            recovery: Default::default(),
             watch,
-            roots: Default::default(),
+            roots,
             waiting: Default::default(),
-            empty: None,
+            empty,
         });
         send
     }
@@ -267,21 +355,80 @@ impl Opening {
         let Some(arrivals) = &mut self.arrivals else {
             return false;
         };
+        // Drain events that predate a request before collecting its baseline.
+        // Only later notifications can supersede a scan result.
+        while arrivals.waiting.len() < CHANGE_LIMIT {
+            let Some(change) = arrivals.watch.try_recv() else {
+                // Register before listing, drain the previous receiver before
+                // switching, then drain events accumulated by the new watch.
+                if let Some(replacement) = arrivals.recovery.replacement.take() {
+                    if arrivals.watch.take_rescan() {
+                        self.refresh_requested.get_or_insert_with(Instant::now);
+                    }
+                    arrivals.watch = replacement;
+                    arrivals.recovery.attempts += 1;
+                    continue;
+                }
+                break;
+            };
+            arrivals.recovery.attempts = 0;
+            if let Some(run) = &mut self.refresh
+                && run.saturated_by(&change)
+            {
+                self.refresh = None;
+                self.refresh_requested.get_or_insert_with(Instant::now);
+            }
+            arrivals.waiting.push_back(change);
+        }
+        if self.started_at.is_none()
+            && self.refresh.is_none()
+            && arrivals.waiting.is_empty()
+            && let Some(started) = self.refresh_requested.take()
+        {
+            self.refresh = Some(refresh::Run::new(
+                started,
+                arrivals,
+                self.watch_workers.clone(),
+                std::mem::take(&mut self.cached),
+            ));
+            self.refresh_failed = false;
+        }
+        if let Some(run) = &mut self.refresh
+            && run.poll(
+                ctx,
+                session.as_ref().ok().and_then(Option::as_ref),
+                &self.refresh_slots,
+                &mut self.refresh_failed,
+                &mut arrivals.recovery,
+            )
+        {
+            self.refresh = None;
+            ctx.request_repaint();
+        }
+        if arrivals.watch.take_rescan() {
+            // A signal after prepare_refresh needs a new cache snapshot.
+            self.refresh_requested.get_or_insert_with(Instant::now);
+            ctx.request_repaint();
+        }
         if self.started_at.is_some()
             || hold
             || matches!(session, Ok(Some(s)) if !s.accepts_arrivals())
         {
             // Keep the grid still, but stop pending clipboard and file
             // gestures targeting names that have since been replaced.
-            while arrivals.waiting.len() < CHANGE_LIMIT {
-                let Some(change) = arrivals.watch.try_recv() else {
-                    break;
-                };
-                arrivals.waiting.push_back(change);
-            }
-            if !arrivals.waiting.is_empty() {
+            let mut held = arrivals
+                .waiting
+                .iter()
+                .chain(self.refresh.iter().flat_map(refresh::Run::changes))
+                .peekable();
+            if held.peek().is_some()
+                || self
+                    .refresh
+                    .as_ref()
+                    .is_some_and(|run| run.recovered.is_some())
+            {
                 if let Ok(Some(current)) = session {
-                    for change in &arrivals.waiting {
+                    for change in held {
                         let path = match change {
                             Change::Upsert(path) | Change::Remove(path) => path,
                             Change::Rename { from, to } => {
@@ -303,11 +450,29 @@ impl Opening {
             return false;
         }
         let mut appended = false;
+        if let Some(root) = self.refresh.as_mut().and_then(|run| run.recovered.take()) {
+            if let Ok(Some(current)) = session {
+                while let Some(removal) = current.retire_directory_error(&root) {
+                    received(FileUpdate::Removed(removal), &root, current);
+                    appended = true;
+                }
+                if current.len() == 0 {
+                    arrivals.empty = Some(current.sort());
+                }
+            }
+            if arrivals.empty.is_some() {
+                *session = Err(LoadError::new(&root, "No supported images in directory"));
+            }
+            ctx.request_repaint();
+        }
+        if self.refresh_requested.is_some() && self.refresh.is_none() {
+            ctx.request_repaint();
+        }
         for _ in 0..CHANGE_LIMIT {
             let Some(path) = arrivals
                 .waiting
                 .pop_front()
-                .or_else(|| arrivals.watch.try_recv())
+                .or_else(|| self.refresh.as_mut().and_then(refresh::Run::next))
             else {
                 return appended;
             };
@@ -398,6 +563,7 @@ impl Opening {
         self.arrivals
             .as_ref()
             .is_some_and(|a| a.waiting.len() == CHANGE_LIMIT)
+            || self.refresh.as_ref().is_some_and(refresh::Run::full)
     }
 
     pub fn folder_since(&self) -> Option<f64> {
@@ -417,6 +583,409 @@ impl Opening {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    fn finish_refresh(
+        ctx: &egui::Context,
+        opening: &mut Opening,
+        session: &mut Result<Option<Session>, LoadError>,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while opening.refreshing() {
+            opening.receive_arrivals(ctx, session, false, |_, _, _| {});
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn a_silent_date_change_reorders_an_offscreen_file_without_reloading_unchanged_files() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let recent = dir.path().join("recent.png");
+        let older = dir.path().join("older.png");
+        let set_time = |path: &std::path::Path, seconds| {
+            std::fs::File::create(path)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+                .unwrap();
+        };
+        set_time(&recent, 200);
+        set_time(&older, 100);
+        let roots: Roots = Arc::new([(0, dir.path().to_owned())].into());
+        let mut current = Session::open(dir.path().to_owned()).unwrap();
+        current.enable_roots(roots.clone());
+        current.request_sort(Sort::Newest);
+        let workers = crate::session::SortWorkers::default();
+        let settle = |s: &mut Session| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !s.update_sort(&ctx, false, &workers) {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        settle(&mut current);
+        current.select(0);
+        assert_eq!(current.current(), recent);
+        let selected = current.current_occurrence();
+        let mut session = Ok(Some(current));
+        let mut opening = Opening::default();
+        let _events = opening.silent_folders(roots, None);
+        set_time(&older, 300);
+        opening.request_refresh(&ctx);
+        let mut updates = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while opening.refreshing() {
+            opening.receive_arrivals(&ctx, &mut session, false, |_, path, _| {
+                updates.push(path.to_owned())
+            });
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(updates, std::slice::from_ref(&older));
+        let mut current = session.unwrap().unwrap();
+        settle(&mut current);
+        assert_eq!(current.image(0), older);
+        assert_eq!(current.current_occurrence(), selected);
+        assert_eq!(current.index(), 1);
+    }
+
+    #[test]
+    fn a_recovered_empty_folder_retires_its_error_cells_in_a_mixed_selection() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("album");
+        let image = dir.path().join("fixed.png");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(&image, []).unwrap();
+        let paths = OpenPaths::new(
+            root.clone(),
+            vec![image.clone(), root.clone()],
+            pureviewer::discovery::Depth::Shallow,
+        );
+        let mut opening = Opening::default();
+        let mut current = paths
+            .discover(&Default::default(), None, None, |progress| {
+                if let DiscoveryProgress::Watch(roots) = progress {
+                    opening.silent_folders(roots, None);
+                    std::fs::remove_dir(&root).unwrap();
+                }
+            })
+            .unwrap()
+            .unwrap();
+        current.enable_roots(opening.arrivals.as_ref().unwrap().roots.clone());
+        assert_eq!(current.len(), 3);
+        assert_eq!(current.discovered_len(), 1);
+        let mut session = Ok(Some(current));
+        std::fs::create_dir(&root).unwrap();
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        let current = session.unwrap().unwrap();
+        assert_eq!(current.len(), 1);
+        assert_eq!(current.discovered_len(), 1);
+        assert_eq!(current.current(), image);
+    }
+
+    #[test]
+    fn a_refresh_requested_during_a_failed_walk_recovers_the_classified_folder() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("album");
+        std::fs::create_dir(&root).unwrap();
+        let paths = OpenPaths::new(root.clone(), vec![], pureviewer::discovery::Depth::Shallow);
+        let (send, result) = mpsc::channel();
+        let mut opening = Opening {
+            started_at: Some(Instant::now()),
+            active: vec![Discovery {
+                first: root.clone(),
+                cancelled: Arc::default(),
+                result,
+            }],
+            ..Default::default()
+        };
+        let mut session = Ok(None);
+        let discovered =
+            paths.discover(&Default::default(), None, None, |progress| match progress {
+                DiscoveryProgress::Watch(roots) => {
+                    send.send(Message::Watch(Watch::synthetic().0, roots))
+                        .unwrap();
+                    opening.update(&ctx, &mut session);
+                    opening.request_refresh(&ctx);
+                    std::fs::remove_dir(&root).unwrap();
+                }
+                DiscoveryProgress::EmptyFolder(sort) => {
+                    send.send(Message::EmptyFolder(sort)).unwrap()
+                }
+                _ => {}
+            });
+        assert!(discovered.is_err());
+        send.send(Message::Done(discovered.map(|s| s.map(Box::new))))
+            .unwrap();
+        opening.update(&ctx, &mut session);
+        assert!(opening.can_refresh());
+        assert!(opening.refreshing());
+        std::fs::create_dir(&root).unwrap();
+        let image = root.join("restored.png");
+        std::fs::write(&image, []).unwrap();
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert_eq!(session.unwrap().unwrap().current(), image);
+    }
+
+    #[test]
+    fn a_new_file_cannot_displace_the_surviving_neighbor_of_a_removed_selection() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        for name in ["first.png", "second.png"] {
+            std::fs::write(root.join(name), []).unwrap();
+        }
+        let roots: Roots = Arc::new([(0, root.clone())].into());
+        let mut current = Session::open(root.clone()).unwrap();
+        current.enable_roots(roots.clone());
+        current.select(1);
+        let survivor = current.occurrence(0);
+        std::fs::remove_file(current.current()).unwrap();
+        std::fs::write(root.join("new.png"), []).unwrap();
+        let mut session = Ok(Some(current));
+        let mut opening = Opening::default();
+        opening.silent_folders(roots, None);
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        let current = session.unwrap().unwrap();
+        assert_eq!(current.len(), 2);
+        assert_eq!(current.current_occurrence(), survivor);
+    }
+
+    #[test]
+    fn another_device_at_the_same_path_cannot_replace_the_gallery_without_native_support() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let file = root.join("mounted.png");
+        std::fs::write(&file, []).unwrap();
+        let mut current = Session::open(root.clone()).unwrap();
+        let sibling = tempfile::tempdir().unwrap();
+        let mut roots: Roots = Arc::new([(0, root.clone()), (1, sibling.path().to_owned())].into());
+        let different_device = crate::watch::directory_identity(&root)
+            .unwrap()
+            .0
+            .wrapping_add(1);
+        Arc::get_mut(&mut roots)
+            .unwrap()
+            .devices
+            .insert(root.clone(), different_device);
+        current.enable_roots(roots.clone());
+        let mut session = Ok(Some(current));
+        let mut opening = Opening::default();
+        opening.silent_folders(roots, None);
+        opening.arrivals.as_mut().unwrap().watch = Watch::inactive();
+        std::fs::remove_file(&file).unwrap();
+        std::fs::write(root.join("underlying.png"), []).unwrap();
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert!(opening.refresh_failed());
+        let registration = opening.arrivals.as_ref().unwrap().watch.registration();
+        assert!(registration.device(&root).is_none());
+        assert!(registration.device(sibling.path()).is_some());
+        assert_eq!(session.unwrap().unwrap().current(), file);
+    }
+
+    #[test]
+    fn a_stalled_refresh_yields_to_one_catch_up_after_a_burst_of_distinct_paths() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let roots: Roots = Arc::new([(0, root.clone())].into());
+        let mut opening = Opening::default();
+        opening.silent_folders(roots, Some(Sort::Original));
+        let (_release, stalled) = mpsc::channel();
+        let arrivals = opening.arrivals.as_mut().unwrap();
+        arrivals.watch = Watch::inactive();
+        arrivals.recovery.delay = Some(stalled);
+        let mut session = Ok(None);
+        opening.request_refresh(&ctx);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while opening.arrivals.as_ref().unwrap().recovery.delay.is_some() {
+            opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (watch, events) = Watch::synthetic();
+        opening.arrivals.as_mut().unwrap().watch = watch;
+        let silent = root.join("silent.png");
+        std::fs::write(&silent, []).unwrap();
+        for batch in 0..refresh::MAX_TOUCHED / CHANGE_LIMIT {
+            for i in 0..CHANGE_LIMIT {
+                events
+                    .try_send(Change::Remove(root.join(format!("{batch}-{i}.png"))))
+                    .unwrap();
+            }
+            opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+        }
+        assert!(opening.refresh_requested.is_some());
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert_eq!(session.unwrap().unwrap().current(), silent);
+    }
+
+    #[test]
+    fn a_stalled_watch_registration_cannot_delay_a_healthy_listing_or_lose_a_later_save() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let healthy = dir.path().join("healthy");
+        let detached = dir.path().join("detached");
+        std::fs::create_dir(&healthy).unwrap();
+        let roots: Roots = Arc::new([(0, healthy.clone()), (1, detached)].into());
+        let mut opening = Opening::default();
+        let _events = opening.silent_folders(roots, Some(Sort::Original));
+        let (release, stalled) = mpsc::channel();
+        let arrivals = opening.arrivals.as_mut().unwrap();
+        arrivals.watch = Watch::inactive();
+        arrivals.recovery.delay = Some(stalled);
+        let mut session = Ok(None);
+        let first = healthy.join("first.png");
+        std::fs::copy("tests/images/red.png", &first).unwrap();
+        opening.request_refresh(&ctx);
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !matches!(session, Ok(Some(_))) || !opening.refresh_failed() {
+            opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+            assert!(
+                Instant::now() < deadline,
+                "a stalled registration blocked the healthy folder"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let budget = crate::memory::Budget::new(4 * 1024 * 1024);
+        let gallery = crate::gallery::Gallery::new(None, budget.clone());
+        let mut loader = crate::loader::Loader::new(ctx.clone(), budget);
+        loader.request_window(&ctx, 1, first.clone(), vec![], Instant::now());
+        while !loader.showing_image() {
+            loader.poll(&ctx, Instant::now());
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        image::RgbImage::new(12, 12).save(&first).unwrap();
+        std::fs::write(healthy.join("next.png"), []).unwrap();
+        release.send(Watch::synthetic().0).unwrap();
+        let mut reloaded = false;
+        while opening.refreshing() {
+            opening.prepare_refresh(session.as_ref().unwrap().as_ref(), &gallery, &loader);
+            opening.receive_arrivals(&ctx, &mut session, false, |update, path, _| {
+                reloaded |= path == first && matches!(update, FileUpdate::Present(_));
+            });
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            reloaded,
+            "the image opened while the watch was pending was replaced"
+        );
+        let s = session.unwrap().unwrap();
+        assert_eq!(s.len(), 2);
+        assert_eq!(s.current(), healthy.join("first.png"));
+        assert!(opening.refresh_failed());
+    }
+
+    #[test]
+    fn a_relinked_root_refreshes_and_then_delivers_native_saves_again() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        let link = dir.path().join("mounted");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        std::fs::write(first.join("old.png"), []).unwrap();
+        std::fs::write(second.join("new.png"), []).unwrap();
+        std::os::unix::fs::symlink(&first, &link).unwrap();
+        let mut opening = Opening::default();
+        let mut session = Ok(None);
+        opening.submit(
+            OpenPaths::new(link.clone(), vec![], pureviewer::discovery::Depth::Shallow),
+            &ctx,
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while opening.started_at().is_some() {
+            opening.update(&ctx, &mut session);
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::fs::remove_file(&link).unwrap();
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert!(opening.refresh_failed());
+        assert_eq!(
+            session.as_ref().unwrap().as_ref().unwrap().current(),
+            link.join("old.png")
+        );
+        std::os::unix::fs::symlink(&second, &link).unwrap();
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert!(!opening.refresh_failed());
+        assert_eq!(
+            session.as_ref().unwrap().as_ref().unwrap().current(),
+            link.join("new.png")
+        );
+        std::fs::copy("tests/images/red.png", second.join("next.png")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while session.as_ref().unwrap().as_ref().unwrap().len() != 2 {
+            opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+            assert!(Instant::now() < deadline, "new root was not watched");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn a_queued_deletion_cannot_mask_a_silent_recreation_before_rescan() {
+        let ctx = egui::Context::default();
+        let root = tempfile::tempdir().unwrap();
+        let file = root.path().join("photo.png");
+        std::fs::write(&file, []).unwrap();
+        let roots: Roots = Arc::new([(0, root.path().to_owned())].into());
+        let mut current = Session::open(root.path().to_owned()).unwrap();
+        current.enable_roots(roots.clone());
+        let old = current.current_occurrence();
+        let mut session = Ok(Some(current));
+        let mut opening = Opening::default();
+        let events = opening.silent_folders(roots, None);
+        std::fs::remove_file(&file).unwrap();
+        events.send(Change::Remove(file.clone())).unwrap();
+        opening.receive_arrivals(&ctx, &mut session, true, |_, _, _| {});
+        std::fs::write(&file, []).unwrap();
+        opening.arrivals.as_ref().unwrap().watch.request_rescan();
+        opening.receive_arrivals(&ctx, &mut session, true, |_, _, _| {});
+        assert!(opening.refreshing());
+        finish_refresh(&ctx, &mut opening, &mut session);
+        let current = session.unwrap().unwrap();
+        assert_eq!(current.current(), file);
+        assert_ne!(current.current_occurrence(), old);
+    }
+
+    #[test]
+    fn a_silent_save_and_removal_reconcile_without_replacing_the_selection() {
+        let ctx = egui::Context::default();
+        let root = tempfile::tempdir().unwrap();
+        let old = root.path().join("old.png");
+        let keep = root.path().join("keep.png");
+        let new = root.path().join("new.png");
+        std::fs::write(&old, []).unwrap();
+        std::fs::write(&keep, []).unwrap();
+        let roots: Roots = Arc::new([(0, root.path().to_owned())].into());
+        let mut current = Session::open(root.path().to_owned()).unwrap();
+        current.enable_roots(roots.clone());
+        current.select(usize::from(current.image(0) == old));
+        let selected = current.current_occurrence();
+        let mut session = Ok(Some(current));
+        let mut opening = Opening::default();
+        let _events = opening.silent_folders(roots, None);
+        std::fs::remove_file(old).unwrap();
+        std::fs::write(&new, []).unwrap();
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        let current = session.unwrap().unwrap();
+        assert_eq!(current.current_occurrence(), selected);
+        assert_eq!(current.len(), 2);
+        assert_eq!(current.image(0), keep);
+        assert_eq!(current.image(1), new);
+    }
 
     #[test]
     fn repeated_root_reuses_the_first_walk_while_a_deletion_waits_for_discovery() {

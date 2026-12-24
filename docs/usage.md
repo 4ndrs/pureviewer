@@ -54,9 +54,7 @@ Deleting the open image, moving it out of the folder or giving it a
 hidden name returns you to the gallery. If the highlighted image
 disappears, the highlight moves to the next surviving image in the old
 order, or the previous one at the end. An empty folder continues to
-watch for new images. Reopen the directory or selection to recover
-[missed notifications](technical-notes.md#folder-notifications),
-particularly on network shares.
+watch for new images.
 
 Passing several paths starts a **selection** in one window. For example,
 `pview -g cats/ favorite.jpg dogs/` opens the gallery. Without `-g`, a
@@ -81,6 +79,22 @@ places in the source order through folder changes, even when a file
 also appears in a directory’s group. Passing a file on its own adds
 only that file to the session. Recursive and standard-input browsing
 use snapshots of the directories they expand.
+
+Press **F5** or choose **Refresh** from the right-click menu in the
+gallery or image view to check explicitly opened shallow folders for
+missed changes. This includes empty folders and folders that become
+unavailable after opening. A path already missing when opened is
+handled as an unavailable input.
+
+The check runs in the background. You can keep browsing the last
+usable grid. A surviving occurrence stays highlighted unless the
+[gallery is following the top](#thumbnail-gallery).
+
+If **Folder unavailable. Refresh to retry.** appears, restore access and
+try Refresh again. PureViewer can also recover automatically when it
+detects lost notifications. Some filesystems (including network shares)
+can miss changes silently. Use Refresh when an expected update is absent.
+See [folder notification limits](technical-notes.md#folder-notifications).
 
 Use `pview -r ~/Pictures` or `pview --recursive ~/Pictures` to include nested
 images. A single directory still opens in directory mode. Each directory in a
@@ -242,8 +256,9 @@ until the count appears.
 
 In **Name**, **Newest first**, and **Oldest first**, the gallery follows
 the top during discovery and as new images arrive. The first cell stays
-highlighted until you scroll, navigate or open an image. Press Home to
-follow the top again. Later sorted batches preserve your
+highlighted until you scroll, navigate, open an image or change the
+sort. Scrolling stops following even at the top. Hovering keeps the
+current behavior. Press Home to follow the top again. Later sorted batches preserve your
 place and the selected occurrence, including repeated paths. The grid
 holds steady during a press, while a context menu is open, or while you
 drag the scrollbar or a file. An open image stays selected as the order
@@ -368,6 +383,7 @@ applied before sizing and fitting.
 | `1` | Center at actual size, one physical display pixel per image pixel |
 | `r` or Shift+R | Rotate 90° clockwise or counterclockwise, respectively |
 | `f` | Toggle fullscreen |
+| F5 | Refresh shallow folders from the gallery or image view |
 | Escape | Dismiss the topmost submenu, menu, editor or dialog, leave fullscreen, or return to the gallery, in that order |
 | Lowercase `q` or Command+W on macOS | Close the focused window, including in fullscreen. Closing the last window quits the app |
 | Command+Q on macOS | Quit the app and close all its windows |

@@ -475,7 +475,7 @@ names independently. On case-insensitive macOS volumes, when both
 spellings are reported, it checks the stored name to retire an obsolete
 ASCII spelling of an ordinary file with one link. This check excludes
 symlinks, hard links and changes involving non-ASCII case folding.
-Reopen the directory if a spelling change was missed.
+Use Refresh if a spelling change was missed.
 
 The sort worker keeps earlier keys and merges changed entries and new
 paths into the previous order. A later save refreshes just the affected
@@ -497,16 +497,34 @@ blocked file read. Each window has two watch slots shared by active and
 retiring sessions. Each watched session uses one slot across its roots.
 A slot stays occupied until both native teardown and outstanding file
 checks finish. If both slots are busy, a newly opened collection
-browses as a snapshot. Reopen it once the stalled operations finish.
+can still browse and use Refresh to retry registration.
 
 The watcher can queue 1,024 paths for checking and 256 ready changes for
 delivery across its roots. The viewer can hold another 256 changes
 during input or while a sort catches up. At capacity, fresh names take
-priority over retries. Detected event loss prints a warning once per
-watch. Live updates depend on native filesystem notifications, which
-can silently omit changes, especially writes from another client on a
-network share. Reopen the directory or selection to reconcile missed
-arrivals, replacements, renames or removals.
+priority over retries. Detected
+loss can trigger background reconciliation, including overflows and
+native rescan requests. Recovery can re-establish watches when the
+viewer detects that a root has returned. Overlapping refresh requests
+are combined, newer events are retained, and replacing the session
+discards its outstanding refresh work.
+
+Manual Refresh also works when native watches are unavailable. It
+compares the explicit shallow roots with the session off-thread and
+applies changes using the live ordering and identity rules. When
+sorting by date, Refresh may also compare modification times across
+the directory in the background. If a root cannot be read, it keeps
+its last usable entries and the viewer offers a retry.
+
+If a folder path now resolves to a different device, Refresh treats it
+as unavailable. This keeps the previous entries when a mount disappears
+and reveals the local mountpoint underneath. Reopen the folder to adopt
+an intended mount with a different device ID.
+
+There are no periodic scans or scans on window focus.
+Native notifications can omit changes silently, especially writes
+from another client on a network share. Use
+[Refresh](usage.md#open-files-and-directories) for these missed changes.
 
 ## Window transparency
 
