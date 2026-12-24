@@ -195,7 +195,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(target_os = "macos")]
         window_builder: Some(Box::new(move |viewport| {
             if gallery {
-                let (usable, monitor) = macos::screen_size(None);
+                let (usable, monitor) = macos::screen_geometry(None);
                 gallery_viewport(viewport, usable, monitor)
             } else {
                 viewport
@@ -278,10 +278,15 @@ fn explicit_rotated_gallery_avoids_the_raw_mode_height_limit() {
 
 fn gallery_viewport(
     viewport: egui::ViewportBuilder,
-    usable: Option<egui::Vec2>,
+    usable: Option<egui::Rect>,
     monitor: Option<egui::Vec2>,
 ) -> egui::ViewportBuilder {
-    viewport.with_inner_size(window::gallery_size(usable, monitor))
+    let (size, position) = window::gallery_placement(usable, monitor);
+    let viewport = viewport.with_inner_size(size);
+    match position {
+        Some(origin) => viewport.with_position(origin),
+        None => viewport,
+    }
 }
 
 struct ViewerConfig {
@@ -328,6 +333,7 @@ impl ViewerConfig {
             requested_size: false,
             startup_monitor: None,
             first_window_size: None,
+            first_window_origin: None,
             background: background::Canvas::new(self.alpha, background, custom),
         }
     }
@@ -360,6 +366,7 @@ struct Viewer {
     requested_size: bool,
     startup_monitor: Option<window::StartupMonitor>,
     first_window_size: Option<egui::Vec2>,
+    first_window_origin: Option<egui::Pos2>,
     background: background::Canvas,
 }
 
@@ -405,9 +412,13 @@ impl Viewer {
         tiled: bool,
     ) {
         let ctx = ui.ctx();
-        // The opening worker may identify a folder only after the user has resized.
+        // A slow folder can be identified after the user has moved or resized the window.
         self.first_window_size
             .get_or_insert_with(|| ctx.viewport_rect().size());
+        let origin = || ctx.input(|i| i.viewport().outer_rect.map(|r| r.min));
+        if !self.requested_size && self.first_window_origin.is_none() {
+            self.first_window_origin = origin();
+        }
         self.gallery.begin_frame(ctx);
         if let Some(paths) = self.startup.take() {
             self.opening
@@ -622,9 +633,11 @@ impl Viewer {
                         let viewport = i.viewport();
                         viewport.fullscreen == Some(true) || viewport.maximized == Some(true)
                     });
-                if !managed && self.first_window_size == Some(ctx.viewport_rect().size()) {
-                    let size = window::folder_gallery_size(ctx, self.startup_monitor);
-                    ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+                if !managed
+                    && self.first_window_size == Some(ctx.viewport_rect().size())
+                    && self.first_window_origin == origin()
+                {
+                    window::place_folder_gallery(ctx, self.startup_monitor);
                 }
                 self.requested_size = true;
             }
@@ -1073,10 +1086,14 @@ fn sort_accepts_gallery_pipelines_and_recursive_selections() {
 fn explicit_gallery_uses_the_work_area_before_the_full_monitor() {
     let viewport = gallery_viewport(
         Default::default(),
-        Some(egui::vec2(1512., 920.)),
+        Some(egui::Rect::from_min_size(
+            egui::pos2(-1400., 32.),
+            egui::vec2(1512., 920.),
+        )),
         Some(egui::vec2(1512., 982.)),
     );
     assert_eq!(viewport.inner_size, Some(egui::vec2(1285., 782.)));
+    assert_eq!(viewport.position, Some(egui::pos2(-1286.5, 101.)));
 }
 
 #[test]
@@ -1090,6 +1107,7 @@ fn gallery_respects_small_monitors_and_falls_back_only_without_valid_geometry() 
         (None, None, [960., 640.]),
         (None, invalid, [960., 640.]),
     ] {
+        let usable = usable.map(|size| egui::Rect::from_min_size(egui::Pos2::ZERO, size));
         let viewport = gallery_viewport(Default::default(), usable, monitor);
         assert_eq!(viewport.inner_size, Some(expected.into()));
     }

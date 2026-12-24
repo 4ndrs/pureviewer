@@ -198,11 +198,15 @@ for release-candidate results.
    [initial size](technical-notes.md#loading-and-window-sizing) in a floating
    window with panels or the Dock visible. At 1512 × 920 usable points,
    expect about 1285 × 782 and five columns by three full rows at 256 points.
-2. Resize during discovery, open a thumbnail and press `g`. Check the
-   window keeps your size. Open a file directly and verify image sizing.
-3. On macOS open another folder from Finder and verify the first window
-   stays unchanged. On Wayland try a tiled layout and verify the compositor
-   retains control without repeated resizing.
+   On macOS check for even margins within the usable screen, including
+   with the Dock on the left or right. All four edges should be visible.
+2. Move or resize during discovery, open a thumbnail and press `g`. Check
+   the window keeps your position and size. Open a file directly and verify
+   image sizing.
+3. On macOS open another folder from Finder and verify the new gallery
+   centers on its own screen while the first window stays unchanged.
+   On Wayland try a tiled layout and verify the compositor retains control
+   without repeated resizing.
 
 ## Thumbnail gallery
 

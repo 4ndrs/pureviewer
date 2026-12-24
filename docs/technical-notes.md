@@ -212,8 +212,10 @@ its reservation until its resources are released, and obsolete results are
 discarded. The cache writes no image data to disk.
 
 A new gallery requests 85% of each usable display dimension in logical
-points. macOS uses the visible frame of the main screen before window
-creation or the screen containing the window center after folder discovery.
+points. macOS centers the gallery within the visible frame, accounting for
+the menu bar and Dock. Explicit galleries use the main screen before
+creation. Folder discovery uses the screen containing the window center
+or the main screen if the window position is still unknown.
 When only monitor dimensions are available, the request uses 80% of each.
 Wayland uses the first reported output as an estimate until the window has
 a valid monitor size. When the reported mode matches that output’s raw
@@ -222,7 +224,7 @@ rotated displays can be ambiguous, and fractional scaling or the compositor’s
 choice of display may change the result. Without valid dimensions, the fallback is 960 × 640.
 Explicit `-g` launches set the initial size before window creation. Automatic
 folder galleries request it once on discovery. They skip the request
-if the window has changed size since the first frame or is known to be
+if the window moved or changed size since the first frame or is known to be
 tiled, maximized or fullscreen. The compositor controls the final size.
 Neither path retries.
 

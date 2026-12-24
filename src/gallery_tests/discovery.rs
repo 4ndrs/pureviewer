@@ -71,6 +71,8 @@ fn folder_gallery_requests_a_fraction_of_its_logical_monitor_once() {
         let mut v = viewer(&ctx, None);
         v.session = Ok(None);
         v.startup_monitor = Some(hint);
+        // The native window position can become available after the first frame.
+        draw_at(&ctx, &mut v, &[], egui::vec2(480., 280.));
         v.startup = Some(OpenPaths::new("tests/images".into(), vec![], depth));
         let deadline = Instant::now() + std::time::Duration::from_secs(3);
         let mut sizes = vec![];
@@ -78,6 +80,14 @@ fn folder_gallery_requests_a_fraction_of_its_logical_monitor_once() {
             let mut input = egui::RawInput::default();
             let root = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
             root.monitor_size = Some(monitor);
+            root.outer_rect = Some(egui::Rect::from_min_size(
+                egui::pos2(100., 80.),
+                vec2(480., 280.),
+            ));
+            input.screen_rect = Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                vec2(480., 280.),
+            ));
             root.native_pixels_per_point = Some(2.);
             let output = ctx.test_ui(input, |ui| v.draw_with_tiling(ui, None, tiled));
             for command in &output.viewport_output[&egui::ViewportId::ROOT].commands {
@@ -95,16 +105,29 @@ fn folder_gallery_requests_a_fraction_of_its_logical_monitor_once() {
 }
 
 #[test]
-fn late_folder_detection_preserves_an_early_resize_or_managed_window() {
-    for (width, maximized, fullscreen) in [
-        (720., false, false),
-        (480., true, false),
-        (480., false, true),
+fn late_folder_detection_respects_moved_resized_and_managed_windows() {
+    for (left, width, maximized, fullscreen) in [
+        (240., 480., false, false),
+        (0., 720., false, false),
+        (0., 480., true, false),
+        (0., 480., false, true),
     ] {
         let ctx = egui::Context::default();
         let mut v = viewer(&ctx, None);
         v.session = Ok(None);
-        draw_at(&ctx, &mut v, &[], egui::vec2(480., 280.));
+        let mut initial = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(480., 280.),
+            )),
+            ..Default::default()
+        };
+        initial
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .outer_rect = initial.screen_rect;
+        ctx.test_ui(initial, |ui| v.draw(ui, None));
         // Deliver the folder after the first frame, independent of disk speed.
         v.startup = Some(OpenPaths::new(
             "tests/images".into(),
@@ -121,6 +144,10 @@ fn late_folder_detection_preserves_an_early_resize_or_managed_window() {
                 ..Default::default()
             };
             let root = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+            root.outer_rect = Some(egui::Rect::from_min_size(
+                egui::pos2(left, 0.),
+                egui::vec2(width, 280.),
+            ));
             root.maximized = Some(maximized);
             root.fullscreen = Some(fullscreen);
             let output = ctx.test_ui(input, |ui| v.draw(ui, None));
@@ -128,7 +155,11 @@ fn late_folder_detection_preserves_an_early_resize_or_managed_window() {
                 !output.viewport_output[&egui::ViewportId::ROOT]
                     .commands
                     .iter()
-                    .any(|cmd| matches!(cmd, egui::ViewportCommand::InnerSize(_)))
+                    .any(|cmd| matches!(
+                        cmd,
+                        egui::ViewportCommand::InnerSize(_)
+                            | egui::ViewportCommand::OuterPosition(_)
+                    ))
             );
             if v.gallery.visible {
                 break;

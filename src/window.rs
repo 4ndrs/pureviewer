@@ -1,4 +1,4 @@
-use eframe::egui::{Context, Event, Key, Vec2, ViewportCommand};
+use eframe::egui::{Context, Event, Key, Pos2, Rect, Vec2, ViewportCommand};
 
 #[derive(Clone, Copy)]
 pub struct StartupMonitor {
@@ -10,7 +10,7 @@ fn valid(size: &Vec2) -> bool {
     size.is_finite() && size.x >= 1. && size.y >= 1.
 }
 
-pub fn folder_gallery_size(ctx: &Context, startup: Option<StartupMonitor>) -> Vec2 {
+pub fn place_folder_gallery(ctx: &Context, startup: Option<StartupMonitor>) {
     let current = ctx.input(|i| i.viewport().monitor_size).filter(valid);
     // winit 0.30 reports the raw Wayland mode, even for quarter-turn transforms.
     // Use the rotated hint only when the mode matches that output.
@@ -22,26 +22,33 @@ pub fn folder_gallery_size(ctx: &Context, startup: Option<StartupMonitor>) -> Ve
         (None, hint) => hint.map(|h| h.size),
     };
     #[cfg(target_os = "macos")]
-    let (usable, monitor) = match ctx.input(|i| i.viewport().outer_rect) {
-        Some(rect) => {
-            let (usable, screen) = crate::macos::screen_size(Some(rect.center()));
-            (usable, monitor.or(screen))
-        }
-        None => (None, monitor),
+    let (usable, monitor) = {
+        let center = ctx.input(|i| i.viewport().outer_rect.map(|r| r.center()));
+        let (usable, screen) = crate::macos::screen_geometry(center);
+        (usable, monitor.or(screen))
     };
     #[cfg(not(target_os = "macos"))]
     let usable = None;
-    gallery_size(usable, monitor)
+    request_gallery(ctx, usable, monitor);
 }
 
-pub fn gallery_size(usable: Option<Vec2>, monitor: Option<Vec2>) -> Vec2 {
+fn request_gallery(ctx: &Context, usable: Option<Rect>, monitor: Option<Vec2>) {
+    let (size, position) = gallery_placement(usable, monitor);
+    ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
+    if let Some(origin) = position {
+        ctx.send_viewport_cmd(ViewportCommand::OuterPosition(origin));
+    }
+}
+
+pub fn gallery_placement(usable: Option<Rect>, monitor: Option<Vec2>) -> (Vec2, Option<Pos2>) {
     let monitor = monitor.filter(valid);
-    if let Some(area) = usable.filter(valid) {
-        (area.min(monitor.unwrap_or(area)) * 0.85).round()
+    if let Some(area) = usable.filter(|rect| rect.is_finite() && valid(&rect.size())) {
+        let size = (area.size().min(monitor.unwrap_or(area.size())) * 0.85).round();
+        (size, Some(area.center() - size * 0.5))
     } else if let Some(size) = monitor {
-        (size * 0.8).round()
+        ((size * 0.8).round(), None)
     } else {
-        Vec2::new(960., 640.)
+        (Vec2::new(960., 640.), None)
     }
 }
 
@@ -109,6 +116,25 @@ mod tests {
     use super::*;
     use crate::test_ui::TestContext;
     use eframe::egui::Modifiers;
+
+    #[test]
+    fn folder_gallery_centers_the_enlarged_window_within_the_visible_frame() {
+        let ctx = Context::default();
+        let area = Rect::from_min_size(Pos2::new(80., 30.), Vec2::new(1400., 920.));
+        let out = ctx.test_pass(Default::default(), |ctx| {
+            request_gallery(ctx, Some(area), None)
+        });
+        assert!(
+            out.viewport_output[&eframe::egui::ViewportId::ROOT]
+                .commands
+                .windows(2)
+                .any(|commands| commands
+                    == [
+                        ViewportCommand::InnerSize(Vec2::new(1190., 782.)),
+                        ViewportCommand::OuterPosition(Pos2::new(185., 99.)),
+                    ])
+        );
+    }
 
     #[test]
     fn completion_wakes_the_viewer_that_started_work_even_after_another_draw() {

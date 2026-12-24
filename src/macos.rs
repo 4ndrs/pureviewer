@@ -2,23 +2,30 @@ use crate::{Viewer, ViewerConfig, finder};
 use eframe::egui::{self, ViewportCommand, ViewportId};
 use std::sync::{Arc, Mutex};
 
-pub fn screen_size(center: Option<egui::Pos2>) -> (Option<egui::Vec2>, Option<egui::Vec2>) {
+pub fn screen_geometry(center: Option<egui::Pos2>) -> (Option<egui::Rect>, Option<egui::Vec2>) {
     unsafe extern "C" {
-        fn pureviewer_screen_size(has_center: bool, x: f64, y: f64, sizes: *mut f32) -> bool;
+        fn pureviewer_screen_geometry(has_center: bool, x: f64, y: f64, geometry: *mut f32)
+        -> bool;
     }
-    let mut sizes = [0.; 4];
+    let mut geometry = [0.; 6];
     let point = center.unwrap_or_default();
-    // SAFETY: called on the AppKit thread with space for four logical dimensions.
+    // SAFETY: called on the AppKit thread with space for six logical coordinates and dimensions.
     if unsafe {
-        pureviewer_screen_size(
+        pureviewer_screen_geometry(
             center.is_some(),
             point.x.into(),
             point.y.into(),
-            sizes.as_mut_ptr(),
+            geometry.as_mut_ptr(),
         )
     } {
-        let [w, h, full_w, full_h] = sizes;
-        (Some(egui::vec2(w, h)), Some(egui::vec2(full_w, full_h)))
+        let [left, top, w, h, full_w, full_h] = geometry;
+        (
+            Some(egui::Rect::from_min_size(
+                egui::pos2(left, top),
+                egui::vec2(w, h),
+            )),
+            Some(egui::vec2(full_w, full_h)),
+        )
     } else {
         (None, None)
     }
