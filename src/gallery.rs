@@ -602,14 +602,8 @@ impl Gallery {
             && press.moved
             && let Some(file) = press.file.take()
         {
-            #[cfg(target_os = "macos")]
             let preview = self.tiles.drag_preview(session, press.index, &file.path);
-            self.drag.start(
-                ctx,
-                file,
-                #[cfg(target_os = "macos")]
-                preview,
-            );
+            self.drag.start(ctx, file, preview);
             // On handoff the system owns mouse-up and start clears the button.
             if !ctx.input(|i| i.pointer.primary_down()) {
                 self.pressed_cell = None;
@@ -871,7 +865,6 @@ fn thumbnail_rect(cell: Rect) -> Rect {
 }
 
 impl Tiles {
-    #[cfg(target_os = "macos")]
     fn drag_preview(
         &self,
         session: &Session,
@@ -927,7 +920,6 @@ fn center_crop(size: Vec2) -> Rect {
 
 struct Preview {
     // Share egui's upload buffer within the existing CPU + texture reservation.
-    #[cfg(target_os = "macos")]
     pixels: Arc<egui::ColorImage>,
     texture: egui::TextureHandle,
     hold: Reservation,
@@ -1053,7 +1045,6 @@ impl Tiles {
                                 pixels.clone(),
                                 egui::TextureOptions::LINEAR,
                             ),
-                            #[cfg(target_os = "macos")]
                             pixels,
                             hold: tile.hold,
                             version: tile.version,
