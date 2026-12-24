@@ -369,6 +369,9 @@ impl Session {
         let names = self.live_names.as_mut().unwrap();
         let name = path.file_name().unwrap();
         if let Some(&source) = names.get(name) {
+            if matches!(self.sort(), Sort::Newest | Sort::Oldest) {
+                self.refresh_key(source);
+            }
             return Arrival {
                 occurrence: (self.session_id, source),
                 added: false,
@@ -1339,6 +1342,45 @@ mod sort_tests {
     }
 
     #[test]
+    fn paused_save_updates_only_its_rank_and_preserves_the_selected_occurrence() {
+        use std::time::{Duration, Instant, UNIX_EPOCH};
+
+        for sort in [Sort::Newest, Sort::Oldest] {
+            let ctx = egui::Context::default();
+            let finished = Arc::new(AtomicBool::new(false));
+            let complete = finished.clone();
+            let workers = SortWorkers::new(move |path| {
+                let seconds = if path == Path::new("b.png") {
+                    2
+                } else if complete.load(Ordering::Relaxed) {
+                    3
+                } else {
+                    1
+                };
+                Some(UNIX_EPOCH + Duration::from_secs(seconds))
+            });
+            let mut session = Session::first_arrival("a.png".into(), sort);
+            let selected = session.current_occurrence();
+            let wait = |session: &mut Session, rank| {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while session.len() != 2 || session.index() != rank {
+                    session.update_sort(&ctx, false, &workers);
+                    assert!(Instant::now() < deadline, "wrong final rank in {sort:?}");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                assert_eq!(session.current_occurrence(), selected);
+            };
+            session.arrive("b.png".into());
+            let first = usize::from(sort == Sort::Newest);
+            wait(&mut session, first);
+            finished.store(true, Ordering::Relaxed);
+            session.arrive("a.png".into());
+            session.arrive("a.png".into());
+            wait(&mut session, 1 - first);
+        }
+    }
+
+    #[test]
     fn live_newest_adds_each_name_once_without_rereading_the_folder() {
         use std::{
             sync::atomic::AtomicUsize,
@@ -1385,7 +1427,9 @@ mod sort_tests {
         assert_eq!(session.index(), 1);
         assert_eq!(session.image(2), Path::new("missing.png"));
         assert_eq!(session.image(3), Path::new("late.png"));
-        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        // The repeat of early.png is a possible rewrite. Late.PNG is
+        // still waiting for its first read, so its duplicate folds into it.
+        assert_eq!(calls.load(Ordering::Relaxed), 5);
     }
 
     #[test]
