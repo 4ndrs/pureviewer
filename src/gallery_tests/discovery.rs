@@ -1258,3 +1258,76 @@ fn only_a_completed_native_gallery_resize_affects_other_windows() {
         assert!(Instant::now() < deadline);
     }
 }
+
+fn floating_frame(ctx: &egui::Context, v: &mut Viewer, time: f64, size: [f32; 2], focused: bool) {
+    let mut input = egui::RawInput {
+        time: Some(time),
+        screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size.into())),
+        focused,
+        ..Default::default()
+    };
+    let info = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+    info.native_pixels_per_point = Some(1.);
+    info.monitor_size = Some(egui::vec2(2560., 1440.));
+    info.focused = Some(focused);
+    info.maximized = Some(false);
+    info.fullscreen = Some(false);
+    ctx.test_ui(input, |ui| v.draw_with_window(ui, None, false, None));
+}
+
+#[test]
+fn first_floating_folder_resize_after_refocus_is_saved_before_close() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    v.session = Ok(None);
+    v.startup = Some(OpenPaths::new(
+        "tests/images".into(),
+        vec![],
+        Depth::Shallow,
+    ));
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while !v.gallery.visible {
+        floating_frame(&ctx, &mut v, 0., LOADING_SIZE, true);
+        assert!(Instant::now() < deadline);
+    }
+    floating_frame(&ctx, &mut v, 0.1, LOADING_SIZE, true);
+    floating_frame(&ctx, &mut v, 1., LOADING_SIZE, true);
+    floating_frame(&ctx, &mut v, 3., LOADING_SIZE, false);
+    floating_frame(&ctx, &mut v, 5., LOADING_SIZE, true);
+    for (time, size) in [
+        (5.05, [595., 310.]),
+        (5.1, [940., 450.]),
+        (5.2, [1088., 528.]),
+        (8., [1088., 528.]),
+    ] {
+        floating_frame(&ctx, &mut v, time, size, true);
+    }
+    let deadline = Instant::now() + std::time::Duration::from_secs(1);
+    while store.read().unwrap().gallery_window_size != Some([1088, 528]) {
+        assert!(
+            Instant::now() < deadline,
+            "gallery size still {:?}",
+            store.read().unwrap().gallery_window_size
+        );
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn background_window_changes_do_not_replace_the_preferred_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    store.try_set_gallery_window_size([950, 560]).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    draw(&ctx, &mut v, &[Key::G]);
+    floating_frame(&ctx, &mut v, 0.1, [950., 560.], true);
+    floating_frame(&ctx, &mut v, 1., [950., 560.], true);
+    floating_frame(&ctx, &mut v, 2., [700., 550.], false);
+    floating_frame(&ctx, &mut v, 3., [700., 550.], false);
+    floating_frame(&ctx, &mut v, 4., [700., 550.], true);
+    drop(v);
+    assert_eq!(store.read().unwrap().gallery_window_size, Some([950, 560]));
+}

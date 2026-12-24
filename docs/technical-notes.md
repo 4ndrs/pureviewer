@@ -224,25 +224,31 @@ or height that exceeds the available space is reduced to 95% of that
 dimension for this launch only. With no valid geometry, the default and
 upper bound are 960 × 640.
 
-Wayland uses the first reported output as an estimate until the window has
-a valid monitor size. When the reported mode matches that output’s raw
-dimensions, PureViewer applies its rotation. Identical modes on differently
-rotated displays can be ambiguous, and fractional scaling or the compositor’s
-choice of display may change the result.
-Explicit `-g` launches set the initial size before window creation. Automatic
-folder galleries request it once on discovery. They skip the request
-if the window moved or changed size since the first frame or is known to be
-tiled, maximized or fullscreen. The compositor controls the final size.
-Neither path retries.
+Explicit `-g` launches set the initial size before window creation.
+On Wayland, a single directory, including with `-r`, gets the same treatment
+when the startup probe recognizes it within 100 ms. This matters on Hyprland,
+where tiled edges can cause winit to ignore later requests even for a
+floating window. The first advertised output provides the initial estimate,
+including its rotation. Fractional scaling or placement on a different
+display can change the result.
+
+For slower paths and automatic folder launches on macOS, discovery requests
+the gallery size once. It skips the request if the window moved or changed
+size since the first frame or is known to be tiled, maximized or fullscreen.
+On Wayland, a reported mode matching the startup output’s raw dimensions
+uses that output’s rotation. Identical modes on differently rotated displays
+can be ambiguous. The compositor controls the final size. Neither path retries.
 
 Only a focused gallery can save a new window size. On macOS, AppKit signals
 the end of a live resize in the key window. On Wayland, the window backend
 does not identify the cause of a resize. PureViewer waits for 250 ms of
-stable geometry on gallery entry, focus and display or scale changes. It
-then saves the last size after a 250 ms pause or when leaving the gallery.
-Known tiled, maximized and fullscreen layouts suppress recording. A resize
-during settling may be missed, and a later compositor adjustment or an
-undetected tiled layout can look like a manual resize.
+stable geometry on gallery entry and after display or scale changes.
+A focus change alone preserves that settled size. Resizing in the background
+restarts the wait without saving. A focused resize is saved after a 250 ms
+pause or when leaving the gallery. Known tiled, maximized and fullscreen
+layouts suppress recording. A resize during settling may be missed,
+and a later compositor adjustment or an undetected tiled layout can
+look like a manual resize.
 
 Each window starts up to four visible thumbnail
 decodes at a time. All windows share the same process-wide image budget.
@@ -335,9 +341,9 @@ physical display pixel per image pixel, capped at 90% of the monitor's
 width and height. On Wayland, an ordinary single-file launch probes the
 first advertised output and waits up to 100 ms for image dimensions and
 orientation. If metadata or output information is unavailable in time,
-PureViewer starts with a 480 × 280 logical-pixel fallback. Directories,
-selections and recursive launches open at the fallback size while discovery
-runs, including recursive launches where the sole input is a file. After the first successful decode, the viewer
+PureViewer starts with a 480 × 280 logical-pixel fallback. Selections
+and recursive launches with a single file also start at this size.
+After the first successful decode, the viewer
 requests a size for the actual monitor when its size is known. The
 compositor controls the final size and may retain the initial one.
 While requesting a smaller window, PureViewer limits the first image frame

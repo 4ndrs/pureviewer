@@ -182,13 +182,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rotated: output.rotated,
     });
     #[cfg(target_os = "linux")]
-    let viewport = match (&initial_selection, output) {
-        _ if gallery => wayland_gallery_viewport(viewport, startup_monitor, gallery_size),
-        (Some(paths), Some(output)) if paths.single_shallow_path() => viewport.with_inner_size(
-            startup_size(&paths.first, output.display, output.scale, budget.clone()),
+    let (viewport, requested_size) = match &initial_selection {
+        _ if gallery => (
+            wayland_gallery_viewport(viewport, startup_monitor, gallery_size),
+            true,
         ),
-        _ => viewport,
+        Some(paths) => wayland_path_viewport(
+            viewport,
+            paths,
+            startup_monitor.zip(output.map(|output| output.scale)),
+            gallery_size,
+            budget.clone(),
+        ),
+        None => (viewport, false),
     };
+    #[cfg(not(target_os = "linux"))]
+    let requested_size = gallery;
     #[cfg(target_os = "macos")]
     let child_viewport = viewport.clone().with_title(PRODUCT_NAME);
     let options = eframe::NativeOptions {
@@ -216,7 +225,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         };
         let mut viewer = config.viewer(&cc.egui_ctx, egui::ViewportId::ROOT);
         viewer.gallery.visible = gallery;
-        viewer.requested_size = gallery;
+        viewer.requested_size = requested_size;
         viewer.startup = initial_selection;
         viewer.stdin = stdin.map(|(separator, sort)| {
             path_stream::PathStream::from_stdin(&cc.egui_ctx, separator).sorted(sort)
@@ -926,53 +935,104 @@ impl Viewer {
 }
 
 #[cfg(any(test, target_os = "linux"))]
-fn startup_size(
-    path: &std::path::Path,
-    display: [f32; 2],
-    scale: f32,
-    budget: memory::Budget,
-) -> [f32; 2] {
-    // Slow storage must not hold up the first frame indefinitely.
-    let path = path.to_owned();
-    let (sender, pending) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        if let Some(size) = loading::display_dimensions(&path, &budget) {
-            let _ = sender.send(size);
-        }
-    });
-    size_from_probe(pending, display, scale)
+enum StartupSize {
+    Gallery,
+    Image([f32; 2]),
 }
 
 #[cfg(any(test, target_os = "linux"))]
-fn size_from_probe(
-    pending: std::sync::mpsc::Receiver<[f32; 2]>,
-    display: [f32; 2],
-    scale: f32,
-) -> [f32; 2] {
-    pending
-        .recv_timeout(std::time::Duration::from_millis(100))
-        .map(|image| view::initial_size(image, scale, display))
-        .unwrap_or(LOADING_SIZE)
+fn wayland_path_viewport(
+    viewport: egui::ViewportBuilder,
+    paths: &OpenPaths,
+    output: Option<(window::StartupMonitor, f32)>,
+    preferred: Option<[u32; 2]>,
+    budget: memory::Budget,
+) -> (egui::ViewportBuilder, bool) {
+    let Some((path, depth)) = paths.single_path() else {
+        return (viewport, false);
+    };
+    let path = path.to_owned();
+    let (sender, pending) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // Hyprland can advertise tiled edges for floating windows. winit then
+        // ignores later size requests, so recognize a lone folder before mapping.
+        if path.is_dir() {
+            let _ = sender.send(StartupSize::Gallery);
+        } else if depth == Depth::Shallow
+            && let Some((monitor, scale)) = output
+            && let Some(image) = loading::display_dimensions(&path, &budget)
+        {
+            let size = view::initial_size(image, scale, monitor.size.into());
+            let _ = sender.send(StartupSize::Image(size));
+        }
+    });
+    viewport_from_probe(
+        viewport,
+        pending,
+        output.map(|(monitor, _)| monitor),
+        preferred,
+    )
+}
+
+#[cfg(any(test, target_os = "linux"))]
+fn viewport_from_probe(
+    viewport: egui::ViewportBuilder,
+    pending: std::sync::mpsc::Receiver<StartupSize>,
+    monitor: Option<window::StartupMonitor>,
+    preferred: Option<[u32; 2]>,
+) -> (egui::ViewportBuilder, bool) {
+    // Slow storage must not hold up the first frame indefinitely.
+    match pending.recv_timeout(std::time::Duration::from_millis(100)) {
+        Ok(StartupSize::Gallery) => (wayland_gallery_viewport(viewport, monitor, preferred), true),
+        Ok(StartupSize::Image(size)) => (viewport.with_inner_size(size), false),
+        Err(_) => (viewport, false),
+    }
 }
 
 #[test]
-fn first_window_uses_oriented_pixels_before_the_first_frame() {
-    let path = std::path::Path::new("tests/images/corners-rotate.png");
-    assert_eq!(
-        startup_size(
-            path,
-            [2560., 1440.],
-            1.,
-            memory::Budget::new(loading::BUDGET)
+fn wayland_image_startup_ignores_gallery_preferences_and_preserves_fallbacks() {
+    let image = "tests/images/corners-rotate.png";
+    let monitor = window::StartupMonitor {
+        size: egui::vec2(2560., 1440.),
+        rotated: false,
+    };
+    let output = Some((monitor, 1.));
+    for (first, rest, depth, display, expected) in [
+        (image, vec![], Depth::Shallow, output, [2., 3.]),
+        (image, vec![], Depth::Shallow, None, LOADING_SIZE),
+        (image, vec![], Depth::Recursive, output, LOADING_SIZE),
+        (
+            "tests/images",
+            vec![image.into()],
+            Depth::Shallow,
+            output,
+            LOADING_SIZE,
         ),
-        [2., 3.]
-    );
+    ] {
+        let paths = OpenPaths::new(first.into(), rest, depth);
+        let (viewport, requested) = wayland_path_viewport(
+            egui::ViewportBuilder::default().with_inner_size(LOADING_SIZE),
+            &paths,
+            display,
+            Some([900, 600]),
+            memory::Budget::new(loading::BUDGET),
+        );
+        assert_eq!(viewport.inner_size, Some(expected.into()));
+        assert!(!requested);
+    }
 }
 
 #[test]
 fn slow_metadata_keeps_the_loading_window() {
     let (_sender, pending) = std::sync::mpsc::channel();
-    assert_eq!(size_from_probe(pending, [2560., 1440.], 1.), [480., 280.]);
+    let (viewport, requested) = viewport_from_probe(
+        egui::ViewportBuilder::default().with_inner_size(LOADING_SIZE),
+        pending,
+        None,
+        Some([900, 600]),
+    );
+    assert_eq!(viewport.inner_size, Some(egui::vec2(480., 280.)));
+    assert!(!requested);
 }
 
 #[test]
@@ -1148,4 +1208,41 @@ fn explicit_gallery_centers_the_preferred_size_within_screen_margins() {
 fn explicit_gallery_limits_saved_dimensions_without_display_geometry() {
     let viewport = wayland_gallery_viewport(Default::default(), None, Some([5000, 500]));
     assert_eq!(viewport.inner_size, Some(egui::vec2(960., 500.)));
+}
+
+#[test]
+fn wayland_folder_opens_at_gallery_size_before_any_compositor_resize() {
+    let monitor = window::StartupMonitor {
+        size: egui::vec2(1920., 1080.),
+        rotated: false,
+    };
+    let portrait = window::StartupMonitor {
+        size: egui::vec2(1080., 1920.),
+        rotated: true,
+    };
+    for (output, preferred, expected) in [
+        (Some((monitor, 1.)), None, [1536., 864.]),
+        (Some((portrait, 2.)), Some([960, 1550]), [960., 1550.]),
+        (None, None, [960., 640.]),
+        (None, Some([920, 680]), [920., 640.]),
+    ] {
+        for depth in [Depth::Shallow, Depth::Recursive] {
+            let paths = OpenPaths::new("tests/images".into(), vec![], depth);
+            let (viewport, requested) = wayland_path_viewport(
+                egui::ViewportBuilder::default().with_inner_size(LOADING_SIZE),
+                &paths,
+                output,
+                preferred,
+                memory::Budget::new(loading::BUDGET),
+            );
+            assert_eq!(viewport.inner_size, Some(expected.into()));
+            if output.is_some_and(|(monitor, _)| monitor.rotated) {
+                assert_eq!(viewport.clamp_size_to_monitor_size, Some(false));
+            }
+            assert!(
+                requested,
+                "folder discovery must not resize this window again"
+            );
+        }
+    }
 }

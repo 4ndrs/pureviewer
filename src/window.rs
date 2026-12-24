@@ -48,14 +48,14 @@ impl GallerySize {
             self.previous = None;
             return;
         }
-        if !gallery || focused != Some(true) {
+        if !gallery {
             self.flush();
             self.previous = None;
             return;
         }
 
         if let Some(completed) = live_resize {
-            if completed {
+            if completed && focused == Some(true) {
                 self.writer.save([size.x as u32, size.y as u32]);
             }
             return;
@@ -78,9 +78,13 @@ impl GallerySize {
         });
         if geometry.size != size {
             geometry.size = size;
+            // Keyboard focus can return just before a compositor resize.
+            // Keep the settled baseline across focus changes, but never
+            // promote a resize observed in the background to a user choice.
             geometry.state = match geometry.state {
                 ResizeState::Settling(_) => ResizeState::Settling(now),
-                _ => ResizeState::Dragging(now),
+                _ if focused == Some(true) => ResizeState::Dragging(now),
+                _ => ResizeState::Settling(now),
             };
         }
         let changed_at = match geometry.state {

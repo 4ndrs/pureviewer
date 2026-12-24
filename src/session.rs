@@ -209,9 +209,11 @@ impl OpenPaths {
         }
     }
 
-    #[cfg(target_os = "linux")]
-    pub fn single_shallow_path(&self) -> bool {
-        self.depth == Depth::Shallow && self.remaining.is_empty()
+    #[cfg(any(test, target_os = "linux"))]
+    pub fn single_path(&self) -> Option<(&Path, Depth)> {
+        self.remaining
+            .is_empty()
+            .then_some((&self.first, self.depth))
     }
 
     pub fn sorted(mut self, sort: Option<Sort>) -> Self {

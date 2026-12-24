@@ -213,13 +213,17 @@ for release-candidate results.
    image sizing.
 3. On macOS open another folder from Finder and verify the new gallery
    centers on its own screen while the first window stays unchanged.
-   On Wayland try a tiled layout and verify the compositor retains control
-   without repeated resizing.
+   On Hyprland, compare all three commands on a floating window. A local
+   folder should open at the same size as `-g` without staying one column
+   wide on a large display. Try a tiled layout and verify the compositor
+   retains control without repeated resizing.
 4. Resize the focused floating gallery, release and pause. Relaunch with
    each command from step 1. Check that the chosen width and height return.
    Try a width close to the usable screen width. Open a file directly,
    resize it and switch views twice. Reopen a folder and verify that the
-   last gallery size still wins.
+   last gallery size still wins. On Hyprland, focus another window, then
+   immediately resize the gallery as it regains focus. Verify the new size
+   on relaunch.
 5. Open on a smaller display and verify all edges fit. Return to the larger
    display without resizing and check for the original dimensions. Try
    fullscreen, maximization and a known tiled layout, then reopen floating
