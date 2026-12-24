@@ -396,7 +396,7 @@ impl Menu {
                             for (n, (item, label, shortcut, separator)) in
                                 items.iter().copied().enumerate()
                             {
-                                if separator {
+                                if n > 0 && separator {
                                     ui.separator();
                                 }
                                 let selected = n == self.selected;
@@ -601,6 +601,72 @@ mod tests {
             pressed: true,
             repeat: false,
             modifiers: Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn separators_only_appear_between_visible_command_groups() {
+        let sort = Sort::Original;
+        for (mode, refresh, expected) in [
+            (
+                Mode::Image(sort),
+                false,
+                &["Rotate Left", "Rotate Right", "|", "Fit to Window"][..],
+            ),
+            (
+                Mode::Animated(sort, true),
+                false,
+                &["Pause", "Restart", "|", "Rotate Left"],
+            ),
+            (
+                Mode::Animated(sort, false),
+                false,
+                &["Resume", "Restart", "|", "Rotate Left"],
+            ),
+            (Mode::Empty, false, &["Options", "|", "About PureViewer"]),
+            (Mode::Empty, true, &["Refresh"]),
+            (Mode::Collection(sort, false), false, &["Sort by"]),
+            (
+                Mode::Collection(sort, true),
+                false,
+                &["Sort by", "|", "Copy Image"],
+            ),
+        ] {
+            let ctx = Context::default();
+            let mut menu = Menu::default();
+            let mut draw = |events| {
+                ctx.test_pass(
+                    RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        menu.show_with_history(
+                            ctx,
+                            false,
+                            true,
+                            refresh,
+                            mode,
+                            (Background::Black, [0; 3]),
+                        );
+                    },
+                )
+            };
+            draw(vec![open()]);
+            draw(vec![]);
+            let frame = draw(vec![]);
+            let rows = frame
+                .shapes
+                .iter()
+                .filter_map(|shape| match &shape.shape {
+                    egui::Shape::LineSegment { .. } => Some("|"),
+                    egui::Shape::Text(text) if expected.contains(&text.galley.text()) => {
+                        Some(text.galley.text())
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>();
+            assert!(rows.starts_with(expected), "{rows:?} expected {expected:?}");
         }
     }
 

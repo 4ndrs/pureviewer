@@ -512,6 +512,11 @@ for release-candidate results.
    when there is room. Try each with both a pointer and the arrow keys
    plus Enter. Keep a second viewer process open to verify **Close**
    affects only the current window.
+7. Right-click a still image, a playing and paused animation, the empty
+   window and the gallery. Check that no line appears above the first
+   command, including when only one command is available. For animations,
+   check that a line separates **Restart** from **Rotate Left** and that
+   Down moves directly between them.
 
 ### Waking a Wayland display
 
