@@ -372,11 +372,13 @@ impl WatchWorkers {
     pub fn start(
         &self,
         roots: &[PathBuf],
+        devices: &HashMap<PathBuf, u64>,
         repaint: Repaint,
         cancelled: &AtomicBool,
     ) -> Option<Watch> {
         self.start_many_with(
             roots,
+            devices,
             repaint,
             cancelled,
             |directories, events| {
@@ -407,6 +409,7 @@ impl WatchWorkers {
     ) -> Option<Watch> {
         self.start_many_with(
             &[root.to_owned()],
+            &HashMap::new(),
             repaint,
             &AtomicBool::new(false),
             |directories, events| register(&directories[0], events),
@@ -417,6 +420,7 @@ impl WatchWorkers {
     fn start_many_with<W: Send + 'static>(
         &self,
         roots: &[PathBuf],
+        devices: &HashMap<PathBuf, u64>,
         repaint: Repaint,
         cancelled: &AtomicBool,
         register: impl FnOnce(
@@ -445,6 +449,14 @@ impl WatchWorkers {
             let Some(identity) = directory_identity(root) else {
                 continue;
             };
+            // A sibling can trigger registration while a detached share
+            // exposes a local directory. Check inside the bounded slot.
+            if devices
+                .get(root)
+                .is_some_and(|&device| device != identity.0)
+            {
+                continue;
+            }
             let Ok(canonical) = root.canonicalize() else {
                 continue;
             };
@@ -822,6 +834,28 @@ mod tests {
     }
 
     #[test]
+    fn registration_skips_revealed_local_directories_before_installing_native_watches() {
+        let mounted = tempfile::tempdir().unwrap();
+        let sibling = tempfile::tempdir().unwrap();
+        let path = mounted.path().to_owned();
+        let previous_device = path.metadata().unwrap().dev().wrapping_add(1);
+        let roots = [path.clone(), sibling.path().to_owned()];
+        let devices = HashMap::from([(path, previous_device)]);
+        let watch = WatchWorkers::default().start_many_with(
+            &roots,
+            &devices,
+            Repaint::current(&Default::default()),
+            &AtomicBool::new(false),
+            |paths, _| {
+                assert_eq!(*paths, [sibling.path().canonicalize().unwrap()]);
+                Some(())
+            },
+            Path::metadata,
+        );
+        assert!(watch.is_some());
+    }
+
+    #[test]
     fn registration_covers_only_live_roots_and_can_be_replaced() {
         let dir = tempfile::tempdir().unwrap();
         let a = dir.path().join("a");
@@ -833,6 +867,7 @@ mod tests {
             workers
                 .start(
                     &roots,
+                    &HashMap::new(),
                     Repaint::current(&Default::default()),
                     &AtomicBool::new(false),
                 )
@@ -869,6 +904,7 @@ mod tests {
         let watch = WatchWorkers::default()
             .start(
                 &roots,
+                &HashMap::new(),
                 Repaint::current(&Default::default()),
                 &AtomicBool::new(false),
             )
@@ -906,6 +942,7 @@ mod tests {
         let watch = WatchWorkers::default()
             .start_many_with(
                 &[a.clone(), b.clone()],
+                &HashMap::new(),
                 Repaint::current(&Default::default()),
                 &AtomicBool::new(false),
                 |_, mut event| {
@@ -1209,6 +1246,7 @@ mod tests {
         let watch = WatchWorkers::default()
             .start_many_with(
                 &[a.to_owned(), b.to_owned()],
+                &HashMap::new(),
                 Repaint::current(&Default::default()),
                 &AtomicBool::new(false),
                 |_, event| events.send(event).ok(),
@@ -1327,6 +1365,7 @@ mod tests {
             workers
                 .start(
                     &[root.path().to_owned()],
+                    &HashMap::new(),
                     repaint(),
                     &AtomicBool::new(false)
                 )
@@ -1337,6 +1376,7 @@ mod tests {
         while workers
             .start(
                 &[root.path().to_owned()],
+                &HashMap::new(),
                 repaint(),
                 &AtomicBool::new(false),
             )
@@ -1359,6 +1399,7 @@ mod tests {
         let watch = WatchWorkers::default()
             .start(
                 std::slice::from_ref(&root),
+                &HashMap::new(),
                 Repaint::current(&Default::default()),
                 &AtomicBool::new(false),
             )
@@ -1462,6 +1503,7 @@ mod tests {
         let watch = WatchWorkers::default()
             .start(
                 &[root.to_owned()],
+                &HashMap::new(),
                 Repaint::current(&Default::default()),
                 &AtomicBool::new(false),
             )

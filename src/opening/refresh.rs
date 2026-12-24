@@ -13,6 +13,7 @@ use std::{
 const MAX_ACTIVE: usize = 2;
 const MAX_WORKERS: usize = 4;
 const PAGE: usize = 2048;
+pub(super) const MAX_TOUCHED: usize = 16_384;
 
 #[derive(Default)]
 pub(super) struct Cached {
@@ -69,15 +70,6 @@ pub(super) struct Recovery {
     pub attempts: usize,
 }
 
-pub(super) fn same_devices(roots: &Roots, watch: &Watch) -> bool {
-    let registration = watch.registration();
-    roots.devices.iter().all(|(path, expected)| {
-        registration
-            .device(path)
-            .is_none_or(|device| device == *expected)
-    })
-}
-
 struct Registration {
     roots: Roots,
     previous: crate::watch::Registration,
@@ -116,18 +108,7 @@ impl Registration {
                 if let Some(wait) = delay {
                     return wait.recv().ok();
                 }
-                // A healthy sibling may trigger registration while another
-                // mount has exposed a local directory at the same path.
-                let mut paths = roots.paths();
-                paths.retain(|root| {
-                    !cancelled.load(Ordering::Relaxed)
-                        && roots.devices.get(root).is_none_or(|&expected| {
-                            directory_identity(root).is_some_and(|(device, _)| device == expected)
-                        })
-                });
-                workers
-                    .start(&paths, changes, &cancelled)
-                    .filter(|watch| same_devices(&roots, watch))
+                workers.start(&roots.paths(), &roots.devices, changes, &cancelled)
             };
             let _ = send.send(register());
             registered.request();
@@ -164,7 +145,7 @@ impl Job {
 
 pub(super) struct Run {
     registration: Registration,
-    cached: Arc<Cached>,
+    pub cached: Arc<Cached>,
     pub started: Instant,
     todo: Vec<PathBuf>,
     jobs: Vec<Job>,
@@ -231,6 +212,11 @@ impl Run {
                 Err(TryRecvError::Empty) => {}
             }
         }
+        // The next frame snapshots images opened during registration and
+        // drains both receivers before starting the catch-up listings.
+        if recovery.replacement.is_some() {
+            return false;
+        }
         while self.jobs.len() < MAX_ACTIVE && !self.todo.is_empty() {
             if slots
                 .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
@@ -292,8 +278,7 @@ impl Run {
         }
         self.jobs.retain_mut(|job| {
             job.feed(session);
-            if !self.ready.is_empty() || self.recovered.is_some() || recovery.replacement.is_some()
-            {
+            if !self.ready.is_empty() || self.recovered.is_some() {
                 return true;
             }
             match job.output.try_recv() {
@@ -333,20 +318,22 @@ impl Run {
             && self.todo.is_empty()
             && self.ready.is_empty()
             && self.registration.pending.is_none()
-            && recovery.replacement.is_none()
             && self.recovered.is_none()
     }
 
-    pub fn observe(&mut self, change: &Change) {
-        match change {
-            Change::Upsert(path) | Change::Remove(path) => {
-                self.touched.insert(path.clone());
-            }
-            Change::Rename { from, to } => {
-                self.touched.insert(from.clone());
-                self.touched.insert(to.clone());
+    // A stalled folder must not retain an unbounded history of live paths.
+    pub fn saturated_by(&mut self, change: &Change) -> bool {
+        let paths = match change {
+            Change::Upsert(path) | Change::Remove(path) => [Some(path), None],
+            Change::Rename { from, to } => [Some(from), Some(to)],
+        };
+        for path in paths.into_iter().flatten() {
+            self.touched.insert(path.clone());
+            if self.touched.len() == MAX_TOUCHED {
+                return true;
             }
         }
+        false
     }
 
     pub fn changes(&self) -> impl Iterator<Item = &Change> {

@@ -117,19 +117,25 @@ impl Opening {
         if arrivals.watch.take_rescan() {
             self.refresh_requested.get_or_insert_with(Instant::now);
         }
-        if self.refresh_requested.is_some()
+        let starting = self.refresh_requested.is_some()
             && self.refresh.is_none()
             && self.started_at.is_none()
-            && arrivals.waiting.is_empty()
+            && arrivals.waiting.is_empty();
+        if (starting || arrivals.recovery.replacement.is_some())
             && let Some(s) = session
         {
-            self.cached = refresh::Cached::new(
+            let cached = refresh::Cached::new(
                 arrivals.roots.clone(),
                 gallery
                     .refresh_sources(s)
                     .into_iter()
                     .chain(loader.refresh_sources(s.current())),
             );
+            if let Some(run) = &mut self.refresh {
+                run.cached = Arc::new(cached);
+            } else {
+                self.cached = cached;
+            }
         }
     }
 
@@ -190,8 +196,12 @@ impl Opening {
                     DiscoveryProgress::Watch(roots) => {
                         let paths = roots.paths();
                         let watch = watch_workers
-                            .start(&paths, watch_repaint.take().unwrap(), &worker_cancelled)
-                            .filter(|watch| refresh::same_devices(&roots, watch))
+                            .start(
+                                &paths,
+                                &roots.devices,
+                                watch_repaint.take().unwrap(),
+                                &worker_cancelled,
+                            )
                             .unwrap_or_else(Watch::inactive);
                         watching = Some(roots.clone());
                         send(Message::Watch(watch, roots));
@@ -362,8 +372,11 @@ impl Opening {
                 break;
             };
             arrivals.recovery.attempts = 0;
-            if let Some(run) = &mut self.refresh {
-                run.observe(&change);
+            if let Some(run) = &mut self.refresh
+                && run.saturated_by(&change)
+            {
+                self.refresh = None;
+                self.refresh_requested.get_or_insert_with(Instant::now);
             }
             arrivals.waiting.push_back(change);
         }
@@ -777,6 +790,43 @@ mod tests {
     }
 
     #[test]
+    fn a_stalled_refresh_yields_to_one_catch_up_after_a_burst_of_distinct_paths() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let roots: Roots = Arc::new([(0, root.clone())].into());
+        let mut opening = Opening::default();
+        opening.silent_folders(roots, Some(Sort::Original));
+        let (_release, stalled) = mpsc::channel();
+        let arrivals = opening.arrivals.as_mut().unwrap();
+        arrivals.watch = Watch::inactive();
+        arrivals.recovery.delay = Some(stalled);
+        let mut session = Ok(None);
+        opening.request_refresh(&ctx);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while opening.arrivals.as_ref().unwrap().recovery.delay.is_some() {
+            opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let (watch, events) = Watch::synthetic();
+        opening.arrivals.as_mut().unwrap().watch = watch;
+        let silent = root.join("silent.png");
+        std::fs::write(&silent, []).unwrap();
+        for batch in 0..refresh::MAX_TOUCHED / CHANGE_LIMIT {
+            for i in 0..CHANGE_LIMIT {
+                events
+                    .try_send(Change::Remove(root.join(format!("{batch}-{i}.png"))))
+                    .unwrap();
+            }
+            opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+        }
+        assert!(opening.refresh_requested.is_some());
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert_eq!(session.unwrap().unwrap().current(), silent);
+    }
+
+    #[test]
     fn a_stalled_watch_registration_cannot_delay_a_healthy_listing_or_lose_a_later_save() {
         let ctx = egui::Context::default();
         let dir = tempfile::tempdir().unwrap();
@@ -791,7 +841,8 @@ mod tests {
         arrivals.watch = Watch::inactive();
         arrivals.recovery.delay = Some(stalled);
         let mut session = Ok(None);
-        std::fs::write(healthy.join("first.png"), []).unwrap();
+        let first = healthy.join("first.png");
+        std::fs::copy("tests/images/red.png", &first).unwrap();
         opening.request_refresh(&ctx);
         let deadline = Instant::now() + Duration::from_secs(2);
         while !matches!(session, Ok(Some(_))) || !opening.refresh_failed() {
@@ -802,9 +853,31 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(1));
         }
+        let budget = crate::memory::Budget::new(4 * 1024 * 1024);
+        let gallery = crate::gallery::Gallery::new(None, budget.clone());
+        let mut loader = crate::loader::Loader::new(ctx.clone(), budget);
+        loader.request_window(&ctx, 1, first.clone(), vec![], Instant::now());
+        while !loader.showing_image() {
+            loader.poll(&ctx, Instant::now());
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        image::RgbImage::new(12, 12).save(&first).unwrap();
         std::fs::write(healthy.join("next.png"), []).unwrap();
         release.send(Watch::synthetic().0).unwrap();
-        finish_refresh(&ctx, &mut opening, &mut session);
+        let mut reloaded = false;
+        while opening.refreshing() {
+            opening.prepare_refresh(session.as_ref().unwrap().as_ref(), &gallery, &loader);
+            opening.receive_arrivals(&ctx, &mut session, false, |update, path, _| {
+                reloaded |= path == first && matches!(update, FileUpdate::Present(_));
+            });
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(
+            reloaded,
+            "the image opened while the watch was pending was replaced"
+        );
         let s = session.unwrap().unwrap();
         assert_eq!(s.len(), 2);
         assert_eq!(s.current(), healthy.join("first.png"));
