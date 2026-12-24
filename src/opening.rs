@@ -122,8 +122,11 @@ impl Opening {
                     DiscoveryProgress::Folder => {
                         send(Message::Folder);
                         if let Some(root) = &watch_root
-                            && let Some(watch) =
-                                watch_workers.start(root, watch_repaint.take().unwrap())
+                            && let Some(watch) = watch_workers.start(
+                                std::slice::from_ref(root),
+                                watch_repaint.take().unwrap(),
+                                &worker_cancelled,
+                            )
                         {
                             watching = true;
                             send(Message::Watch(watch));
