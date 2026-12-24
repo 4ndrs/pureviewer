@@ -330,15 +330,17 @@ impl OpenPaths {
         let mut sort = self.sort.unwrap_or_default();
         let mut batches = Batches::default();
         let mut roots: Option<Roots> = None;
-        let mut inputs = std::iter::once(self.first.clone())
-            .chain(self.remaining)
+        // Only repeated shallow roots need a replay buffer. Keep basenames
+        // from their first walk, including any directory error at its end.
+        let mut repeated: HashMap<PathBuf, Option<Vec<Option<OsString>>>> = HashMap::new();
+        let mut inputs = std::iter::once(&self.first)
+            .chain(&self.remaining)
             .enumerate();
         while let Some((index, path)) = inputs.next() {
-            check_discovery(&path, cancelled)?;
+            check_discovery(path, cancelled)?;
             let directory = roots
                 .as_ref()
                 .map_or_else(|| path.is_dir(), |r| r.contains_key(&index));
-            let segment = (selection && self.depth == Depth::Shallow).then_some(index);
             if directory && !selection {
                 progress(DiscoveryProgress::Folder);
                 entries.directory = true;
@@ -352,16 +354,22 @@ impl OpenPaths {
                 // Register as a set before the first enumeration. Leading file
                 // arguments have already been published in streaming modes.
                 let mut folders = BTreeMap::from([(index, path.clone())]);
+                let mut seen = HashSet::from([path]);
                 for (i, candidate) in inputs.clone() {
-                    check_discovery(&candidate, cancelled)?;
-                    if candidate.is_dir() {
-                        folders.insert(i, candidate);
+                    check_discovery(candidate, cancelled)?;
+                    if seen.contains(candidate) {
+                        repeated.insert(candidate.clone(), None);
+                        folders.insert(i, candidate.clone());
+                    } else if candidate.is_dir() {
+                        seen.insert(candidate);
+                        folders.insert(i, candidate.clone());
                     }
                 }
                 let folders = Arc::new(folders);
                 progress(DiscoveryProgress::Watch(folders.clone()));
                 roots = Some(folders);
             }
+            let segment = (selection && roots.is_some()).then_some(index);
             let mut add = |entry| {
                 if (sort == Sort::Original
                     || (entries.directory || self.gallery) && sort != Sort::Shuffle)
@@ -377,10 +385,47 @@ impl OpenPaths {
                     entries.items.push(entry);
                 }
             };
-            if directory {
-                SelectionEntries::visit_directory(path, self.depth, selection, cancelled, add)?;
+            if let Some(replay) = repeated.get_mut(path) {
+                if let Some(names) = replay {
+                    for name in names {
+                        check_discovery(path, cancelled)?;
+                        match name {
+                            Some(name) => add((path.join(name), None)),
+                            None => add((
+                                path.clone(),
+                                Some(LoadError::new(path, "Could not read directory")),
+                            )),
+                        }
+                    }
+                } else {
+                    let mut names = Vec::new();
+                    SelectionEntries::visit_directory(
+                        path.clone(),
+                        self.depth,
+                        selection,
+                        cancelled,
+                        |entry| {
+                            names.push(
+                                entry
+                                    .1
+                                    .is_none()
+                                    .then(|| entry.0.file_name().unwrap().to_owned()),
+                            );
+                            add(entry);
+                        },
+                    )?;
+                    *replay = Some(names);
+                }
+            } else if directory {
+                SelectionEntries::visit_directory(
+                    path.clone(),
+                    self.depth,
+                    selection,
+                    cancelled,
+                    add,
+                )?;
             } else {
-                add((path, None));
+                add((path.clone(), None));
             }
         }
         if batches.pending.is_some() {
@@ -392,7 +437,7 @@ impl OpenPaths {
         let mut session = entries
             .into_session()
             .ok_or_else(|| LoadError::new(&self.first, "No supported images in directory"))?;
-        session.order = Order::build(&session.images, sort, cancelled)
+        session.order = Order::build(&session.images, sort, cancelled, roots.is_some())
             .ok_or_else(|| LoadError::new(&self.first, "Selection cancelled"))?;
         Ok(Some(session))
     }
@@ -465,6 +510,9 @@ impl Session {
     }
 
     pub fn enable_roots(&mut self, roots: Roots) {
+        if !self.directory && self.segments.is_empty() {
+            self.track_leading_files(self.images.len());
+        }
         let mut live = Live {
             roots,
             names: Default::default(),
@@ -639,7 +687,17 @@ impl Session {
         }
     }
 
+    // A file-only list needs no segment index. If a folder follows,
+    // preceding files form one fixed prefix in the original order.
+    fn track_leading_files(&mut self, count: usize) {
+        self.segments
+            .extend((0..count).map(|source| self.original.insert(0, source)));
+    }
+
     pub fn append(&mut self, entries: SelectionEntries) {
+        if self.segments.is_empty() && !entries.segments.is_empty() {
+            self.track_leading_files(self.images.len() + entries.len() - entries.segments.len());
+        }
         let images = Arc::get_mut(&mut self.images).expect("no sort during discovery");
         for segment in entries.segments {
             self.segments

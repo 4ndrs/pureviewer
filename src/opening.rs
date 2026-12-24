@@ -407,6 +407,54 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn repeated_root_reuses_the_first_walk_while_a_deletion_waits_for_discovery() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("gone.png");
+        std::fs::write(&file, []).unwrap();
+        let root = dir.path().to_owned();
+        let paths = OpenPaths::new(
+            root.clone(),
+            vec![root.clone()],
+            pureviewer::discovery::Depth::Shallow,
+        );
+        let mut opening = Opening {
+            started_at: Some(Instant::now()),
+            ..Default::default()
+        };
+        let changes = opening.synthetic_arrivals();
+        let mut session: Result<Option<Session>, LoadError> = Ok(None);
+        paths
+            .discover(
+                &Default::default(),
+                None,
+                Some(&mut |batch| {
+                    if let Ok(Some(current)) = &mut session {
+                        current.append(batch.take());
+                    } else {
+                        let mut current = batch.take().into_session().unwrap();
+                        current
+                            .enable_roots(Arc::new([(0, root.clone()), (1, root.clone())].into()));
+                        session = Ok(Some(current));
+                        std::fs::remove_file(&file).unwrap();
+                        changes.send(Change::Remove(file.clone())).unwrap();
+                        assert!(!opening.receive_arrivals(
+                            &egui::Context::default(),
+                            &mut session,
+                            false,
+                            |_, _, _| {}
+                        ));
+                    }
+                }),
+                |_| {},
+            )
+            .unwrap();
+        assert_eq!(session.as_ref().unwrap().as_ref().unwrap().len(), 2);
+        opening.started_at = None;
+        opening.receive_arrivals(&egui::Context::default(), &mut session, false, |_, _, _| {});
+        assert!(session.is_err());
+    }
+
+    #[test]
     fn pending_empty_roots_keep_repeated_inputs_after_the_last_image_is_removed() {
         let ctx = egui::Context::default();
         let mut opening = Opening {
@@ -439,6 +487,56 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(paths, ["a/three.png", "b/two.png", "a/three.png"]);
         assert_eq!(s.index(), 1);
+    }
+
+    #[test]
+    fn a_repeated_root_follows_each_local_rename_but_never_guesses_a_cross_folder_pair() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        let old = a.join("old.png");
+        let renamed = a.join("new.png");
+        let moved = b.join("new.png");
+        std::fs::write(&old, []).unwrap();
+        let paths = OpenPaths::new(
+            old.clone(),
+            vec![a.clone(), b.clone(), a.clone()],
+            pureviewer::discovery::Depth::Shallow,
+        );
+        let mut current = paths.open(&Default::default()).unwrap();
+        current.enable_roots(Arc::new([(1, a.clone()), (2, b), (3, a)].into()));
+        current.select(2);
+        let second = current.current_occurrence();
+        let mut session = Ok(Some(current));
+        let mut opening = Opening::default();
+        let send = opening.synthetic_arrivals();
+        for _ in 0..2 {
+            send.send(Change::Rename {
+                from: old.clone(),
+                to: renamed.clone(),
+            })
+            .unwrap();
+        }
+        opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+        let s = session.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!(s.current_occurrence(), second);
+        assert_eq!(s.image(0), old);
+        assert_eq!(s.image(1), renamed);
+        assert_eq!(s.image(2), renamed);
+        send.send(Change::Rename {
+            from: renamed,
+            to: moved.clone(),
+        })
+        .unwrap();
+        opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+        let s = session.unwrap().unwrap();
+        assert_eq!(s.len(), 2);
+        assert_eq!(s.position_of(second), None);
+        assert_eq!(s.current(), old);
+        assert_eq!(s.image(1), moved);
     }
 
     #[test]

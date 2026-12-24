@@ -83,7 +83,8 @@ impl SortWorkers {
             let images = images.clone();
             let removed = removed.0.clone();
             std::thread::spawn(move || {
-                if let Some(mut order) = Order::build_with(&images, sort, &cancelled, read.as_ref())
+                if let Some(mut order) =
+                    Order::build_with(&images, sort, &cancelled, read.as_ref(), false)
                 {
                     order.hide_removed(removed.into_iter());
                     slot.publish(order);
@@ -345,8 +346,13 @@ fn merge(
 }
 
 impl Order {
-    pub fn build(images: &[PathBuf], sort: Sort, cancelled: &AtomicBool) -> Option<Self> {
-        Self::build_with(images, sort, cancelled, &modified)
+    pub fn build(
+        images: &[PathBuf],
+        sort: Sort,
+        cancelled: &AtomicBool,
+        live: bool,
+    ) -> Option<Self> {
+        Self::build_with(images, sort, cancelled, &modified, live)
     }
 
     fn build_with(
@@ -354,6 +360,7 @@ impl Order {
         sort: Sort,
         cancelled: &AtomicBool,
         read: &Modified,
+        live: bool,
     ) -> Option<Self> {
         if sort == Sort::Original {
             return Some(Self::default());
@@ -368,7 +375,9 @@ impl Order {
             }
         }
         let mut order = Self::extend(sort, &[], Vec::new(), images, &times, &[], cancelled)?;
-        order.initial_times = times.into_iter().map(Some).collect();
+        if live {
+            order.initial_times = times.into_iter().map(Some).collect();
+        }
         Some(order)
     }
 
@@ -440,7 +449,7 @@ impl Order {
 // frame so the source vector remains appendable during discovery.
 struct Entry {
     path: PathBuf,
-    segment: (usize, usize),
+    segment: Option<(usize, usize)>,
     deleted: bool,
     time: Option<Result<SystemTime, ()>>,
 }
@@ -475,7 +484,7 @@ impl Feed {
             let end = images.len().min(self.sent + super::SORTED_PATHS_PER_FRAME);
             let entry = |i: usize| Entry {
                 path: images[i].clone(),
-                segment: segments.get(i).copied().unwrap_or_default(),
+                segment: segments.get(i).copied(),
                 deleted: removed.0.binary_search(&i).is_ok(),
                 time: order.initial_times.get(i).copied().flatten(),
             };
@@ -541,7 +550,12 @@ fn progressive(
             if cancelled.load(Ordering::Relaxed) {
                 return None;
             }
-            segments[source] = segment;
+            if let Some(segment) = segment {
+                if segments.is_empty() {
+                    segments.extend((0..count).map(|i| (0, i)));
+                }
+                segments[source] = segment;
+            }
             if deleted {
                 removed.push(source);
             }
@@ -571,7 +585,12 @@ fn progressive(
                 if cancelled.load(Ordering::Relaxed) {
                     return None;
                 }
-                segments.push(segment);
+                if let Some(segment) = segment {
+                    if segments.is_empty() {
+                        segments.extend((0..names.len().max(times.len())).map(|i| (0, i)));
+                    }
+                    segments.push(segment);
+                }
                 if deleted {
                     removed.push(names.len().max(times.len()));
                 }
