@@ -275,3 +275,43 @@ fn gallery_search_keeps_the_position_below_the_bar_in_a_compact_window() {
     assert!(status.top() > ty.bottom());
     assert!(ctx.content_rect().contains_rect(ty));
 }
+
+#[test]
+fn gallery_search_survives_an_empty_live_selection_and_can_be_closed_there() {
+    use crate::watch::Change;
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let roots = session::Roots::new([(0, PathBuf::from("a")), (1, PathBuf::from("b"))].into());
+    let first = PathBuf::from("a/first.jpg");
+    v.session = Ok(session::Session::from_empty(
+        first.clone(),
+        Sort::Original,
+        roots.clone(),
+    ));
+    let changes = v.opening.silent_folders(roots, None);
+    v.gallery.visible = true;
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text("first".into())]);
+    changes.send(Change::Remove(first)).unwrap();
+    frame(&ctx, &mut v, vec![]);
+    let out = frame(&ctx, &mut v, vec![press(Key::Enter)]);
+    assert!(v.gallery.visible);
+    label_rect(&out, "first");
+    frame(&ctx, &mut v, vec![press(Key::Escape)]);
+    assert!(!ctx.egui_wants_keyboard_input());
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text("next".into())]);
+    changes.send(Change::Upsert("b/second.jpg".into())).unwrap();
+    let out = frame(&ctx, &mut v, vec![]);
+    label_rect(&out, "No matches");
+    frame(&ctx, &mut v, vec![press(Key::Enter)]);
+    assert!(v.gallery.visible);
+    changes.send(Change::Upsert("a/next.png".into())).unwrap();
+    frame(&ctx, &mut v, vec![]);
+    frame(&ctx, &mut v, vec![press(Key::Enter)]);
+    assert!(!v.gallery.visible);
+    assert_eq!(
+        v.session.unwrap().unwrap().current(),
+        std::path::Path::new("a/next.png")
+    );
+}

@@ -10,7 +10,7 @@ struct Place {
 
 pub(super) struct Bar {
     previous: Option<Place>,
-    session: u64,
+    session: Option<u64>,
     filter: Filter,
     focused: bool,
     dirty: bool,
@@ -87,7 +87,7 @@ impl Bar {
 }
 
 impl Gallery {
-    pub(super) fn grid_rect(&self, ctx: &egui::Context) -> Rect {
+    pub fn grid_rect(&self, ctx: &egui::Context) -> Rect {
         let mut rect = ctx.content_rect();
         if self.search.is_some() {
             rect.min.y = (rect.min.y + if rect.width() < 320. { 80. } else { 52. })
@@ -96,13 +96,19 @@ impl Gallery {
         rect
     }
 
-    pub fn search_input(&mut self, ctx: &egui::Context, session: &mut Session, menu: bool) {
-        if self
-            .search
-            .as_ref()
-            .is_some_and(|s| s.session != session.session_id)
+    pub fn reset_search(&mut self, ctx: &egui::Context) {
+        if self.search.take().is_some() {
+            ctx.memory_mut(|m| m.surrender_focus(egui::Id::unique("gallery filter")));
+            egui::Popup::close_all(ctx);
+        }
+    }
+
+    pub fn search_input(&mut self, ctx: &egui::Context, session: Option<&mut Session>, menu: bool) {
+        if let Some(bar) = &mut self.search
+            && session.is_none()
         {
-            self.search = None;
+            bar.session = None;
+            bar.previous = None;
         }
         if !self.visible {
             return;
@@ -130,13 +136,16 @@ impl Gallery {
             });
         if open {
             self.search.get_or_insert_with(|| Bar {
-                previous: Some(Place {
-                    occurrence: session.current_occurrence(),
-                    anchor: self.anchor,
-                    offset: self.offset,
-                    follow_top: self.follow_top,
-                }),
-                session: session.session_id,
+                previous: session
+                    .as_deref()
+                    .filter(|s| s.len() > 0)
+                    .map(|session| Place {
+                        occurrence: session.current_occurrence(),
+                        anchor: self.anchor,
+                        offset: self.offset,
+                        follow_top: self.follow_top,
+                    }),
+                session: session.as_ref().map(|s| s.session_id),
                 filter: Default::default(),
                 focused: false,
                 dirty: false,
@@ -151,6 +160,9 @@ impl Gallery {
         {
             let previous = self.search.take().unwrap().previous;
             ctx.memory_mut(|m| m.surrender_focus(field));
+            let Some(session) = session else {
+                return;
+            };
             session.set_filter(Filter::default());
             self.pressed_cell = None;
             self.scrollbar.grab = None;
@@ -270,11 +282,15 @@ impl Gallery {
         let Some(bar) = &mut self.search else {
             return false;
         };
-        if bar.session != session.session_id {
-            self.search = None;
-            return false;
+        // The last removal retires Session. An arrival in the same live
+        // collection creates a fresh session, even within the same frame.
+        let first = bar.session != Some(session.session_id);
+        if first {
+            bar.session = Some(session.session_id);
+            bar.previous = None;
+            bar.dirty = true;
         }
-        if hold {
+        if hold && !first {
             return false;
         }
         let changed = std::mem::take(&mut bar.dirty);

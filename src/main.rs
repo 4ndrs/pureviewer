@@ -477,6 +477,7 @@ impl Viewer {
         if let Some(paths) = OpenPaths::from_drop(&files) {
             self.gallery.clear_preview(ctx);
             self.gallery.close(ctx);
+            self.gallery.reset_search(ctx);
             self.stdin = None;
             self.session = Ok(None);
             self.opening.submit(paths, ctx);
@@ -627,10 +628,11 @@ impl Viewer {
                 _ => {}
             }
         }
-        if let Ok(Some(session)) = &mut self.session {
-            self.gallery
-                .search_input(ctx, session, menu_was_open || self.menu.is_open());
-        }
+        self.gallery.search_input(
+            ctx,
+            self.session.as_mut().ok().and_then(Option::as_mut),
+            menu_was_open || self.menu.is_open(),
+        );
         if !menu_was_open && !self.menu.is_open() {
             if can_refresh && menu::hard_refresh(ctx) {
                 self.gallery.cancel_pending(ctx);
@@ -810,7 +812,7 @@ impl Viewer {
                 }
                 // Drain any worker from the previous session without uploading it.
                 self.loader.poll(ctx, Instant::now());
-                return placeholder::show(ctx, error, ctx.content_rect(), tiled);
+                return placeholder::show(ctx, error, self.gallery.grid_rect(ctx), tiled);
             }
         };
         if viewing_image && self.gallery.visible {

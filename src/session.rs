@@ -2477,8 +2477,10 @@ mod search_tests {
         }
         .into_session()
         .unwrap();
-        let mut filter = Filter::default();
-        filter.types = vec![FileType::Jpeg, FileType::Other];
+        let mut filter = Filter {
+            types: vec![FileType::Jpeg, FileType::Other],
+            ..Default::default()
+        };
         let mut results = |query: Filter| {
             session.set_filter(query);
             while session.searching() {
