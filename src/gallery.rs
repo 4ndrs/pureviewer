@@ -508,6 +508,14 @@ impl Gallery {
         let mut reveal = self.viewport != window.size();
         if reveal && !self.follow_top {
             self.align_anchor(session, grid);
+            // Scrolling can leave the highlight offscreen. Keep the reader's
+            // row unless shrinking the cells would hide it completely.
+            if let Some((id, top)) = self.anchor
+                && id != session.current_occurrence()
+                && top + edge > 0.
+            {
+                reveal = false;
+            }
         }
         self.viewport = window.size();
         ctx.input(|i| {
@@ -740,8 +748,12 @@ impl Gallery {
             self.activate_thumbnail(ctx, session);
             return;
         }
+        // Reflow may move the anchored occurrence away from the first column.
+        // Only a subsequent scroll or clamp should pick a new leftmost cell.
+        let aligned_offset = self.offset;
         let bar = Scrollbar::new(ctx, &grid, session.len());
         grid.clamp_offset(session.index(), &mut self.offset, reveal, bar.max_offset);
+        let before_pointer = self.offset;
         // A click queued before the first cells arrived has no target.
         let was_empty = std::mem::take(&mut self.was_empty);
         let allow_click = !menu_active && !was_empty;
@@ -776,8 +788,8 @@ impl Gallery {
             }
         }
         let visible = grid.rows(session.len(), self.offset);
-        if !self.follow_top && (reveal || self.anchor.is_none() || self.offset != old_offset) {
-            let index = if reveal {
+        if !self.follow_top && (reveal || self.anchor.is_none() || self.offset != aligned_offset) {
+            let index = if reveal && self.offset == before_pointer {
                 session.index()
             } else {
                 visible.start

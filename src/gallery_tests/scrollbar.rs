@@ -33,6 +33,34 @@ fn frame(
 }
 
 #[test]
+fn gallery_resize_keeps_the_scrolled_occurrence_until_keyboard_navigation() {
+    for keyboard in [false, true] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.gallery.visible = true;
+        if keyboard {
+            frame(&ctx, &mut v, 256., vec![button(255., 255., true)]);
+            frame(&ctx, &mut v, 256., vec![button(255., 255., false)]);
+        } else {
+            gallery_page(&ctx, &mut v, -3.);
+        }
+        // The last occurrence moves into the second column, then back.
+        for width in [257., 512., 256.] {
+            let out = frame(&ctx, &mut v, width, vec![]);
+            assert!(thumb(&out).unwrap().bottom() >= 255., "width {width}");
+        }
+        assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
+        if keyboard {
+            let out = draw_at(&ctx, &mut v, &[Key::ArrowRight], egui::Vec2::splat(256.));
+            assert_eq!(outline(&out), ctx.content_rect().shrink(1.));
+        } else {
+            click(&ctx, &mut v, 45.);
+            assert_eq!(v.session.unwrap().unwrap().index(), 3);
+        }
+    }
+}
+
+#[test]
 fn dragging_to_partial_last_row_preserves_current_image_until_a_cell_opens() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);

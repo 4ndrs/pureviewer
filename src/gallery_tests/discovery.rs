@@ -365,17 +365,7 @@ fn discovery_preserves_the_full_selected_cell_and_keeps_progress_below_the_menu(
     let (mut v, mut producer) = piped_gallery(&ctx, Sort::Original);
     producer.write_all(b"one.png\0two.png\0").unwrap();
     wait_for_label(&ctx, &mut v, "Loading… 2 images");
-    let selection = |frame: &egui::FullOutput| {
-        frame
-            .shapes
-            .iter()
-            .find_map(|s| match &s.shape {
-                egui::Shape::Rect(r) if r.stroke.color == egui::Color32::LIGHT_GRAY => Some(r.rect),
-                _ => None,
-            })
-            .unwrap()
-    };
-    let before = selection(&gallery_frame(&ctx, &mut v));
+    let before = outline(&gallery_frame(&ctx, &mut v));
     assert_eq!(before, ctx.content_rect().shrink(1.));
     let _ = ctx.test_ui(
         egui::RawInput {
@@ -401,7 +391,7 @@ fn discovery_preserves_the_full_selected_cell_and_keeps_progress_below_the_menu(
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
     while v.stdin.is_some() {
         let frame = gallery_frame(&ctx, &mut v);
-        assert_eq!(selection(&frame), before);
+        assert_eq!(outline(&frame), before);
         assert!(Instant::now() < deadline);
     }
 }
