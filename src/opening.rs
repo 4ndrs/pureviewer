@@ -562,6 +562,58 @@ mod tests {
     }
 
     #[test]
+    fn a_silent_date_change_reorders_an_offscreen_file_without_reloading_unchanged_files() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let recent = dir.path().join("recent.png");
+        let older = dir.path().join("older.png");
+        let set_time = |path: &std::path::Path, seconds| {
+            std::fs::File::create(path)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+                .unwrap();
+        };
+        set_time(&recent, 200);
+        set_time(&older, 100);
+        let roots: Roots = Arc::new([(0, dir.path().to_owned())].into());
+        let mut current = Session::open(dir.path().to_owned()).unwrap();
+        current.enable_roots(roots.clone());
+        current.request_sort(Sort::Newest);
+        let workers = crate::session::SortWorkers::default();
+        let settle = |s: &mut Session| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !s.update_sort(&ctx, false, &workers) {
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        settle(&mut current);
+        current.select(0);
+        assert_eq!(current.current(), recent);
+        let selected = current.current_occurrence();
+        let mut session = Ok(Some(current));
+        let mut opening = Opening::default();
+        let _events = opening.silent_folders(roots, None);
+        set_time(&older, 300);
+        opening.request_refresh(&ctx);
+        let mut updates = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while opening.refreshing() {
+            opening.receive_arrivals(&ctx, &mut session, false, |_, path, _| {
+                updates.push(path.to_owned())
+            });
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(updates, std::slice::from_ref(&older));
+        let mut current = session.unwrap().unwrap();
+        settle(&mut current);
+        assert_eq!(current.image(0), older);
+        assert_eq!(current.current_occurrence(), selected);
+        assert_eq!(current.index(), 1);
+    }
+
+    #[test]
     fn a_relinked_root_refreshes_and_then_delivers_native_saves_again() {
         let ctx = egui::Context::default();
         let dir = tempfile::tempdir().unwrap();

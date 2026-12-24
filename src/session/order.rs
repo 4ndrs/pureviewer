@@ -273,9 +273,9 @@ impl Original {
 #[derive(Default)]
 pub(super) struct Order {
     pub sort: Sort,
-    // Buffered image launches can seed the live worker without statting
-    // every initial file again. Changes clear just their own cached time.
-    initial_times: Vec<Option<Result<SystemTime, ()>>>,
+    // Date keys seed buffered launches and let a refresh compare offscreen
+    // entries without invalidating every occurrence. Changes clear one key.
+    pub(super) known_times: Vec<Option<Result<SystemTime, ()>>>,
     // These are inverse permutations. Both stay empty in source order.
     sources: Vec<usize>,
     positions: Vec<usize>,
@@ -376,7 +376,7 @@ impl Order {
         }
         let mut order = Self::extend(sort, &[], Vec::new(), images, &times, &[], cancelled)?;
         if live {
-            order.initial_times = times.into_iter().map(Some).collect();
+            order.known_times = times.into_iter().map(Some).collect();
         }
         Some(order)
     }
@@ -422,7 +422,7 @@ impl Order {
         }
         Some(Self {
             sort,
-            initial_times: Vec::new(),
+            known_times: Vec::new(),
             sources,
             positions,
             hidden: Default::default(),
@@ -445,7 +445,7 @@ impl Order {
     }
 }
 
-// Only the worker owns the sort keys. Send a bounded prefix of new paths each
+// Only the worker reads sort keys. Send a bounded prefix of new paths each
 // frame so the source vector remains appendable during discovery.
 struct Entry {
     path: PathBuf,
@@ -456,6 +456,7 @@ struct Entry {
 
 #[derive(Default)]
 struct Batch {
+    live: bool,
     paths: Vec<Entry>,
     changed: Vec<(usize, Entry)>,
     revision: u64,
@@ -476,6 +477,7 @@ impl Feed {
         segments: &[(usize, usize)],
         removed: &Gaps,
         order: &Order,
+        live: bool,
     ) {
         if self.sent == images.len() && self.changed.is_empty() {
             return;
@@ -486,9 +488,10 @@ impl Feed {
                 path: images[i].clone(),
                 segment: segments.get(i).copied(),
                 deleted: removed.0.binary_search(&i).is_ok(),
-                time: order.initial_times.get(i).copied().flatten(),
+                time: order.known_times.get(i).copied().flatten(),
             };
             Batch {
+                live,
                 paths: (self.sent..end).map(entry).collect(),
                 changed: self.changed.iter().map(|&i| (i, entry(i))).collect(),
                 revision: self.revision,
@@ -522,6 +525,7 @@ fn progressive(
     let mut previous = Vec::new();
     let mut changed = BTreeSet::new();
     let mut revision = 0;
+    let mut live = false;
     let mut removed = Vec::new();
     let mut last = Instant::now();
     loop {
@@ -533,6 +537,7 @@ fn progressive(
         };
         let finished = matches!(batch, Err(mpsc::RecvTimeoutError::Disconnected));
         let batch = batch.unwrap_or_default();
+        live |= batch.live;
         if !batch.paths.is_empty() || !batch.changed.is_empty() {
             slot.repaint.request();
             revision = batch.revision;
@@ -618,6 +623,9 @@ fn progressive(
                     sort, &previous, updates, &names, &times, &segments, cancelled,
                 )?;
                 order.revision = revision;
+                if live {
+                    order.known_times = times.iter().copied().map(Some).collect();
+                }
                 order.hide_removed(removed.iter().copied());
                 previous.clone_from(&order.sources);
                 slot.publish(order);
@@ -669,7 +677,7 @@ impl Session {
     }
 
     pub(super) fn refresh_key(&mut self, source: usize) {
-        if let Some(time) = self.order.initial_times.get_mut(source) {
+        if let Some(time) = self.order.known_times.get_mut(source) {
             *time = None;
         }
         if let Some(feed) = self
@@ -772,7 +780,7 @@ impl Session {
         self.request_sort(sort);
         self.order = Order {
             sort,
-            initial_times: Vec::new(),
+            known_times: Vec::new(),
             sources: vec![0],
             positions: vec![0],
             hidden: Default::default(),
@@ -869,7 +877,13 @@ impl Session {
             return false;
         };
         if let Some(feed) = &mut pending.feed {
-            feed.push(&self.images, &self.segments, &self.removed, &self.order);
+            feed.push(
+                &self.images,
+                &self.segments,
+                &self.removed,
+                &self.order,
+                live,
+            );
             if !discovering && !live && feed.sent == self.images.len() {
                 pending.feed = None;
                 if visible == self.images.len() && pending.sort == self.order.sort {
@@ -933,7 +947,13 @@ impl Session {
                 &self.removed,
             );
             if let Some(feed) = &mut pending.feed {
-                feed.push(&self.images, &self.segments, &self.removed, &self.order);
+                feed.push(
+                    &self.images,
+                    &self.segments,
+                    &self.removed,
+                    &self.order,
+                    live,
+                );
             }
             return false;
         };

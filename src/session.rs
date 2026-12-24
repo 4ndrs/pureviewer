@@ -39,6 +39,11 @@ pub struct Removal {
 // Directory arguments keep their input positions, including repeated and empty roots.
 pub type Roots = Arc<RootSet>;
 
+pub struct KnownImage {
+    pub name: OsString,
+    pub time: Option<Result<std::time::SystemTime, ()>>,
+}
+
 #[derive(Debug, Default, PartialEq)]
 pub struct RootSet {
     folders: BTreeMap<usize, PathBuf>,
@@ -592,7 +597,7 @@ impl Session {
         root: &Path,
         after: Option<&OsString>,
         limit: usize,
-    ) -> Vec<OsString> {
+    ) -> Vec<KnownImage> {
         use std::ops::Bound::{Excluded, Unbounded};
         let Some(live) = &self.live else {
             return Vec::new();
@@ -609,7 +614,10 @@ impl Session {
         names
             .range::<OsString, _>((after.map_or(Unbounded, Excluded), Unbounded))
             .take(limit)
-            .map(|(name, _)| name.clone())
+            .map(|(name, &source)| KnownImage {
+                name: name.clone(),
+                time: self.order.known_times.get(source).copied().flatten(),
+            })
             .collect()
     }
 

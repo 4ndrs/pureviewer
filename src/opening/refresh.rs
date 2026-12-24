@@ -1,5 +1,6 @@
 use super::*;
 use crate::loading::SourceVersion;
+use crate::session::KnownImage;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
     ffi::OsString,
@@ -94,8 +95,8 @@ impl Registration {
 struct Job {
     root: PathBuf,
     after: Option<OsString>,
-    input: Option<mpsc::SyncSender<Vec<OsString>>>,
-    pending: Option<Vec<OsString>>,
+    input: Option<mpsc::SyncSender<Vec<KnownImage>>>,
+    pending: Option<Vec<KnownImage>>,
     output: mpsc::Receiver<Output>,
 }
 
@@ -109,7 +110,7 @@ impl Job {
                 s.refresh_names(&self.root, self.after.as_ref(), PAGE)
             })
         });
-        let after = page.last().cloned();
+        let after = page.last().map(|entry| entry.name.clone());
         match input.try_send(page) {
             Ok(()) if after.is_some() => self.after = after,
             Err(mpsc::TrySendError::Full(page)) => self.pending = Some(page),
@@ -302,19 +303,19 @@ fn identity(root: &Path) -> Option<(u64, u64)> {
 fn reconcile(
     root: &Path,
     cancelled: &AtomicBool,
-    input: mpsc::Receiver<Vec<OsString>>,
+    input: mpsc::Receiver<Vec<KnownImage>>,
     slot: &Slot,
     cached: &Cached,
     before: (u64, u64),
     device: Option<u64>,
 ) -> Option<Vec<Change>> {
-    let mut previous = HashSet::new();
+    let mut previous = HashMap::new();
     loop {
         let page = input.recv().ok()?;
         if page.is_empty() {
             break;
         }
-        previous.extend(page);
+        previous.extend(page.into_iter().map(|entry| (entry.name, entry.time)));
         slot.repaint.request();
     }
     let mut found = false;
@@ -326,7 +327,13 @@ fn reconcile(
         |path| crate::loading::is_candidate(path, cancelled),
         |path| {
             found = true;
-            if !previous.remove(path.file_name().unwrap()) || cached.changed(&path) {
+            let old = previous.remove(path.file_name().unwrap());
+            if old.is_none()
+                || cached.changed(&path)
+                || old.flatten().is_some_and(|time| {
+                    path.metadata().and_then(|m| m.modified()).map_err(|_| ()) != time
+                })
+            {
                 changes.push(Change::Upsert(path));
             }
         },
@@ -342,7 +349,7 @@ fn reconcile(
     }
     changes.extend(
         previous
-            .into_iter()
+            .into_keys()
             .map(|name| Change::Remove(root.join(name))),
     );
     Some(changes)
