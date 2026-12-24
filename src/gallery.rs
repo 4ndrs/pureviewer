@@ -82,6 +82,7 @@ pub struct Gallery {
     viewport: Vec2,
     pub drag: crate::file_drag::Source,
     pressed_cell: Option<CellPress>,
+    held_files: std::collections::HashSet<std::path::PathBuf>,
     scrollbar: ScrollState,
 }
 
@@ -117,11 +118,17 @@ impl Gallery {
             viewport: Vec2::ZERO,
             drag: Default::default(),
             pressed_cell: None,
+            held_files: Default::default(),
             scrollbar: ScrollState::default(),
         }
     }
 
+    pub fn hold_file(&mut self, path: &std::path::Path) {
+        self.held_files.insert(path.to_owned());
+    }
+
     pub fn begin_frame(&mut self, ctx: &egui::Context) {
+        self.held_files.clear();
         let before = self.tiles.retired.len();
         self.tiles
             .retired
@@ -388,6 +395,28 @@ impl Gallery {
             self.tiles.writes.pop_front();
         }
         self.tiles.writes.push_back((occurrence, Instant::now(), 0));
+    }
+
+    pub fn retry_open(&mut self, ctx: &egui::Context, session: &Session) -> bool {
+        let Some((_, start, attempts)) = self
+            .tiles
+            .writes
+            .iter_mut()
+            .find(|(id, _, _)| *id == session.current_occurrence())
+        else {
+            return false;
+        };
+        if *attempts >= 4 || start.elapsed() >= Duration::from_secs(4) {
+            return false;
+        }
+        let due = Duration::from_millis(200 * ((2 << *attempts) - 1));
+        let delay = due.saturating_sub(start.elapsed());
+        ctx.request_repaint_after(delay);
+        if delay.is_zero() {
+            *attempts += 1;
+            return true;
+        }
+        false
     }
 
     pub fn order_extended(&mut self, session: &mut Session) {
@@ -683,6 +712,7 @@ impl Gallery {
         if let Some(press) = &mut self.pressed_cell
             && press.moved
             && let Some(file) = press.file.take()
+            && !self.held_files.contains(&file.path)
         {
             let preview = self.tiles.drag_preview(session, press.index, &file.path);
             self.drag.start(ctx, file, preview);

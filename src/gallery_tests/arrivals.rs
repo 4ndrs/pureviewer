@@ -182,10 +182,20 @@ fn deleting_the_open_image_chooses_a_neighbor_then_watches_an_empty_gallery() {
             .to_owned()
     };
     assert_eq!(current(&v), PathBuf::from("b.png"));
+    send.send(Remove("directory-link".into())).unwrap();
+    draw(&ctx, &mut v, &[]);
+    assert!(!v.gallery.visible);
+    assert_eq!(current(&v), PathBuf::from("b.png"));
     for (removed, next) in [("b.png", "c.png"), ("c.png", "a.png")] {
         send.send(Remove(removed.into())).unwrap();
         send.send(Remove(removed.into())).unwrap();
-        draw(&ctx, &mut v, &[]);
+        // A switch queued for image view must never open the neighbor.
+        let keys = if removed == "b.png" {
+            &[Key::G][..]
+        } else {
+            &[]
+        };
+        draw(&ctx, &mut v, keys);
         assert!(v.gallery.visible);
         assert_eq!(current(&v), PathBuf::from(next));
     }
@@ -243,4 +253,95 @@ fn paired_rename_keeps_the_open_occurrence_and_reorders_only_its_cell() {
     }
     assert_eq!(session(&v), (id, "z.png".into(), 1, 2));
     assert!(!v.gallery.visible);
+}
+
+#[test]
+fn delayed_removal_behind_an_arrival_cannot_offer_a_reused_name_to_a_drag() {
+    let path = PathBuf::from("tests/images/red.png");
+    let ctx = egui::Context::default();
+    let (mut v, send) = watched_gallery(&ctx, path.clone());
+    v.gallery.drag.accept = true;
+    gallery_page(&ctx, &mut v, 0.);
+    let pointer = |v: &mut Viewer, event| {
+        ctx.test_ui(
+            egui::RawInput {
+                events: vec![event],
+                ..Default::default()
+            },
+            |ui| v.draw(ui, None),
+        );
+    };
+    pointer(
+        &mut v,
+        Event::PointerButton {
+            pos: egui::pos2(45., 45.),
+            button: egui::PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        },
+    );
+    send.send("another.png".into()).unwrap();
+    send.send(crate::watch::Change::Remove(path)).unwrap();
+    pointer(&mut v, Event::PointerMoved(egui::pos2(95., 45.)));
+    assert!(v.gallery.drag.offered.is_empty());
+    assert!(v.gallery.visible);
+}
+
+#[test]
+fn an_open_image_recovers_after_a_paused_rewrite_without_a_final_hint() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.png");
+    image::RgbImage::new(37, 37).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    let (mut v, send) = watched_gallery(&ctx, path.clone());
+    draw(&ctx, &mut v, &[Key::Enter]);
+    let wait = |v: &mut Viewer, ready: fn(&Viewer) -> bool| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !ready(v) {
+            draw(&ctx, v, &[]);
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    wait(&mut v, |v| v.loader.showing_image());
+    std::fs::write(&path, b"incomplete").unwrap();
+    send.send(path.clone().into()).unwrap();
+    wait(&mut v, |v| v.loader.showing_error());
+    image::RgbImage::new(73, 73).save(&path).unwrap();
+    wait(&mut v, |v| {
+        v.loader
+            .file_info()
+            .is_some_and(|info| info.dimensions == [73, 73])
+    });
+    assert!(!v.gallery.visible);
+}
+
+#[test]
+fn replacing_an_image_while_navigating_cannot_return_old_pixels_from_prefetch() {
+    let dir = tempfile::tempdir().unwrap();
+    let a = dir.path().join("a.png");
+    let b = dir.path().join("b.png");
+    image::RgbImage::new(37, 37).save(&a).unwrap();
+    image::RgbImage::new(61, 61).save(&b).unwrap();
+    let ctx = egui::Context::default();
+    let (mut v, send) = watched_gallery(&ctx, a.clone());
+    v.prefetch = [1, 1];
+    send.send(b.into()).unwrap();
+    wait_for(&ctx, &mut v, 2);
+    let show = |v: &mut Viewer, key, size| {
+        draw(&ctx, v, &[key]);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while v.loader.file_info().is_none() {
+            draw(&ctx, v, &[]);
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(v.loader.file_info().unwrap().dimensions, [size, size]);
+    };
+    show(&mut v, Key::Enter, 37);
+    draw(&ctx, &mut v, &[]);
+    image::RgbImage::new(73, 73).save(&a).unwrap();
+    send.send(a.into()).unwrap();
+    show(&mut v, Key::ArrowRight, 61);
+    show(&mut v, Key::ArrowLeft, 73);
 }

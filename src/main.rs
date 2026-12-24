@@ -663,12 +663,14 @@ impl Viewer {
         // Delay only a new backlog of live arrivals. More arrivals must not
         // restart the delay or hide ongoing discovery progress.
         let was_extending = matches!(&self.session, Ok(Some(session)) if session.extending());
+        let viewing_image = !self.gallery.visible;
         let arrived =
             self.opening
                 .receive_arrivals(ctx, &mut self.session, hold, |update, path, session| {
                     self.copy.invalidate(path);
                     self.loader.invalidate(path);
                     match update {
+                        opening::FileUpdate::Deferred => self.gallery.hold_file(path),
                         opening::FileUpdate::Present(occurrence) => {
                             self.gallery.arrived(ctx, occurrence);
                             if session.current_occurrence() == occurrence && !self.gallery.visible {
@@ -723,6 +725,12 @@ impl Viewer {
                 return placeholder::show(ctx, error, ctx.content_rect(), tiled);
             }
         };
+        if viewing_image && self.gallery.visible {
+            // The open image was removed. Its queued input must not
+            // activate the neighboring cell in the newly revealed grid.
+            ctx.request_repaint();
+            return;
+        }
         let receiving = self.stdin.is_some() || self.opening.started_at().is_some();
         if let Some(update) = session.poll_order(ctx, receiving, &self.sort_workers, hold) {
             match update {
@@ -856,7 +864,15 @@ impl Viewer {
                 ctx.request_repaint();
                 return;
             }
-            Content::Error(error) => return show_error(error),
+            Content::Error(error) => {
+                if !error.hard_limit
+                    && error.budget_shortfall.is_none()
+                    && self.gallery.retry_open(ctx, session)
+                {
+                    self.initial_load = true;
+                }
+                return show_error(error);
+            }
             Content::Waiting(delay) => {
                 ctx.request_repaint_after(*delay);
                 let Some(preview) = preview else {

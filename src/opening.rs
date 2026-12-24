@@ -44,13 +44,14 @@ impl Drop for Discovery {
 }
 
 pub enum FileUpdate {
+    Deferred,
     Present((u64, usize)),
     Removed(crate::session::Removal),
 }
 
 struct Arrivals {
     watch: Watch,
-    waiting: Option<Change>,
+    waiting: std::collections::VecDeque<Change>,
     empty: Option<Sort>,
 }
 
@@ -168,7 +169,7 @@ impl Opening {
                         if !cancelled {
                             self.arrivals = Some(Arrivals {
                                 watch,
-                                waiting: None,
+                                waiting: Default::default(),
                                 empty: None,
                             });
                         }
@@ -238,7 +239,7 @@ impl Opening {
         let (watch, send) = Watch::synthetic();
         self.arrivals = Some(Arrivals {
             watch,
-            waiting: None,
+            waiting: Default::default(),
             empty: None,
         });
         send
@@ -259,20 +260,41 @@ impl Opening {
         if self.started_at.is_some() {
             return false;
         }
+        if hold || matches!(session, Ok(Some(s)) if !s.accepts_arrivals()) {
+            // Keep the grid still, but stop pending clipboard and file
+            // gestures targeting names that have since been replaced.
+            while arrivals.waiting.len() < 256 {
+                let Some(change) = arrivals.watch.try_recv() else {
+                    break;
+                };
+                arrivals.waiting.push_back(change);
+            }
+            if !arrivals.waiting.is_empty() {
+                if let Ok(Some(current)) = session {
+                    for change in &arrivals.waiting {
+                        let path = match change {
+                            Change::Upsert(path) | Change::Remove(path) => path,
+                            Change::Rename { from, to } => {
+                                received(FileUpdate::Deferred, from, current);
+                                to
+                            }
+                        };
+                        received(FileUpdate::Deferred, path, current);
+                    }
+                }
+                ctx.request_repaint_after(std::time::Duration::from_millis(80));
+            }
+            return false;
+        }
         let mut appended = false;
-        for _ in 0..128 {
+        for _ in 0..256 {
             let Some(path) = arrivals
                 .waiting
-                .take()
+                .pop_front()
                 .or_else(|| arrivals.watch.try_recv())
             else {
                 return appended;
             };
-            if hold || matches!(session, Ok(Some(s)) if !s.accepts_arrivals()) {
-                arrivals.waiting = Some(path);
-                ctx.request_repaint_after(std::time::Duration::from_millis(80));
-                return appended;
-            }
             let path = match path {
                 Change::Remove(path) => {
                     if let Ok(Some(current)) = session
