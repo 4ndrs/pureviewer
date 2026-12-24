@@ -668,16 +668,23 @@ impl Viewer {
             self.opening
                 .receive_arrivals(ctx, &mut self.session, hold, |update, path, session| {
                     self.copy.invalidate(path);
-                    self.loader.invalidate(path);
                     match update {
-                        opening::FileUpdate::Deferred => self.gallery.hold_file(path),
+                        opening::FileUpdate::Deferred { gone } => {
+                            if self.gallery.visible
+                                && let Some(index) = session.live_index(path)
+                            {
+                                self.gallery.hold_cell(index, gone);
+                            }
+                        }
                         opening::FileUpdate::Present(occurrence) => {
+                            self.loader.invalidate(path);
                             self.gallery.arrived(ctx, occurrence);
                             if session.current_occurrence() == occurrence && !self.gallery.visible {
                                 self.initial_load = true;
                             }
                         }
                         opening::FileUpdate::Removed(removal) => {
+                            self.loader.invalidate(path);
                             if removal.current && !self.gallery.visible {
                                 self.loader.clear(ctx);
                                 self.recent.no_current_image();
@@ -735,10 +742,8 @@ impl Viewer {
         if let Some(update) = session.poll_order(ctx, receiving, &self.sort_workers, hold) {
             match update {
                 session::SortUpdate::Changed => self.gallery.order_changed(session),
-                session::SortUpdate::Extended if self.gallery.visible => {
-                    self.gallery.order_extended(session)
-                }
-                session::SortUpdate::Extended => {}
+                session::SortUpdate::Extended => self.gallery.order_extended(session, true),
+                session::SortUpdate::Reordered => self.gallery.order_extended(session, false),
             }
             appended = true;
         }

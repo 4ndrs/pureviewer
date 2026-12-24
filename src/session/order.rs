@@ -46,6 +46,7 @@ impl SortWorkers {
         images: &Arc<Vec<PathBuf>>,
         pending: &mut Pending,
         discovering: bool,
+        watched: bool,
     ) {
         const LIMIT: usize = 2;
         if self
@@ -76,12 +77,21 @@ impl SortWorkers {
                 revision: 0,
             });
             std::thread::spawn(move || {
-                progressive(sort, &cancelled, read.as_ref(), input, &slot);
+                progressive(sort, &cancelled, read.as_ref(), input, &slot, watched);
             });
         } else {
             let images = images.clone();
             std::thread::spawn(move || {
-                if let Some(order) = Order::build_with(&images, sort, &cancelled, read.as_ref()) {
+                if let Some(mut order) = Order::build_with(&images, sort, &cancelled, read.as_ref())
+                {
+                    if watched {
+                        order.hide_removed(
+                            images
+                                .iter()
+                                .enumerate()
+                                .filter_map(|(i, path)| path.as_os_str().is_empty().then_some(i)),
+                        );
+                    }
                     slot.publish(order);
                 }
             });
@@ -365,6 +375,7 @@ fn progressive(
     read: &Modified,
     input: mpsc::Receiver<Batch>,
     slot: &SortSlot,
+    watched: bool,
 ) -> Option<()> {
     // Double the prefix on fast sources, flush sparse arrivals even when a
     // producer pauses before EOF, and never wait for the next path to repaint.
@@ -374,6 +385,9 @@ fn progressive(
     let mut previous = Vec::new();
     let mut changed = BTreeSet::new();
     let mut revision = 0;
+    // Empty slots are permanent only in a live directory. An explicitly
+    // supplied empty path is an ordinary error occurrence in selections.
+    let mut removed = Vec::new();
     let mut last = Instant::now();
     loop {
         let count = names.len().max(times.len());
@@ -392,10 +406,14 @@ fn progressive(
             if cancelled.load(Ordering::Relaxed) {
                 return None;
             }
+            let deleted = watched && path.as_os_str().is_empty();
+            if deleted {
+                removed.push(source);
+            }
             if sort == Sort::Name {
                 names[source] = path;
             } else {
-                times[source] = if path.as_os_str().is_empty() {
+                times[source] = if deleted {
                     Err(())
                 } else {
                     read(&path).ok_or(())
@@ -412,10 +430,14 @@ fn progressive(
                 if cancelled.load(Ordering::Relaxed) {
                     return None;
                 }
+                let deleted = watched && path.as_os_str().is_empty();
+                if deleted {
+                    removed.push(names.len().max(times.len()));
+                }
                 if sort == Sort::Name {
                     names.push(path);
                 } else {
-                    times.push(if path.as_os_str().is_empty() {
+                    times.push(if deleted {
                         Err(())
                     } else {
                         read(&path).ok_or(())
@@ -434,6 +456,7 @@ fn progressive(
                 let updates = std::mem::take(&mut changed).into_iter().collect();
                 let mut order = Order::extend(sort, &previous, updates, &names, &times, cancelled)?;
                 order.revision = revision;
+                order.hide_removed(removed.iter().copied());
                 previous.clone_from(&order.sources);
                 slot.publish(order);
                 last = Instant::now();
@@ -450,6 +473,7 @@ fn progressive(
 
 pub enum SortUpdate {
     Changed,
+    Reordered,
     Extended,
 }
 
@@ -469,6 +493,19 @@ impl Drop for Pending {
 }
 
 impl Session {
+    pub(super) fn keys_backlogged(&self) -> bool {
+        // Bound path cloning and let a continuous stream of rewrites
+        // yield to an up-to-date publication before accepting more.
+        self.pending
+            .as_ref()
+            .and_then(|pending| pending.feed.as_ref())
+            .is_some_and(|feed| {
+                feed.changed.len() >= super::SORTED_PATHS_PER_FRAME
+                    || feed.revision.saturating_sub(self.order.revision)
+                        >= super::SORTED_PATHS_PER_FRAME as u64
+            })
+    }
+
     pub(super) fn refresh_key(&mut self, source: usize) {
         if let Some(feed) = self
             .pending
@@ -610,13 +647,14 @@ impl Session {
         hold: bool,
     ) -> Option<SortUpdate> {
         let previous = self.order_id;
+        let count = self.len();
         self.poll_sort(ctx, discovering, true, workers, hold)
-            .then_some({
-                if self.order_id == previous {
-                    SortUpdate::Extended
-                } else {
-                    SortUpdate::Changed
-                }
+            .then_some(if self.order_id != previous {
+                SortUpdate::Changed
+            } else if self.len() > count {
+                SortUpdate::Extended
+            } else {
+                SortUpdate::Reordered
             })
     }
 
@@ -709,16 +747,13 @@ impl Session {
                 discovering
                     || live
                     || (visible < self.images.len() && pending.sort != Sort::Shuffle),
+                self.live_names.is_some(),
             );
             if let Some(feed) = &mut pending.feed {
                 feed.push(&self.images);
             }
             return false;
         };
-        if order.sort != Sort::Original {
-            let count = self.removed.before(order.positions.len());
-            order.hide_removed(self.removed.0[..count].iter().copied());
-        }
         // The user may have moved to another occurrence while the worker was sorting.
         if keep_current {
             let source = self.source(self.index);

@@ -345,3 +345,132 @@ fn replacing_an_image_while_navigating_cannot_return_old_pixels_from_prefetch() 
     show(&mut v, Key::ArrowRight, 61);
     show(&mut v, Key::ArrowLeft, 73);
 }
+
+#[test]
+fn finishing_a_paused_save_reorders_the_grid_without_retargeting_the_highlight() {
+    for sort in [Sort::Newest, Sort::Oldest] {
+        let root = tempfile::tempdir().unwrap();
+        let a = root.path().join("a.png");
+        let b = root.path().join("b.png");
+        let save = |path: &std::path::Path, seconds| {
+            std::fs::copy("tests/images/red.png", path).unwrap();
+            std::fs::File::open(path)
+                .unwrap()
+                .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(seconds))
+                .unwrap();
+        };
+        save(&a, 1000);
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.gallery.visible = true;
+        v.session = Ok(Some(session::Session::first_arrival(a.clone(), sort)));
+        let send = v.opening.synthetic_arrivals();
+        gallery_page(&ctx, &mut v, 0.);
+        save(&b, 2000);
+        send.send(b.into()).unwrap();
+        wait_for(&ctx, &mut v, 2);
+        let selected = v
+            .session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .current_occurrence();
+        save(&a, 3000);
+        send.send(a.clone().into()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            gallery_page(&ctx, &mut v, 0.);
+            let s = v.session.as_ref().unwrap().as_ref().unwrap();
+            assert_eq!(s.len(), 2);
+            assert_eq!(s.current_occurrence(), selected);
+            if s.image(usize::from(sort == Sort::Oldest)) == a {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+}
+
+#[test]
+fn replacing_a_folder_discards_deferred_menu_targets_and_queued_renames() {
+    use crate::watch::Change;
+    let ctx = egui::Context::default();
+    let path = PathBuf::from("tests/images/corners-mirror.png");
+    let (mut v, send) = watched_gallery(&ctx, path.clone());
+    wait_for_copy_thumbnail(&ctx, &mut v);
+    ctx.test_ui(
+        egui::RawInput {
+            events: vec![Event::PointerButton {
+                pos: egui::pos2(45., 45.),
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    assert!(v.menu.is_open());
+    assert!(
+        v.copy
+            .has_target(v.session.as_ref().unwrap().as_ref().unwrap())
+    );
+    send.send(Change::Rename {
+        from: path.clone(),
+        to: "changed.png".into(),
+    })
+    .unwrap();
+    draw(&ctx, &mut v, &[]);
+    assert!(
+        !v.copy
+            .has_target(v.session.as_ref().unwrap().as_ref().unwrap())
+    );
+    let next = tempfile::tempdir().unwrap();
+    let replacement = next.path().join("corners-mirror.png");
+    std::fs::copy(&path, &replacement).unwrap();
+    ctx.test_ui(
+        egui::RawInput {
+            dropped_files: vec![session::dropped(next.path().to_path_buf())],
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    assert!(send.send(Change::Remove(path)).is_err());
+    wait_for(&ctx, &mut v, 1);
+    assert_eq!(v.session.unwrap().unwrap().current(), replacement);
+    assert!(!v.menu.is_open());
+}
+
+#[test]
+fn a_removed_cell_cannot_be_activated_by_releasing_an_old_press() {
+    let path = PathBuf::from("tests/images/red.png");
+    let ctx = egui::Context::default();
+    let (mut v, send) = watched_gallery(&ctx, path.clone());
+    send.send("another.png".into()).unwrap();
+    wait_for(&ctx, &mut v, 2);
+    let pointer = |v: &mut Viewer, pressed| {
+        ctx.test_ui(
+            egui::RawInput {
+                events: vec![Event::PointerButton {
+                    pos: egui::pos2(45., 45.),
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                }],
+                ..Default::default()
+            },
+            |ui| v.draw(ui, None),
+        );
+    };
+    pointer(&mut v, true);
+    send.send(crate::watch::Change::Remove(path)).unwrap();
+    pointer(&mut v, false);
+    assert!(v.gallery.visible);
+    wait_for(&ctx, &mut v, 1);
+    assert_eq!(
+        v.session.unwrap().unwrap().current(),
+        std::path::Path::new("another.png")
+    );
+}

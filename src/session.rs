@@ -355,6 +355,7 @@ impl Session {
         // A shuffle worker may still own the source vector, even after
         // a different sort was requested. Its drop wakes the viewer.
         Arc::strong_count(&self.images) == 1
+            && !self.keys_backlogged()
             && !(self.pending.is_some() && self.sort() == Sort::Shuffle)
     }
 
@@ -371,6 +372,11 @@ impl Session {
                 })
                 .collect(),
         );
+    }
+
+    pub fn live_index(&self, path: &Path) -> Option<usize> {
+        let source = self.live_names.as_ref()?.get(path.file_name()?)?;
+        self.position_of((self.session_id, *source))
     }
 
     pub fn arrive(&mut self, path: PathBuf) -> Arrival {
@@ -1432,6 +1438,52 @@ mod sort_tests {
             session.arrive("a.png".into());
             session.arrive("a.png".into());
             wait(&mut session, 1 - first);
+        }
+    }
+
+    #[test]
+    fn deleting_the_only_published_image_during_a_read_never_revives_its_occurrence() {
+        use std::{
+            sync::mpsc,
+            time::{Duration, Instant, UNIX_EPOCH},
+        };
+        let ctx = egui::Context::default();
+        let (entered, waiting) = mpsc::channel();
+        let (release, stalled) = mpsc::channel();
+        let stalled = Mutex::new(Some(stalled));
+        let workers = SortWorkers::new(move |_| {
+            if let Some(first) = stalled.lock().unwrap().take() {
+                entered.send(()).unwrap();
+                first.recv_timeout(Duration::from_secs(3)).unwrap();
+            }
+            Some(UNIX_EPOCH)
+        });
+        let mut s = Session::first_arrival("a.png".into(), Sort::Newest);
+        let deleted = s.current_occurrence();
+        let survivor = s.arrive("b.png".into()).occurrence;
+        s.update_sort(&ctx, false, &workers);
+        waiting.recv_timeout(Duration::from_secs(3)).unwrap();
+        s.remove(Path::new("a.png")).unwrap();
+        assert_eq!(s.current_occurrence(), survivor);
+        let replacement = s.arrive("a.png".into()).occurrence;
+        assert_ne!(replacement, deleted);
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while s.extending() || s.pending_since().is_some() {
+            s.update_sort(&ctx, false, &workers);
+            assert!(s.position_of(deleted).is_none());
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // Both keys tie, so their order must reflect the new occurrence.
+        assert_eq!(s.occurrence(0), survivor);
+        assert_eq!(s.occurrence(1), replacement);
+        for sort in [Sort::Shuffle, Sort::Original, Sort::Name, Sort::Oldest] {
+            settle(&mut s, sort);
+            assert_eq!(s.len(), 2);
+            assert_eq!(s.current_occurrence(), survivor);
+            assert_eq!(s.position_of(deleted), None);
+            assert_eq!(s.position_of(replacement), Some(1 - s.index()));
         }
     }
 

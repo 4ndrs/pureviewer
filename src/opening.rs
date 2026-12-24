@@ -44,7 +44,7 @@ impl Drop for Discovery {
 }
 
 pub enum FileUpdate {
-    Deferred,
+    Deferred { gone: bool },
     Present((u64, usize)),
     Removed(crate::session::Removal),
 }
@@ -275,11 +275,17 @@ impl Opening {
                         let path = match change {
                             Change::Upsert(path) | Change::Remove(path) => path,
                             Change::Rename { from, to } => {
-                                received(FileUpdate::Deferred, from, current);
+                                received(FileUpdate::Deferred { gone: true }, from, current);
                                 to
                             }
                         };
-                        received(FileUpdate::Deferred, path, current);
+                        received(
+                            FileUpdate::Deferred {
+                                gone: !matches!(change, Change::Upsert(_)),
+                            },
+                            path,
+                            current,
+                        );
                     }
                 }
                 ctx.request_repaint_after(std::time::Duration::from_millis(80));

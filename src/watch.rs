@@ -19,7 +19,9 @@ const LIMIT: usize = 1024;
 const RETRIES: u8 = 4;
 const QUIET: Duration = Duration::from_millis(200);
 
+#[derive(Clone)]
 struct Check {
+    replaced: bool,
     observed: Instant,
     from: Option<PathBuf>,
     due: Instant,
@@ -30,6 +32,7 @@ struct Check {
 #[derive(Default)]
 struct Pending {
     paths: HashMap<PathBuf, Check>,
+    probing: Option<(PathBuf, Check)>,
     // Reclaim a retry slot without scanning a full queue in the callback.
     retrying: BTreeSet<PathBuf>,
     missed: bool,
@@ -76,26 +79,42 @@ impl Pending {
             // Keep the source queued for independent verification if the
             // destination is hidden, superseded or ineligible.
             let destination = paired && index == 1;
-            if paired && index == 0 {
-                from = Some(path.clone());
+            // The delivery worker may already be probing an earlier move
+            // when the next event for this name arrives.
+            if let Some((active, check)) = self.probing.take_if(|(active, _)| *active == path) {
+                self.paths.insert(active, check);
             }
-            let check = self.paths.entry(path).or_insert(Check {
+            let check = self.paths.entry(path.clone()).or_insert(Check {
+                replaced: false,
                 observed: now,
                 from: None,
                 due: now,
                 deadline: now + Duration::from_secs(1),
                 retries: 0,
             });
+            // A → B → C displaced the old B. Following B → C would
+            // redirect the old B occurrence to an unrelated image.
+            if paired && index == 0 && !check.replaced {
+                from = Some(path);
+            }
+            check.replaced |= destination
+                || matches!(
+                    event.kind,
+                    EventKind::Modify(ModifyKind::Name(RenameMode::To))
+                        | EventKind::Remove(_)
+                        | EventKind::Create(_)
+                );
             if check.retries > 0 {
                 check.deadline = now + Duration::from_secs(1);
                 check.retries = 0;
             }
-            // The writer can close the renamed file before we probe it.
-            if !immediate || check.from.is_none() {
+            // Writes through a still-open file don't break a move pair.
+            let writing = immediate || matches!(event.kind, EventKind::Modify(ModifyKind::Data(_)));
+            if !writing || check.from.is_none() {
                 check.observed = now;
                 check.from = if destination { from.take() } else { None };
             }
-            check.due = if immediate || destination {
+            check.due = if immediate || destination || check.from.is_some() {
                 now
             } else {
                 (now + QUIET).min(check.deadline)
@@ -291,6 +310,22 @@ fn directory_identity(path: &Path) -> Option<(u64, u64)> {
     Some((metadata.dev(), metadata.ino()))
 }
 
+// On case-insensitive macOS volumes both spellings can still stat after
+// a case-only move. Check the stored leaf name without listing the folder.
+// Never infer a rename from two paths pointing at the same inode.
+#[cfg(target_os = "macos")]
+fn obsolete_spelling(path: &Path, file: &std::fs::Metadata) -> bool {
+    file.nlink() == 1
+        && path.canonicalize().is_ok_and(|stored| {
+            let (Some(actual), Some(requested)) = (stored.file_name(), path.file_name()) else {
+                return false;
+            };
+            actual != requested
+                && actual.eq_ignore_ascii_case(requested)
+                && path.symlink_metadata().is_ok_and(|entry| entry.is_file())
+        })
+}
+
 fn deliver(
     pending: Arc<Mutex<Pending>>,
     wait: mpsc::Receiver<()>,
@@ -302,6 +337,7 @@ fn deliver(
 ) {
     while !cancelled.load(Ordering::Relaxed) {
         let mut queue = pending.lock().unwrap();
+        queue.probing = None;
         if queue.take_warning() {
             drop(queue);
             eprintln!("Some folder changes may have been missed. Reopen to refresh.");
@@ -317,12 +353,17 @@ fn deliver(
             }
             continue;
         };
+        if check.replaced {
+            queue.probing = Some((path.clone(), check.clone()));
+        }
         drop(queue);
         let change = match metadata(&path) {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 Change::Remove(path.clone())
             }
             Ok(file) if !file.is_file() => Change::Remove(path.clone()),
+            #[cfg(target_os = "macos")]
+            Ok(file) if obsolete_spelling(&path, &file) => Change::Remove(path.clone()),
             // Extension alone qualifies for discovery, even before the
             // first bytes arrive. Give empty saves a bounded grace period.
             Ok(file)
@@ -362,6 +403,7 @@ fn deliver(
         } else {
             change
         };
+        queue.probing = None;
         drop(queue);
         if send.send(change).is_ok() {
             repaint.request();
@@ -374,6 +416,93 @@ mod tests {
     use super::*;
     use std::fs;
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn unpaired_case_only_move_retires_only_the_old_spelling() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let old = root.join("Red.png");
+        let new = root.join("red.png");
+        fs::copy("tests/images/red.png", &old).unwrap();
+        fs::rename(&old, &new).unwrap();
+        let watch = WatchWorkers::default()
+            .start_with(
+                root,
+                Repaint::current(&Default::default()),
+                |directory, mut event| {
+                    for name in ["Red.png", "red.png"] {
+                        event(Ok(Event::new(EventKind::Modify(ModifyKind::Name(
+                            RenameMode::Any,
+                        )))
+                        .add_path(directory.join(name))));
+                    }
+                    Some(())
+                },
+                Path::metadata,
+            )
+            .unwrap();
+        let changes = [
+            watch.arrivals.recv_timeout(Duration::from_secs(2)).unwrap(),
+            watch.arrivals.recv_timeout(Duration::from_secs(2)).unwrap(),
+        ];
+        assert!(changes.contains(&Change::Remove(old)), "{changes:?}");
+        assert!(changes.contains(&Change::Upsert(new)), "{changes:?}");
+    }
+
+    #[test]
+    fn overwritten_intermediate_name_cannot_be_followed_as_the_next_source() {
+        for during_probe in [false, true] {
+            let (send, deferred) = mpsc::channel();
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let a = root.join("a.png");
+            let b = root.join("b.png");
+            let c = root.join("c.png");
+            fs::copy("tests/images/red.png", &a).unwrap();
+            fs::copy("tests/images/red.png", &b).unwrap();
+            let watch = WatchWorkers::default()
+                .start_with(
+                    root,
+                    Repaint::current(&Default::default()),
+                    |directory, mut event| {
+                        let directory = directory.to_owned();
+                        let mut rename = move |from: &str, to: &str| {
+                            let source = directory.join(from);
+                            let destination = directory.join(to);
+                            fs::rename(&source, &destination).unwrap();
+                            let moved =
+                                |mode| Event::new(EventKind::Modify(ModifyKind::Name(mode)));
+                            event(Ok(moved(RenameMode::From).add_path(source.clone())));
+                            event(Ok(moved(RenameMode::To).add_path(destination.clone())));
+                            event(Ok(moved(RenameMode::Both)
+                                .add_path(source)
+                                .add_path(destination)));
+                        };
+                        rename("a.png", "b.png");
+                        if during_probe {
+                            send.send(rename).unwrap();
+                        } else {
+                            rename("b.png", "c.png");
+                        }
+                        Some(())
+                    },
+                    move |path| {
+                        let result = path.metadata();
+                        if let Ok(mut rename) = deferred.try_recv() {
+                            rename("b.png", "c.png");
+                        }
+                        result
+                    },
+                )
+                .unwrap();
+            let mut expected = vec![Change::Remove(a), Change::Remove(b), Change::Upsert(c)];
+            while !expected.is_empty() {
+                let change = watch.arrivals.recv_timeout(Duration::from_secs(2)).unwrap();
+                assert!(expected.contains(&change), "unexpected {change:?}");
+                expected.retain(|item| item != &change);
+            }
+        }
+    }
     #[test]
     fn separate_move_events_and_their_pair_deliver_one_rename() {
         let dir = tempfile::tempdir().unwrap();
@@ -393,6 +522,8 @@ mod tests {
                     event(Ok(moved(RenameMode::Both)
                         .add_path(directory.join("old.png"))
                         .add_path(directory.join("new.png"))));
+                    let write = EventKind::Modify(ModifyKind::Data(notify::event::DataChange::Any));
+                    event(Ok(Event::new(write).add_path(directory.join("new.png"))));
                     let close = EventKind::Access(AccessKind::Close(AccessMode::Write));
                     event(Ok(Event::new(close).add_path(directory.join("new.png"))));
                     Some(())

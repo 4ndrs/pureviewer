@@ -82,7 +82,7 @@ pub struct Gallery {
     viewport: Vec2,
     pub drag: crate::file_drag::Source,
     pressed_cell: Option<CellPress>,
-    held_files: std::collections::HashSet<std::path::PathBuf>,
+    held_cells: HashMap<usize, bool>,
     scrollbar: ScrollState,
 }
 
@@ -118,17 +118,19 @@ impl Gallery {
             viewport: Vec2::ZERO,
             drag: Default::default(),
             pressed_cell: None,
-            held_files: Default::default(),
+            held_cells: Default::default(),
             scrollbar: ScrollState::default(),
         }
     }
 
-    pub fn hold_file(&mut self, path: &std::path::Path) {
-        self.held_files.insert(path.to_owned());
+    pub fn hold_cell(&mut self, index: usize, gone: bool) {
+        // A replaced file can't be offered with its old drag preview.
+        // Removal or rename also invalidates a pending click.
+        *self.held_cells.entry(index).or_default() |= gone;
     }
 
     pub fn begin_frame(&mut self, ctx: &egui::Context) {
-        self.held_files.clear();
+        self.held_cells.clear();
         let before = self.tiles.retired.len();
         self.tiles
             .retired
@@ -419,11 +421,11 @@ impl Gallery {
         false
     }
 
-    pub fn order_extended(&mut self, session: &mut Session) {
+    pub fn order_extended(&mut self, session: &mut Session, grew: bool) {
         if !self.visible {
             return;
         }
-        if self.follow_top {
+        if grew && self.follow_top {
             session.select(0);
         }
         self.restore_anchor(session);
@@ -618,6 +620,7 @@ impl Gallery {
                         }
                         if let Some(press) = self.pressed_cell.take()
                             && !press.moved
+                            && self.held_cells.get(&press.index) != Some(&true)
                             && input.time - press.time <= limits.max_click_duration
                             && press.origin.distance(pos) <= limits.max_click_dist
                             && cell_at(pos, self.offset)
@@ -712,7 +715,7 @@ impl Gallery {
         if let Some(press) = &mut self.pressed_cell
             && press.moved
             && let Some(file) = press.file.take()
-            && !self.held_files.contains(&file.path)
+            && !self.held_cells.contains_key(&press.index)
         {
             let preview = self.tiles.drag_preview(session, press.index, &file.path);
             self.drag.start(ctx, file, preview);
