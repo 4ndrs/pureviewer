@@ -516,6 +516,13 @@ sorting by date, Refresh may also compare modification times across
 the directory in the background. If a root cannot be read, it keeps
 its last usable entries and the viewer offers a retry.
 
+Hard Refresh cancels pending image reads and asks for a replacement
+watch even when the previous registration appears healthy. Each root’s
+first successful listing invalidates cached images regardless of file
+version. A follow-up listing covers changes during registration and
+uses ordinary version checks. Explicit files outside the shallow roots
+reload without listing their parent directories.
+
 If a folder path now resolves to a different device, Refresh treats it
 as unavailable. This keeps the previous entries when a mount disappears
 and reveals the local mountpoint underneath. Reopen the folder to adopt

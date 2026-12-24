@@ -36,12 +36,14 @@ impl Cached {
         Self { roots, versions }
     }
 
-    fn changed(&self, path: &Path) -> bool {
+    fn changed(&self, path: &Path, force: bool) -> bool {
         !self.versions.is_empty()
             && self
                 .versions
                 .get(&self.roots.file_key(path))
-                .is_some_and(|version| version.is_none() || SourceVersion::read(path) != *version)
+                .is_some_and(|version| {
+                    force || version.is_none() || SourceVersion::read(path) != *version
+                })
     }
 }
 
@@ -147,7 +149,8 @@ pub(super) struct Run {
     registration: Registration,
     pub cached: Arc<Cached>,
     pub started: Instant,
-    todo: Vec<PathBuf>,
+    pub hard_refresh: bool,
+    todo: Vec<(PathBuf, bool)>,
     jobs: Vec<Job>,
     cancelled: Arc<AtomicBool>,
     ready: VecDeque<Change>,
@@ -169,6 +172,18 @@ impl Run {
         cached: Cached,
     ) -> Self {
         let roots = &arrivals.roots;
+        let todo = roots.paths();
+        let mut ready = VecDeque::new();
+        if arrivals.hard_refresh {
+            // Invalidate folder images only after a successful listing. Explicit
+            // files outside those roots have no listing to wait for.
+            let parents: HashSet<_> = todo.iter().map(|root| roots.file_key(root)).collect();
+            for path in cached.versions.keys() {
+                if !path.parent().is_some_and(|p| parents.contains(p)) {
+                    ready.push_back(Change::Upsert(path.clone()));
+                }
+            }
+        }
         Self {
             registration: Registration {
                 roots: roots.clone(),
@@ -181,10 +196,16 @@ impl Run {
             },
             cached: Arc::new(cached),
             started,
-            todo: roots.paths(),
+            hard_refresh: arrivals.hard_refresh,
+            // Registration can finish while other roots still await their
+            // first listing. Only catch-up listings may reuse unchanged pixels.
+            todo: todo
+                .into_iter()
+                .map(|root| (root, arrivals.hard_refresh))
+                .collect(),
             jobs: Vec::new(),
             cancelled: Arc::default(),
-            ready: VecDeque::new(),
+            ready,
             recovered: None,
             touched: HashSet::new(),
         }
@@ -205,7 +226,12 @@ impl Run {
                     self.registration.installed = true;
                     recovery.replacement = Some(watch);
                     // Cover saves between the first listing and installation.
-                    self.todo.append(&mut self.registration.catch_up);
+                    self.todo.extend(
+                        self.registration
+                            .catch_up
+                            .drain(..)
+                            .map(|root| (root, false)),
+                    );
                     ctx.request_repaint();
                 }
                 Ok(None) | Err(TryRecvError::Disconnected) => self.registration.pending = None,
@@ -230,7 +256,7 @@ impl Run {
                 active: slots.clone(),
                 repaint: crate::window::Repaint::current(ctx),
             };
-            let root = self.todo.pop().unwrap();
+            let (root, force) = self.todo.pop().unwrap();
             let (send, input) = mpsc::sync_channel(2);
             let (output, result) = mpsc::sync_channel(2);
             self.jobs.push(Job {
@@ -260,8 +286,10 @@ impl Run {
                 if device.is_some_and(|old| old != before.0) {
                     return;
                 }
-                let uncovered = !installed && !previous.covers(std::slice::from_ref(&root));
-                let Some(changes) = reconcile(&root, &cancelled, input, slot, &cached, before)
+                let uncovered =
+                    !installed && (force || !previous.covers(std::slice::from_ref(&root)));
+                let Some(changes) =
+                    reconcile(&root, &cancelled, input, slot, &cached, before, force)
                 else {
                     return;
                 };
@@ -293,7 +321,7 @@ impl Run {
                     }
                     if uncovered {
                         if self.registration.installed {
-                            self.todo.push(job.root.clone());
+                            self.todo.push((job.root.clone(), false));
                         } else {
                             self.registration.catch_up.push(job.root.clone());
                             self.registration.restore(ctx, &self.cancelled, recovery);
@@ -341,7 +369,7 @@ impl Run {
     }
 
     pub fn full(&self) -> bool {
-        self.ready.len() == CHANGE_LIMIT
+        self.ready.len() >= CHANGE_LIMIT
     }
 
     pub fn next(&mut self) -> Option<Change> {
@@ -359,6 +387,7 @@ fn reconcile(
     slot: &Slot,
     cached: &Cached,
     before: (u64, u64),
+    force: bool,
 ) -> Option<Vec<Change>> {
     let mut previous = HashMap::new();
     loop {
@@ -378,7 +407,7 @@ fn reconcile(
         |path| {
             let old = previous.remove(path.file_name().unwrap());
             if old.is_none()
-                || cached.changed(&path)
+                || cached.changed(&path, force)
                 || old.flatten().is_some_and(|time| {
                     path.metadata().and_then(|m| m.modified()).map_err(|_| ()) != time
                 })

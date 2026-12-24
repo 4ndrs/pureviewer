@@ -372,6 +372,18 @@ impl Loader {
         }
     }
 
+    // Keep an already displayed image usable until its folder is verified.
+    // A pending read, however, must never publish pixels from before the shortcut.
+    pub fn cancel_pending(&mut self, ctx: &egui::Context) -> bool {
+        if self.wanted.is_some() {
+            self.clear(ctx);
+            true
+        } else {
+            self.prefetch.reset();
+            false
+        }
+    }
+
     pub fn clear(&mut self, ctx: &egui::Context) {
         self.cancel_foreground();
         self.content = Content::Loading;

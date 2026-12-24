@@ -414,6 +414,15 @@ for release-candidate results.
    once. In the gallery, hold a cell press during a refresh and check
    that the pending target stays the same. Replace the collection during
    another refresh and check that late results leave the new view alone.
+5. In a large sorted gallery, scroll down and highlight a thumbnail.
+   Use [Hard Refresh](usage.md#open-files-and-directories) several times.
+   Check that the highlight, scroll position and sort stay put, visible
+   thumbnails reload and navigation remains responsive. Open an image
+   and repeat. Check that the image reloads without rotating. On macOS
+   verify that R and Shift+R still rotate in opposite directions.
+6. Repeat the scratch symlink test with Hard Refresh. Check that the
+   unavailable folder keeps its entries, the warning clears on recovery
+   and a later save appears without another shortcut.
 
 ### Gallery scrollbar
 

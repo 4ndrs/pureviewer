@@ -215,6 +215,13 @@ impl Gallery {
         self.preview.take().map(|(_, preview)| preview.hold)
     }
 
+    pub fn cancel_pending(&mut self, ctx: &egui::Context) {
+        self.clear_preview(ctx);
+        for job in &self.tiles.active {
+            job.cancelled.store(true, Ordering::Relaxed);
+        }
+    }
+
     pub fn clear_preview(&mut self, ctx: &egui::Context) {
         if let Some(hold) = self.take_preview_reservation() {
             self.tiles.retired.push((ctx.cumulative_frame_nr(), hold));

@@ -620,8 +620,16 @@ impl Viewer {
                 _ => {}
             }
         }
-        if !menu_was_open && !self.menu.is_open() && menu::shortcut(ctx, egui::Key::F5) {
-            self.opening.request_refresh(ctx);
+        if !menu_was_open && !self.menu.is_open() {
+            if can_refresh && menu::hard_refresh(ctx) {
+                self.gallery.cancel_pending(ctx);
+                if self.loader.cancel_pending(ctx) {
+                    self.initial_load = true;
+                }
+                self.opening.request_hard_refresh(ctx);
+            } else if menu::shortcut(ctx, egui::Key::F5) {
+                self.opening.request_refresh(ctx);
+            }
         }
         if let Some(sort) = chosen_sort
             && let Ok(Some(session)) = &mut self.session

@@ -108,6 +108,18 @@ pub fn animation_shortcuts(ctx: &Context, blocked: bool, mut apply: impl FnMut(C
 }
 
 pub fn shortcut(ctx: &Context, shortcut: Key) -> bool {
+    modified_shortcut(ctx, shortcut, egui::Modifiers::NONE)
+}
+
+pub fn hard_refresh(ctx: &Context) -> bool {
+    #[cfg(target_os = "macos")]
+    let chord = (Key::R, egui::Modifiers::MAC_CMD | egui::Modifiers::SHIFT);
+    #[cfg(not(target_os = "macos"))]
+    let chord = (Key::F5, egui::Modifiers::CTRL);
+    modified_shortcut(ctx, chord.0, chord.1)
+}
+
+fn modified_shortcut(ctx: &Context, shortcut: Key, required: egui::Modifiers) -> bool {
     !ctx.egui_wants_keyboard_input()
         && !egui::Popup::is_any_open(ctx)
         && ctx.memory(|m| m.top_modal_layer().is_none())
@@ -115,7 +127,7 @@ pub fn shortcut(ctx: &Context, shortcut: Key) -> bool {
             i.events.iter().any(|e| {
                 matches!(e, egui::Event::Key {
                         key, pressed: true, repeat: false, modifiers, ..
-                    } if *key == shortcut && modifiers.is_none())
+                    } if *key == shortcut && modifiers.matches_exact(required))
             })
         })
 }

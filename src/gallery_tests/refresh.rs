@@ -289,3 +289,232 @@ fn overlapping_refreshes_keep_a_large_gallery_stable_under_the_menu_and_include_
         dir.path().join("4696.png")
     );
 }
+
+fn hard_refresh(ctx: &egui::Context, v: &mut Viewer) {
+    #[cfg(target_os = "macos")]
+    let (key, modifiers) = (
+        Key::R,
+        egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+    );
+    #[cfg(not(target_os = "macos"))]
+    let (key, modifiers) = (Key::F5, egui::Modifiers::CTRL | egui::Modifiers::COMMAND);
+    ctx.test_ui(
+        egui::RawInput {
+            events: [true, false]
+                .map(|pressed| Event::Key {
+                    key,
+                    pressed,
+                    physical_key: None,
+                    repeat: false,
+                    modifiers,
+                })
+                .into(),
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+}
+
+#[test]
+fn only_hard_refresh_reloads_the_visible_unchanged_thumbnail_in_a_large_gallery() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.png");
+    image::RgbImage::new(37, 37).save(&path).unwrap();
+    for i in 0..1024 {
+        std::fs::hard_link(&path, dir.path().join(format!("{i}.png"))).unwrap();
+    }
+    let ctx = egui::Context::default();
+    let mut v = silent_gallery(&ctx, dir.path());
+    let size = egui::Vec2::splat(256.);
+    draw_at(&ctx, &mut v, &[Key::End], size);
+    let original = wait_for_gallery_texture(&ctx, &mut v, 37);
+    draw_at(&ctx, &mut v, &[Key::F5], size);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while v.opening.refreshing() {
+        let frame = gallery_page(&ctx, &mut v, 0.);
+        assert!(!frame.textures_delta.free.contains(&original));
+        assert!(Instant::now() < deadline);
+    }
+    hard_refresh(&ctx, &mut v);
+    let mut uploads = Vec::new();
+    while uploads.is_empty() || v.opening.refreshing() {
+        let frame = gallery_page(&ctx, &mut v, 0.);
+        uploads.extend(
+            frame
+                .uploads()
+                .filter(|(_, delta)| delta.image.resolution() == [37, 37])
+                .map(|(id, _)| id),
+        );
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(v.session.unwrap().unwrap().index(), 1024);
+    assert!(!uploads.contains(&original));
+    // The one visible cell may be retried if the watch catches up during a read.
+    assert!(uploads.len() <= 2);
+}
+
+#[test]
+fn hard_refresh_renews_a_silent_watch_even_when_the_folder_is_unchanged() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = silent_gallery(&ctx, dir.path());
+    hard_refresh(&ctx, &mut v);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while v.opening.refreshing() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    image::RgbImage::new(54, 54)
+        .save(dir.path().join("later.png"))
+        .unwrap();
+    wait_for_gallery_texture(&ctx, &mut v, 54);
+}
+
+#[test]
+fn hard_refresh_reloads_the_open_explicit_file_in_a_mixed_selection_without_rotating() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("watched");
+    std::fs::create_dir(&folder).unwrap();
+    let explicit = dir.path().join("outside.png");
+    image::RgbImage::new(37, 19).save(&explicit).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(None);
+    v.startup = Some(OpenPaths::new(
+        explicit.clone(),
+        vec![folder],
+        Depth::Shallow,
+    ));
+    wait_for_image(&ctx, &mut v);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while v.opening.started_at().is_some() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+    }
+    hard_refresh(&ctx, &mut v);
+    loop {
+        let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+        if frame
+            .uploads()
+            .any(|(_, d)| d.image.resolution() == [37, 19])
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "no replacement texture");
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let session = v.session.unwrap().unwrap();
+    assert_eq!(session.current(), explicit);
+    assert_eq!(session.rotation(), Default::default());
+}
+
+#[test]
+fn hard_refresh_ignores_a_stale_decode_ready_on_the_shortcut_frame() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.png");
+    image::RgbImage::new(37, 37).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = silent_gallery(&ctx, dir.path());
+    let (loader, requests) = loader::controlled();
+    v.loader = loader;
+    wait_for_gallery_texture(&ctx, &mut v, 37);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    draw(&ctx, &mut v, &[]);
+    let (_, stale) = requests.try_recv().unwrap();
+    stale
+        .send(Err(loading::LoadError::new(&path, "Superseded")))
+        .unwrap();
+    hard_refresh(&ctx, &mut v);
+    assert!(!v.loader.showing_error());
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while v.opening.refreshing() {
+        draw(&ctx, &mut v, &[]);
+        assert!(!v.loader.showing_error());
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(requests.try_recv().unwrap().0, path);
+}
+
+#[test]
+fn hard_refresh_renews_all_cached_roots_even_when_registration_finishes_mid_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut roots = Vec::new();
+    for edge in 40..52 {
+        let root = dir.path().join(edge.to_string());
+        std::fs::create_dir(&root).unwrap();
+        image::RgbImage::new(edge, edge)
+            .save(root.join("photo.png"))
+            .unwrap();
+        roots.push(root);
+    }
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(None);
+    v.gallery.visible = true;
+    v.startup = Some(OpenPaths::new(roots.remove(0), roots, Depth::Shallow));
+    for refresh in [false, true] {
+        if refresh {
+            hard_refresh(&ctx, &mut v);
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let mut missing: std::collections::BTreeSet<_> = (40..52).collect();
+        while !missing.is_empty() || v.opening.started_at().is_some() {
+            let frame = draw_at(&ctx, &mut v, &[], egui::vec2(1280., 1024.));
+            for (_, delta) in frame.uploads() {
+                missing.remove(&delta.image.resolution()[0]);
+            }
+            assert!(Instant::now() < deadline, "missing {missing:?}");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+#[test]
+fn hard_refresh_shows_replaced_image_pixels_with_an_unchanged_file_version() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.png");
+    image::RgbImage::new(37, 19).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = silent_gallery(&ctx, dir.path());
+    let (loader, requests) = loader::controlled();
+    v.loader = loader;
+    wait_for_gallery_texture(&ctx, &mut v, 19);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    draw(&ctx, &mut v, &[]);
+    // Model a mount that has new bytes but still reports the cached version.
+    let version = loading::SourceVersion::read(&path).unwrap();
+    let publish = |width| {
+        let (file, finish) = requests.try_recv().unwrap();
+        assert_eq!(file, path);
+        finish
+            .send(Ok((
+                egui::ColorImage::filled([width, 19], Color32::RED),
+                memory::Budget::new(1 << 20).reserve(1 << 20).unwrap(),
+                loading::ImageMetadata {
+                    version: Some(version),
+                    ..Default::default()
+                },
+            )))
+            .unwrap();
+    };
+    publish(23);
+    wait_for_image(&ctx, &mut v);
+    hard_refresh(&ctx, &mut v);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while v.loader.showing_image() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    publish(37);
+    let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert!(
+        frame
+            .uploads()
+            .any(|(_, delta)| delta.image.resolution() == [37, 19])
+    );
+    assert_eq!(v.session.unwrap().unwrap().rotation(), Default::default());
+}
