@@ -200,7 +200,8 @@ for release-candidate results.
 
 ## Gallery opening size
 
-1. On small and large displays at different scales, launch a folder with
+1. Start with fresh preferences. On small and large displays at different
+   scales, launch a folder with
    `pview DIR`, `pview -r DIR` and `pview -g DIR`. Check the
    [initial size](technical-notes.md#loading-and-window-sizing) in a floating
    window with panels or the Dock visible. At 1512 × 920 usable points,
@@ -214,6 +215,18 @@ for release-candidate results.
    centers on its own screen while the first window stays unchanged.
    On Wayland try a tiled layout and verify the compositor retains control
    without repeated resizing.
+4. Resize the focused floating gallery, release and pause. Relaunch with
+   each command from step 1. Check that the chosen width and height return.
+   Try a width close to the usable screen width. Open a file directly,
+   resize it and switch views twice. Reopen a folder and verify that the
+   last gallery size still wins.
+5. Open on a smaller display and verify all edges fit. Return to the larger
+   display without resizing and check for the original dimensions. Try
+   fullscreen, maximization and a known tiled layout, then reopen floating
+   and check that none of those sizes replaced the preference.
+6. Resize a second gallery while keeping the first open. Open a third
+   gallery and check it uses the second window’s size. Repeat with
+   overlapping Finder windows on macOS, then quit and relaunch.
 
 ## Thumbnail gallery
 

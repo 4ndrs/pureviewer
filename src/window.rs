@@ -1,4 +1,118 @@
+use crate::preference_writer::PreferenceWriter;
 use eframe::egui::{Context, Event, Key, Pos2, Rect, Vec2, ViewportCommand};
+use pureviewer::preferences::Store;
+
+pub struct GallerySize {
+    pub preferred: Option<[u32; 2]>,
+    writer: PreferenceWriter<[u32; 2]>,
+    previous: Option<Geometry>,
+}
+
+struct Geometry {
+    display: (Option<Vec2>, f32),
+    size: Vec2,
+    state: ResizeState,
+}
+
+enum ResizeState {
+    Settling(f64),
+    Idle,
+    Dragging(f64),
+}
+
+impl GallerySize {
+    pub fn new(preferred: Option<[u32; 2]>, store: Option<Store>) -> Self {
+        Self {
+            preferred,
+            writer: PreferenceWriter::new(store, Store::try_set_gallery_window_size),
+            previous: None,
+        }
+    }
+
+    pub fn observe(
+        &mut self,
+        ctx: &Context,
+        gallery: bool,
+        managed: bool,
+        live_resize: Option<bool>,
+    ) {
+        let size = ctx.viewport_rect().size().round();
+        let (now, focused, display) = ctx.input(|i| {
+            (
+                i.time,
+                i.viewport().focused,
+                (i.viewport().monitor_size, i.pixels_per_point()),
+            )
+        });
+        if managed || !valid(&size) {
+            self.previous = None;
+            return;
+        }
+        if !gallery || focused != Some(true) {
+            self.flush();
+            self.previous = None;
+            return;
+        }
+
+        if let Some(completed) = live_resize {
+            if completed {
+                self.writer.save([size.x as u32, size.y as u32]);
+            }
+            return;
+        }
+
+        // Wayland supplies no resize intent. Let initial placement and display
+        // changes settle, then coalesce a drag until its last size is stable.
+        const QUIET: f64 = 0.25;
+        if self
+            .previous
+            .as_ref()
+            .is_some_and(|last| last.display != display)
+        {
+            self.previous = None;
+        }
+        let geometry = self.previous.get_or_insert(Geometry {
+            display,
+            size,
+            state: ResizeState::Settling(now),
+        });
+        if geometry.size != size {
+            geometry.size = size;
+            geometry.state = match geometry.state {
+                ResizeState::Settling(_) => ResizeState::Settling(now),
+                _ => ResizeState::Dragging(now),
+            };
+        }
+        let changed_at = match geometry.state {
+            ResizeState::Idle => return,
+            ResizeState::Settling(time) | ResizeState::Dragging(time) => time,
+        };
+        let wait = QUIET - (now - changed_at);
+        if wait > 0. {
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+        } else {
+            self.flush();
+        }
+    }
+
+    fn flush(&mut self) {
+        if let Some(geometry) = &mut self.previous
+            && matches!(
+                std::mem::replace(&mut geometry.state, ResizeState::Idle),
+                ResizeState::Dragging(_)
+            )
+        {
+            self.writer
+                .save([geometry.size.x as u32, geometry.size.y as u32]);
+        }
+    }
+}
+
+impl Drop for GallerySize {
+    fn drop(&mut self) {
+        self.flush();
+    }
+}
 
 #[derive(Clone, Copy)]
 pub struct StartupMonitor {
@@ -10,7 +124,11 @@ fn valid(size: &Vec2) -> bool {
     size.is_finite() && size.x >= 1. && size.y >= 1.
 }
 
-pub fn place_folder_gallery(ctx: &Context, startup: Option<StartupMonitor>) {
+pub fn place_folder_gallery(
+    ctx: &Context,
+    startup: Option<StartupMonitor>,
+    preferred: Option<[u32; 2]>,
+) {
     let current = ctx.input(|i| i.viewport().monitor_size).filter(valid);
     // winit 0.30 reports the raw Wayland mode, even for quarter-turn transforms.
     // Use the rotated hint only when the mode matches that output.
@@ -29,26 +147,47 @@ pub fn place_folder_gallery(ctx: &Context, startup: Option<StartupMonitor>) {
     };
     #[cfg(not(target_os = "macos"))]
     let usable = None;
-    request_gallery(ctx, usable, monitor);
+    request_gallery(ctx, usable, monitor, preferred);
 }
 
-fn request_gallery(ctx: &Context, usable: Option<Rect>, monitor: Option<Vec2>) {
-    let (size, position) = gallery_placement(usable, monitor);
+fn request_gallery(
+    ctx: &Context,
+    usable: Option<Rect>,
+    monitor: Option<Vec2>,
+    preferred: Option<[u32; 2]>,
+) {
+    let (size, position) = gallery_placement(usable, monitor, preferred);
     ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
     if let Some(origin) = position {
         ctx.send_viewport_cmd(ViewportCommand::OuterPosition(origin));
     }
 }
 
-pub fn gallery_placement(usable: Option<Rect>, monitor: Option<Vec2>) -> (Vec2, Option<Pos2>) {
+pub fn gallery_placement(
+    usable: Option<Rect>,
+    monitor: Option<Vec2>,
+    preferred: Option<[u32; 2]>,
+) -> (Vec2, Option<Pos2>) {
+    let preferred = preferred.map(|[w, h]| Vec2::new(w as f32, h as f32));
+    let fit = |bounds: Vec2, fraction| {
+        let fit_axis = |side: f32, limit: f32| {
+            if side > limit { limit * 0.95 } else { side }
+        };
+        match preferred {
+            Some(size) => Vec2::new(fit_axis(size.x, bounds.x), fit_axis(size.y, bounds.y)),
+            None => bounds * fraction,
+        }
+        .round()
+    };
     let monitor = monitor.filter(valid);
     if let Some(area) = usable.filter(|rect| rect.is_finite() && valid(&rect.size())) {
-        let size = (area.size().min(monitor.unwrap_or(area.size())) * 0.85).round();
+        let size = fit(area.size().min(monitor.unwrap_or(area.size())), 0.85);
         (size, Some(area.center() - size * 0.5))
     } else if let Some(size) = monitor {
-        ((size * 0.8).round(), None)
+        (fit(size, 0.8), None)
     } else {
-        (Vec2::new(960., 640.), None)
+        let fallback = Vec2::new(960., 640.);
+        (preferred.map_or(fallback, |size| size.min(fallback)), None)
     }
 }
 
@@ -122,7 +261,7 @@ mod tests {
         let ctx = Context::default();
         let area = Rect::from_min_size(Pos2::new(80., 30.), Vec2::new(1400., 920.));
         let out = ctx.test_pass(Default::default(), |ctx| {
-            request_gallery(ctx, Some(area), None)
+            request_gallery(ctx, Some(area), None, None)
         });
         assert!(
             out.viewport_output[&eframe::egui::ViewportId::ROOT]

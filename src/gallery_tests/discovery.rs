@@ -32,7 +32,7 @@ fn single_folder_defaults_to_gallery_but_file_and_selection_still_open_directly(
 }
 
 #[test]
-fn folder_gallery_requests_a_fraction_of_its_logical_monitor_once() {
+fn folder_gallery_requests_its_logical_size_once() {
     use egui::vec2;
     let landscape = vec2(1920., 1080.);
     let portrait = window::StartupMonitor {
@@ -43,12 +43,30 @@ fn folder_gallery_requests_a_fraction_of_its_logical_monitor_once() {
         size: vec2(800., 600.),
         rotated: false,
     };
-    for (depth, tiled, hint, monitor, expected) in [
+    let saved = Some([1017, 805]);
+    for (depth, tiled, hint, monitor, preferred, expected) in [
+        (
+            Depth::Shallow,
+            false,
+            portrait,
+            landscape,
+            saved,
+            Some(vec2(1017., 805.)),
+        ),
+        (
+            Depth::Recursive,
+            false,
+            small,
+            small.size,
+            saved,
+            Some(vec2(760., 570.)),
+        ),
         (
             Depth::Shallow,
             false,
             small,
             egui::Vec2::ZERO,
+            None,
             Some(vec2(640., 480.)),
         ),
         (
@@ -56,6 +74,7 @@ fn folder_gallery_requests_a_fraction_of_its_logical_monitor_once() {
             false,
             portrait,
             landscape,
+            None,
             Some(vec2(864., 1536.)),
         ),
         (
@@ -63,12 +82,18 @@ fn folder_gallery_requests_a_fraction_of_its_logical_monitor_once() {
             false,
             portrait,
             vec2(1200., 900.),
+            None,
             Some(vec2(960., 720.)),
         ),
-        (Depth::Shallow, true, portrait, landscape, None),
+        (Depth::Shallow, true, portrait, landscape, saved, None),
     ] {
         let ctx = egui::Context::default();
-        let mut v = viewer(&ctx, None);
+        let dir = tempfile::tempdir().unwrap();
+        let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+        if let Some(size) = preferred {
+            store.try_set_gallery_window_size(size).unwrap();
+        }
+        let mut v = viewer(&ctx, Some(store.clone()));
         v.session = Ok(None);
         v.startup_monitor = Some(hint);
         // The native window position can become available after the first frame.
@@ -89,7 +114,7 @@ fn folder_gallery_requests_a_fraction_of_its_logical_monitor_once() {
                 vec2(480., 280.),
             ));
             root.native_pixels_per_point = Some(2.);
-            let output = ctx.test_ui(input, |ui| v.draw_with_tiling(ui, None, tiled));
+            let output = ctx.test_ui(input, |ui| v.draw_with_window(ui, None, tiled, None));
             for command in &output.viewport_output[&egui::ViewportId::ROOT].commands {
                 if let egui::ViewportCommand::InnerSize(size) = command {
                     sizes.push(*size);
@@ -101,6 +126,8 @@ fn folder_gallery_requests_a_fraction_of_its_logical_monitor_once() {
             assert!(Instant::now() < deadline);
         }
         assert_eq!(sizes, expected.as_slice());
+        drop(v);
+        assert_eq!(store.read().unwrap().gallery_window_size, preferred);
     }
 }
 
@@ -1099,4 +1126,135 @@ fn populated_gallery_sort_cues_replace_position_until_cancelled() {
         .unwrap()
         .request_sort(Sort::Original);
     assert!(shows_position(&draw_at(&ctx, &mut v, &[], size), "1 of 4"));
+}
+
+#[test]
+fn gallery_resize_is_remembered_in_points_and_image_resizes_leave_it_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    draw(&ctx, &mut v, &[Key::G]);
+    for (time, width) in [(0.1, 960.), (1., 960.), (2., 880.), (2.1, 917.), (3., 917.)] {
+        let input = window_input(time, width);
+        ctx.test_ui(input, |ui| v.draw_with_window(ui, None, false, None));
+    }
+    draw_at(&ctx, &mut v, &[Key::G], egui::vec2(917., 570.));
+    for (time, width) in [(4., 917.), (5., 480.), (6., 480.)] {
+        ctx.test_ui(window_input(time, width), |ui| {
+            v.draw_with_window(ui, None, false, None)
+        });
+    }
+    drop(v);
+    assert_eq!(store.read().unwrap().gallery_window_size, Some([917, 570]));
+}
+
+fn window_input(time: f64, width: f32) -> egui::RawInput {
+    let mut input = egui::RawInput {
+        time: Some(time),
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(width, 570.),
+        )),
+        ..Default::default()
+    };
+    let viewport = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+    viewport.native_pixels_per_point = Some(2.);
+    viewport.monitor_size = Some(egui::vec2(1280., 800.));
+    viewport.focused = Some(true);
+    input
+}
+
+#[test]
+fn startup_display_changes_and_managed_resizes_keep_the_preferred_size() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    store.try_set_gallery_window_size([1400, 980]).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    v.gallery.visible = true;
+    v.requested_size = true;
+    for (time, width) in [
+        (0., 480.),
+        // The first compositor response can arrive late on a busy system.
+        (0.5, 1216.),
+        (0.6, 1200.),
+        (1., 1200.),
+        (2., 750.),
+        (3., 800.),
+        (4., 1280.),
+        (5., 1000.),
+        (6., 1270.),
+        (7., 1100.),
+        (8., 680.),
+        (9., 710.),
+        (10., 710.),
+    ] {
+        let mut input = window_input(time, width);
+        let info = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+        info.fullscreen = Some(time == 4.);
+        info.maximized = Some(time == 6.);
+        if time >= 8. {
+            info.monitor_size = Some(egui::vec2(800., 600.));
+        }
+        if time >= 9. {
+            info.native_pixels_per_point = Some(1.);
+        }
+        let output = ctx.test_ui(input, |ui| v.draw_with_window(ui, None, time == 2., None));
+        assert!(
+            !output.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd, ViewportCommand::InnerSize(_)))
+        );
+    }
+    drop(v);
+    assert_eq!(store.read().unwrap().gallery_window_size, Some([1400, 980]));
+}
+
+#[test]
+fn only_a_completed_native_gallery_resize_affects_other_windows() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    draw(&ctx, &mut v, &[Key::G]);
+    for (time, width, resized) in [(1., 870., false), (1.1, 960., true), (2., 720., false)] {
+        ctx.test_ui(window_input(time, width), |ui| {
+            v.draw_with_window(ui, None, false, Some(resized))
+        });
+    }
+    draw_at(&ctx, &mut v, &[Key::G], egui::vec2(720., 570.));
+    ctx.test_ui(window_input(3., 600.), |ui| {
+        v.draw_with_window(ui, None, false, Some(true))
+    });
+    drop(v);
+
+    let ctx = egui::Context::default();
+    let mut next = viewer(&ctx, Some(store));
+    next.session = Ok(None);
+    next.startup = Some(OpenPaths::new(
+        "tests/images".into(),
+        vec![],
+        Depth::Shallow,
+    ));
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let out = ctx.test_ui(window_input(4., 480.), |ui| next.draw(ui, None));
+        if let Some(size) = out.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .find_map(|command| {
+                if let ViewportCommand::InnerSize(size) = command {
+                    Some(*size)
+                } else {
+                    None
+                }
+            })
+        {
+            assert_eq!(size, egui::vec2(960., 570.));
+            break;
+        }
+        assert!(Instant::now() < deadline);
+    }
 }

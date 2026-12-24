@@ -101,9 +101,10 @@ paste. Persistence after exit depends on a clipboard manager.
 
 The preferences store also validates `remember_recent_images` (defaults
 to `true`), [directory order](usage.md#sort-a-collection) and
-[gallery size](usage.md#thumbnail-gallery). Directory order and gallery size
-changes take effect immediately. Each window queues the latest value of each
-while the file is locked. On close the viewer waits up to 150 ms per writer.
+[thumbnail size](usage.md#thumbnail-gallery). Directory order and thumbnail
+size changes take effect immediately. Each window queues the latest value
+of each preference, including the gallery window size, while the file is
+locked. On close the viewer waits up to 150 ms per writer.
 A preference may remain unsaved if the lock or filesystem is still unavailable.
 
 Store API writes take a lock in the preferences directory, validate the
@@ -211,22 +212,37 @@ OS read or native codec call may finish later. In that case the job keeps
 its reservation until its resources are released, and obsolete results are
 discarded. The cache writes no image data to disk.
 
-A new gallery requests 85% of each usable display dimension in logical
-points. macOS centers the gallery within the visible frame, accounting for
+The shared `gallery_window_size` preference holds the width and height
+in whole logical points, for example `[1100, 740]`. PureViewer ignores
+a missing or malformed pair and defaults to 85% of each usable display
+dimension. macOS centers the gallery within the visible frame, accounting for
 the menu bar and Dock. Explicit galleries use the main screen before
 creation. Folder discovery uses the screen containing the window center
 or the main screen if the window position is still unknown.
-When only monitor dimensions are available, the request uses 80% of each.
+With only monitor dimensions, the default is 80% of each. A saved width
+or height that exceeds the available space is reduced to 95% of that
+dimension for this launch only. With no valid geometry, the default and
+upper bound are 960 × 640.
+
 Wayland uses the first reported output as an estimate until the window has
 a valid monitor size. When the reported mode matches that output’s raw
 dimensions, PureViewer applies its rotation. Identical modes on differently
 rotated displays can be ambiguous, and fractional scaling or the compositor’s
-choice of display may change the result. Without valid dimensions, the fallback is 960 × 640.
+choice of display may change the result.
 Explicit `-g` launches set the initial size before window creation. Automatic
 folder galleries request it once on discovery. They skip the request
 if the window moved or changed size since the first frame or is known to be
 tiled, maximized or fullscreen. The compositor controls the final size.
 Neither path retries.
+
+Only a focused gallery can save a new window size. On macOS, AppKit signals
+the end of a live resize in the key window. On Wayland, the window backend
+does not identify the cause of a resize. PureViewer waits for 250 ms of
+stable geometry on gallery entry, focus and display or scale changes. It
+then saves the last size after a 250 ms pause or when leaving the gallery.
+Known tiled, maximized and fullscreen layouts suppress recording. A resize
+during settling may be missed, and a later compositor adjustment or an
+undetected tiled layout can look like a manual resize.
 
 Each window starts up to four visible thumbnail
 decodes at a time. All windows share the same process-wide image budget.

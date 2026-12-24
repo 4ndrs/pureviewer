@@ -26,9 +26,42 @@ extern bool pureviewer_open_documents(NSAppleEventDescriptor *list);
 }
 @end
 
+// AppKit sends these for live resize gestures, independently of winit's
+// resize events for startup placement, display changes and fullscreen.
+static NSInteger resizedWindow = -1;
+
+bool pureviewer_take_live_resize(void) {
+    if (!NSThread.isMainThread || !NSApp.keyWindow ||
+        NSApp.keyWindow.windowNumber != resizedWindow) return false;
+    resizedWindow = -1;
+    return true;
+}
+
 void pureviewer_install_documents(void) {
-    [[NSNotificationCenter defaultCenter]
-        addObserver:PureViewerDocuments.class
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    static NSSize originalSize;
+    [center addObserverForName:NSWindowWillStartLiveResizeNotification
+        object:nil queue:nil usingBlock:^(NSNotification *note) {
+            NSWindow *window = note.object;
+            originalSize = window.frame.size;
+        }];
+    [center addObserverForName:NSWindowDidEndLiveResizeNotification
+        object:nil queue:nil usingBlock:^(NSNotification *note) {
+            NSWindow *window = note.object;
+            if (!window.isKeyWindow || window.isZoomed ||
+                (window.styleMask & NSWindowStyleMaskFullScreen) ||
+                NSEqualSizes(originalSize, window.frame.size)) return;
+            resizedWindow = window.windowNumber;
+            // The final size may already have been drawn during the gesture.
+            window.contentView.needsDisplay = YES;
+        }];
+    [center addObserverForName:NSWindowDidResignKeyNotification
+        object:nil queue:nil usingBlock:^(NSNotification *note) {
+            NSWindow *window = note.object;
+            if (window.windowNumber == resizedWindow) resizedWindow = -1;
+        }];
+
+    [center addObserver:PureViewerDocuments.class
            selector:@selector(prepare:)
                name:NSApplicationWillFinishLaunchingNotification
              object:nil];
