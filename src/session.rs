@@ -36,9 +36,54 @@ pub struct Removal {
     pub neighbor: Option<(u64, usize)>,
 }
 
+// Directory arguments keep their input positions, including repeated and empty roots.
+pub type Roots = Arc<BTreeMap<usize, PathBuf>>;
+
+struct Live {
+    roots: Roots,
+    // Keep only the basename in each directory index. An explicit file
+    // can share pixels and invalidations without joining that index.
+    names: BTreeMap<usize, BTreeMap<OsString, usize>>,
+    fixed: HashMap<PathBuf, Vec<usize>>,
+}
+
+impl Live {
+    fn add(&mut self, segment: usize, path: &Path, source: usize) {
+        if self.roots.contains_key(&segment)
+            && let Some(name) = path.file_name()
+        {
+            self.names
+                .entry(segment)
+                .or_default()
+                .insert(name.to_owned(), source);
+        } else {
+            self.fixed.entry(path.to_owned()).or_default().push(source);
+        }
+    }
+
+    fn segments(&self, path: &Path) -> Vec<usize> {
+        self.roots
+            .iter()
+            .filter_map(|(&segment, root)| (path.parent() == Some(root)).then_some(segment))
+            .collect()
+    }
+
+    fn sources(&self, path: &Path) -> Vec<usize> {
+        let mut sources = self.fixed.get(path).cloned().unwrap_or_default();
+        sources.extend(
+            self.segments(path)
+                .into_iter()
+                .filter_map(|i| self.names.get(&i)?.get(path.file_name()?).copied()),
+        );
+        sources
+    }
+}
+
 pub struct Session {
     images: Arc<Vec<PathBuf>>,
-    live_names: Option<BTreeMap<OsString, usize>>,
+    live: Option<Live>,
+    original: order::Original,
+    segments: Vec<(usize, usize)>,
     removed: order::Gaps,
     order: Order,
     directory: bool,
@@ -56,6 +101,7 @@ pub struct Session {
 #[derive(Default)]
 pub struct SelectionEntries {
     items: Vec<(PathBuf, Option<LoadError>)>,
+    segments: Vec<usize>,
     directory: bool,
     sort: Sort,
 }
@@ -81,18 +127,21 @@ impl Batches {
         &mut self,
         entry: (PathBuf, Option<LoadError>),
         directory: bool,
+        segment: Option<usize>,
         publish: &mut dyn FnMut(SelectionBatch),
     ) {
         if let Some(pending) = &self.pending {
             let mut batch = pending.lock().unwrap();
             let limit = if self.sort == Sort::Original { 32 } else { 256 };
             if !batch.items.is_empty() && batch.len() < limit {
+                batch.segments.extend(segment);
                 batch.items.push(entry);
                 return;
             }
         }
         let batch = Arc::new(Mutex::new(SelectionEntries {
             items: vec![entry],
+            segments: segment.into_iter().collect(),
             directory,
             sort: self.sort,
         }));
@@ -107,7 +156,7 @@ impl Batches {
         mut publish: impl FnMut(SelectionBatch),
     ) -> Result<(), LoadError> {
         check_discovery(&path, cancelled)?;
-        let mut add = |entry| self.push(entry, false, &mut publish);
+        let mut add = |entry| self.push(entry, false, None, &mut publish);
         if path.is_dir() {
             SelectionEntries::visit_directory(path, Depth::Shallow, true, cancelled, add)
         } else {
@@ -158,7 +207,9 @@ impl SelectionEntries {
         let session_id = NEXT_ORDER.fetch_add(1, Ordering::Relaxed);
         let mut session = Session {
             images: Arc::new(Vec::with_capacity(self.items.len())),
-            live_names: None,
+            live: None,
+            original: Default::default(),
+            segments: Vec::new(),
             removed: Default::default(),
             order: Order::default(),
             directory: self.directory,
@@ -191,6 +242,7 @@ pub struct OpenPaths {
 #[derive(Debug, PartialEq)]
 pub enum DiscoveryProgress {
     Folder,
+    Watch(Roots),
     EmptyFolder(Sort),
     BufferedImage,
 }
@@ -231,10 +283,6 @@ impl OpenPaths {
         self.remaining
             .is_empty()
             .then_some((&self.first, self.depth))
-    }
-
-    pub fn single_shallow_path(&self) -> bool {
-        self.depth == Depth::Shallow && self.remaining.is_empty()
     }
 
     pub fn sorted(mut self, sort: Option<Sort>) -> Self {
@@ -281,9 +329,16 @@ impl OpenPaths {
         let mut entries = SelectionEntries::default();
         let mut sort = self.sort.unwrap_or_default();
         let mut batches = Batches::default();
-        for path in std::iter::once(self.first.clone()).chain(self.remaining) {
+        let mut roots: Option<Roots> = None;
+        let mut inputs = std::iter::once(self.first.clone())
+            .chain(self.remaining)
+            .enumerate();
+        while let Some((index, path)) = inputs.next() {
             check_discovery(&path, cancelled)?;
-            let directory = path.is_dir();
+            let directory = roots
+                .as_ref()
+                .map_or_else(|| path.is_dir(), |r| r.contains_key(&index));
+            let segment = (selection && self.depth == Depth::Shallow).then_some(index);
             if directory && !selection {
                 progress(DiscoveryProgress::Folder);
                 entries.directory = true;
@@ -293,17 +348,32 @@ impl OpenPaths {
                     sort = prefs.directory_sort;
                 }
             }
+            if directory && self.depth == Depth::Shallow && roots.is_none() {
+                // Register as a set before the first enumeration. Leading file
+                // arguments have already been published in streaming modes.
+                let mut folders = BTreeMap::from([(index, path.clone())]);
+                for (i, candidate) in inputs.clone() {
+                    check_discovery(&candidate, cancelled)?;
+                    if candidate.is_dir() {
+                        folders.insert(i, candidate);
+                    }
+                }
+                let folders = Arc::new(folders);
+                progress(DiscoveryProgress::Watch(folders.clone()));
+                roots = Some(folders);
+            }
             let mut add = |entry| {
                 if (sort == Sort::Original
                     || (entries.directory || self.gallery) && sort != Sort::Shuffle)
                     && let Some(send) = &mut publish
                 {
                     batches.sort = sort;
-                    batches.push(entry, entries.directory, send);
+                    batches.push(entry, entries.directory, segment, send);
                 } else {
                     if entry.1.is_none() {
                         progress(DiscoveryProgress::BufferedImage);
                     }
+                    entries.segments.extend(segment);
                     entries.items.push(entry);
                 }
             };
@@ -316,7 +386,7 @@ impl OpenPaths {
         if batches.pending.is_some() {
             return Ok(None);
         }
-        if entries.directory && entries.items.is_empty() {
+        if (entries.directory || roots.is_some()) && entries.items.is_empty() {
             progress(DiscoveryProgress::EmptyFolder(sort));
         }
         let mut session = entries
@@ -346,16 +416,35 @@ impl Session {
         OpenPaths::new(path, Vec::new(), Depth::Shallow).open(&AtomicBool::new(false))
     }
 
+    #[cfg(test)]
     pub fn first_arrival(path: PathBuf, sort: Sort) -> Self {
+        Self::from_empty(path, sort, Roots::default()).unwrap()
+    }
+
+    pub fn from_empty(path: PathBuf, sort: Sort, roots: Roots) -> Option<Self> {
+        let segments: Vec<_> = roots
+            .iter()
+            .filter_map(|(&segment, root)| (path.parent() == Some(root)).then_some(segment))
+            .collect();
+        if !roots.is_empty() && segments.is_empty() {
+            return None;
+        }
+        let directory = roots.len() <= 1;
         let mut session = SelectionEntries {
-            items: vec![(path, None)],
-            directory: true,
+            items: (0..segments.len().max(1))
+                .map(|_| (path.clone(), None))
+                .collect(),
+            segments: if directory { Vec::new() } else { segments },
+            directory,
             sort,
         }
-        .into_session()
-        .unwrap();
-        session.enable_arrivals();
-        session
+        .into_session()?;
+        if roots.is_empty() {
+            session.enable_arrivals();
+        } else {
+            session.enable_roots(roots);
+        }
+        Some(session)
     }
 
     pub fn accepts_arrivals(&self) -> bool {
@@ -363,63 +452,154 @@ impl Session {
         // a different sort was requested. Its drop wakes the viewer.
         Arc::strong_count(&self.images) == 1
             && !self.keys_backlogged()
+            // A segmented insertion could move the selected item past the
+            // frozen Original prefix while the requested sort is pending.
+            && !(self.pending.is_some() && self.order.sort == Sort::Original && !self.segments.is_empty())
             && !(self.pending.is_some() && self.sort() == Sort::Shuffle)
     }
 
     // Called on the first streamed batch or on the worker for buffered input.
     pub fn enable_arrivals(&mut self) {
-        self.live_names = Some(
-            self.images
-                .iter()
-                .enumerate()
-                .filter_map(|(source, path)| {
-                    self.directory_error(source)
-                        .is_none()
-                        .then_some((path.file_name()?.to_owned(), source))
-                })
-                .collect(),
-        );
+        let root = self.images[0].parent().unwrap().to_owned();
+        self.enable_roots(Arc::new(BTreeMap::from([(0, root)])));
     }
 
-    pub fn live_index(&self, path: &Path) -> Option<usize> {
-        let source = self.live_names.as_ref()?.get(path.file_name()?)?;
-        self.position_of((self.session_id, *source))
+    pub fn enable_roots(&mut self, roots: Roots) {
+        let mut live = Live {
+            roots,
+            names: Default::default(),
+            fixed: Default::default(),
+        };
+        for (source, path) in self.images.iter().enumerate() {
+            if self.directory_error(source).is_none() {
+                live.add(
+                    self.segments.get(source).map_or(0, |key| key.0),
+                    path,
+                    source,
+                );
+            }
+        }
+        self.live = Some(live);
+        if self.pending.is_none() && matches!(self.sort(), Sort::Name | Sort::Newest | Sort::Oldest)
+        {
+            self.request_sort(self.sort());
+        }
     }
 
+    pub fn live_indices(&self, path: &Path) -> impl Iterator<Item = usize> + '_ {
+        self.live
+            .as_ref()
+            .map(|live| live.sources(path))
+            .into_iter()
+            .flatten()
+            .filter_map(|source| self.position_of((self.session_id, source)))
+    }
+
+    fn take_folder_source(&mut self, path: &Path) -> Option<usize> {
+        let live = self.live.as_mut()?;
+        live.segments(path)
+            .into_iter()
+            .find_map(|i| live.names.get_mut(&i)?.remove(path.file_name()?))
+    }
+
+    #[cfg(test)]
     pub fn arrive(&mut self, path: PathBuf) -> Arrival {
-        let names = self.live_names.as_mut().unwrap();
-        let name = path.file_name().unwrap();
-        if let Some(&source) = names.get(name) {
+        self.arrive_all(&path).pop().unwrap()
+    }
+
+    pub fn arrive_all(&mut self, path: &Path) -> Vec<Arrival> {
+        let live = self.live.as_ref().unwrap();
+        let segments = live.segments(path);
+        if segments.is_empty() {
+            return Vec::new();
+        }
+        let selected = self.current_occurrence();
+        let mut arrivals = Vec::new();
+        let mut present = HashSet::new();
+        for source in live.sources(path) {
+            present.insert(self.segments.get(source).map_or(0, |key| key.0));
             if matches!(self.sort(), Sort::Newest | Sort::Oldest) {
                 self.refresh_key(source);
             }
-            return Arrival {
+            arrivals.push(Arrival {
                 occurrence: (self.session_id, source),
                 added: false,
-            };
+            });
         }
-        let images = Arc::get_mut(&mut self.images).unwrap();
-        names.insert(name.to_owned(), images.len());
-        if self.pending.is_none() {
-            self.order.append_shuffled(images.len());
+        for segment in segments {
+            if present.contains(&segment) {
+                continue;
+            }
+            let images = Arc::get_mut(&mut self.images).unwrap();
+            let source = images.len();
+            self.live.as_mut().unwrap().add(segment, path, source);
+            if !self.segments.is_empty() {
+                self.segments.push(self.original.insert(segment, source));
+            }
+            if self.pending.is_none() {
+                self.order.append_shuffled(source);
+            }
+            images.push(path.to_owned());
+            arrivals.push(Arrival {
+                occurrence: (self.session_id, source),
+                added: true,
+            });
         }
-        images.push(path);
-        Arrival {
-            occurrence: (self.session_id, images.len() - 1),
-            added: true,
-        }
+        self.index = self.position_of(selected).unwrap();
+        arrivals
+    }
+
+    pub fn fixed_occurrences(&mut self, path: &Path) -> Vec<(u64, usize)> {
+        let sources = self
+            .live
+            .as_ref()
+            .and_then(|live| live.fixed.get(path))
+            .cloned()
+            .unwrap_or_default();
+        sources
+            .into_iter()
+            .map(|source| {
+                if matches!(self.sort(), Sort::Newest | Sort::Oldest) {
+                    self.refresh_key(source);
+                }
+                (self.session_id, source)
+            })
+            .collect()
+    }
+
+    pub fn can_pair(&self, from: &Path, to: &Path) -> bool {
+        from.parent() == to.parent()
+            || self
+                .live
+                .as_ref()
+                .is_some_and(|live| live.segments(from).len() == 1 && live.segments(to).len() == 1)
     }
 
     pub fn rename(&mut self, from: &Path, to: &Path) -> Option<((u64, usize), Option<Removal>)> {
         if from == to {
             return None;
         }
-        let source = self.live_names.as_mut()?.remove(from.file_name()?)?;
-        let displaced = self.remove(to);
-        self.live_names
-            .as_mut()
-            .unwrap()
-            .insert(to.file_name().unwrap().to_owned(), source);
+        let source = self.take_folder_source(from)?;
+        let live = self.live.as_mut()?;
+        let old = self.segments.get(source).map_or(0, |key| key.0);
+        let destination = if from.parent() == to.parent() {
+            old
+        } else {
+            live.segments(to)[0]
+        };
+        let displaced = live
+            .names
+            .get_mut(&destination)
+            .and_then(|names| names.remove(to.file_name()?));
+        live.add(destination, to, source);
+        let displaced = displaced.map(|id| self.remove_source(to, id));
+        if old != destination {
+            let selected = self.current_occurrence();
+            self.segments[source] =
+                self.original
+                    .transfer(self.segments[source], destination, source);
+            self.index = self.position_of(selected).unwrap();
+        }
         Arc::get_mut(&mut self.images).unwrap()[source] = to.to_owned();
         if let Some(rotation) = self.rotations.remove(from) {
             self.rotations.insert(to.to_owned(), rotation);
@@ -429,7 +609,11 @@ impl Session {
     }
 
     pub fn remove(&mut self, path: &Path) -> Option<Removal> {
-        let source = self.live_names.as_mut()?.remove(path.file_name()?)?;
+        let source = self.take_folder_source(path)?;
+        Some(self.remove_source(path, source))
+    }
+
+    fn remove_source(&mut self, path: &Path, source: usize) -> Removal {
         let occurrence = (self.session_id, source);
         let position = self.position_of(occurrence);
         let current = position == Some(self.index);
@@ -448,22 +632,29 @@ impl Session {
             }
             self.occurrence(next)
         });
-        Some(Removal {
+        Removal {
             occurrence,
             current,
             neighbor,
-        })
+        }
     }
 
     pub fn append(&mut self, entries: SelectionEntries) {
         let images = Arc::get_mut(&mut self.images).expect("no sort during discovery");
+        for segment in entries.segments {
+            self.segments
+                .push(self.original.insert(segment, self.segments.len()));
+        }
         images.reserve(entries.items.len());
         for (path, error) in entries.items {
-            if let Some(names) = &mut self.live_names
+            if let Some(live) = &mut self.live
                 && error.is_none()
-                && let Some(name) = path.file_name()
             {
-                names.insert(name.to_owned(), images.len());
+                live.add(
+                    self.segments.get(images.len()).map_or(0, |key| key.0),
+                    &path,
+                    images.len(),
+                );
             }
             if let Some(error) = error {
                 self.unreadable_directories.push((images.len(), error));
@@ -541,7 +732,9 @@ impl Session {
         let session_id = NEXT_ORDER.fetch_add(1, Ordering::Relaxed);
         Self {
             images: Arc::new(vec![path]),
-            live_names: None,
+            original: Default::default(),
+            live: None,
+            segments: Vec::new(),
             removed: Default::default(),
             order: Order::default(),
             directory: false,
@@ -1301,6 +1494,62 @@ mod sort_tests {
     use super::*;
     use crate::test_ui::TestContext;
     use pureviewer::discovery::Sort;
+
+    #[test]
+    fn late_folder_ties_keep_argument_order_across_global_sorts_and_shuffle() {
+        use std::time::{Duration, Instant, UNIX_EPOCH};
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first");
+        let second = dir.path().join("second");
+        std::fs::create_dir(&first).unwrap();
+        std::fs::create_dir(&second).unwrap();
+        let a = first.join("same.png");
+        let b = second.join("same.png");
+        std::fs::write(&b, []).unwrap();
+        std::fs::File::open(&b)
+            .unwrap()
+            .set_modified(UNIX_EPOCH)
+            .unwrap();
+        for sort in [Sort::Name, Sort::Newest, Sort::Oldest] {
+            let paths = OpenPaths::new(
+                first.clone(),
+                vec![second.clone(), first.clone(), a.clone()],
+                Depth::Shallow,
+            )
+            .sorted(Some(sort));
+            let mut roots = None;
+            let mut s = paths
+                .discover(&Default::default(), None, None, |progress| {
+                    if let DiscoveryProgress::Watch(folders) = progress {
+                        roots = Some(folders);
+                    }
+                })
+                .unwrap()
+                .unwrap();
+            s.enable_roots(roots.unwrap());
+            let selected = s.current_occurrence();
+            s.arrive_all(&a);
+            s.arrive_all(&a);
+            let ctx = egui::Context::default();
+            let workers = SortWorkers::new(|_| Some(UNIX_EPOCH));
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while s.len() != 4 {
+                s.update_sort(&ctx, false, &workers);
+                assert!(Instant::now() < deadline, "stalled {sort:?} image view");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let ids = |s: &Session| (0..s.len()).map(|i| s.occurrence(i).1).collect::<Vec<_>>();
+            assert_eq!(ids(&s), [2, 0, 3, 1]);
+            assert_eq!(s.current_occurrence(), selected);
+            settle(&mut s, Sort::Shuffle);
+            let before = ids(&s);
+            s.arrive_all(&second.join("extra.png"));
+            assert_eq!(&ids(&s)[..4], &before);
+            settle(&mut s, Sort::Original);
+            assert_eq!(ids(&s), [2, 0, 4, 3, 1]);
+            assert_eq!(s.current_occurrence(), selected);
+        }
+    }
     #[test]
     fn global_name_order_is_natural_stable_and_restores_the_selected_duplicate() {
         let paths = ["z/2.png", "b/10.png", "a/2.png", "z/2.png"].map(PathBuf::from);
@@ -1515,6 +1764,7 @@ mod sort_tests {
             items: vec![("missing.png".into(), None), ("early.png".into(), None)],
             directory: true,
             sort: Sort::Newest,
+            ..Default::default()
         }
         .into_session()
         .unwrap();

@@ -1,7 +1,7 @@
 use crate::watch::{Change, Watch, WatchWorkers};
 use crate::{
     loading::LoadError,
-    session::{DiscoveryProgress, OpenPaths, SelectionBatch, Session},
+    session::{DiscoveryProgress, OpenPaths, Roots, SelectionBatch, Session},
 };
 use eframe::egui;
 use pureviewer::discovery::Sort;
@@ -26,7 +26,7 @@ pub struct Update {
 
 enum Message {
     Folder,
-    Watch(Watch),
+    Watch(Watch, Roots),
     EmptyFolder(Sort),
     Batch(SelectionBatch),
     Done(Result<Option<Box<Session>>, LoadError>),
@@ -52,6 +52,7 @@ pub enum FileUpdate {
 
 struct Arrivals {
     watch: Watch,
+    roots: Roots,
     waiting: std::collections::VecDeque<Change>,
     empty: Option<Sort>,
 }
@@ -102,7 +103,6 @@ impl Opening {
         let worker_cancelled = Arc::clone(&cancelled);
         let repaint = crate::window::Repaint::current(ctx);
         let watch_workers = self.watch_workers.clone();
-        let watch_root = paths.single_shallow_path().then(|| first.clone());
         let watch_repaint = crate::window::Repaint::current(ctx);
         let store = self.store.clone();
         let buffered_images = self.buffered_images.clone();
@@ -112,24 +112,23 @@ impl Opening {
                     repaint.request();
                 }
             };
-            let mut watching = false;
+            let mut watching = None;
             let mut watch_repaint = Some(watch_repaint);
             let mut opened = paths.discover(
                 &worker_cancelled,
                 store.as_ref(),
                 Some(&mut |batch| send(Message::Batch(batch))),
                 |progress| match progress {
-                    DiscoveryProgress::Folder => {
-                        send(Message::Folder);
-                        if let Some(root) = &watch_root
-                            && let Some(watch) = watch_workers.start(
-                                std::slice::from_ref(root),
-                                watch_repaint.take().unwrap(),
-                                &worker_cancelled,
-                            )
-                        {
-                            watching = true;
-                            send(Message::Watch(watch));
+                    DiscoveryProgress::Folder => send(Message::Folder),
+                    DiscoveryProgress::Watch(roots) => {
+                        let paths = roots.values().cloned().collect::<Vec<_>>();
+                        if let Some(watch) = watch_workers.start(
+                            &paths,
+                            watch_repaint.take().unwrap(),
+                            &worker_cancelled,
+                        ) {
+                            watching = Some(roots.clone());
+                            send(Message::Watch(watch, roots));
                         }
                     }
                     DiscoveryProgress::EmptyFolder(sort) => send(Message::EmptyFolder(sort)),
@@ -138,8 +137,10 @@ impl Opening {
                     }
                 },
             );
-            if watching && let Ok(Some(session)) = &mut opened {
-                session.enable_arrivals();
+            if let Some(roots) = watching
+                && let Ok(Some(session)) = &mut opened
+            {
+                session.enable_roots(roots);
             }
             send(Message::Done(opened.map(|s| s.map(Box::new))));
         });
@@ -169,10 +170,14 @@ impl Opening {
             while received < limit && started.elapsed() < std::time::Duration::from_millis(1) {
                 match discovery.result.try_recv() {
                     Ok(Message::Folder) => update.folder |= !cancelled,
-                    Ok(Message::Watch(watch)) => {
+                    Ok(Message::Watch(watch, roots)) => {
                         if !cancelled {
+                            if let Ok(Some(current)) = session {
+                                current.enable_roots(roots.clone());
+                            }
                             self.arrivals = Some(Arrivals {
                                 watch,
+                                roots,
                                 waiting: Default::default(),
                                 empty: None,
                             });
@@ -191,10 +196,10 @@ impl Opening {
                                 current.append(entries);
                             } else {
                                 *current = entries.into_session();
-                                if self.arrivals.is_some()
+                                if let Some(arrivals) = &self.arrivals
                                     && let Some(first) = current
                                 {
-                                    first.enable_arrivals();
+                                    first.enable_roots(arrivals.roots.clone());
                                 }
                             }
                             update.appended = true;
@@ -243,6 +248,7 @@ impl Opening {
         let (watch, send) = Watch::synthetic();
         self.arrivals = Some(Arrivals {
             watch,
+            roots: Default::default(),
             waiting: Default::default(),
             empty: None,
         });
@@ -305,12 +311,26 @@ impl Opening {
             else {
                 return appended;
             };
+            // Repeated arguments on either side leave no unique mapping
+            // across folders. Retire the old copies and admit the new ones.
+            let path = match path {
+                Change::Rename { from, to } if matches!(session, Ok(Some(s)) if !s.can_pair(&from, &to)) =>
+                {
+                    arrivals.waiting.push_front(Change::Upsert(to));
+                    Change::Remove(from)
+                }
+                other => other,
+            };
             let path = match path {
                 Change::Remove(path) => {
-                    if let Ok(Some(current)) = session
-                        && let Some(removal) = current.remove(&path)
-                    {
-                        received(FileUpdate::Removed(removal), &path, current);
+                    if let Ok(Some(current)) = session {
+                        for id in current.fixed_occurrences(&path) {
+                            received(FileUpdate::Present(id), &path, current);
+                        }
+                        while let Some(removal) = current.remove(&path) {
+                            received(FileUpdate::Removed(removal), &path, current);
+                            appended = true;
+                        }
                         if current.len() == 0 {
                             arrivals.empty = Some(current.sort());
                             *session = Err(LoadError::new(
@@ -318,20 +338,21 @@ impl Opening {
                                 "No supported images in directory",
                             ));
                         }
-                        appended = true;
                     }
                     continue;
                 }
                 Change::Rename { from, to } => {
-                    if let Ok(Some(current)) = session
-                        && let Some((id, displaced)) = current.rename(&from, &to)
-                    {
-                        if let Some(removal) = displaced {
-                            received(FileUpdate::Removed(removal), &to, current);
+                    if let Ok(Some(current)) = session {
+                        for id in current.fixed_occurrences(&from) {
+                            received(FileUpdate::Present(id), &from, current);
                         }
-                        received(FileUpdate::Present(id), &from, current);
-                        appended = true;
-                        continue;
+                        while let Some((id, displaced)) = current.rename(&from, &to) {
+                            if let Some(removal) = displaced {
+                                received(FileUpdate::Removed(removal), &to, current);
+                            }
+                            received(FileUpdate::Present(id), &from, current);
+                            appended = true;
+                        }
                     }
                     // If the source was a temporary file or discovery only
                     // saw the destination, update that name exactly once.
@@ -339,19 +360,22 @@ impl Opening {
                 }
                 Change::Upsert(to) => to,
             };
-            if let Some(sort) = arrivals.empty.take() {
-                let first = Session::first_arrival(path, sort);
-                received(
-                    FileUpdate::Present(first.current_occurrence()),
-                    first.current(),
-                    &first,
-                );
+            if let Some(sort) = arrivals.empty {
+                let Some(first) = Session::from_empty(path.clone(), sort, arrivals.roots.clone())
+                else {
+                    continue;
+                };
+                arrivals.empty = None;
+                for index in 0..first.len() {
+                    received(FileUpdate::Present(first.occurrence(index)), &path, &first);
+                }
                 *session = Ok(Some(first));
                 appended = true;
             } else if let Ok(Some(current)) = session {
-                let arrival = current.arrive(path.clone());
-                received(FileUpdate::Present(arrival.occurrence), &path, current);
-                appended |= arrival.added;
+                for arrival in current.arrive_all(&path) {
+                    received(FileUpdate::Present(arrival.occurrence), &path, current);
+                    appended |= arrival.added;
+                }
             }
         }
         ctx.request_repaint();
@@ -383,6 +407,128 @@ mod tests {
     use std::time::Duration;
 
     #[test]
+    fn pending_empty_roots_keep_repeated_inputs_after_the_last_image_is_removed() {
+        let ctx = egui::Context::default();
+        let mut opening = Opening {
+            started_at: Some(Instant::now()),
+            ..Default::default()
+        };
+        let changes = opening.synthetic_arrivals();
+        let arrivals = opening.arrivals.as_mut().unwrap();
+        arrivals.roots = Arc::new([(0, "a".into()), (1, "b".into()), (2, "a".into())].into());
+        arrivals.empty = Some(Sort::Original);
+        let mut session = Ok(None);
+        changes.send("a/one.png".into()).unwrap();
+        changes.send("a/one.png".into()).unwrap();
+        let apply = |opening: &mut Opening, session: &mut _| {
+            opening.receive_arrivals(&ctx, session, false, |_, _, _| {})
+        };
+        assert!(!apply(&mut opening, &mut session));
+        opening.started_at = None;
+        assert!(apply(&mut opening, &mut session));
+        assert_eq!(session.as_ref().unwrap().as_ref().unwrap().len(), 2);
+        changes.send(Change::Remove("a/one.png".into())).unwrap();
+        assert!(apply(&mut opening, &mut session));
+        assert!(session.is_err());
+        changes.send("b/two.png".into()).unwrap();
+        changes.send("a/three.png".into()).unwrap();
+        assert!(apply(&mut opening, &mut session));
+        let s = session.unwrap().unwrap();
+        let paths = (0..s.len())
+            .map(|i| s.image(i).to_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(paths, ["a/three.png", "b/two.png", "a/three.png"]);
+        assert_eq!(s.index(), 1);
+    }
+
+    #[test]
+    fn paired_moves_keep_the_open_occurrence_and_leave_file_arguments_in_place() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        std::fs::create_dir(&a).unwrap();
+        std::fs::create_dir(&b).unwrap();
+        let from = a.join("old.png");
+        let to = b.join("new.png");
+        let other = b.join("other.png");
+        std::fs::write(&from, []).unwrap();
+        std::fs::write(&other, []).unwrap();
+        let paths = OpenPaths::new(
+            a.clone(),
+            vec![from.clone(), b.clone()],
+            pureviewer::discovery::Depth::Shallow,
+        );
+        let mut current = paths.open(&AtomicBool::new(false)).unwrap();
+        current.enable_roots(Arc::new([(0, a), (2, b)].into()));
+        let selected = current.current_occurrence();
+        let fixed = current.occurrence(1);
+        let mut session = Ok(Some(current));
+        let mut opening = Opening::default();
+        let changes = opening.synthetic_arrivals();
+        changes
+            .send(Change::Rename {
+                from: from.clone(),
+                to: to.clone(),
+            })
+            .unwrap();
+        let mut invalidated = false;
+        opening.receive_arrivals(&ctx, &mut session, false, |update, path, _| {
+            invalidated |= matches!(update, FileUpdate::Present(id) if id == fixed) && path == from;
+        });
+        let s = session.unwrap().unwrap();
+        assert_eq!(s.current_occurrence(), selected);
+        assert_eq!(s.current(), to);
+        assert_eq!(s.index(), 2);
+        assert_eq!(s.image(0), from);
+        assert_eq!(s.image(1), other);
+        assert!(invalidated);
+    }
+
+    #[test]
+    fn removal_affects_every_folder_copy_but_keeps_explicit_inputs_and_other_roots() {
+        let dir = tempfile::tempdir().unwrap();
+        let a = dir.path().join("a");
+        let b = dir.path().join("b");
+        for root in [&a, &b] {
+            std::fs::create_dir(root).unwrap();
+            std::fs::write(root.join("same.png"), []).unwrap();
+        }
+        let file = a.join("same.png");
+        let paths = OpenPaths::new(
+            a.clone(),
+            vec![file.clone(), b.clone(), a, file.clone()],
+            pureviewer::discovery::Depth::Shallow,
+        );
+        let mut roots = None;
+        let mut current = paths
+            .discover(&AtomicBool::new(false), None, None, |progress| {
+                if let DiscoveryProgress::Watch(folders) = progress {
+                    roots = Some(folders);
+                }
+            })
+            .unwrap()
+            .unwrap();
+        current.enable_roots(roots.unwrap());
+        current.select(4);
+        let selected = current.current_occurrence();
+        let mut session = Ok(Some(current));
+        let mut opening = Opening::default();
+        let send = opening.synthetic_arrivals();
+        for _ in 0..2 {
+            send.send(Change::Remove(file.clone())).unwrap();
+        }
+        opening.receive_arrivals(&egui::Context::default(), &mut session, false, |_, _, _| {});
+        let current = session.unwrap().unwrap();
+        assert_eq!(current.len(), 3);
+        assert_eq!(current.current_occurrence(), selected);
+        assert_eq!(current.index(), 2);
+        assert_eq!(current.image(0), file);
+        assert_eq!(current.image(1), b.join("same.png"));
+        assert_eq!(current.image(2), file);
+    }
+
+    #[test]
     fn shuffle_reports_each_image_before_releasing_the_grid() {
         use pureviewer::discovery::{Depth, Sort};
         let root = tempfile::tempdir().unwrap();
@@ -401,7 +547,15 @@ mod tests {
             .unwrap()
             .unwrap();
         use DiscoveryProgress::{BufferedImage, Folder};
-        assert_eq!(updates, [Folder, BufferedImage, BufferedImage]);
+        assert!(matches!(
+            updates.as_slice(),
+            [
+                Folder,
+                DiscoveryProgress::Watch(_),
+                BufferedImage,
+                BufferedImage
+            ]
+        ));
         assert_eq!(session.len(), 2);
         assert_eq!(session.sort(), Sort::Shuffle);
     }
@@ -459,7 +613,9 @@ mod tests {
         };
         let mut session = Ok(None);
         let (watch, arrivals) = Watch::synthetic();
-        stalled.send(Message::Watch(watch)).unwrap();
+        stalled
+            .send(Message::Watch(watch, Default::default()))
+            .unwrap();
         opening.update(&ctx, &mut session);
         arrivals.send("queued.png".into()).unwrap();
         let latest = OpenPaths::new(
@@ -487,7 +643,9 @@ mod tests {
         // A watch that only finishes registration after the replacement
         // belongs to the superseded discovery as well.
         let (late_watch, late_arrivals) = Watch::synthetic();
-        stalled.send(Message::Watch(late_watch)).unwrap();
+        stalled
+            .send(Message::Watch(late_watch, Default::default()))
+            .unwrap();
         stalled
             .send(Message::Done(Ok(Some(Box::new(Session::single_file(
                 "stale.png".into(),

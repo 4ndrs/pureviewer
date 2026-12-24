@@ -450,11 +450,32 @@ fn replacing_a_folder_discards_deferred_menu_targets_and_queued_renames() {
 }
 
 #[test]
+fn inserting_a_folder_segment_above_the_viewport_keeps_the_highlight_on_screen() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().to_owned();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let mut session = OpenPaths::new(root.clone(), vec!["a.png".into(), "b.png".into()], Depth::Shallow)
+        .open(&Default::default()).unwrap();
+    session.enable_roots(std::sync::Arc::new([(0, root.clone())].into()));
+    v.session = Ok(Some(session));
+    v.gallery.visible = true;
+    let changes = v.opening.synthetic_arrivals();
+    let size = egui::Vec2::splat(256.);
+    draw_at(&ctx, &mut v, &[Key::End], size);
+    changes.send(root.join("new.png").into()).unwrap();
+    let frame = draw_at(&ctx, &mut v, &[], size);
+    assert_eq!(v.session.unwrap().unwrap().index(), 2);
+    assert!(frame.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.stroke.color == egui::Color32::LIGHT_GRAY && s.clip_rect.contains_rect(r.rect))));
+}
+
+#[test]
 fn a_removed_cell_cannot_be_activated_by_releasing_an_old_press() {
     let path = PathBuf::from("tests/images/red.png");
     let ctx = egui::Context::default();
     let (mut v, send) = watched_gallery(&ctx, path.clone());
-    send.send("another.png".into()).unwrap();
+    send.send("tests/images/another.png".into()).unwrap();
     wait_for(&ctx, &mut v, 2);
     let pointer = |v: &mut Viewer, pressed| {
         ctx.test_ui(
@@ -477,7 +498,7 @@ fn a_removed_cell_cannot_be_activated_by_releasing_an_old_press() {
     wait_for(&ctx, &mut v, 1);
     assert_eq!(
         v.session.unwrap().unwrap().current(),
-        std::path::Path::new("another.png")
+        std::path::Path::new("tests/images/another.png")
     );
 }
 

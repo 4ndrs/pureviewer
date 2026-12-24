@@ -708,10 +708,10 @@ impl Viewer {
                     self.copy.invalidate(path);
                     match update {
                         opening::FileUpdate::Deferred { gone } => {
-                            if self.gallery.visible
-                                && let Some(index) = session.live_index(path)
-                            {
-                                self.gallery.hold_cell(index, gone);
+                            if self.gallery.visible {
+                                for index in session.live_indices(path) {
+                                    self.gallery.hold_cell(index, gone);
+                                }
                             }
                         }
                         opening::FileUpdate::Present(occurrence) => {

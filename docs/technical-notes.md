@@ -448,13 +448,19 @@ use local file URIs and keep the 64 KiB transfer limit.
 
 ### Folder notifications
 
-For one non-recursive directory, the discovery worker registers a native
-`notify` watch before enumeration. It watches direct children, including
-when the folder starts empty. The viewer processes queued names after
-the walk, matching exact basenames against the session to avoid duplicate
-cells. A worker checks the affected paths and compares the root’s device
-and inode with the original directory before reporting a change. If the
-root is unreachable or replaced, the viewer keeps the previous collection.
+For a shallow directory or selection, the discovery worker registers
+non-recursive native `notify` watches before enumerating the directories.
+The roots in a session share a native watcher and its delivery workers.
+Repeated roots and aliases with the same canonical directory share a
+registration. Folder changes apply to the occurrences contributed by
+that folder. Explicit file arguments have their own occurrences.
+
+The viewer processes queued names after discovery and matches them
+within their originating roots. The worker compares each affected
+root’s device and inode with the original directory before reporting a
+change. An unavailable registration leaves discovery usable, and a
+detached or replaced root retains its previous entries while reachable
+roots can continue receiving changes.
 
 A paired move can preserve the occurrence if the source is gone and the
 destination qualifies. Separate notifications, including the usual
@@ -470,8 +476,8 @@ paths into the previous order. A later save refreshes just the affected
 modification time. Stale results cannot undo a newer change. Removing a
 file releases its path and leaves an empty slot so other occurrences
 keep their identity. Slot and order storage can grow with the number
-of distinct arrivals during a long session. Emptying or reopening the
-folder releases that history.
+of distinct arrivals during a long session. Reopening the
+collection releases that history.
 
 A close after writing or a paired move destination can trigger an
 immediate check. Other writes normally wait for 200 ms of quiet per path,
@@ -479,21 +485,22 @@ with a one-second limit on deferral. Incomplete files and failed visible
 thumbnails or open images get up to four retries with increasing delays.
 Offscreen images still wait for a visible cell before thumbnail decoding.
 
-Closing a window or replacing its folder drops the receiver and releases
-the native watch in the background, independently of any blocked file
-read. Each window has two watch slots. A slot stays occupied until both
-the native watch and outstanding file checks finish. If both slots are
-busy, the next folder opens without automatic updates. Reopen it once
-the stalled operations finish to restore notifications.
+Closing a window or replacing its session drops the receiver and
+releases native registrations in the background, independently of any
+blocked file read. Each window has two watch slots shared by active and
+retiring sessions. Each watched session uses one slot across its roots.
+A slot stays occupied until both native teardown and outstanding file
+checks finish. If both slots are busy, a newly opened collection
+browses as a snapshot. Reopen it once the stalled operations finish.
 
 The watcher can queue 1,024 paths for checking and 256 ready changes for
-delivery. The viewer can hold another 256 changes during input or while
-a sort catches up. At capacity, fresh names take priority over retries. Detected
-event loss prints a warning once per watch. An unavailable watch leaves
-ordinary discovery and browsing usable. PureViewer does not poll the
-directory. Filesystems can silently omit notifications, especially for
-writes from another client on a network share. Reopen the folder to
-reconcile missed arrivals, replacements, renames or removals.
+delivery across its roots. The viewer can hold another 256 changes
+during input or while a sort catches up. At capacity, fresh names take
+priority over retries. Detected event loss prints a warning once per
+watch. Live updates depend on native filesystem notifications, which
+can silently omit changes, especially writes from another client on a
+network share. Reopen the directory or selection to reconcile missed
+arrivals, replacements, renames or removals.
 
 ## Window transparency
 

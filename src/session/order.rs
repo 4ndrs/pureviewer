@@ -46,7 +46,7 @@ impl SortWorkers {
         images: &Arc<Vec<PathBuf>>,
         pending: &mut Pending,
         discovering: bool,
-        watched: bool,
+        removed: &Gaps,
     ) {
         const LIMIT: usize = 2;
         if self
@@ -77,21 +77,15 @@ impl SortWorkers {
                 revision: 0,
             });
             std::thread::spawn(move || {
-                progressive(sort, &cancelled, read.as_ref(), input, &slot, watched);
+                progressive(sort, &cancelled, read.as_ref(), input, &slot);
             });
         } else {
             let images = images.clone();
+            let removed = removed.0.clone();
             std::thread::spawn(move || {
                 if let Some(mut order) = Order::build_with(&images, sort, &cancelled, read.as_ref())
                 {
-                    if watched {
-                        order.hide_removed(
-                            images
-                                .iter()
-                                .enumerate()
-                                .filter_map(|(i, path)| path.as_os_str().is_empty().then_some(i)),
-                        );
-                    }
+                    order.hide_removed(removed.into_iter());
                     slot.publish(order);
                 }
             });
@@ -164,9 +158,123 @@ impl Gaps {
     }
 }
 
+// Initial sources are consecutive within each argument. Track just the
+// boundaries and any later runs, so inserting into an earlier folder
+// never renumbers occurrences or copies the entire collection.
+#[derive(Clone, Copy)]
+struct Run {
+    segment: usize,
+    sequence: usize,
+    start: usize,
+    first: usize,
+    len: usize,
+}
+
+#[derive(Default)]
+pub(super) struct Original {
+    runs: Vec<Run>,
+    hidden: Gaps,
+    next: usize,
+}
+
+impl Original {
+    pub fn insert(&mut self, segment: usize, source: usize) -> (usize, usize) {
+        let sequence = self.next;
+        self.next += 1;
+        let at = self.runs.partition_point(|run| run.segment <= segment);
+        let start = if at == 0 {
+            0
+        } else {
+            let last = &self.runs[at - 1];
+            last.start + last.len
+        };
+        for later in &mut self.runs[at..] {
+            later.start += 1;
+        }
+        let shifted = self.hidden.before(start);
+        for gap in &mut self.hidden.0[shifted..] {
+            *gap += 1;
+        }
+        if at > 0
+            && let Some(last) = self.runs.get_mut(at - 1)
+            && last.segment == segment
+            && last.first + last.len == source
+            && last.sequence + last.len == sequence
+        {
+            last.len += 1;
+        } else {
+            self.runs.insert(
+                at,
+                Run {
+                    segment,
+                    sequence,
+                    start,
+                    first: source,
+                    len: 1,
+                },
+            );
+        }
+        (segment, sequence)
+    }
+
+    // A confirmed move between two unambiguous roots keeps its occurrence
+    // but enters the destination as a new arrival, including for sort ties.
+    pub fn transfer(
+        &mut self,
+        key: (usize, usize),
+        destination: usize,
+        source: usize,
+    ) -> (usize, usize) {
+        let raw = self.position(key);
+        let at = self.runs.partition_point(|run| run.start <= raw) - 1;
+        let run = self.runs.remove(at);
+        let left = raw - run.start;
+        for later in &mut self.runs[at..] {
+            later.start -= 1;
+        }
+        let shifted = self.hidden.before(raw);
+        for gap in &mut self.hidden.0[shifted..] {
+            *gap -= 1;
+        }
+        if left + 1 < run.len {
+            self.runs.insert(
+                at,
+                Run {
+                    start: raw,
+                    first: source + 1,
+                    sequence: key.1 + 1,
+                    len: run.len - left - 1,
+                    ..run
+                },
+            );
+        }
+        if left > 0 {
+            self.runs.insert(at, Run { len: left, ..run });
+        }
+        self.insert(destination, source)
+    }
+
+    fn source(&self, raw: usize) -> usize {
+        let end = self.runs.partition_point(|run| run.start <= raw);
+        let run = &self.runs[end - 1];
+        run.first + (raw - run.start)
+    }
+
+    fn position(&self, key: (usize, usize)) -> usize {
+        let end = self
+            .runs
+            .partition_point(|run| (run.segment, run.sequence) <= key);
+        let run = &self.runs[end - 1];
+        run.start + (key.1 - run.sequence)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Order {
     pub sort: Sort,
+    // Buffered image launches can seed the live worker without statting
+    // every initial file again. Changes clear just their own cached time.
+    initial_times: Vec<Option<Result<SystemTime, ()>>>,
     // These are inverse permutations. Both stay empty in source order.
     sources: Vec<usize>,
     positions: Vec<usize>,
@@ -259,7 +367,9 @@ impl Order {
                 times.push(read(path).ok_or(()));
             }
         }
-        Self::extend(sort, &[], Vec::new(), images, &times, cancelled)
+        let mut order = Self::extend(sort, &[], Vec::new(), images, &times, &[], cancelled)?;
+        order.initial_times = times.into_iter().map(Some).collect();
+        Some(order)
     }
 
     fn extend(
@@ -268,6 +378,7 @@ impl Order {
         mut sources: Vec<usize>,
         images: &[PathBuf],
         times: &[Result<SystemTime, ()>],
+        segments: &[(usize, usize)],
         cancelled: &AtomicBool,
     ) -> Option<Self> {
         let count = images.len().max(times.len());
@@ -284,6 +395,7 @@ impl Order {
                     Sort::Name => compare_names(&images[a], &images[b]),
                     _ => unreachable!(),
                 }
+                .then_with(|| segments.get(a).cmp(&segments.get(b)))
                 .then_with(|| a.cmp(&b))
             };
             stable_sort(&mut sources, &mut positions, cancelled, &compare)?;
@@ -301,6 +413,7 @@ impl Order {
         }
         Some(Self {
             sort,
+            initial_times: Vec::new(),
             sources,
             positions,
             hidden: Default::default(),
@@ -325,10 +438,17 @@ impl Order {
 
 // Only the worker owns the sort keys. Send a bounded prefix of new paths each
 // frame so the source vector remains appendable during discovery.
+struct Entry {
+    path: PathBuf,
+    segment: (usize, usize),
+    deleted: bool,
+    time: Option<Result<SystemTime, ()>>,
+}
+
 #[derive(Default)]
 struct Batch {
-    paths: Vec<PathBuf>,
-    changed: Vec<(usize, PathBuf)>,
+    paths: Vec<Entry>,
+    changed: Vec<(usize, Entry)>,
     revision: u64,
 }
 
@@ -341,19 +461,27 @@ struct Feed {
 }
 
 impl Feed {
-    fn push(&mut self, images: &[PathBuf]) {
+    fn push(
+        &mut self,
+        images: &[PathBuf],
+        segments: &[(usize, usize)],
+        removed: &Gaps,
+        order: &Order,
+    ) {
         if self.sent == images.len() && self.changed.is_empty() {
             return;
         }
         let batch = self.waiting.take().unwrap_or_else(|| {
             let end = images.len().min(self.sent + super::SORTED_PATHS_PER_FRAME);
+            let entry = |i: usize| Entry {
+                path: images[i].clone(),
+                segment: segments.get(i).copied().unwrap_or_default(),
+                deleted: removed.0.binary_search(&i).is_ok(),
+                time: order.initial_times.get(i).copied().flatten(),
+            };
             Batch {
-                paths: images[self.sent..end].to_vec(),
-                changed: self
-                    .changed
-                    .iter()
-                    .map(|&i| (i, images[i].clone()))
-                    .collect(),
+                paths: (self.sent..end).map(entry).collect(),
+                changed: self.changed.iter().map(|&i| (i, entry(i))).collect(),
                 revision: self.revision,
             }
         });
@@ -375,18 +503,16 @@ fn progressive(
     read: &Modified,
     input: mpsc::Receiver<Batch>,
     slot: &SortSlot,
-    watched: bool,
 ) -> Option<()> {
     // Double the prefix on fast sources, flush sparse arrivals even when a
     // producer pauses before EOF, and never wait for the next path to repaint.
     const INTERVAL: Duration = Duration::from_millis(100);
     let mut names = Vec::new();
+    let mut segments = Vec::new();
     let mut times = Vec::new();
     let mut previous = Vec::new();
     let mut changed = BTreeSet::new();
     let mut revision = 0;
-    // Empty slots are permanent only in a live directory. An explicitly
-    // supplied empty path is an ordinary error occurrence in selections.
     let mut removed = Vec::new();
     let mut last = Instant::now();
     loop {
@@ -402,11 +528,20 @@ fn progressive(
             slot.repaint.request();
             revision = batch.revision;
         }
-        for (source, path) in batch.changed {
+        for (
+            source,
+            Entry {
+                path,
+                segment,
+                deleted,
+                time,
+            },
+        ) in batch.changed
+        {
             if cancelled.load(Ordering::Relaxed) {
                 return None;
             }
-            let deleted = watched && path.as_os_str().is_empty();
+            segments[source] = segment;
             if deleted {
                 removed.push(source);
             }
@@ -416,7 +551,7 @@ fn progressive(
                 times[source] = if deleted {
                     Err(())
                 } else {
-                    read(&path).ok_or(())
+                    time.unwrap_or_else(|| read(&path).ok_or(()))
                 };
             }
             if source < previous.len() {
@@ -426,11 +561,17 @@ fn progressive(
         let mut paths = batch.paths.into_iter();
         loop {
             let next = paths.next();
-            if let Some(path) = next {
+            if let Some(Entry {
+                path,
+                segment,
+                deleted,
+                time,
+            }) = next
+            {
                 if cancelled.load(Ordering::Relaxed) {
                     return None;
                 }
-                let deleted = watched && path.as_os_str().is_empty();
+                segments.push(segment);
                 if deleted {
                     removed.push(names.len().max(times.len()));
                 }
@@ -440,7 +581,7 @@ fn progressive(
                     times.push(if deleted {
                         Err(())
                     } else {
-                        read(&path).ok_or(())
+                        time.unwrap_or_else(|| read(&path).ok_or(()))
                     });
                 }
             }
@@ -454,7 +595,9 @@ fn progressive(
                     previous.retain(|source| !changed.contains(source));
                 }
                 let updates = std::mem::take(&mut changed).into_iter().collect();
-                let mut order = Order::extend(sort, &previous, updates, &names, &times, cancelled)?;
+                let mut order = Order::extend(
+                    sort, &previous, updates, &names, &times, &segments, cancelled,
+                )?;
                 order.revision = revision;
                 order.hide_removed(removed.iter().copied());
                 previous.clone_from(&order.sources);
@@ -507,6 +650,9 @@ impl Session {
     }
 
     pub(super) fn refresh_key(&mut self, source: usize) {
+        if let Some(time) = self.order.initial_times.get_mut(source) {
+            *time = None;
+        }
         if let Some(feed) = self
             .pending
             .as_mut()
@@ -520,7 +666,9 @@ impl Session {
     }
 
     fn gaps(&self) -> &Gaps {
-        if self.order.sort == Sort::Original {
+        if self.order.sort == Sort::Original && !self.segments.is_empty() {
+            &self.original.hidden
+        } else if self.order.sort == Sort::Original {
             &self.removed
         } else {
             &self.order.hidden
@@ -529,7 +677,11 @@ impl Session {
 
     pub(super) fn source(&self, index: usize) -> usize {
         let raw = self.gaps().expand(index);
-        self.order.sources.get(raw).copied().unwrap_or(raw)
+        if self.order.sort == Sort::Original && !self.segments.is_empty() {
+            self.original.source(raw)
+        } else {
+            self.order.sources.get(raw).copied().unwrap_or(raw)
+        }
     }
 
     pub fn position_of(&self, (session, source): (u64, usize)) -> Option<usize> {
@@ -539,12 +691,19 @@ impl Session {
         {
             return None;
         }
-        let raw = self.order.positions.get(source).copied().unwrap_or(source);
+        let raw = if self.order.sort == Sort::Original && !self.segments.is_empty() {
+            self.original.position(self.segments[source])
+        } else {
+            self.order.positions.get(source).copied().unwrap_or(source)
+        };
         Some(raw - self.gaps().before(raw))
     }
 
     pub(super) fn hide(&mut self, source: usize) {
         self.removed.insert(source);
+        if let Some(&segment) = self.segments.get(source) {
+            self.original.hidden.insert(self.original.position(segment));
+        }
         if let Some(&raw) = self.order.positions.get(source) {
             self.order.hidden.insert(raw);
         }
@@ -590,6 +749,7 @@ impl Session {
         self.request_sort(sort);
         self.order = Order {
             sort,
+            initial_times: Vec::new(),
             sources: vec![0],
             positions: vec![0],
             hidden: Default::default(),
@@ -602,7 +762,7 @@ impl Session {
         // the last published prefix still uses that method.
         if sort == self.order.sort
             && sort != Sort::Shuffle
-            && (sort == Sort::Original || self.pending.is_none())
+            && (sort == Sort::Original || self.pending.is_none() && self.live.is_none())
         {
             self.pending = None;
             return;
@@ -681,12 +841,12 @@ impl Session {
         hold: bool,
     ) -> bool {
         let visible = self.raw_len();
-        let live = self.live_names.is_some() && self.sort() != Sort::Shuffle;
+        let live = self.live.is_some() && self.sort() != Sort::Shuffle;
         let Some(pending) = &mut self.pending else {
             return false;
         };
         if let Some(feed) = &mut pending.feed {
-            feed.push(&self.images);
+            feed.push(&self.images, &self.segments, &self.removed, &self.order);
             if !discovering && !live && feed.sent == self.images.len() {
                 pending.feed = None;
                 if visible == self.images.len() && pending.sort == self.order.sort {
@@ -747,10 +907,10 @@ impl Session {
                 discovering
                     || live
                     || (visible < self.images.len() && pending.sort != Sort::Shuffle),
-                self.live_names.is_some(),
+                &self.removed,
             );
             if let Some(feed) = &mut pending.feed {
-                feed.push(&self.images);
+                feed.push(&self.images, &self.segments, &self.removed, &self.order);
             }
             return false;
         };
@@ -763,6 +923,9 @@ impl Session {
                 order.positions.swap(source, order.sources[first]);
                 order.sources.swap(first, raw);
                 self.index = 0;
+            } else if order.sort == Sort::Original && !self.segments.is_empty() {
+                let position = self.original.position(self.segments[source]);
+                self.index = position - self.original.hidden.before(position);
             } else if order.sort == Sort::Original {
                 self.index = raw - self.removed.before(raw);
             } else {
