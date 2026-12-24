@@ -4,6 +4,26 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.5.0]
+
+- Keep galleries up to date as images are added, edited, renamed or
+  removed directly inside an explicitly opened folder.
+  This works with one folder or several in a selection, including
+  folders that start empty. Recursive browsing uses a snapshot.
+- Press **F5** or choose **Refresh** from the right-click menu in the
+  gallery or image view to check those folders for missed changes.
+  Network shares can miss notifications, especially for changes made
+  from another computer.
+- New gallery windows use most of the available screen space by default.
+  Resize a floating gallery to save its width and height for future
+  windows and launches. Smaller screens can limit the opening size
+  while preserving your preference.
+- The gallery groups large numbers for readability, as in
+  **1,234 of 10,000**. **Sorting…** and **Shuffling…** now appear in
+  the top left, where loading progress appears, even after discovery.
+- On Wayland, dragging a loaded gallery thumbnail shows a preview of
+  that thumbnail at the pointer.
+
 ## [0.4.0]
 
 - Browse galleries in **Name**, **Newest first**, or **Oldest first**
