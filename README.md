@@ -44,9 +44,11 @@ Use `--sort original|name|newest|oldest|shuffle` to override the order for
 one launch. A single directory uses `directory_sort` (default `original`).
 Lists, multiple directories and stdin default to Original order. Original
 streams folders in filesystem order, which can vary between launches.
-An upstream sort can delay the first path. Name sorts natural filenames globally, Newest
-first and Oldest first use filesystem modification time, and Shuffle
-chooses a random order. All four wait for the full input.
+Name compares filenames naturally, so `photo2` comes before `photo10`.
+Newest first and Oldest first use filesystem modification time, and Shuffle
+chooses a random order. The gallery shows sorted results during discovery
+in Name, Newest first and Oldest first. Sorted launches directly into image view and Shuffle
+wait for the full input. An upstream sort can delay the first path.
 
 Right-click and open **Sort by** to change the order while keeping the
 current image. Choose **Original order** to restore the source sequence.
@@ -56,9 +58,9 @@ Reshuffle and saved preferences.
 | Example | When images appear |
 | --- | --- |
 | `find . -type f -print0` &#124; `pview -g -0 -` | Append results in input order as they arrive. |
-| `find . -type f -print0` &#124; `pview -g -0 --sort newest -` | Wait for EOF and modification times. |
+| `find . -type f -print0` &#124; `pview -g -0 --sort newest -` | Show batches ordered by modification time before EOF. |
 | `pview -rg --sort original .` | Show results during traversal in the original order. |
-| `pview -rg --sort newest .` | Wait for the full tree and modification times. |
+| `pview -rg --sort newest .` | Show batches ordered by modification time during traversal. |
 | `pview --sort newest cats/ dogs/ birds/` | Sort all three folders together before displaying the first image. |
 
 ## Documentation

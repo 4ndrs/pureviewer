@@ -32,7 +32,16 @@ fn single_folder_defaults_to_gallery_but_file_and_selection_still_open_directly(
 }
 
 fn gallery_frame(ctx: &egui::Context, v: &mut Viewer) -> crate::test_ui::TestOutput {
+    gallery_frame_at(ctx, v, None)
+}
+
+fn gallery_frame_at(
+    ctx: &egui::Context,
+    v: &mut Viewer,
+    time: Option<f64>,
+) -> crate::test_ui::TestOutput {
     let input = egui::RawInput {
+        time,
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
             egui::Vec2::splat(256.),
@@ -44,7 +53,12 @@ fn gallery_frame(ctx: &egui::Context, v: &mut Viewer) -> crate::test_ui::TestOut
 
 fn discovery_label(frame: &egui::FullOutput) -> Option<&str> {
     frame.shapes.iter().find_map(|s| match &s.shape {
-        egui::Shape::Text(t) if t.galley.text().starts_with("Loading… ") => Some(t.galley.text()),
+        egui::Shape::Text(t)
+            if t.galley.text().starts_with("Loading… ")
+                || t.galley.text() == "Waiting for folder…" =>
+        {
+            Some(t.galley.text())
+        }
         _ => None,
     })
 }
@@ -71,13 +85,17 @@ fn recursive_gallery_shows_zero_before_first_result_and_stops_on_empty_or_unread
         v.startup = Some(OpenPaths::new(folder.clone(), vec![], Depth::Recursive));
         let deadline = Instant::now() + std::time::Duration::from_secs(3);
         loop {
-            let frame = gallery_frame(&ctx, &mut v);
+            let frame = gallery_frame_at(&ctx, &mut v, Some(1.));
             if v.gallery.visible {
                 assert_eq!(discovery_label(&frame), Some("Loading… 0 images"));
                 break;
             }
             assert!(Instant::now() < deadline);
         }
+        let frame = gallery_frame_at(&ctx, &mut v, Some(1.49));
+        assert_eq!(discovery_label(&frame), Some("Loading… 0 images"));
+        let frame = gallery_frame_at(&ctx, &mut v, Some(1.5));
+        assert_eq!(discovery_label(&frame), Some("Waiting for folder…"));
         let reason = if unreadable {
             std::fs::remove_dir(folder).unwrap();
             "Could not read directory"
@@ -97,6 +115,22 @@ fn recursive_gallery_shows_zero_before_first_result_and_stops_on_empty_or_unread
             }
             assert!(Instant::now() < deadline);
         }
+    }
+}
+
+#[test]
+fn buffered_images_replace_the_folder_wait_even_before_shuffle_releases_the_grid() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    for (count, expected) in [(0, "Waiting for folder…"), (1, "Loading… 1 image")] {
+        let frame = ctx.test_pass(
+            egui::RawInput {
+                time: Some(2.),
+                ..Default::default()
+            },
+            |ctx| v.gallery.waiting(ctx, count, Some(1.)),
+        );
+        assert_eq!(discovery_label(&frame), Some(expected));
     }
 }
 
@@ -131,7 +165,7 @@ fn wait_for_label(ctx: &egui::Context, v: &mut Viewer, expected: &str) {
 fn a_click_queued_on_an_empty_gallery_cannot_open_an_image_at_completion() {
     use std::io::Write;
     let ctx = egui::Context::default();
-    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Name);
+    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Shuffle);
     producer.write_all(b"one.png\0two.png\0").unwrap();
     wait_for_label(&ctx, &mut v, "Loading… 2 images");
     drop(producer);
@@ -246,6 +280,8 @@ fn arriving_paths_preserve_gallery_scroll_and_the_open_image() {
     let ctx = egui::Context::default();
     let (mut v, mut producer) = piped_gallery(&ctx, Sort::Original);
     wait_for_label(&ctx, &mut v, "Loading… 0 images");
+    let frame = gallery_frame_at(&ctx, &mut v, Some(10.));
+    assert_eq!(discovery_label(&frame), Some("Loading… 0 images"));
     producer
         .write_all(b"one.png\0two.png\0three.png\0")
         .unwrap();
@@ -268,30 +304,172 @@ fn arriving_paths_preserve_gallery_scroll_and_the_open_image() {
     assert_eq!(session.current(), std::path::Path::new("two.png"));
 }
 
+fn gallery_session(v: &Viewer) -> &session::Session {
+    v.session.as_ref().unwrap().as_ref().unwrap()
+}
+
+fn wait_for_cells(ctx: &egui::Context, v: &mut Viewer, count: usize) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        gallery_frame(ctx, v);
+        if matches!(&v.session, Ok(Some(s)) if s.len() == count) {
+            break;
+        }
+        assert!(Instant::now() < deadline, "waiting for {count} cells");
+        std::thread::yield_now();
+    }
+}
+
+fn pause_sort_reads(v: &mut Viewer) -> std::sync::mpsc::Sender<()> {
+    let (release, wait) = std::sync::mpsc::channel();
+    let wait = std::sync::Mutex::new(wait);
+    v.sort_workers = session::SortWorkers::new(move |path| {
+        if path == std::path::Path::new("slow.png") {
+            wait.lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(8))
+                .ok()?;
+        }
+        Some(std::time::UNIX_EPOCH)
+    });
+    release
+}
+
 #[test]
-fn sorted_gallery_counts_paths_before_eof_but_waits_to_show_cells() {
+fn after_eof_the_gallery_shows_applied_sort_progress_then_restores_the_position() {
     use std::io::Write;
     let ctx = egui::Context::default();
-    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Name);
-    producer.write_all(b"z.png\0").unwrap();
-    wait_for_label(&ctx, &mut v, "Loading… 1 image");
-    assert!(matches!(v.session, Ok(None)));
-    producer.write_all(b"a.png\0").unwrap();
-    wait_for_label(&ctx, &mut v, "Loading… 2 images");
-    assert!(matches!(v.session, Ok(None)));
+    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Newest);
+    let release = pause_sort_reads(&mut v);
+    v.show_file_info = true;
+    producer
+        .write_all(b"first.png\0slow.png\0slow.png\0")
+        .unwrap();
+    wait_for_label(&ctx, &mut v, "Loading… 3 images");
     drop(producer);
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
     while v.stdin.is_some() {
-        let frame = gallery_frame(&ctx, &mut v);
-        if v.stdin.is_none() {
-            assert_eq!(discovery_label(&frame), None);
-        }
+        gallery_frame(&ctx, &mut v);
         assert!(Instant::now() < deadline);
     }
-    assert_eq!(
-        v.session.unwrap().unwrap().current(),
-        std::path::Path::new("a.png")
-    );
+    let frame = gallery_frame(&ctx, &mut v);
+    assert_eq!(discovery_label(&frame), None);
+    assert!(shows_position(&frame, "Sorting… 1 / 3"));
+    assert!(!shows_position(&frame, "1 of 1"));
+    release.send(()).unwrap();
+    wait_for_cells(&ctx, &mut v, 2);
+    let frame = gallery_frame(&ctx, &mut v);
+    assert!(shows_position(&frame, "Sorting… 2 / 3"));
+    assert!(!shows_position(&frame, "1 of 2"));
+    release.send(()).unwrap();
+    wait_for_cells(&ctx, &mut v, 3);
+    let frame = gallery_frame(&ctx, &mut v);
+    assert!(shows_position(&frame, "1 of 3"));
+    assert!(!frame.shapes.iter().any(
+        |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().starts_with("Sorting…"))
+    ));
+}
+
+#[test]
+fn gallery_groups_thousands_in_both_stages_and_counts_repeated_paths() {
+    use std::io::Write;
+    let ctx = egui::Context::default();
+    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Oldest);
+    let release = pause_sort_reads(&mut v);
+    producer.write_all(&b"repeat.png\0".repeat(1024)).unwrap();
+    wait_for_cells(&ctx, &mut v, 1024);
+    let frame = gallery_frame(&ctx, &mut v);
+    assert_eq!(discovery_label(&frame), Some("Loading… 1,024 images"));
+    producer.write_all(b"slow.png\0").unwrap();
+    producer.write_all(&b"repeat.png\0".repeat(1023)).unwrap();
+    wait_for_label(&ctx, &mut v, "Loading… 2,048 images");
+    drop(producer);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while v.stdin.is_some() {
+        gallery_frame(&ctx, &mut v);
+        assert!(Instant::now() < deadline);
+    }
+    assert!(shows_position(
+        &gallery_frame(&ctx, &mut v),
+        "Sorting… 1,024 / 2,048"
+    ));
+    release.send(()).unwrap();
+    wait_for_cells(&ctx, &mut v, 2048);
+}
+
+#[test]
+fn sorted_gallery_follows_the_first_tile_before_eof_until_navigation_and_resumes_on_home() {
+    use std::io::Write;
+    let ctx = egui::Context::default();
+    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Name);
+    let mut send = |v: &mut Viewer, name: &str, count| {
+        write!(producer, "{name}.png\0").unwrap();
+        wait_for_cells(&ctx, v, count);
+        assert!(v.gallery.visible);
+    };
+    send(&mut v, "z", 1);
+    assert_eq!(gallery_session(&v).current(), std::path::Path::new("z.png"));
+    send(&mut v, "y", 2);
+    assert_eq!(gallery_session(&v).current(), std::path::Path::new("y.png"));
+    draw_at(&ctx, &mut v, &[Key::End], egui::Vec2::splat(256.));
+    send(&mut v, "x", 3);
+    assert_eq!(gallery_session(&v).current(), std::path::Path::new("z.png"));
+    draw_at(&ctx, &mut v, &[Key::Home], egui::Vec2::splat(256.));
+    send(&mut v, "a", 4);
+    assert_eq!(gallery_session(&v).current(), std::path::Path::new("a.png"));
+}
+
+#[test]
+fn sorted_batches_keep_a_partially_scrolled_duplicate_and_the_open_image() {
+    use std::io::Write;
+    let ctx = egui::Context::default();
+    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Name);
+    producer.write_all(b"z.png\0y.png\0y.png\0x.png\0").unwrap();
+    wait_for_cells(&ctx, &mut v, 4);
+    let selection = gallery_session(&v).current_occurrence();
+    let second = gallery_session(&v).occurrence(2);
+    gallery_page(&ctx, &mut v, -2.25);
+    producer.write_all(b"a.png\0b.png\0").unwrap();
+    wait_for_cells(&ctx, &mut v, 6);
+    assert_eq!(gallery_session(&v).current_occurrence(), selection);
+    // The top quarter of the second y.png should still be above the viewport.
+    click(&ctx, &mut v, 180.);
+    assert!(!v.gallery.visible);
+    assert_eq!(gallery_session(&v).current_occurrence(), second);
+    producer.write_all(b"c.png\0").unwrap();
+    wait_for_cells(&ctx, &mut v, 7);
+    assert_eq!(gallery_session(&v).current_occurrence(), second);
+    draw_at(&ctx, &mut v, &[Key::G], egui::Vec2::splat(256.));
+    producer.write_all(b"d.png\0").unwrap();
+    wait_for_cells(&ctx, &mut v, 8);
+    assert_eq!(gallery_session(&v).current_occurrence(), second);
+}
+
+#[test]
+fn inserted_cells_keep_the_thumbnail_with_its_occurrence() {
+    use std::io::Write;
+    let ctx = egui::Context::default();
+    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Name);
+    let dir = tempfile::tempdir().unwrap();
+    let z = dir.path().join("z.png");
+    image::RgbImage::new(64, 64).save(&z).unwrap();
+    write!(producer, "{}\0", z.display()).unwrap();
+    wait_for_cells(&ctx, &mut v, 1);
+    let original = wait_for_gallery_texture(&ctx, &mut v, 64);
+    let displays = |frame: &egui::FullOutput| {
+        frame
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Mesh(mesh) if mesh.texture_id == original))
+    };
+    producer.write_all(b"a.png\0").unwrap();
+    wait_for_cells(&ctx, &mut v, 2);
+    assert!(!displays(&gallery_frame(&ctx, &mut v)));
+    let frame = draw_at(&ctx, &mut v, &[Key::End], egui::Vec2::splat(256.));
+    assert!(displays(&frame));
+    producer.write_all(b"b.png\0").unwrap();
+    wait_for_cells(&ctx, &mut v, 3);
+    assert!(displays(&gallery_frame(&ctx, &mut v)));
 }
 
 #[test]
@@ -364,6 +542,220 @@ fn the_gallery_keeps_the_pending_sort_cue_beside_the_discovery_count() {
     );
 }
 
+fn gallery_events(ctx: &egui::Context, v: &mut Viewer, events: Vec<Event>) {
+    ctx.test_ui(
+        egui::RawInput {
+            events,
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+}
+
+#[test]
+fn home_after_a_menu_choice_follows_the_new_first_tile_and_later_arrivals() {
+    use std::io::Write;
+    for home in [true, false] {
+        let ctx = egui::Context::default();
+        let (mut v, mut producer) = piped_gallery(&ctx, Sort::Original);
+        producer.write_all(b"z.png\0b.png\0").unwrap();
+        wait_for_cells(&ctx, &mut v, 2);
+        open_sort_submenu(&ctx, &mut v);
+        draw(&ctx, &mut v, &[Key::ArrowDown]);
+        draw(&ctx, &mut v, &[Key::Enter]);
+        assert_eq!(gallery_session(&v).sort(), Sort::Name);
+        assert!(gallery_session(&v).pending_since().is_some());
+        if home {
+            draw(&ctx, &mut v, &[Key::Home]);
+        }
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while gallery_session(&v).pending_since().is_some() {
+            gallery_frame(&ctx, &mut v);
+            assert!(Instant::now() < deadline);
+        }
+        assert_eq!(
+            gallery_session(&v).current(),
+            std::path::Path::new(if home { "b.png" } else { "z.png" })
+        );
+        producer.write_all(b"a.png\0").unwrap();
+        wait_for_cells(&ctx, &mut v, 3);
+        assert_eq!(
+            gallery_session(&v).current(),
+            std::path::Path::new(if home { "a.png" } else { "z.png" })
+        );
+    }
+}
+
+#[test]
+fn sort_chosen_in_image_view_keeps_the_open_occurrence_when_returning_to_the_gallery() {
+    use std::io::Write;
+    let ctx = egui::Context::default();
+    let (mut v, mut producer) = piped_gallery(&ctx, Sort::Original);
+    v.gallery.visible = false;
+    producer
+        .write_all(b"tests/images/red.png\0b.png\0")
+        .unwrap();
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while !v.loader.showing_image() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+    }
+    let current = gallery_session(&v).current_occurrence();
+    gallery_events(
+        &ctx,
+        &mut v,
+        vec![Event::PointerButton {
+            pos: egui::pos2(45., 45.),
+            button: egui::PointerButton::Secondary,
+            pressed: true,
+            modifiers: Default::default(),
+        }],
+    );
+    // Image view has six actions before Sort by.
+    for key in
+        [Key::ArrowDown; 6]
+            .into_iter()
+            .chain([Key::ArrowRight, Key::ArrowDown, Key::Enter, Key::G])
+    {
+        draw(&ctx, &mut v, &[key]);
+    }
+    assert_eq!(gallery_session(&v).sort(), Sort::Name);
+    assert!(v.gallery.visible);
+    producer.write_all(b"a.png\0").unwrap();
+    wait_for_cells(&ctx, &mut v, 3);
+    assert_eq!(gallery_session(&v).index(), 2);
+    assert_eq!(gallery_session(&v).current_occurrence(), current);
+}
+
+fn pending_restore(ctx: &egui::Context) -> Viewer {
+    use std::io::Write;
+    let (mut v, mut producer) = piped_gallery(ctx, Sort::Name);
+    producer.write_all(b"z.png\0b.png\0a.png\0").unwrap();
+    wait_for_cells(ctx, &mut v, 3);
+    open_sort_submenu(ctx, &mut v);
+    draw_at(ctx, &mut v, &[Key::Enter], egui::Vec2::splat(256.));
+    assert_eq!(gallery_session(&v).sort(), Sort::Original);
+    assert!(gallery_session(&v).pending_since().is_some());
+    v
+}
+
+#[test]
+fn navigation_uses_the_displayed_order_when_a_resort_is_ready() {
+    let ctx = egui::Context::default();
+    let mut v = pending_restore(&ctx);
+    draw_at(&ctx, &mut v, &[Key::ArrowDown], egui::Vec2::splat(256.));
+    gallery_frame(&ctx, &mut v);
+    let session = v.session.unwrap().unwrap();
+    assert_eq!(session.current(), std::path::Path::new("b.png"));
+    assert_eq!(session.image(0), std::path::Path::new("z.png"));
+}
+
+#[test]
+fn pending_restore_waits_for_a_cell_press_scrollbar_drag_or_menu_to_end() {
+    use egui::PointerButton::{Primary, Secondary};
+    for (button, x) in [(Primary, 45.), (Primary, 254.), (Secondary, 45.)] {
+        let ctx = egui::Context::default();
+        let mut v = pending_restore(&ctx);
+        let pointer = |v: &mut Viewer, pressed| {
+            let input = egui::RawInput {
+                events: vec![Event::PointerButton {
+                    pos: egui::pos2(x, 45.),
+                    button,
+                    pressed,
+                    modifiers: Default::default(),
+                }],
+                ..Default::default()
+            };
+            ctx.test_ui(input, |ui| v.draw(ui, None));
+        };
+        pointer(&mut v, true);
+        gallery_frame(&ctx, &mut v);
+        assert_eq!(gallery_session(&v).image(0), std::path::Path::new("a.png"));
+        pointer(&mut v, false);
+        if button == Secondary {
+            assert!(v.menu.is_open());
+            draw_at(&ctx, &mut v, &[Key::Escape], egui::Vec2::splat(256.));
+        }
+        gallery_frame(&ctx, &mut v);
+        assert_eq!(gallery_session(&v).image(0), std::path::Path::new("z.png"));
+        assert_eq!(v.gallery.visible, button == Secondary || x > 250.);
+        assert_eq!(
+            v.session.unwrap().unwrap().current(),
+            std::path::Path::new("a.png")
+        );
+    }
+}
+
+#[test]
+fn moved_press_without_a_native_drag_holds_order_until_release_or_cancellation() {
+    let pos = egui::pos2(45., 45.);
+    for modifiers in [egui::Modifiers::NONE, egui::Modifiers::SHIFT] {
+        let pointer = |pressed| Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers,
+        };
+        for end in [
+            pointer(false),
+            Event::PointerGone,
+            Event::WindowFocused(false),
+        ] {
+            let ctx = egui::Context::default();
+            let mut v = pending_restore(&ctx);
+            gallery_events(
+                &ctx,
+                &mut v,
+                vec![pointer(true), Event::PointerMoved(egui::pos2(100., 45.))],
+            );
+            gallery_frame(&ctx, &mut v);
+            assert_eq!(gallery_session(&v).image(0), std::path::Path::new("a.png"));
+            gallery_events(&ctx, &mut v, vec![end]);
+            gallery_frame(&ctx, &mut v);
+            assert!(v.gallery.visible);
+            assert_eq!(gallery_session(&v).image(0), std::path::Path::new("z.png"));
+            assert_eq!(
+                v.gallery.drag.offered.len(),
+                usize::from(modifiers.is_none())
+            );
+        }
+    }
+}
+
+#[test]
+fn wheel_cancels_the_click_but_holds_the_order_until_mouse_up() {
+    for same_frame in [true, false] {
+        let ctx = egui::Context::default();
+        let mut v = pending_restore(&ctx);
+        let button = |pressed| Event::PointerButton {
+            pos: egui::pos2(45., 45.),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let wheel = Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            source: egui::MouseWheelSource::Unknown,
+            phase: egui::TouchPhase::Move,
+            delta: egui::vec2(0., -10.),
+            modifiers: Default::default(),
+        };
+        if same_frame {
+            gallery_events(&ctx, &mut v, vec![button(true), wheel]);
+        } else {
+            gallery_events(&ctx, &mut v, vec![button(true)]);
+            gallery_events(&ctx, &mut v, vec![wheel]);
+        }
+        gallery_frame(&ctx, &mut v);
+        assert_eq!(gallery_session(&v).image(0), std::path::Path::new("a.png"));
+        gallery_events(&ctx, &mut v, vec![button(false)]);
+        gallery_frame(&ctx, &mut v);
+        assert!(v.gallery.visible);
+        assert!(v.gallery.drag.offered.is_empty());
+        assert_eq!(gallery_session(&v).image(0), std::path::Path::new("z.png"));
+    }
+}
+
 #[test]
 fn restoring_original_keeps_a_scrolled_gallery_away_from_the_selection() {
     use std::io::Write;
@@ -376,6 +768,7 @@ fn restoring_original_keeps_a_scrolled_gallery_away_from_the_selection() {
         gallery_frame(&ctx, &mut v);
         assert!(Instant::now() < deadline);
     }
+    wait_for_cells(&ctx, &mut v, 3);
     gallery_page(&ctx, &mut v, -1.);
     v.session
         .as_mut()

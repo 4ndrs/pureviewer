@@ -6,12 +6,14 @@ use pureviewer::preferences::Store;
 use std::sync::{Arc, Mutex};
 mod order;
 use order::Order;
-pub use order::SortWorkers;
+pub use order::{SortUpdate, SortWorkers};
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
+
+pub const SORTED_PATHS_PER_FRAME: usize = 4096;
 
 static NEXT_ORDER: AtomicU64 = AtomicU64::new(0);
 
@@ -32,7 +34,8 @@ pub struct Session {
     pub order_id: u64,
     pub view: crate::view::View,
     rotations: HashMap<PathBuf, Rotation>,
-    unreadable_directories: HashMap<usize, LoadError>,
+    // Appended in source order so prefix counts need only a binary search.
+    unreadable_directories: Vec<(usize, LoadError)>,
 }
 
 /// A group of paths expanded in place, with errors tied to individual occurrences.
@@ -40,6 +43,7 @@ pub struct Session {
 pub struct SelectionEntries {
     items: Vec<(PathBuf, Option<LoadError>)>,
     directory: bool,
+    sort: Sort,
 }
 
 /// A queued batch is available immediately. The worker can add more paths
@@ -54,6 +58,7 @@ impl SelectionBatch {
 
 #[derive(Default)]
 pub struct Batches {
+    sort: Sort,
     pending: Option<Arc<Mutex<SelectionEntries>>>,
 }
 
@@ -66,7 +71,8 @@ impl Batches {
     ) {
         if let Some(pending) = &self.pending {
             let mut batch = pending.lock().unwrap();
-            if !batch.items.is_empty() && batch.len() < 32 {
+            let limit = if self.sort == Sort::Original { 32 } else { 256 };
+            if !batch.items.is_empty() && batch.len() < limit {
                 batch.items.push(entry);
                 return;
             }
@@ -74,6 +80,7 @@ impl Batches {
         let batch = Arc::new(Mutex::new(SelectionEntries {
             items: vec![entry],
             directory,
+            sort: self.sort,
         }));
         self.pending = Some(batch.clone());
         publish(SelectionBatch(batch));
@@ -145,9 +152,13 @@ impl SelectionEntries {
             order_id: session_id,
             view: Default::default(),
             rotations: HashMap::new(),
-            unreadable_directories: HashMap::new(),
+            unreadable_directories: Vec::new(),
         };
+        let sort = self.sort;
         session.append(self);
+        if sort != Sort::Original {
+            session.start_progressive(sort);
+        }
         Some(session)
     }
 }
@@ -158,6 +169,7 @@ pub struct OpenPaths {
     remaining: Vec<PathBuf>,
     depth: Depth,
     sort: Option<Sort>,
+    gallery: bool,
 }
 
 #[derive(Debug, PartialEq)]
@@ -193,6 +205,7 @@ impl OpenPaths {
             remaining,
             depth,
             sort: None,
+            gallery: false,
         }
     }
 
@@ -203,6 +216,11 @@ impl OpenPaths {
 
     pub fn sorted(mut self, sort: Option<Sort>) -> Self {
         self.sort = sort;
+        self
+    }
+
+    pub fn for_gallery(mut self, gallery: bool) -> Self {
+        self.gallery = gallery;
         self
     }
 
@@ -228,7 +246,7 @@ impl OpenPaths {
             .map(Option::unwrap)
     }
 
-    /// Original can publish batches as we walk. Global orders return one complete session.
+    /// A single directory opens in the gallery, so its order can grow as we walk.
     pub fn discover(
         self,
         cancelled: &AtomicBool,
@@ -253,9 +271,11 @@ impl OpenPaths {
                 }
             }
             let mut add = |entry| {
-                if sort == Sort::Original
+                if (sort == Sort::Original
+                    || (entries.directory || self.gallery) && sort != Sort::Shuffle)
                     && let Some(send) = &mut publish
                 {
+                    batches.sort = sort;
                     batches.push(entry, entries.directory, send);
                 } else {
                     if entry.1.is_none() {
@@ -305,17 +325,38 @@ impl Session {
         images.reserve(entries.items.len());
         for (path, error) in entries.items {
             if let Some(error) = error {
-                self.unreadable_directories.insert(images.len(), error);
+                self.unreadable_directories.push((images.len(), error));
             }
             images.push(path);
         }
     }
 
-    pub fn len(&self) -> usize {
-        self.images.len()
+    pub fn discovered_len(&self) -> usize {
+        self.images.len() - self.unreadable_directories.len()
     }
-    pub fn image_count(&self) -> usize {
-        self.len() - self.unreadable_directories.len()
+
+    pub fn published_images(&self) -> usize {
+        // Each published order is a permutation of a contiguous source prefix.
+        let end = self.len();
+        end - self
+            .unreadable_directories
+            .partition_point(|(source, _)| *source < end)
+    }
+
+    fn directory_error(&self, source: usize) -> Option<&LoadError> {
+        let index = self
+            .unreadable_directories
+            .binary_search_by_key(&source, |(index, _)| *index)
+            .ok()?;
+        Some(&self.unreadable_directories[index].1)
+    }
+
+    pub fn receive_budget(&self) -> usize {
+        if self.order.sort == Sort::Original {
+            128
+        } else {
+            SORTED_PATHS_PER_FRAME
+        }
     }
     pub fn image(&self, index: usize) -> &Path {
         &self.images[self.order.source(index)]
@@ -323,7 +364,9 @@ impl Session {
 
     pub fn drag_file(&self, index: usize) -> Option<&Path> {
         let source = self.order.source(index);
-        (!self.unreadable_directories.contains_key(&source)).then(|| self.images[source].as_path())
+        self.directory_error(source)
+            .is_none()
+            .then(|| self.images[source].as_path())
     }
 
     pub fn index(&self) -> usize {
@@ -349,8 +392,7 @@ impl Session {
         self.image(self.index)
     }
     pub fn current_open_error(&self) -> Option<&LoadError> {
-        self.unreadable_directories
-            .get(&self.order.source(self.index))
+        self.directory_error(self.order.source(self.index))
     }
 
     pub fn single_file(path: PathBuf) -> Self {
@@ -365,7 +407,7 @@ impl Session {
             order_id: session_id,
             view: Default::default(),
             rotations: HashMap::new(),
-            unreadable_directories: HashMap::new(),
+            unreadable_directories: Vec::new(),
         }
     }
 
@@ -413,7 +455,7 @@ impl Session {
 
     /// Return nearest neighbors first, with forward winning a distance tie.
     pub fn neighbors(&self, backward: usize, forward: usize) -> Vec<PathBuf> {
-        let count = self.images.len();
+        let count = self.len();
         if count == 1 || (backward == 0 && forward == 0) {
             return Vec::new();
         }
@@ -429,9 +471,7 @@ impl Session {
             for (index, available) in indices.into_iter().zip(&mut remaining) {
                 let path = self.image(index);
                 if *available > 0
-                    && !self
-                        .unreadable_directories
-                        .contains_key(&self.order.source(index))
+                    && self.directory_error(self.order.source(index)).is_none()
                     && seen.insert(path)
                 {
                     paths.push(path.to_owned());
@@ -467,7 +507,7 @@ impl Session {
         changed
     }
     fn navigate(&mut self, key: Key) -> bool {
-        let count = self.images.len();
+        let count = self.len();
         if count == 1 {
             return false;
         }
@@ -952,6 +992,42 @@ mod tests {
     }
 
     #[test]
+    fn sorting_progress_excludes_directory_errors_on_both_sides_of_the_published_prefix() {
+        let missing = Path::new("unreadable");
+        let error = || {
+            (
+                missing.to_owned(),
+                Some(LoadError::new(missing, "Could not read directory")),
+            )
+        };
+        let mut session = SelectionEntries {
+            items: vec![
+                error(),
+                ("one.png".into(), None),
+                error(),
+                ("two.png".into(), None),
+            ],
+            sort: Sort::Name,
+            ..Default::default()
+        }
+        .into_session()
+        .unwrap();
+        assert_eq!(session.discovered_len(), 2);
+        assert!(session.current_open_error().is_some());
+        let ctx = egui::Context::default();
+        let mut gallery = crate::gallery::Gallery::new(None, crate::memory::Budget::new(32 << 20));
+        gallery.visible = true;
+        let frame = ctx.test_pass(Default::default(), |ctx| {
+            gallery.draw(ctx, false, &mut session, false, false, false)
+        });
+        assert!(
+            frame.shapes.iter().any(
+                |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Sorting… 0 / 2")
+            )
+        );
+    }
+
+    #[test]
     fn unreadable_directory_keeps_its_position_and_has_a_directory_error() {
         use std::os::unix::fs::PermissionsExt;
 
@@ -1092,9 +1168,12 @@ mod sort_tests {
         session.select(1);
         assert_eq!(session.current(), paths[2]);
         session.select(2);
+        let duplicate = session.current_occurrence();
+        assert_eq!(session.position_of(duplicate), Some(2));
         assert_eq!(session.current(), paths[3]);
         assert_eq!(session.neighbors(0, 1), vec![paths[1].clone()]);
         settle(&mut session, Sort::Original);
+        assert_eq!(session.position_of(duplicate), Some(3));
         assert_eq!(session.index(), 3);
         assert_eq!(session.current(), paths[3]);
         assert_eq!(session.neighbors(1, 0), vec![paths[2].clone()]);
@@ -1122,6 +1201,199 @@ mod sort_tests {
                 assert_eq!(session.image(index), paths[original]);
             }
         }
+    }
+
+    #[test]
+    fn newest_publishes_before_eof_then_extends_without_rereading_or_losing_duplicates() {
+        use std::{
+            sync::atomic::AtomicUsize,
+            time::{Duration, Instant, UNIX_EPOCH},
+        };
+        let ctx = egui::Context::default();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let reads = calls.clone();
+        let workers = SortWorkers::new(move |path| {
+            reads.fetch_add(1, Ordering::Relaxed);
+            match path.to_str().unwrap() {
+                "early" => Some(UNIX_EPOCH),
+                "late" => Some(UNIX_EPOCH + Duration::from_secs(60)),
+                _ => None,
+            }
+        });
+        let entries = |paths: &[&str]| SelectionEntries {
+            items: paths
+                .iter()
+                .map(|name| (PathBuf::from(name), None))
+                .collect(),
+            ..Default::default()
+        };
+        let mut session = entries(&["missing", "early", "early"])
+            .into_session()
+            .unwrap();
+        session.select(2);
+        let selected = session.current_occurrence();
+        session.request_sort(Sort::Newest);
+        let wait = |session: &mut Session, discovering| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !session.update_sort(&ctx, discovering, &workers) {
+                assert!(Instant::now() < deadline, "sorted results stalled");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        wait(&mut session, true);
+        assert_eq!(session.current_occurrence(), selected);
+        assert_eq!(session.index(), 1);
+        session.append(entries(&["late", "missing", "early"]));
+        assert_eq!(session.len(), 3);
+        assert_eq!(session.position_of((session.session_id, 3)), None);
+        wait(&mut session, false);
+        assert_eq!(session.current_occurrence(), selected);
+        assert_eq!(session.index(), 2);
+        assert_eq!(
+            (0..session.len())
+                .map(|i| session.occurrence(i).1)
+                .collect::<Vec<_>>(),
+            [3, 1, 2, 5, 0, 4]
+        );
+        assert_eq!(calls.load(Ordering::Relaxed), 6);
+        settle(&mut session, Sort::Original);
+        assert_eq!(
+            (0..session.len())
+                .map(|i| session.occurrence(i).1)
+                .collect::<Vec<_>>(),
+            [0, 1, 2, 3, 4, 5]
+        );
+    }
+
+    #[test]
+    fn switching_back_during_a_hold_still_releases_the_final_sorted_batch() {
+        let ctx = egui::Context::default();
+        let workers = SortWorkers::default();
+        let paths = |names: &[&str]| SelectionEntries {
+            items: names
+                .iter()
+                .map(|name| (PathBuf::from(name), None))
+                .collect(),
+            ..Default::default()
+        };
+        let mut session = paths(&["10.png"]).into_session().unwrap();
+        session.start_progressive(Sort::Name);
+        session.update_sort(&ctx, true, &workers);
+        session.append(paths(&["2.png", "10.png"]));
+        let current = session.current_occurrence();
+        session.request_sort(Sort::Shuffle);
+        session.request_sort(Sort::Name);
+        assert!(session.poll_order(&ctx, false, &workers, true).is_none());
+        assert_eq!(session.len(), 1);
+        assert_eq!(session.discovered_len(), 3);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+        while session.extending() {
+            session.update_sort(&ctx, false, &workers);
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(session.image(0), Path::new("2.png"));
+        assert_eq!(session.index(), 1);
+        assert_eq!(session.current_occurrence(), current);
+    }
+
+    #[test]
+    fn oldest_opens_a_sorted_pair_while_the_next_metadata_read_is_stalled() {
+        use std::{
+            sync::mpsc,
+            time::{Duration, Instant, UNIX_EPOCH},
+        };
+        let ctx = egui::Context::default();
+        let (blocked, started) = mpsc::channel();
+        let workers = SortWorkers::new(move |path| match path.to_str().unwrap() {
+            "early" => Some(UNIX_EPOCH),
+            "late" => Some(UNIX_EPOCH + Duration::from_secs(60)),
+            _ => {
+                let (release, wait) = mpsc::channel::<()>();
+                blocked.send(release).unwrap();
+                let _ = wait.recv_timeout(Duration::from_secs(5));
+                None
+            }
+        });
+        let mut session = SelectionEntries {
+            items: ["late", "early", "stalled"]
+                .map(|p| (p.into(), None))
+                .into(),
+            sort: Sort::Oldest,
+            ..Default::default()
+        }
+        .into_session()
+        .unwrap();
+        assert_eq!(session.current(), Path::new("late"));
+        session.update_sort(&ctx, true, &workers);
+        let release = started.recv_timeout(Duration::from_secs(3)).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while session.len() < 2 {
+            session.update_sort(&ctx, true, &workers);
+            assert!(
+                Instant::now() < deadline,
+                "the stalled read hid usable images"
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(session.image(0), Path::new("early"));
+        assert_eq!(session.current(), Path::new("late"));
+        session.request_sort(Sort::Original);
+        assert!(session.update_sort(&ctx, true, &workers));
+        assert_eq!(session.len(), 3);
+        assert_eq!(session.index(), 0);
+        release.send(()).unwrap();
+    }
+
+    #[test]
+    fn switching_from_original_applies_even_when_more_paths_arrive_before_every_poll() {
+        use std::time::{Duration, Instant};
+        let ctx = egui::Context::default();
+        let workers = SortWorkers::default();
+        let paths = |names: &[&str]| SelectionEntries {
+            items: names
+                .iter()
+                .map(|name| (PathBuf::from(name), None))
+                .collect(),
+            ..Default::default()
+        };
+        let mut session = paths(&["z", "a"]).into_session().unwrap();
+        let selected = session.current_occurrence();
+        session.request_sort(Sort::Name);
+        assert!(!session.update_sort(&ctx, true, &workers));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            std::thread::sleep(Duration::from_millis(1));
+            session.append(paths(&["b"]));
+            if session.update_sort(&ctx, true, &workers) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "a continuous producer starved the sort"
+            );
+        }
+        assert_eq!(session.image(0), Path::new("a"));
+        assert_eq!(session.current_occurrence(), selected);
+        assert_eq!(session.index(), session.len() - 1);
+        session.request_sort(Sort::Original);
+        assert!(session.update_sort(&ctx, true, &workers));
+        assert_eq!(session.index(), 0);
+        assert_eq!(session.len(), session.discovered_len());
+        for sort in [Sort::Newest, Sort::Oldest] {
+            let count = session.len();
+            session.request_sort(sort);
+            session.append(paths(&["late"]));
+            assert_eq!(session.len(), count);
+            session.request_sort(Sort::Original);
+            assert_eq!(session.len(), count + 1);
+            assert_eq!(session.image(count), Path::new("late"));
+        }
+        session.request_sort(Sort::Shuffle);
+        session.append(paths(&["last"]));
+        assert!(!session.update_sort(&ctx, true, &workers));
+        assert_eq!(session.len(), session.discovered_len());
+        assert_eq!(session.image(session.len() - 1), Path::new("last"));
     }
 
     fn settle(session: &mut Session, sort: Sort) {

@@ -119,9 +119,16 @@ for release-candidate results.
    `--sort newest` with `--sort oldest`. Check the first and last
    modification times, tied entries and the missing path at the end in
    both directions. Check that failed images remain navigable.
-4. Repeat the paused pipeline with `pview -g --sort newest -`. Expect a
-   running count and no thumbnails before EOF. Verify that
-   dropping a replacement or quitting still works during the pause.
+4. Run the paused pipeline with `pview -g --sort newest -`, using a
+   newer file for the second path. Add another pause after the second
+   path. Check that the first thumbnail appears during the first pause
+   and that the newer file moves to the top with the outline during the
+   second. Repeat with **Name** and **Oldest first**, using a second
+   path that sorts ahead of the first for each method. Repeat with
+   `pview --sort newest -` and `pview -g --sort shuffle -`. Both
+   should wait until EOF, and the Newest first image view should open
+   the newer file. Check that a replacement drop and quit work during
+   the pause.
 5. Launch with `--sort shuffle`, note a complete pass, wrap and step
    backwards and forwards. Confirm the same sequence and one visit per
    occurrence. Check the same order in the gallery.
@@ -134,17 +141,35 @@ for release-candidate results.
    check that this occurrence moves to the start. Choose **Original order**
    and check its source position. Confirm the menu clicks leave the gallery
    open. Repeat with keyboard navigation and a short window.
-8. During a paused pipe, choose **Name** and then **Newest first**. Verify
-   the current image stays visible and only the last choice applies after
-   EOF. Repeat and cancel with **Original order** during the pause. Confirm
-   that additional paths still appear. In the gallery, scroll away from
-   the selection and choose **Shuffle**. Check for **Shuffling…** beside
-   the count after a short delay. Restore **Original order** and confirm
-   the same row remains in view.
+8. During a paused pipe in the gallery, choose **Name** and then
+   **Newest first**. Verify that the last choice orders the available
+   cells before EOF. Repeat and choose **Original order** during the
+   pause. Confirm the exact source sequence and that later paths append.
+   Scroll away from the selection and choose **Shuffle**. Check for
+   **Shuffling…** beside the count after a short delay. Restore
+   **Original order** and confirm that the same row remains in view.
 9. Choose **Shuffle** while browsing one directory and relaunch. Check
    that the method persists with a fresh sequence. Change the order while
    browsing a list or pipe, then reopen the directory. It should still use
    Shuffle. Restore Original order in the directory.
+10. Feed several screens of test images to a Name gallery, pause, then
+    send paths that sort before the existing cells. Scroll or navigate
+    during the pause and check that later batches keep your place and
+    the selected occurrence. Include a repeated path and check its
+    position after the final batch. Repeat while holding a press over a
+    cell, while a context menu is open, while dragging the scrollbar,
+    and while dragging a thumbnail into another app. Check that the grid
+    holds still during each interaction. In a separate run, open a cell
+    during the pause and check that the same occurrence stays open as
+    new paths arrive. Return to the gallery, press Home before another
+    early-sorting path arrives, and check that the viewport and outline
+    follow the top again.
+11. Compare a large local collection with a mounted one in **Name**,
+    **Newest first**, and **Oldest first**. Record time to the first
+    usable thumbnail and to the final order. Check that scrolling and
+    opening thumbnails remain responsive and that nearby thumbnails
+    stay available as new batches change their positions. Compare the
+    final order with a launch that received all the same paths at once.
 
 ## Gallery preview handoff
 
@@ -207,7 +232,11 @@ for release-candidate results.
    Dismiss Sort by on blank space and on a cell. Neither should move the
    window or open an image. A subsequent click on a cell should open it.
 9. Open a slow folder without `-g`, then repeat with `-r`. Look for a
-   translucent count over the top-left cell. Repeat the paused pipeline
+   translucent count over the top-left cell. If the count stays at zero
+   for half a second, expect **Waiting for folder…** until the first
+   image arrives. Repeat with `--sort shuffle` and check that a nonzero
+   count replaces the message while the grid is still empty. Replace the
+   folder and check that the old message clears. Repeat the paused pipeline
    with `-g -`, adding `sleep 5` before the first `printf`. Check for zero
    during the first pause and one during the second. In the default
    960-point-wide window, use 192-point cells (press `-` once from 256).
@@ -220,10 +249,13 @@ for release-candidate results.
     grid and highlight stay in place when the count disappears. Repeat
     in a narrow window and check that the count stays readable and the
     menu opens above it.
-11. Repeat with `--sort name` and expect the count to
-    advance while cells wait for completion. Check that the count clears
-    when discovery ends, a file replaces the folder, or an empty or
-    unreadable folder shows its explanation.
+11. Repeat with `--sort name` on a large synthetic list. Check that
+    **Loading…** counts discovered paths while input is open, including
+    paths awaiting sorting. If sorting is still catching up at EOF,
+    check that **Sorting…** shows the sorted grid count over the final
+    discovered total. The first count should advance until the overlay
+    clears. Repeat with a date sort and check that replacing the
+    selection clears the old progress.
 12. With fresh settings, expect no position after discovery. Press `i` to
     show the highlighted cell’s position without moving the grid. Navigate
     through repeated and failed cells, sort and shuffle. Check the position
@@ -231,8 +263,9 @@ for release-candidate results.
     Info in image view. Return with Escape and then repeat with `g`. The
     position should reappear each time.
 13. With **Show File Info** on, replace the collection with a large folder.
-    Press `i` during discovery. Only the loading count should appear, then
-    the position should replace it automatically. Press `i` with the gallery
+    Press `i` while the progress overlay is visible. The position should
+    replace the overlay automatically when discovery and any remaining
+    progressive sorting finish. Press `i` with the gallery
     menu open and confirm the setting stays on. Close the menu, press `i`,
     open an image and check that File Info is hidden. Enable it from
     **Options → Show File Info**, restart with a folder and verify that

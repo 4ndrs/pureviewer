@@ -46,6 +46,18 @@ pub fn switch_requested(ctx: &egui::Context, visible: bool) -> bool {
     })
 }
 
+fn grouped_count(count: usize) -> String {
+    let mut digits = count.to_string();
+    let mut end = digits.len();
+    while end > 3 {
+        end -= 3;
+        digits.insert(end, ',');
+    }
+    digits
+}
+
+type Occurrence = (u64, usize);
+
 struct CellPress {
     file: Option<crate::file_drag::File>,
     moved: bool,
@@ -58,11 +70,13 @@ pub struct Gallery {
     pub visible: bool,
     was_empty: bool,
     tiles: Tiles,
-    preview: Option<((u64, usize), Preview)>,
+    preview: Option<(Occurrence, Preview)>,
     writer: PreferenceWriter<u32>,
     size: u32,
     wheel: f32,
     offset: f32,
+    follow_top: bool,
+    anchor: Option<(Occurrence, f32)>,
     viewport: Vec2,
     pub drag: crate::file_drag::Source,
     pressed_cell: Option<CellPress>,
@@ -94,6 +108,8 @@ impl Gallery {
             size,
             wheel: 0.,
             offset: 0.,
+            follow_top: true,
+            anchor: None,
             viewport: Vec2::ZERO,
             drag: Default::default(),
             pressed_cell: None,
@@ -125,14 +141,15 @@ impl Gallery {
 
     pub fn open_current(&mut self, ctx: &egui::Context, session: &Session) {
         self.tiles.poll(ctx);
-        let index = session.index();
+        let occurrence = session.current_occurrence();
         if self.tiles.order == Some(session.order_id)
-            && matches!(self.tiles.loaded.get(&index), Some(Tile::Image(tile)) if tile.original.is_some())
-            && let Some(Tile::Image(preview)) = self.tiles.loaded.remove(&index)
+            && matches!(self.tiles.loaded.get(&occurrence), Some(Tile::Image(tile)) if tile.original.is_some())
+            && let Some(Tile::Image(preview)) = self.tiles.loaded.remove(&occurrence)
         {
-            self.preview = Some((session.current_occurrence(), preview));
+            self.preview = Some((occurrence, preview));
         }
         self.close(ctx);
+        self.follow_top = false;
     }
 
     pub fn preview(&self, session: &Session) -> Option<(egui::TextureId, Vec2)> {
@@ -152,14 +169,24 @@ impl Gallery {
         }
     }
 
-    pub fn waiting(&mut self, ctx: &egui::Context, count: usize) {
+    pub fn waiting(&mut self, ctx: &egui::Context, count: usize, folder_since: Option<f64>) {
         self.was_empty = true;
+        if count == 0
+            && let Some(since) = folder_since
+        {
+            let remaining = since + 0.5 - ctx.input(|i| i.time);
+            if remaining <= 0. {
+                Self::overlay(ctx, "Waiting for folder…".into());
+                return;
+            }
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+        }
         Self::progress(ctx, count, "Loading…");
     }
 
     fn progress(ctx: &egui::Context, count: usize, cue: &str) {
         let noun = if count == 1 { "image" } else { "images" };
-        Self::overlay(ctx, format!("{cue} {count} {noun}"));
+        Self::overlay(ctx, format!("{cue} {} {noun}", grouped_count(count)));
     }
 
     fn overlay(ctx: &egui::Context, text: String) {
@@ -181,11 +208,13 @@ impl Gallery {
     }
 
     pub fn close(&mut self, ctx: &egui::Context) {
+        self.follow_top = true;
+        self.anchor = None;
         self.scrollbar = ScrollState::default();
         self.pressed_cell = None;
         self.was_empty = false;
         self.visible = false;
-        self.tiles.keep(ctx, 0..0);
+        self.tiles.keep(ctx, None, 0..0);
         ctx.request_repaint();
     }
 
@@ -230,6 +259,80 @@ impl Gallery {
         if previous != self.size {
             self.reveal();
             self.writer.save(self.size);
+        }
+    }
+
+    pub fn hold_order(&self, ctx: &egui::Context) -> bool {
+        // A ready update must not change the target between the last paint
+        // and this frame's input, even for a press and release in one frame.
+        self.visible
+            && (self.drag.active()
+                || self.pressed_cell.is_some()
+                || self.scrollbar.grab.is_some()
+                || ctx.input(|i| {
+                    i.events.iter().any(|e| match e {
+                        Event::PointerButton {
+                            button: egui::PointerButton::Primary,
+                            pressed: true,
+                            ..
+                        } => true,
+                        Event::MouseWheel {
+                            modifiers, delta, ..
+                        } => self.follow_top && !modifiers.command && delta.y != 0.,
+                        Event::Key {
+                            key:
+                                Key::ArrowUp
+                                | Key::ArrowDown
+                                | Key::ArrowLeft
+                                | Key::ArrowRight
+                                | Key::End
+                                | Key::PageUp
+                                | Key::PageDown
+                                | Key::G
+                                | Key::Enter,
+                            pressed: true,
+                            repeat: false,
+                            modifiers,
+                            ..
+                        } => modifiers.is_none(),
+                        _ => false,
+                    })
+                }))
+    }
+
+    pub fn preserve_selection(&mut self) {
+        self.follow_top = false;
+    }
+
+    pub fn order_changed(&mut self, session: &mut Session) {
+        self.anchor = None;
+        if self.visible && self.follow_top {
+            self.offset = 0.;
+            session.select(0);
+        } else if session.sort() != pureviewer::discovery::Sort::Original {
+            self.reveal();
+        }
+    }
+
+    pub fn order_extended(&mut self, session: &mut Session) {
+        if !self.visible {
+            return;
+        }
+        // A new order can replace every visible cell without changing the range.
+        self.tiles.visible = 0..0;
+        if self.follow_top {
+            self.offset = 0.;
+            session.select(0);
+        } else if let Some((occurrence, top)) = self.anchor
+            && let Some(index) = session.position_of(occurrence)
+        {
+            // Keep the same occurrence across successive sub-row insertions.
+            // Picking the new leftmost cell each time would slowly lose it.
+            let grid = Grid::new(
+                Rect::from_min_size(egui::Pos2::ZERO, self.viewport),
+                self.size,
+            );
+            self.offset = grid.cell(index, 0.).top() - top;
         }
     }
 
@@ -289,6 +392,7 @@ impl Gallery {
                         }
                         _ => continue,
                     };
+                    self.follow_top = *key == Key::Home;
                     session.select(next);
                     reveal = true;
                 }
@@ -317,8 +421,12 @@ impl Gallery {
                 .events
                 .iter()
                 .rposition(|e| matches!(e, Event::MouseWheel { .. }));
-            if last_wheel.is_some() {
-                self.pressed_cell = None;
+            // Wheel input cancels activation, but the hold lasts until release.
+            if last_wheel.is_some()
+                && let Some(press) = &mut self.pressed_cell
+            {
+                press.moved = true;
+                press.file = None;
             }
             for (index, event) in input.events.iter().enumerate() {
                 match *event {
@@ -330,6 +438,10 @@ impl Gallery {
                         modifiers,
                         ..
                     } if !reveal && !modifiers.command && self.scrollbar.grab.is_none() => {
+                        if delta.y != 0. {
+                            self.follow_top = false;
+                            self.anchor = None;
+                        }
                         let scale = match unit {
                             egui::MouseWheelUnit::Point => 1.,
                             egui::MouseWheelUnit::Line => 48.,
@@ -347,26 +459,29 @@ impl Gallery {
                         if bar.contains(pos) {
                             self.pressed_cell = None;
                             start_drag = false;
+                            self.follow_top = false;
+                            self.anchor = None;
                             self.offset = self.scrollbar.press(bar, pos.y, self.offset, input.time);
                             continue;
                         }
-                        if last_wheel.is_some_and(|wheel| index < wheel) {
-                            continue;
-                        }
+                        let cancelled = last_wheel.is_some_and(|wheel| index < wheel);
                         let modified = crate::window::drag_modifier(modifiers);
                         self.pressed_cell =
                             cell_at(pos, self.offset)
                                 .filter(|_| !modified)
                                 .map(|(index, path)| CellPress {
-                                    file: path.filter(|_| modifiers.is_none()).and_then(|path| {
-                                        self.drag.press(path, pos, input.viewport())
-                                    }),
-                                    moved: false,
+                                    file: path
+                                        .filter(|_| !cancelled && modifiers.is_none())
+                                        .and_then(|path| {
+                                            self.drag.press(path, pos, input.viewport())
+                                        }),
+                                    moved: cancelled,
                                     index,
                                     origin: pos,
                                     time: input.time,
                                 });
-                        start_drag = modified || (!tiled && self.pressed_cell.is_none());
+                        start_drag =
+                            !cancelled && (modified || (!tiled && self.pressed_cell.is_none()));
                     }
                     Event::PointerGone | Event::WindowFocused(false) => {
                         self.scrollbar.grab = None;
@@ -436,7 +551,7 @@ impl Gallery {
             .visible
             .clone()
             .find(|&n| thumbnail_rect(grid.cell(n, self.offset)).contains(pos))?;
-        match self.tiles.loaded.get(&index)? {
+        match self.tiles.loaded.get(&session.occurrence(index))? {
             Tile::Image(preview) if !preview.animated => Some((index, preview.version?)),
             _ => None,
         }
@@ -448,7 +563,7 @@ impl Gallery {
         tiled: bool,
         session: &mut Session,
         draining: bool,
-        discovering: bool,
+        receiving: bool,
         menu_active: bool,
     ) {
         let old_offset = self.offset;
@@ -481,10 +596,11 @@ impl Gallery {
             self.activate_thumbnail(ctx, session);
             return;
         }
-        // Consume a drag only when that exact press survived the input batch.
-        if self.pressed_cell.as_ref().is_some_and(|press| press.moved)
-            && let Some(press) = self.pressed_cell.take()
-            && let Some(file) = press.file
+        // Try the file once. A rejected or unsupported drag still owns
+        // the pressed cell until release, pointer loss or focus loss.
+        if let Some(press) = &mut self.pressed_cell
+            && press.moved
+            && let Some(file) = press.file.take()
         {
             #[cfg(target_os = "macos")]
             let preview = self.tiles.drag_preview(session, press.index, &file.path);
@@ -494,8 +610,21 @@ impl Gallery {
                 #[cfg(target_os = "macos")]
                 preview,
             );
+            // On handoff the system owns mouse-up and start clears the button.
+            if !ctx.input(|i| i.pointer.primary_down()) {
+                self.pressed_cell = None;
+            }
         }
         let visible = grid.rows(session.len(), self.offset);
+        if !self.follow_top && (reveal || self.anchor.is_none() || self.offset != old_offset) {
+            let index = if reveal {
+                session.index()
+            } else {
+                visible.start
+            };
+            let top = grid.cell(index, self.offset).top() - window.top();
+            self.anchor = Some((session.occurrence(index), top));
+        }
         let pixels = (grid.edge * ctx.pixels_per_point()).ceil().clamp(1., 1024.) as u32;
 
         let now = ctx.input(|i| i.time);
@@ -507,8 +636,12 @@ impl Gallery {
             .layer_painter(egui::LayerId::background())
             .with_clip_rect(window);
         for n in visible {
-            self.tiles
-                .paint(&painter, grid.cell(n, self.offset), n, session.index() == n);
+            self.tiles.paint(
+                &painter,
+                grid.cell(n, self.offset),
+                session.occurrence(n),
+                session.index() == n,
+            );
         }
         let expanded = self.scrollbar.grab.is_some()
             || ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| bar.contains(p)));
@@ -518,12 +651,21 @@ impl Gallery {
         if let Some(last) = self.scrollbar.last_scroll {
             bar.paint(ctx, &painter, self.offset, expanded, now - last);
         }
-        if discovering {
+        if receiving || (session.extending() && session.pending_since().is_some()) {
             let cue = session
                 .pending_since()
                 .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
                 .unwrap_or("Loading…");
-            Self::progress(ctx, session.image_count(), cue);
+            Self::progress(ctx, session.discovered_len(), cue);
+        } else if session.extending() {
+            Self::overlay(
+                ctx,
+                format!(
+                    "Sorting… {} / {}",
+                    grouped_count(session.published_images()),
+                    grouped_count(session.discovered_len())
+                ),
+            );
         }
     }
 
@@ -733,17 +875,16 @@ impl Tiles {
         index: usize,
         path: &std::path::Path,
     ) -> Option<&egui::ColorImage> {
-        // Sorting during the hold can change the cell before or after a cache update.
-        let Tile::Image(tile) = self.loaded.get(&index)? else {
+        let Tile::Image(tile) = self.loaded.get(&session.occurrence(index))? else {
             return None;
         };
         (self.order == Some(session.order_id) && session.image(index) == path)
             .then_some(&tile.pixels)
     }
 
-    fn paint(&self, painter: &egui::Painter, cell: Rect, n: usize, selected: bool) {
+    fn paint(&self, painter: &egui::Painter, cell: Rect, occurrence: Occurrence, selected: bool) {
         let rect = thumbnail_rect(cell);
-        match self.loaded.get(&n) {
+        match self.loaded.get(&occurrence) {
             Some(Tile::Image(preview)) => {
                 let texture = &preview.texture;
                 painter.image(
@@ -811,7 +952,7 @@ const MAX_THUMBNAIL_JOBS: usize = 4;
 struct Active {
     path: std::path::PathBuf,
     retry_at: Option<u64>,
-    index: usize,
+    occurrence: Occurrence,
     cancelled: Arc<AtomicBool>,
     result: mpsc::Receiver<Result<Thumbnail, crate::loading::LoadError>>,
 }
@@ -830,17 +971,20 @@ struct Tiles {
     releases: u64,
     draining: bool,
     active: Vec<Active>,
-    loaded: HashMap<usize, Tile>,
+    loaded: HashMap<Occurrence, Tile>,
     retired: Vec<(u64, Reservation)>,
 }
 
 impl Tiles {
-    fn keep(&mut self, ctx: &egui::Context, visible: Range<usize>) {
-        if self.visible == visible {
+    fn keep(&mut self, ctx: &egui::Context, session: Option<&Session>, visible: Range<usize>) {
+        if session.is_some() && self.visible == visible {
             return;
         }
         for job in &self.active {
-            if !visible.contains(&job.index) {
+            if !session
+                .and_then(|s| s.position_of(job.occurrence))
+                .is_some_and(|i| visible.contains(&i))
+            {
                 job.cancelled.store(true, Ordering::Relaxed);
             }
         }
@@ -852,19 +996,25 @@ impl Tiles {
         } else {
             (self.budget.limit() / 8).min(64 << 20)
         };
-        self.trim(ctx, allowance);
+        self.trim(ctx, session, allowance);
     }
 
-    fn trim(&mut self, ctx: &egui::Context, mut allowance: u64) {
+    fn trim(&mut self, ctx: &egui::Context, session: Option<&Session>, mut allowance: u64) {
         let middle = self.visible.start + self.visible.len() / 2;
         let mut hidden: Vec<_> = self
             .loaded
             .keys()
             .copied()
-            .filter(|n| !self.visible.contains(n))
+            .filter_map(|occurrence| {
+                let position = session
+                    .and_then(|s| s.position_of(occurrence))
+                    .unwrap_or(usize::MAX);
+                (!self.visible.contains(&position))
+                    .then_some((position.abs_diff(middle), occurrence))
+            })
             .collect();
-        hidden.sort_unstable_by_key(|n| (n.abs_diff(middle), *n));
-        for (rank, index) in hidden.into_iter().enumerate() {
+        hidden.sort_unstable();
+        for (rank, (_, index)) in hidden.into_iter().enumerate() {
             if let Tile::Image(preview) = &self.loaded[&index]
                 && rank < 256
                 && preview.hold.bytes() <= allowance
@@ -916,7 +1066,7 @@ impl Tiles {
                 if !matches!(tile, Tile::Retry(Some(_))) {
                     self.releases += 1;
                 }
-                self.loaded.insert(job.index, tile);
+                self.loaded.insert(job.occurrence, tile);
             }
             false
         });
@@ -935,10 +1085,10 @@ impl Tiles {
         let edge = edge.min(max_side as u32);
         if edge != self.edge || self.order != Some(session.order_id) {
             self.order = Some(session.order_id);
-            self.keep(ctx, 0..0);
+            self.keep(ctx, None, 0..0);
             self.edge = edge;
         }
-        self.keep(ctx, visible.clone());
+        self.keep(ctx, Some(session), visible.clone());
         self.poll(ctx);
         if self.draining && !draining {
             self.releases += 1;
@@ -949,11 +1099,13 @@ impl Tiles {
         }
         // A blocked read may hold a slot without holding any image memory.
         // Evict hidden textures immediately and retry once after retirement.
-        if visible
-            .clone()
-            .any(|i| matches!(self.loaded.get(&i), Some(Tile::Retry(_))))
-        {
-            self.trim(ctx, 0);
+        if visible.clone().any(|i| {
+            matches!(
+                self.loaded.get(&session.occurrence(i)),
+                Some(Tile::Retry(_))
+            )
+        }) {
+            self.trim(ctx, Some(session), 0);
         }
         if self.active.len() >= MAX_THUMBNAIL_JOBS || !self.retired.is_empty() {
             return;
@@ -969,7 +1121,7 @@ impl Tiles {
             {
                 continue;
             }
-            let retry = match self.loaded.get(&index) {
+            let retry = match self.loaded.get(&session.occurrence(index)) {
                 None => false,
                 Some(Tile::Retry(at)) if !started_retry && *at != Some(self.releases) => true,
                 _ => continue,
@@ -1007,7 +1159,7 @@ impl Tiles {
         self.active.push(Active {
             path: path.clone(),
             retry_at: retry.then_some(self.releases),
-            index,
+            occurrence: session.occurrence(index),
             cancelled: cancelled.clone(),
             result,
         });

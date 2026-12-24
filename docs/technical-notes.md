@@ -358,18 +358,32 @@ superseded scan stops at its next filesystem boundary and its result is
 discarded. Calls already blocked in the operating system may still delay a
 queued selection until a worker frees up.
 
-In Original order, workers publish the first occurrence immediately and
-queue each subsequent batch as soon as it has one path. A worker can
-extend a queued batch up to 32 entries until the viewer takes it. A slow
-read cannot hold back an earlier path. Recursive traversal keeps one open
-directory iterator per depth and follows filesystem order. The session
-retains source paths. If a root read fails after yielding images, a directory
-error placeholder follows the available images.
+Discovery workers queue the first available occurrence for progressive
+loading and can extend each queued batch until the viewer takes it.
+Folder and explicit path discovery use batches of up to 256 entries for
+progressive sorts. Original and stdin use up to 32. The viewer drains
+each queue within a path budget and checks a 1 ms time budget between
+batches. Original can display paths as they arrive. Recursive traversal
+keeps one open directory iterator per depth and follows filesystem order.
+The session retains source paths. If a root read fails after yielding
+images, a directory error placeholder follows the available images.
 
-Global orders wait for discovery to finish. Workers build a permutation of
-source positions and its inverse so returning to Original never revisits the
-filesystem. Time sorting checks modification times once per occurrence,
-including duplicate paths. Original, Name and Shuffle skip those checks.
+Gallery sessions can publish Name, Newest first and Oldest first before
+discovery finishes. Workers sort incoming runs off the UI thread, merge
+them into the sorted results and coalesce publications. An in-flight
+metadata read can delay publication. When switching from Original to a
+progressive sort, the gallery keeps its current visible prefix and buffers
+later arrivals until a sorted result covers that prefix. Sorted launches
+directly into image view and Shuffle wait for complete input. The order uses source positions for identity and ties, so duplicate
+paths stay distinct and Original restores the source order without
+revisiting the filesystem. A Newest first or Oldest first sort reads
+filesystem modification time once per occurrence, with missing times
+last. Original, Name and Shuffle skip those reads.
+
+As batches arrive, the gallery tracks the reader's place by occurrence
+and keeps the current occurrence selected. While following the top it
+tracks the first cell instead. An explicit menu sort brings the selected
+occurrence into view, and returning to Original keeps the scroll position.
 
 Each window allows two simultaneous sort workers for order changes. If
 both are waiting on a mount, only the latest request stays queued. An
@@ -392,8 +406,8 @@ what shows through. PureViewer leaves those rules to the compositor.
 
 Stdin path reads and shallow directory expansion run on a worker. Folders
 use the same bounded batches as other selections. The viewer drains
-batches within a per-frame path budget, then repaints to continue. Only
-Original exposes intermediate results. Other modes buffer the collection
-and start a sorting worker after EOF. With
+batches within a per-frame path budget, then repaints to continue. The
+[same ordering rules](usage.md#sort-a-collection) apply to folder and
+stdin launches. EOF marks the end of stdin discovery. With
 neighbor prefetch enabled, the existing neighbor lookup can scan past many
 repeated paths while looking for distinct neighbors in a large selection.

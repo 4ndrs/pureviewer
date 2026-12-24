@@ -46,6 +46,7 @@ pub struct Opening {
     latest: Option<OpenPaths>,
     buffered_images: Arc<AtomicUsize>,
     started_at: Option<Instant>,
+    folder_since: Option<f64>,
 }
 
 impl Opening {
@@ -58,6 +59,7 @@ impl Opening {
 
     pub fn submit(&mut self, paths: OpenPaths, ctx: &egui::Context) {
         self.started_at = Some(Instant::now());
+        self.folder_since = None;
         for discovery in &self.active {
             discovery.cancelled.store(true, Ordering::Relaxed);
         }
@@ -115,12 +117,20 @@ impl Opening {
         let mut update = Update::default();
         self.active.retain(|discovery| {
             let cancelled = discovery.cancelled.load(Ordering::Relaxed);
-            // Yield between batches to keep rendering responsive during large walks.
-            for _ in 0..4 {
+            // Yield promptly on the first batch. For subsequent sorted batches,
+            // cap both the path count and the time spent draining the queue.
+            let started = Instant::now();
+            let limit = match session {
+                Ok(Some(current)) => current.receive_budget(),
+                _ => 128,
+            };
+            let mut received = 0;
+            while received < limit && started.elapsed() < std::time::Duration::from_millis(1) {
                 match discovery.result.try_recv() {
                     Ok(Message::Folder) => update.folder |= !cancelled,
                     Ok(Message::Batch(entries)) => {
                         let entries = entries.take();
+                        received += entries.len();
                         if !cancelled && let Ok(current) = session {
                             if let Some(current) = current {
                                 current.append(entries);
@@ -155,8 +165,15 @@ impl Opening {
             ctx.request_repaint();
             true
         });
+        if update.folder {
+            self.folder_since = Some(ctx.input(|i| i.time));
+        }
         self.start_latest(ctx);
         update
+    }
+
+    pub fn folder_since(&self) -> Option<f64> {
+        self.folder_since
     }
 
     pub fn buffered_images(&self) -> usize {
@@ -174,7 +191,7 @@ mod tests {
     use std::time::Duration;
 
     #[test]
-    fn globally_sorted_folder_reports_each_image_before_releasing_the_grid() {
+    fn shuffle_reports_each_image_before_releasing_the_grid() {
         use pureviewer::discovery::{Depth, Sort};
         let root = tempfile::tempdir().unwrap();
         for entry in ["z.png", "a.png", "ignored.txt"] {
@@ -182,7 +199,7 @@ mod tests {
         }
         let mut updates = vec![];
         let session = OpenPaths::new(root.path().into(), vec![], Depth::Shallow)
-            .sorted(Some(Sort::Name))
+            .sorted(Some(Sort::Shuffle))
             .discover(
                 &AtomicBool::new(false),
                 None,
@@ -193,7 +210,8 @@ mod tests {
             .unwrap();
         use DiscoveryProgress::{BufferedImage, Folder};
         assert_eq!(updates, [Folder, BufferedImage, BufferedImage]);
-        assert_eq!(session.current(), root.path().join("a.png"));
+        assert_eq!(session.len(), 2);
+        assert_eq!(session.sort(), Sort::Shuffle);
     }
 
     #[test]
@@ -315,7 +333,7 @@ mod tests {
     }
 
     #[test]
-    fn original_order_is_progressive_while_global_order_waits_for_the_entire_tree() {
+    fn recursive_folder_publishes_sorted_prefixes_before_the_tree_is_complete() {
         use pureviewer::discovery::{Depth, Sort};
         let root = tempfile::tempdir().unwrap();
         let nested = root.path().join("b");
@@ -325,7 +343,7 @@ mod tests {
         }
         let last = root.path().join("c.png");
         std::fs::write(&last, []).unwrap();
-        for sort in [Sort::Original, Sort::Name] {
+        for sort in [Sort::Original, Sort::Name, Sort::Newest, Sort::Oldest] {
             let ctx = egui::Context::default();
             let mut opening = Opening::default();
             opening.submit(
@@ -335,15 +353,18 @@ mod tests {
             let mut session = Ok(None);
             let deadline = Instant::now() + Duration::from_secs(5);
             let mut selected = None;
-            while opening.started_at().is_some() {
+            let workers = crate::session::SortWorkers::default();
+            loop {
                 opening.update(&ctx, &mut session);
-                if let Ok(Some(current)) = &mut session
-                    && current.len() < 301
-                {
-                    assert_eq!(sort, Sort::Original);
-                    if selected.is_none() && current.len() >= 2 {
-                        current.select(1);
+                let discovering = opening.started_at().is_some();
+                if let Ok(Some(current)) = &mut session {
+                    current.update_sort(&ctx, discovering, &workers);
+                    assert_eq!(current.sort(), sort);
+                    if selected.is_none() && discovering {
                         selected = Some(current.current_occurrence());
+                    }
+                    if !discovering && current.len() == 301 {
+                        break;
                     }
                 }
                 assert!(Instant::now() < deadline);
@@ -351,10 +372,10 @@ mod tests {
             }
             let session = session.unwrap().unwrap();
             assert_eq!(session.len(), 301);
-            if sort == Sort::Original {
-                assert_eq!(selected, Some(session.current_occurrence()));
-            } else {
-                assert_eq!(session.current(), last);
+            assert_eq!(selected, Some(session.current_occurrence()));
+            if sort == Sort::Name {
+                assert_eq!(session.image(0), last);
+                assert_eq!(session.image(3), nested.join("z2.png"));
             }
         }
     }

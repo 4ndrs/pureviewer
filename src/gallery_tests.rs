@@ -1892,7 +1892,7 @@ fn gallery_drag_offers_the_pressed_file_once_and_leaves_the_next_click_available
         ],
     );
     assert!(v.gallery.drag.offered.is_empty());
-    // A sort finishing during the hold swaps both cells.
+    // A pending sort must not swap the cells until the press and drag end.
     v.session
         .as_mut()
         .unwrap()
@@ -1900,6 +1900,17 @@ fn gallery_drag_offers_the_pressed_file_once_and_leaves_the_next_click_available
         .unwrap()
         .request_sort(Sort::Name);
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    for _ in 0..5 {
+        draw(&ctx, &mut v, &[]);
+        assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
+    }
+    v.gallery.drag.accept = true;
+    frame(&mut v, vec![across.clone(), Event::PointerMoved(pos)]);
+    // The system can take mouse-up. A native drag remains active even
+    // after egui has forgotten the held pointer.
+    frame(&mut v, vec![across]);
+    assert!(v.gallery.hold_order(&ctx));
+    v.gallery.drag.accept = false;
     while v
         .session
         .as_ref()
@@ -1912,8 +1923,6 @@ fn gallery_drag_offers_the_pressed_file_once_and_leaves_the_next_click_available
         draw(&ctx, &mut v, &[]);
         assert!(Instant::now() < deadline);
     }
-    frame(&mut v, vec![across.clone(), Event::PointerMoved(pos)]);
-    frame(&mut v, vec![across, primary(false)]);
     assert_eq!(v.gallery.drag.offered, [std::path::absolute(path).unwrap()]);
     assert!(v.gallery.visible);
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
