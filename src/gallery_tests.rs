@@ -1040,6 +1040,7 @@ fn gallery_page(ctx: &egui::Context, v: &mut Viewer, pages: f32) -> crate::test_
     ctx.test_ui(input, |ui| v.draw(ui, None))
 }
 
+mod activation;
 mod arrivals;
 mod multi_folder;
 mod preview;

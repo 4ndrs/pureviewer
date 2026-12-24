@@ -81,6 +81,7 @@ impl Anchor {
 struct CellPress {
     file: Option<crate::file_drag::File>,
     moved: bool,
+    focus_only: bool,
     index: usize,
     origin: egui::Pos2,
     time: f64,
@@ -615,6 +616,17 @@ impl Gallery {
         let limits = ctx.options(|o| o.input_options);
         let mut start_drag = false;
         let click = ctx.input(|input| {
+            // A focus gain and the activating press can arrive together in
+            // either order. Only the first primary press consumes that gain.
+            let mut focused = input
+                .events
+                .iter()
+                .find_map(|event| match event {
+                    Event::WindowFocused(gained) => Some(!gained),
+                    _ => None,
+                })
+                .unwrap_or(input.focused);
+            let mut activating = !focused && self.pressed_cell.is_none();
             // Wheel input invalidates cell targets, but a scrollbar gesture
             // can start before the last wheel event in the same frame.
             let last_wheel = input
@@ -656,6 +668,7 @@ impl Gallery {
                         modifiers,
                         pos,
                     } => {
+                        let focus_only = std::mem::take(&mut activating) || !focused;
                         if bar.contains(pos) {
                             self.pressed_cell = None;
                             start_drag = false;
@@ -679,6 +692,7 @@ impl Gallery {
                                             self.drag.press(path, pos, input.viewport())
                                         }),
                                     moved: cancelled,
+                                    focus_only,
                                     index,
                                     origin: pos,
                                     time: input.time,
@@ -686,7 +700,12 @@ impl Gallery {
                         start_drag =
                             !cancelled && (modified || (!tiled && self.pressed_cell.is_none()));
                     }
+                    Event::WindowFocused(true) => focused = true,
                     Event::PointerGone | Event::WindowFocused(false) => {
+                        if matches!(event, Event::WindowFocused(false)) {
+                            focused = false;
+                            activating = true;
+                        }
                         self.scrollbar.grab = None;
                         self.pressed_cell = None;
                         start_drag = false;
@@ -709,6 +728,7 @@ impl Gallery {
                             continue;
                         }
                         if let Some(press) = self.pressed_cell.take()
+                            && !press.focus_only
                             && !press.moved
                             && self.held_cells.get(&press.index) != Some(&true)
                             && input.time - press.time <= limits.max_click_duration

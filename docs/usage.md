@@ -299,6 +299,10 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   mode, even for the current image. If you haven’t moved the selection,
   press `g` to return with your previous zoom. A cross marks unavailable thumbnails. Open one to try
   the regular viewer, which may display a reduced image or an explanation.
+- A click that focuses an inactive gallery leaves the outline in place.
+  Click again to open the cell. If moving the pointer already focused the
+  gallery, one click opens it. A very quick entry and click can count as
+  a single activation. You can still drag a file on the first press.
 - Home and End select the first and last available cells in the current
   order. During discovery, Home resumes following the top and End moves
   to the last available cell. Page Up and Page Down
