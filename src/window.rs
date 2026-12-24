@@ -2,6 +2,16 @@ use crate::preference_writer::PreferenceWriter;
 use eframe::egui::{Context, Event, Key, Pos2, Rect, Vec2, ViewportCommand};
 use pureviewer::preferences::Store;
 
+/// Window layout confirmed by the compositor, when available.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Layout {
+    #[default]
+    Unknown,
+    Tiled,
+    Floating,
+    MaximizedOrFullscreen,
+}
+
 pub struct GallerySize {
     pub preferred: Option<[u32; 2]>,
     writer: PreferenceWriter<[u32; 2]>,

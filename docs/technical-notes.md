@@ -370,11 +370,18 @@ compositor's frame callback to schedule the next redraw.
 
 ### Hyprland window movement
 
-Hyprland can report tiled Wayland edges even for floating windows.
-PureViewer reads the Hyprland client list in a background worker and
-follows floating mode events for its own mapped window. Window size and
-position play no role. If the worker cannot identify a unique window or
-loses its connection, PureViewer allows ordinary window moves.
+Hyprland can report tiled edges and set the Wayland maximized flag on a
+floating window to suppress client-side decorations. A background worker
+identifies the viewer in the Hyprland client list and follows floating
+mode events. Only a confirmed floating window with internal `fullscreen`
+mode zero can ignore that maximized flag for gallery sizing. Nonzero
+modes cover maximization and fullscreen. The separate `fullscreenClient`
+field describes what the client sees.
+
+Hyprland’s [fullscreen event](https://wiki.hypr.land/ipc/) has no window
+identifier, so the worker checks the client list again. If it cannot
+identify a unique mapped native window or loses its connection, PureViewer
+allows ordinary window moves and respects the Wayland maximized flag.
 
 ### Finder windows on macOS
 

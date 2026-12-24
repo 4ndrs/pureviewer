@@ -35,6 +35,7 @@ use loader::{Content, Loader};
 use pureviewer::discovery::{Depth, Sort};
 use session::OpenPaths;
 use std::{path::PathBuf, time::Instant};
+use window::Layout;
 
 const PRODUCT_NAME: &str = "PureViewer";
 const LOADING_SIZE: [f32; 2] = [480., 280.];
@@ -234,7 +235,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         #[cfg(target_os = "linux")]
         {
             viewer.startup_monitor = startup_monitor;
-            viewer.tiling = hyprland::Tiling::start();
+            viewer.tiling = hyprland::Tiling::start(cc.egui_ctx.clone());
             viewer.drops = drops.map(|mut listener| {
                 viewer.gallery.drag.wayland = listener.outbound.take();
                 listener.attach(cc.egui_ctx.clone())
@@ -417,33 +418,37 @@ impl eframe::App for Viewer {
 impl Viewer {
     fn draw(&mut self, ui: &mut egui::Ui, frame: Option<&mut eframe::Frame>) {
         #[cfg(target_os = "linux")]
-        let tiled = {
-            if let (Some(drag), Some(frame)) = (&mut self.gallery.drag.wayland, frame.as_deref()) {
-                drag.update(frame, ui.ctx());
-            }
-            self.tiling.is_tiled()
-        };
+        if let (Some(drag), Some(frame)) = (&mut self.gallery.drag.wayland, frame.as_deref()) {
+            drag.update(frame, ui.ctx());
+        }
+        #[cfg(target_os = "linux")]
+        let layout = self.tiling.layout();
         #[cfg(not(target_os = "linux"))]
-        let tiled = false;
+        let layout = Layout::Unknown;
         #[cfg(target_os = "macos")]
         let live_resize = Some(macos::take_live_resize(ui.ctx()));
         #[cfg(not(target_os = "macos"))]
         let live_resize = None;
-        self.draw_with_window(ui, frame, tiled, live_resize);
+        self.draw_with_window(ui, frame, layout, live_resize);
     }
 
     fn draw_with_window(
         &mut self,
         ui: &mut egui::Ui,
         frame: Option<&mut eframe::Frame>,
-        tiled: bool,
+        layout: Layout,
         live_resize: Option<bool>,
     ) {
         let ctx = ui.ctx();
+        let tiled = layout == Layout::Tiled;
+        // Hyprland sets the XDG maximized flag to hide client decorations.
+        // Only a confirmed floating window can disregard that flag.
         let managed = tiled
+            || layout == Layout::MaximizedOrFullscreen
             || ctx.input(|i| {
                 let viewport = i.viewport();
-                viewport.fullscreen == Some(true) || viewport.maximized == Some(true)
+                viewport.fullscreen == Some(true)
+                    || (viewport.maximized == Some(true) && layout != Layout::Floating)
             });
         self.gallery_size
             .observe(ctx, self.gallery.visible, managed, live_resize);

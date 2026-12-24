@@ -1,13 +1,12 @@
-//! Hyprland advertises tiled edges even for floating windows. Observe the
-//! compositor's own floating state instead, off the UI thread.
+//! Hyprland can advertise tiled edges and maximization even for floating
+//! windows. Observe the compositor's actual layout off the UI thread.
+use crate::window::Layout;
+use eframe::egui::{Context, ViewportId};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::{Arc, Mutex},
     thread,
     time::{Duration, Instant},
 };
@@ -17,13 +16,13 @@ use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
 
 #[derive(Default)]
 pub struct Tiling {
-    tiled: Arc<AtomicBool>,
+    layout: Arc<Mutex<Layout>>,
     // Dropping this end wakes the listener even if the compositor is idle.
     _stop: Option<UnixStream>,
 }
 
 impl Tiling {
-    pub fn start() -> Self {
+    pub fn start(ctx: Context) -> Self {
         let (Some(runtime), Ok(signature)) = (
             std::env::var_os("XDG_RUNTIME_DIR"),
             std::env::var("HYPRLAND_INSTANCE_SIGNATURE"),
@@ -34,10 +33,14 @@ impl Tiling {
         if !runtime.is_absolute() || Path::new(&signature).file_name() != Some(signature.as_ref()) {
             return Self::default();
         }
-        Self::observe(runtime.join("hypr").join(signature), std::process::id())
+        Self::observe(
+            runtime.join("hypr").join(signature),
+            std::process::id(),
+            ctx,
+        )
     }
 
-    fn observe(dir: PathBuf, pid: u32) -> Self {
+    fn observe(dir: PathBuf, pid: u32, ctx: Context) -> Self {
         let Ok((stop, done)) = UnixStream::pair() else {
             return Self::default();
         };
@@ -45,11 +48,18 @@ impl Tiling {
             _stop: Some(stop),
             ..Self::default()
         };
-        let tiled = state.tiled.clone();
+        let layout = state.layout.clone();
+        let publish = move |next| {
+            let previous = std::mem::replace(&mut *layout.lock().unwrap(), next);
+            if previous != next {
+                // A late snapshot can enable resize tracking on an idle window.
+                ctx.request_repaint_of(ViewportId::ROOT);
+            }
+        };
         let _ = thread::Builder::new().spawn(move || {
             loop {
-                let _ = watch(&dir, pid, &done, &tiled);
-                tiled.store(false, Ordering::Relaxed);
+                let _ = watch(&dir, pid, &done, &publish);
+                publish(Layout::Unknown);
                 let retry = Timespec {
                     tv_sec: 1,
                     tv_nsec: 0,
@@ -65,12 +75,33 @@ impl Tiling {
         state
     }
 
-    pub fn is_tiled(&self) -> bool {
-        self.tiled.load(Ordering::Relaxed)
+    pub fn layout(&self) -> Layout {
+        *self.layout.lock().unwrap()
     }
 }
 
-fn watch(dir: &Path, pid: u32, done: &UnixStream, tiled: &AtomicBool) -> io::Result<()> {
+struct ViewerWindow {
+    id: u64,
+    floating: bool,
+    fullscreen: Option<u8>,
+}
+
+impl ViewerWindow {
+    fn layout(&self) -> Layout {
+        if !self.floating {
+            return Layout::Tiled;
+        }
+        // "fullscreen" is the internal layout mode. "fullscreenClient"
+        // describes the independent state reported to the client.
+        match self.fullscreen {
+            Some(0) => Layout::Floating,
+            Some(_) => Layout::MaximizedOrFullscreen,
+            None => Layout::Unknown,
+        }
+    }
+}
+
+fn watch(dir: &Path, pid: u32, done: &UnixStream, publish: &impl Fn(Layout)) -> io::Result<()> {
     // Subscribe before requesting the snapshot so changes in flight are queued.
     let mut events = BufReader::new(connect(&dir.join(".socket2.sock"))?);
     let mut viewer = snapshot(dir, pid)?;
@@ -82,7 +113,11 @@ fn watch(dir: &Path, pid: u32, done: &UnixStream, tiled: &AtomicBool) -> io::Res
             retry = None;
             viewer = snapshot(dir, pid)?;
         }
-        tiled.store(viewer.is_some_and(|(_, tiled)| tiled), Ordering::Relaxed);
+        publish(
+            viewer
+                .as_ref()
+                .map_or(Layout::Unknown, ViewerWindow::layout),
+        );
         if events.buffer().is_empty() {
             let mut fds = [
                 PollFd::new(done, PollFlags::IN),
@@ -111,19 +146,30 @@ fn watch(dir: &Path, pid: u32, done: &UnixStream, tiled: &AtomicBool) -> io::Res
         };
         match kind {
             "changefloatingmode" => {
-                if let Some((id, value)) = &mut viewer
-                    && let Some((target, floating)) = data.split_once(',')
-                    && address(target) == Some(*id)
+                if let Some(window) = &mut viewer
+                    && let Some((target, floating @ ("0" | "1"))) = data.split_once(',')
+                    && address(target) == Some(window.id)
                 {
-                    *value = floating == "0";
+                    window.floating = floating == "1";
                 }
             }
-            // Only request another client list when our window identity can change.
+            // This event covers both maximization and fullscreen and has no
+            // window ID. Never infer our own mode from its global on/off bit.
+            "fullscreen" if viewer.is_some() => {
+                if viewer
+                    .as_ref()
+                    .is_some_and(|window| window.layout() == Layout::Floating)
+                {
+                    // Stop overriding XDG maximization while we wait for IPC.
+                    publish(Layout::Unknown);
+                }
+                viewer = snapshot(dir, pid)?;
+            }
             "openwindow" if viewer.is_none() || data.split(',').nth(2) == Some("pureviewer") => {
                 viewer = snapshot(dir, pid)?;
             }
             "closewindow" if viewer.is_none() => viewer = snapshot(dir, pid)?,
-            "closewindow" if address(data) == viewer.map(|(id, _)| id) => viewer = None,
+            "closewindow" if address(data) == viewer.as_ref().map(|w| w.id) => viewer = None,
             _ => {}
         }
     }
@@ -154,7 +200,7 @@ fn address(text: &str) -> Option<u64> {
         .filter(|&value| value != 0)
 }
 
-fn snapshot(dir: &Path, pid: u32) -> io::Result<Option<(u64, bool)>> {
+fn snapshot(dir: &Path, pid: u32) -> io::Result<Option<ViewerWindow>> {
     #[derive(serde::Deserialize)]
     struct Client<'a> {
         pid: i64,
@@ -162,6 +208,7 @@ fn snapshot(dir: &Path, pid: u32) -> io::Result<Option<(u64, bool)>> {
         mapped: bool,
         xwayland: bool,
         floating: bool,
+        fullscreen: Option<u8>,
     }
 
     let mut command = connect(&dir.join(".socket.sock"))?;
@@ -182,7 +229,11 @@ fn snapshot(dir: &Path, pid: u32) -> io::Result<Option<(u64, bool)>> {
     if own.next().is_some() {
         return Ok(None);
     }
-    Ok(address(client.address).map(|id| (id, !client.floating)))
+    Ok(address(client.address).map(|id| ViewerWindow {
+        id,
+        floating: client.floating,
+        fullscreen: client.fullscreen,
+    }))
 }
 
 #[cfg(test)]
@@ -210,7 +261,7 @@ mod tests {
         listener.accept().unwrap().0
     }
 
-    fn reply(listener: &UnixListener, clients: &str) {
+    fn client_query(listener: &UnixListener) -> UnixStream {
         let mut command = accept(listener);
         command
             .set_read_timeout(Some(Duration::from_secs(1)))
@@ -218,7 +269,13 @@ mod tests {
         let mut request = [0; 9];
         command.read_exact(&mut request).unwrap();
         assert_eq!(&request, b"j/clients");
-        command.write_all(clients.as_bytes()).unwrap();
+        command
+    }
+
+    fn reply(listener: &UnixListener, clients: &str) {
+        client_query(listener)
+            .write_all(clients.as_bytes())
+            .unwrap();
     }
 
     const VIEWER: &str =
@@ -229,9 +286,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let events = UnixListener::bind(dir.path().join(".socket2.sock")).unwrap();
         let commands = UnixListener::bind(dir.path().join(".socket.sock")).unwrap();
-        let tiling = Tiling::observe(dir.path().to_owned(), 42);
+        let tiling = Tiling::observe(dir.path().to_owned(), 42, Context::default());
         let _events = accept(&events);
-        assert!(!tiling.is_tiled());
+        assert_eq!(tiling.layout(), Layout::Unknown);
         reply(
             &commands,
             &format!(
@@ -243,7 +300,7 @@ mod tests {
         ]"#
             ),
         );
-        wait_for(|| tiling.is_tiled());
+        wait_for(|| tiling.layout() == Layout::Tiled);
     }
 
     #[test]
@@ -251,23 +308,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let events = UnixListener::bind(dir.path().join(".socket2.sock")).unwrap();
         let commands = UnixListener::bind(dir.path().join(".socket.sock")).unwrap();
-        let tiling = Tiling::observe(dir.path().to_owned(), 42);
+        let tiling = Tiling::observe(dir.path().to_owned(), 42, Context::default());
         let mut events = accept(&events);
         events.write_all(b"changefloatingmode>>ab,0\n").unwrap();
-        reply(
-            &commands,
-            &format!(
-                "[{}]",
-                VIEWER.replace("\"floating\":false", "\"floating\":true")
-            ),
-        );
-        wait_for(|| tiling.is_tiled());
+        let floating = VIEWER.replace(r#""floating":false"#, r#""floating":true,"fullscreen":0"#);
+        reply(&commands, &format!("[{floating}]"));
+        wait_for(|| tiling.layout() == Layout::Tiled);
         events.write_all(b"changefloatingmode>>0xAB,1\n").unwrap();
-        wait_for(|| !tiling.is_tiled());
+        wait_for(|| tiling.layout() == Layout::Floating);
         events.write_all(b"changefloatingmode>>ab,0\n").unwrap();
-        wait_for(|| tiling.is_tiled());
+        wait_for(|| tiling.layout() == Layout::Tiled);
         drop(events);
-        wait_for(|| !tiling.is_tiled());
+        wait_for(|| tiling.layout() == Layout::Unknown);
     }
 
     #[test]
@@ -275,14 +327,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let events = UnixListener::bind(dir.path().join(".socket2.sock")).unwrap();
         let commands = UnixListener::bind(dir.path().join(".socket.sock")).unwrap();
-        let tiling = Tiling::observe(dir.path().to_owned(), 42);
+        let tiling = Tiling::observe(dir.path().to_owned(), 42, Context::default());
         let mut first = accept(&events);
         reply(&commands, "[]");
         first
             .write_all(b"openwindow>>ab,1,pureviewer,title\n")
             .unwrap();
         reply(&commands, &format!("[{VIEWER}]"));
-        wait_for(|| tiling.is_tiled());
+        wait_for(|| tiling.layout() == Layout::Tiled);
         first
             .write_all(b"openwindow>>cd,1,pureviewer,other\n")
             .unwrap();
@@ -290,15 +342,15 @@ mod tests {
             &commands,
             &format!("[{VIEWER},{}]", VIEWER.replace("00aB", "cd")),
         );
-        wait_for(|| !tiling.is_tiled());
+        wait_for(|| tiling.layout() == Layout::Unknown);
         first.write_all(b"closewindow>>cd\n").unwrap();
         reply(&commands, &format!("[{VIEWER}]"));
-        wait_for(|| tiling.is_tiled());
+        wait_for(|| tiling.layout() == Layout::Tiled);
         drop(first);
         let _second = accept(&events);
-        assert!(!tiling.is_tiled());
+        assert_eq!(tiling.layout(), Layout::Unknown);
         reply(&commands, &format!("[{VIEWER}]"));
-        wait_for(|| tiling.is_tiled());
+        wait_for(|| tiling.layout() == Layout::Tiled);
     }
 
     #[test]
@@ -306,14 +358,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let events = UnixListener::bind(dir.path().join(".socket2.sock")).unwrap();
         let commands = UnixListener::bind(dir.path().join(".socket.sock")).unwrap();
-        let tiling = Tiling::observe(dir.path().to_owned(), 42);
+        let tiling = Tiling::observe(dir.path().to_owned(), 42, Context::default());
         reply(&commands, &format!("[{VIEWER}]"));
-        wait_for(|| tiling.is_tiled());
+        wait_for(|| tiling.layout() == Layout::Tiled);
         // The compositor floated this window before accepting the subscription.
+        // Without an internal fullscreen mode, do not override the XDG flag.
         let _events = accept(&events);
         let floating = VIEWER.replace("\"floating\":false", "\"floating\":true");
         reply(&commands, &format!("[{floating}]"));
-        wait_for(|| !tiling.is_tiled());
+        wait_for(|| tiling.layout() == Layout::Unknown);
     }
 
     #[test]
@@ -321,15 +374,61 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let events = UnixListener::bind(dir.path().join(".socket2.sock")).unwrap();
         let commands = UnixListener::bind(dir.path().join(".socket.sock")).unwrap();
-        let tiling = Tiling::observe(dir.path().to_owned(), 42);
+        let tiling = Tiling::observe(dir.path().to_owned(), 42, Context::default());
         let mut events = accept(&events);
         reply(&commands, "[]");
         reply(&commands, &format!("[{VIEWER}]"));
-        wait_for(|| tiling.is_tiled());
-        drop(tiling);
+        wait_for(|| tiling.layout() == Layout::Tiled);
         events
             .set_read_timeout(Some(Duration::from_secs(2)))
             .unwrap();
+        drop(tiling);
         assert_eq!(events.read(&mut [0]).unwrap(), 0);
+    }
+
+    #[test]
+    fn late_floating_snapshot_wakes_the_viewer_and_fullscreen_events_refresh_its_layout() {
+        let dir = tempfile::tempdir().unwrap();
+        let events = UnixListener::bind(dir.path().join(".socket2.sock")).unwrap();
+        let commands = UnixListener::bind(dir.path().join(".socket.sock")).unwrap();
+        let ctx = Context::default();
+        let (wake, repaint) = std::sync::mpsc::channel();
+        ctx.set_request_repaint_callback(move |request| wake.send(request.viewport_id).unwrap());
+        let tiling = Tiling::observe(dir.path().to_owned(), 42, ctx);
+        let mut events = accept(&events);
+        reply(&commands, "[]");
+        events
+            .write_all(b"openwindow>>ab,1,pureviewer,title\n")
+            .unwrap();
+        let floating = VIEWER.replace(
+            r#""floating":false"#,
+            r#""floating":true,"fullscreen":0,"fullscreenClient":1"#,
+        );
+        reply(&commands, &format!("[{floating}]"));
+        assert_eq!(
+            repaint.recv_timeout(Duration::from_secs(2)).unwrap(),
+            ViewportId::ROOT
+        );
+        assert_eq!(tiling.layout(), Layout::Floating);
+
+        // Events do not identify their window. Read our own internal mode.
+        for mode in [1, 0, 2, 0] {
+            writeln!(events, "fullscreen>>{}", u8::from(mode != 0)).unwrap();
+            let client = floating.replace(r#""fullscreen":0"#, &format!(r#""fullscreen":{mode}"#));
+            let mut query = client_query(&commands);
+            // While IPC is busy, the previous floating state cannot authorize
+            // saving a real maximize as a manual resize.
+            assert_ne!(tiling.layout(), Layout::Floating);
+            write!(query, "[{client}]").unwrap();
+            drop(query);
+            let expected = if mode == 0 {
+                Layout::Floating
+            } else {
+                Layout::MaximizedOrFullscreen
+            };
+            wait_for(|| tiling.layout() == expected);
+        }
+        drop(events);
+        wait_for(|| tiling.layout() == Layout::Unknown);
     }
 }

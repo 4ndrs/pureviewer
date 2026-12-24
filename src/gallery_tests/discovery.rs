@@ -44,10 +44,10 @@ fn folder_gallery_requests_its_logical_size_once() {
         rotated: false,
     };
     let saved = Some([1017, 805]);
-    for (depth, tiled, hint, monitor, preferred, expected) in [
+    for (depth, layout, hint, monitor, preferred, expected) in [
         (
             Depth::Shallow,
-            false,
+            Layout::Unknown,
             portrait,
             landscape,
             saved,
@@ -55,7 +55,7 @@ fn folder_gallery_requests_its_logical_size_once() {
         ),
         (
             Depth::Recursive,
-            false,
+            Layout::Unknown,
             small,
             small.size,
             saved,
@@ -63,7 +63,7 @@ fn folder_gallery_requests_its_logical_size_once() {
         ),
         (
             Depth::Shallow,
-            false,
+            Layout::Unknown,
             small,
             egui::Vec2::ZERO,
             None,
@@ -71,7 +71,7 @@ fn folder_gallery_requests_its_logical_size_once() {
         ),
         (
             Depth::Shallow,
-            false,
+            Layout::Unknown,
             portrait,
             landscape,
             None,
@@ -79,13 +79,20 @@ fn folder_gallery_requests_its_logical_size_once() {
         ),
         (
             Depth::Recursive,
-            false,
+            Layout::Unknown,
             portrait,
             vec2(1200., 900.),
             None,
             Some(vec2(960., 720.)),
         ),
-        (Depth::Shallow, true, portrait, landscape, saved, None),
+        (
+            Depth::Shallow,
+            Layout::Tiled,
+            portrait,
+            landscape,
+            saved,
+            None,
+        ),
     ] {
         let ctx = egui::Context::default();
         let dir = tempfile::tempdir().unwrap();
@@ -114,7 +121,7 @@ fn folder_gallery_requests_its_logical_size_once() {
                 vec2(480., 280.),
             ));
             root.native_pixels_per_point = Some(2.);
-            let output = ctx.test_ui(input, |ui| v.draw_with_window(ui, None, tiled, None));
+            let output = ctx.test_ui(input, |ui| v.draw_with_window(ui, None, layout, None));
             for command in &output.viewport_output[&egui::ViewportId::ROOT].commands {
                 if let egui::ViewportCommand::InnerSize(size) = command {
                     sizes.push(*size);
@@ -1200,12 +1207,14 @@ fn gallery_resize_is_remembered_in_points_and_image_resizes_leave_it_alone() {
     draw(&ctx, &mut v, &[Key::G]);
     for (time, width) in [(0.1, 960.), (1., 960.), (2., 880.), (2.1, 917.), (3., 917.)] {
         let input = window_input(time, width);
-        ctx.test_ui(input, |ui| v.draw_with_window(ui, None, false, None));
+        ctx.test_ui(input, |ui| {
+            v.draw_with_window(ui, None, Layout::Unknown, None)
+        });
     }
     draw_at(&ctx, &mut v, &[Key::G], egui::vec2(917., 570.));
     for (time, width) in [(4., 917.), (5., 480.), (6., 480.)] {
         ctx.test_ui(window_input(time, width), |ui| {
-            v.draw_with_window(ui, None, false, None)
+            v.draw_with_window(ui, None, Layout::Unknown, None)
         });
     }
     drop(v);
@@ -1263,7 +1272,12 @@ fn startup_display_changes_and_managed_resizes_keep_the_preferred_size() {
         if time >= 9. {
             info.native_pixels_per_point = Some(1.);
         }
-        let output = ctx.test_ui(input, |ui| v.draw_with_window(ui, None, time == 2., None));
+        let layout = if time == 2. {
+            Layout::Tiled
+        } else {
+            Layout::Unknown
+        };
+        let output = ctx.test_ui(input, |ui| v.draw_with_window(ui, None, layout, None));
         assert!(
             !output.viewport_output[&egui::ViewportId::ROOT]
                 .commands
@@ -1284,12 +1298,12 @@ fn only_a_completed_native_gallery_resize_affects_other_windows() {
     draw(&ctx, &mut v, &[Key::G]);
     for (time, width, resized) in [(1., 870., false), (1.1, 960., true), (2., 720., false)] {
         ctx.test_ui(window_input(time, width), |ui| {
-            v.draw_with_window(ui, None, false, Some(resized))
+            v.draw_with_window(ui, None, Layout::Unknown, Some(resized))
         });
     }
     draw_at(&ctx, &mut v, &[Key::G], egui::vec2(720., 570.));
     ctx.test_ui(window_input(3., 600.), |ui| {
-        v.draw_with_window(ui, None, false, Some(true))
+        v.draw_with_window(ui, None, Layout::Unknown, Some(true))
     });
     drop(v);
 
@@ -1335,7 +1349,9 @@ fn floating_frame(ctx: &egui::Context, v: &mut Viewer, time: f64, size: [f32; 2]
     info.focused = Some(focused);
     info.maximized = Some(false);
     info.fullscreen = Some(false);
-    ctx.test_ui(input, |ui| v.draw_with_window(ui, None, false, None));
+    ctx.test_ui(input, |ui| {
+        v.draw_with_window(ui, None, Layout::Unknown, None)
+    });
 }
 
 #[test]
@@ -1402,4 +1418,40 @@ fn background_window_changes_do_not_replace_the_preferred_size() {
     floating_frame(&ctx, &mut v, 4., [700., 550.], true);
     drop(v);
     assert_eq!(store.read().unwrap().gallery_window_size, Some([950, 560]));
+}
+
+#[test]
+fn only_verified_floating_galleries_override_the_wayland_maximized_flag() {
+    for (layout, maximized, fullscreen, expected) in [
+        (Layout::Floating, true, false, Some([1039, 643])),
+        (Layout::Unknown, true, false, None),
+        (Layout::Tiled, false, false, None),
+        (Layout::Floating, true, true, None),
+        (Layout::MaximizedOrFullscreen, false, false, None),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(store.clone()));
+        v.gallery.visible = true;
+        v.requested_size = true;
+        for (time, size) in [
+            (0.02, [2048., 1152.]),
+            (1., [2048., 1152.]),
+            (8., [1290., 810.]),
+            (8.1, [1039., 643.]),
+            (9., [1039., 643.]),
+        ] {
+            let mut input = window_input(time, size[0]);
+            input.screen_rect = Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size.into()));
+            let info = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+            info.native_pixels_per_point = Some(1.);
+            info.monitor_size = Some(egui::vec2(2560., 1440.));
+            info.maximized = Some(maximized);
+            info.fullscreen = Some(fullscreen);
+            ctx.test_ui(input, |ui| v.draw_with_window(ui, None, layout, None));
+        }
+        drop(v);
+        assert_eq!(store.read().unwrap().gallery_window_size, expected);
+    }
 }

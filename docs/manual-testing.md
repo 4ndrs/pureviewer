@@ -223,7 +223,8 @@ for release-candidate results.
    resize it and switch views twice. Reopen a folder and verify that the
    last gallery size still wins. On Hyprland, focus another window, then
    immediately resize the gallery as it regains focus. Verify the new size
-   on relaunch.
+   on relaunch. Repeat with a floating gallery that has had focus since
+   launch. Resize with Super+right drag if that is your configured binding.
 5. Open on a smaller display and verify all edges fit. Return to the larger
    display without resizing and check for the original dimensions. Try
    fullscreen, maximization and a known tiled layout, then reopen floating
