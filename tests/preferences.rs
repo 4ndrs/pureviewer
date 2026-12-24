@@ -186,3 +186,47 @@ fn directory_sort_defaults_to_original_and_rejects_bad_values_without_overwritin
     assert!(store.set_directory_sort(Sort::Name).is_err());
     assert_eq!(std::fs::read_to_string(path).unwrap(), invalid);
 }
+
+#[test]
+fn gallery_window_size_survives_restart_and_other_windows_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    assert_eq!(store.read().unwrap().gallery_window_size, None);
+    store.set_thumbnail_size(192).unwrap();
+    Store::new(path.clone())
+        .try_set_gallery_window_size([1357, 816])
+        .unwrap();
+    store.set_show_file_info(true).unwrap();
+    let prefs = Store::new(path).read().unwrap();
+    assert_eq!(prefs.gallery_window_size, Some([1357, 816]));
+    assert_eq!(prefs.thumbnail_size, 192);
+    assert!(prefs.show_file_info);
+}
+
+#[test]
+fn invalid_gallery_window_sizes_leave_other_preferences_usable() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    for invalid in [
+        "[0, 100]",
+        "[100, -1]",
+        "[100]",
+        "[100, 200, 300]",
+        "false",
+        "[100, 4294967296]",
+    ] {
+        std::fs::write(
+            &path,
+            format!("gallery_window_size = {invalid}\nthumbnail_size = 192"),
+        )
+        .unwrap();
+        let prefs = store.read().unwrap();
+        assert_eq!(prefs.gallery_window_size, None);
+        assert_eq!(prefs.thumbnail_size, 192);
+        store.try_set_gallery_window_size([780, 640]).unwrap();
+        assert!(store.try_set_gallery_window_size([800, 0]).is_err());
+        assert_eq!(store.read().unwrap().gallery_window_size, Some([780, 640]));
+    }
+}
