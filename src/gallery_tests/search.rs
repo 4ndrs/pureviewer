@@ -745,22 +745,24 @@ fn gallery_search_moves_one_actual_match_after_a_reorder() {
     assert_eq!(v.session.unwrap().unwrap().index(), 79_998);
 }
 
-#[test]
-fn gallery_search_cancels_deferred_navigation_when_switching_views() {
-    let ctx = egui::Context::default();
-    let mut v = viewer(&ctx, None);
+fn image_with_deferred_search_step(ctx: &egui::Context) -> Viewer {
+    let mut v = viewer(ctx, None);
     v.gallery.visible = true;
     v.session = Ok(Some(session::Session::synthetic_paths(
-        (0..205_000).map(|_| PathBuf::from("a.jpg")),
+        (0..205_000).map(|_| PathBuf::from("tests/images/red.png")),
     )));
-    frame(&ctx, &mut v, vec![press(Key::Slash)]);
-    frame(&ctx, &mut v, vec![Event::Text(".jpg".into())]);
+    frame(ctx, &mut v, vec![press(Key::Slash)]);
+    frame(ctx, &mut v, vec![Event::Text(".png".into())]);
     let deadline = Instant::now() + std::time::Duration::from_secs(8);
     while v.session.as_ref().unwrap().as_ref().unwrap().searching() {
-        frame(&ctx, &mut v, vec![]);
+        frame(ctx, &mut v, vec![]);
         assert!(Instant::now() < deadline);
     }
-    frame(&ctx, &mut v, vec![press(Key::Enter)]);
+    frame(ctx, &mut v, vec![press(Key::Enter)]);
+    while !v.loader.showing_image() {
+        frame(ctx, &mut v, vec![]);
+        assert!(Instant::now() < deadline);
+    }
     v.session
         .as_mut()
         .unwrap()
@@ -776,11 +778,44 @@ fn gallery_search_cancels_deferred_navigation_when_switching_views() {
         .pending_since()
         .is_some()
     {
-        frame(&ctx, &mut v, vec![]);
+        frame(ctx, &mut v, vec![]);
         assert!(Instant::now() < deadline);
         std::thread::sleep(std::time::Duration::from_millis(1));
     }
-    frame(&ctx, &mut v, vec![press(Key::ArrowLeft)]);
+    frame(ctx, &mut v, vec![press(Key::ArrowLeft)]);
+    assert!(
+        v.session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .reordering_matches()
+    );
+    v
+}
+
+#[test]
+fn gallery_search_cancels_a_step_on_two_immediate_view_switches() {
+    let ctx = egui::Context::default();
+    let mut v = image_with_deferred_search_step(&ctx);
+    frame(&ctx, &mut v, vec![press(Key::G)]);
+    assert!(v.gallery.visible);
+    frame(&ctx, &mut v, vec![press(Key::G)]);
+    assert!(!v.gallery.visible);
+    let deadline = Instant::now() + std::time::Duration::from_secs(8);
+    while v.session.as_ref().unwrap().as_ref().unwrap().searching() {
+        frame(&ctx, &mut v, vec![]);
+        assert!(Instant::now() < deadline);
+    }
+    frame(&ctx, &mut v, vec![]);
+    assert_eq!(v.session.unwrap().unwrap().index(), 0);
+}
+
+#[test]
+fn gallery_search_cancels_deferred_navigation_when_switching_views() {
+    let ctx = egui::Context::default();
+    let mut v = image_with_deferred_search_step(&ctx);
+    let deadline = Instant::now() + std::time::Duration::from_secs(8);
     frame(&ctx, &mut v, vec![press(Key::G)]);
     assert!(v.gallery.visible);
     while v.session.as_ref().unwrap().as_ref().unwrap().searching() {

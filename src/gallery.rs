@@ -843,9 +843,6 @@ impl Gallery {
         receiving: bool,
         menu_active: bool,
     ) {
-        // An image-view step queued during reordering belongs to that
-        // view only, including when a removal returned us to the gallery.
-        session.cancel_pending_step();
         let old_offset = self.offset;
         self.resize(ctx);
         let window = self.grid_rect(ctx);

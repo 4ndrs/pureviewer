@@ -845,6 +845,11 @@ impl Viewer {
         let switch = !menu_was_open
             && !self.menu.is_open()
             && gallery::switch_requested(ctx, self.gallery.visible);
+        // The gallery may reopen the image before its first draw if
+        // retiring the texture takes a frame. Cancel image navigation now.
+        if self.gallery.visible || switch {
+            session.cancel_pending_step();
+        }
         if switch && !self.gallery.visible {
             let retiring = self.loader.showing_image();
             self.loader.clear(ctx);
