@@ -367,7 +367,7 @@ fn wayland_drop_keeps_local_paths_in_offer_order() {
 pub struct Output {
     pub display: [f32; 2],
     pub scale: f32,
-    rotated: bool,
+    pub rotated: bool,
 }
 
 impl Output {
