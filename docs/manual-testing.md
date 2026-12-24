@@ -343,6 +343,41 @@ empty window for each selection.
     **Options → Show File Info**, restart with a folder and verify that
     the position returns after discovery.
 
+### Gallery search
+
+Use synthetic files on macOS and native Wayland. Include mixed scripts,
+mixed-case names, repeated paths, long folder names and an image with
+no extension. See [search controls](usage.md#search-the-gallery).
+
+1. Scroll away from the top and highlight a repeated occurrence. Open
+   search by keyboard with Info enabled. The bar should slide down and
+   fade in above the grid. Check that the tiles and scrollbar stay put,
+   the focused field has a caret and no inner border, and Info remains
+   legible in narrow windows. Type `qfig+-` immediately. The window,
+   thumbnail size and Info setting should stay unchanged. Enter on
+   **No matches** should keep the gallery open. Escape should slide the
+   bar up, fade it out and restore the earlier position. In a wide
+   window reopen search and click an exposed thumbnail beside the bar.
+   Check that the clicked image opens, then return to the gallery.
+2. Find an image by part of its folder name using Path. Toggle Match Case.
+   Clear the text, check two types and confirm both groups appear. Try
+   Other. Escape should dismiss the Type menu before clearing search.
+3. Refocus search with Command+F or Ctrl+F. Press Down, move the highlight
+   and open a match. Browse across both ends of the results. Return to the
+   grid, refocus search and edit the query. Clear search with Escape and
+   check that the occurrence you browsed to stays highlighted. Apply a
+   filter again, drop a new collection and check that all filters clear.
+4. Repeat while [streaming](#progressive-stdin-selections) and during
+   [live changes](#live-changes-in-one-folder). Sort, scroll, drag a
+   thumbnail and use Copy Image. Check that each action targets the
+   displayed occurrence. Rename or delete the only match, then add a
+   new one. A tracked rename out of the results should keep an open
+   image visible. Separate removal and arrival events can return to
+   the gallery.
+5. On large synthetic collections, edit and clear the query rapidly
+   while scrolling. Check for input delays, stale hits, and jumps when
+   sorting finishes. Check that search and progress labels remain legible.
+
 ### Live changes in one folder
 
 1. On macOS and native Wayland, open an empty scratch folder with

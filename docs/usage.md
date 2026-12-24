@@ -341,6 +341,35 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   size without changing your preference. As images arrive, they fill
   empty slots without resizing earlier cells.
 
+### Search the gallery
+
+Press `/`, Command+F on macOS or Ctrl+F on Linux to focus the search
+field. The bar floats over the top of the gallery and leaves the grid
+in place. Type part of a filename, including its extension if useful.
+The grid updates as you type. Repeated paths keep their separate cells in the
+[current order](#sort-a-collection). Search uses paths already in the
+session and picks up new matches as images arrive.
+
+- **Path** includes the folder names in the stored path.
+- **Match Case** makes capitalization matter. On narrow windows the
+  button reads **Aa**.
+- **Type** keeps images with any of the checked extensions. Leave the
+  field blank to filter by type alone. JPEG includes `.jpg`, `.jpeg`
+  and `.jfif`, PNG includes `.apng`, HEIC includes `.heif`, and TIFF
+  includes `.tif`. **Other** includes missing and unrecognized extensions.
+  The extension determines the group even if the image contents differ.
+
+Press Down to move focus to the grid. Press Enter to open the highlighted
+match. Left and Right then browse matches, wrapping at either end.
+Returning to the gallery keeps the search. If a tracked rename takes
+the current image out of the results, it stays open until you navigate.
+
+In the gallery, Escape dismisses an open menu first. With menus closed,
+one Escape clears all filters and closes search. If you only typed, the
+gallery returns to your earlier position. If you navigated, the gallery
+keeps the occurrence you selected when possible. A replacement collection
+starts with search closed.
+
 ## Copy an image
 
 Right-click a still image and choose **Copy Image**. Wait for **Image copied**
@@ -413,7 +442,8 @@ unavailable, the usual controls apply. The window manager decides how
 to handle move requests.
 
 Each Escape press takes one step, even if held. Escape leaves a windowed
-gallery or empty window in place once any menus or dialogs are closed.
+gallery or empty window in place once any menus, dialogs and
+[gallery search](#search-the-gallery) are closed.
 
 ![The full image fitted to the viewer window](../assets/Fit.webp)
 

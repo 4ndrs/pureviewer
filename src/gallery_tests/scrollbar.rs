@@ -131,7 +131,7 @@ fn dragging_to_partial_last_row_preserves_current_image_until_a_cell_opens() {
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 2);
 }
 
-fn thumb(out: &egui::FullOutput) -> Option<egui::Rect> {
+pub(super) fn thumb(out: &egui::FullOutput) -> Option<egui::Rect> {
     out.shapes.iter().rev().find_map(|s| match &s.shape {
         egui::Shape::Rect(r)
             if r.rect.width() <= 10.

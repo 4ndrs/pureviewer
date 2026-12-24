@@ -453,6 +453,26 @@ The walk reflects the filesystem as it reads it, so filtering and opening
 can see different states during concurrent changes. Native Wayland drops
 use local file URIs and keep the 64 KiB transfer limit.
 
+### Gallery search
+
+[Gallery search](usage.md#search-the-gallery) compares the stored filename
+or path using a literal substring. Both sides use Rust’s Unicode lowercase
+conversion unless Match Case is enabled. Matching uses lossy text for
+non-UTF-8 names and performs no Unicode normalization. Relative paths stay
+relative. The matcher never lists a directory, opens a file or reads its
+metadata. Visible thumbnails still load normally.
+
+The session scans up to 65,536 consecutive published positions per pass,
+checking a 4 ms time budget every 256 positions. During reordering it can
+also check the selected occurrence beyond this range. A new query replaces unfinished
+work. Matches can appear before the full count is available. The filter
+keeps a match decision per source slot and a list of positions in the
+published order. Reordering reuses those decisions and checks renamed
+paths again. While rebuilding the list, a matching selected occurrence
+can appear at the end until the scan reaches its position. Later order
+changes wait for the rebuild to catch up. During the rebuild, the viewer
+keeps the most recent navigation key until adjacent matches are known.
+
 ### Folder notifications
 
 For a shallow directory or selection, the discovery worker registers
