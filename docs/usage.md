@@ -8,9 +8,11 @@ Prefix a relative filename beginning with a dash with `./`, for example
 usage without opening a window. Invalid arguments print the same usage
 to standard error and exit with a nonzero status.
 
-With no path, click the prompt or press Command+O on macOS or Ctrl+O on
-Wayland. The picker opens one file in the same window. Cancel to return
-to the prompt.
+With no path, choose **Open File** (Command+O on macOS, Ctrl+O on Linux)
+to browse folders and select one image. Choose **Open Folder**
+(Command+Shift+O or Ctrl+Shift+O) to open the folder itself in the gallery
+using the saved directory sort order. Both actions use the same window.
+Cancel either picker to return to the prompt.
 
 The empty window shows recent images below the prompt. Scroll the row for
 more entries. Click an entry to open that file in single-image mode. The

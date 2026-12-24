@@ -21,16 +21,26 @@ for release-candidate results.
 
 ## Empty window and picker
 
-1. Run `cargo run` without a path. Resize the window and open the picker
-   with Command+O on macOS or Ctrl+O on Wayland.
-2. Leave the picker open for at least ten seconds. Check that the desktop
-   stays responsive, then cancel and confirm the prompt returns.
-3. Click the prompt and choose an image. Confirm it appears in the
-   original window.
-4. Launch fresh empty windows. Drop one file onto the first and one
-   directory onto the second. Confirm the file opens in single-image
-   mode and the directory opens in the gallery. Quit a fresh empty window
-   with lowercase `q`.
+On macOS and Gentoo/Wayland, run `cargo run` without a path. Use a fresh
+empty window for each selection.
+
+1. Resize the window. Check that **Open File** and **Open Folder** remain
+   distinct below the drop hint and above any recent images. Drag the empty
+   space around them to move a floating window.
+2. Open each picker by clicking its button, then by keyboard. Use Command+O
+   on macOS or Ctrl+O on Linux for a file and add Shift for a folder. Leave
+   each picker open for ten seconds. Check desktop responsiveness and cancel
+   to return to the prompt. Try choosing an item with each input method.
+3. In **Open File**, enter a folder and select an image. Confirm it opens
+   in the same window and Right does not advance to its neighbor.
+4. In **Open Folder**, select a directory containing numbered images and
+   a nested folder. Compare with dropping that directory. Both should show
+   the same direct images in the gallery using the saved sort preference.
+   Repeat with empty and unreadable folders where the picker allows it.
+5. Try a slow mounted folder. Check that the viewer stays responsive.
+   Where the desktop permits a file drop during selection, confirm a late
+   picker result cannot replace the dropped image. Check that dropping a
+   file still opens just that image and lowercase `q` quits an empty window.
 
 ## Recent images
 
