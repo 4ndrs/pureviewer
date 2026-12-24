@@ -90,6 +90,17 @@ fn settings_categories_keep_controls_fixed_in_regular_and_narrow_windows() {
             .map(|s| label(frame, s))
         };
         let initial = positions(&frame);
+        assert!(
+            initial[0].bottom() < initial[1].top(),
+            "title overlaps content"
+        );
+        assert!(label(&frame, "×").bottom() < initial[1].top());
+        if size == LARGE {
+            let start = label(&frame, "Load nearby images").left();
+            for row in ["Forward", "Backward", "Image memory (MiB)"] {
+                assert!((label(&frame, row).left() - start).abs() < 2.);
+            }
+        }
         label(&frame, "Load nearby images");
         for (tab, text) in [
             ("Gallery", "Thumbnail size"),
@@ -201,4 +212,54 @@ fn settings_gallery_and_folder_edits_save_together_without_resorting() {
     assert_eq!(saved.thumbnail_size, 128);
     assert!(outline(&out).width() < before.width());
     assert_eq!(v.session.unwrap().unwrap().sort(), Sort::Original);
+}
+
+#[test]
+fn settings_apply_to_focused_and_new_windows_and_cancel_obsolete_neighbors() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    for new_window in [false, true] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(store.clone()));
+        v.requested_size = true;
+        let (loader, jobs) = loader::controlled_neighbors();
+        v.loader = loader;
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        draw(vec![]);
+        let (path, _, tx) = jobs.try_recv().unwrap();
+        assert_eq!(path, PathBuf::from("one"));
+        tx.send(Ok((
+            egui::ColorImage::filled([3, 2], Color32::BLUE),
+            memory::Budget::new(1024).reserve(96).unwrap(),
+            Default::default(),
+        )))
+        .unwrap();
+        draw(vec![]);
+        let original = store.read().unwrap().settings();
+        if !new_window {
+            let mut draft = original;
+            draft.forward = 1;
+            draft.thumbnail_size = 128;
+            store.save_settings(original, draft).unwrap();
+            draw(vec![]);
+            assert!(jobs.try_recv().is_err());
+            draw(vec![Event::WindowFocused(true)]);
+        }
+        let (path, cancelled, _tx) = jobs.try_recv().expect("next image loads in the background");
+        assert_eq!(path, PathBuf::from("two"));
+        draw(shortcut());
+        draw(vec![]);
+        let out = draw(vec![]);
+        draw(click(label(&out, "Reset to 0").center()));
+        let out = draw(vec![]);
+        assert!(!cancelled.load(std::sync::atomic::Ordering::Relaxed));
+        draw(click(label(&out, "Save").center()));
+        assert!(cancelled.load(std::sync::atomic::Ordering::Relaxed));
+        if !new_window {
+            let before = store.read().unwrap().settings();
+            let mut edits = before;
+            edits.forward = 1;
+            store.save_settings(before, edits).unwrap();
+        }
+    }
 }

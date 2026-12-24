@@ -314,11 +314,13 @@ struct ViewerConfig {
 
 impl ViewerConfig {
     fn viewer(&self, ctx: &egui::Context, viewport: egui::ViewportId) -> Viewer {
+        let mut prefetch = self.prefetch;
         let (show_file_info, background, custom, gallery_size) = self
             .store
             .as_ref()
             .and_then(|store| store.read().ok())
             .map(|p| {
+                prefetch = [p.prefetch_backward, p.prefetch_forward];
                 (
                     p.show_file_info,
                     p.background,
@@ -341,7 +343,7 @@ impl ViewerConfig {
             stdin: None,
             opening: opening::Opening::new(self.store.clone()),
             loader: Loader::new(ctx.clone(), self.budget.clone()),
-            prefetch: self.prefetch,
+            prefetch,
             store: self.store.clone(),
             sort_workers: Default::default(),
             directory_sort: preference_writer::PreferenceWriter::new(
@@ -419,6 +421,11 @@ impl eframe::App for Viewer {
 }
 
 impl Viewer {
+    fn apply_settings(&mut self, prefs: pureviewer::preferences::Settings) {
+        self.prefetch = [prefs.backward, prefs.forward];
+        self.gallery.apply_thumbnail_size(prefs.thumbnail_size);
+    }
+
     fn draw(&mut self, ui: &mut egui::Ui, frame: Option<&mut eframe::Frame>) {
         #[cfg(target_os = "linux")]
         if let (Some(drag), Some(frame)) = (&mut self.gallery.drag.wayland, frame.as_deref()) {
@@ -522,17 +529,23 @@ impl Viewer {
                 )
             });
         });
+        let previous_prefetch = self.prefetch;
+        if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true)))
+            && let Some(store) = &self.store
+            && let Ok(prefs) = store.read()
+        {
+            self.background.reload(&prefs);
+            self.apply_settings(prefs.settings());
+        }
         self.background.interact(ctx);
         let menu_was_open = self.menu.is_open() || self.settings.is_some();
-        let previous_prefetch = self.prefetch;
         if let Some(dialog) = &mut self.settings {
             match dialog.show(ctx, self.store.as_ref()) {
                 settings::Outcome::Open => {}
                 settings::Outcome::Cancelled => self.settings = None,
                 settings::Outcome::Saved(prefs) => {
                     self.settings = None;
-                    self.prefetch = [prefs.backward, prefs.forward];
-                    self.gallery.apply_thumbnail_size(prefs.thumbnail_size);
+                    self.apply_settings(prefs);
                 }
             }
             ctx.input_mut(|input| input.events.clear());
@@ -572,6 +585,9 @@ impl Viewer {
                 self.background.settings(),
             ) {
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
+                Some(menu::Action::Settings) => {
+                    self.settings = Some(settings::Dialog::open(ctx, self.store.as_ref()))
+                }
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
                 Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
                 Some(menu::Action::About) => self.menu.open_about(ctx),
@@ -624,6 +640,9 @@ impl Viewer {
                     self.drops.as_ref(),
                 ),
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
+                Some(menu::Action::Settings) => {
+                    self.settings = Some(settings::Dialog::open(ctx, self.store.as_ref()))
+                }
                 None => session.handle_turns(ctx),
             }
         } else if let Ok(Some(session)) = &mut self.session
@@ -647,6 +666,9 @@ impl Viewer {
                 Some(menu::Action::Sort(sort)) => chosen_sort = Some(sort),
                 Some(menu::Action::Reshuffle) => session.request_sort(Sort::Shuffle),
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
+                Some(menu::Action::Settings) => {
+                    self.settings = Some(settings::Dialog::open(ctx, self.store.as_ref()))
+                }
                 _ => {}
             }
         }
