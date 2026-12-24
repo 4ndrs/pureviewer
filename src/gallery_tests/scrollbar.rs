@@ -33,6 +33,51 @@ fn frame(
 }
 
 #[test]
+fn adding_a_column_keeps_the_visible_fraction_of_a_clipped_row() {
+    // At 639 points, 69.5 of the 319.5-point row remain visible. At 640,
+    // the same fraction ends at y=46.4, with occurrence 20 in column three.
+    // At 383 points, 123 of 383 points remain, becoming 61.7 at 384.
+    for (width, height, count, scroll, x, boundary, index, columns) in [
+        (639., 600., 100, 3445., 500., 46., 20, 3),
+        (383., 256., 20, 1792., 45., 62., 4, 2),
+    ] {
+        for (y, expected) in [(boundary - 3., index), (boundary + 3., index + columns)] {
+            let ctx = egui::Context::default();
+            let mut v = viewer(&ctx, None);
+            v.session = OpenPaths::new("one".into(), vec!["one".into(); count - 1], Depth::Shallow)
+                .open(&Default::default())
+                .map(Some);
+            v.gallery.visible = true;
+            let input = |w, events| egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(w, height),
+                )),
+                events,
+                ..Default::default()
+            };
+            let wheel = Event::MouseWheel {
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., -scroll),
+                modifiers: Default::default(),
+            };
+            let _ = ctx.test_ui(input(width, vec![wheel]), |ui| v.draw(ui, None));
+            let _ = ctx.test_ui(input(width + 1., vec![]), |ui| v.draw(ui, None));
+            assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
+            let clicks = vec![button(x, y, true), button(x, y, false)];
+            let _ = ctx.test_ui(input(width + 1., clicks), |ui| v.draw(ui, None));
+            assert_eq!(
+                v.session.unwrap().unwrap().index(),
+                expected,
+                "width {width}, y {y}"
+            );
+        }
+    }
+}
+
+#[test]
 fn gallery_resize_keeps_the_scrolled_occurrence_until_keyboard_navigation() {
     for keyboard in [false, true] {
         let ctx = egui::Context::default();

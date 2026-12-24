@@ -59,6 +59,25 @@ fn grouped_count(count: usize) -> String {
 
 type Occurrence = (u64, usize);
 
+#[derive(Clone, Copy)]
+struct Anchor {
+    occurrence: Occurrence,
+    top: f32,
+    edge: f32,
+}
+
+impl Anchor {
+    fn top_at(self, edge: f32) -> f32 {
+        // Keep the visible fraction of a clipped row, and the distance
+        // from the window top for a highlight farther down the screen.
+        if self.top < 0. {
+            self.top * (edge / self.edge)
+        } else {
+            self.top
+        }
+    }
+}
+
 struct CellPress {
     file: Option<crate::file_drag::File>,
     moved: bool,
@@ -78,7 +97,7 @@ pub struct Gallery {
     wheel: f32,
     offset: f32,
     follow_top: bool,
-    anchor: Option<(Occurrence, f32)>,
+    anchor: Option<Anchor>,
     viewport: Vec2,
     pub drag: crate::file_drag::Source,
     pressed_cell: Option<CellPress>,
@@ -423,10 +442,13 @@ impl Gallery {
             self.reveal();
             return;
         }
-        if let Some((id, top)) = self.anchor
-            && id == removal.occurrence
+        if let Some(anchor) = self.anchor
+            && anchor.occurrence == removal.occurrence
         {
-            self.anchor = removal.neighbor.map(|next| (next, top));
+            self.anchor = removal.neighbor.map(|occurrence| Anchor {
+                occurrence,
+                ..anchor
+            });
         }
         self.restore_anchor(session);
     }
@@ -486,12 +508,12 @@ impl Gallery {
     }
 
     fn align_anchor(&mut self, session: &Session, grid: &Grid) {
-        if let Some((occurrence, top)) = self.anchor
-            && let Some(index) = session.position_of(occurrence)
+        if let Some(anchor) = self.anchor
+            && let Some(index) = session.position_of(anchor.occurrence)
         {
             // Keep the same occurrence across successive sub-row insertions.
             // Picking the new leftmost cell each time would slowly lose it.
-            self.offset = grid.cell(index, 0.).top() - grid.window.top() - top;
+            self.offset = grid.cell(index, 0.).top() - grid.window.top() - anchor.top_at(grid.edge);
         }
     }
 
@@ -508,13 +530,15 @@ impl Gallery {
         let mut reveal = self.viewport != window.size();
         if reveal && !self.follow_top {
             self.align_anchor(session, grid);
-            // Scrolling can leave the highlight offscreen. Keep the reader's
-            // row unless shrinking the cells would hide it completely.
-            if let Some((id, top)) = self.anchor
-                && id != session.current_occurrence()
-                && top + edge > 0.
+            if let Some(anchor) = self.anchor
+                && anchor.occurrence != session.current_occurrence()
             {
-                reveal = false;
+                // Preserve the selection fallback when one row covered the
+                // viewport and narrowing to one column would clip it away.
+                reveal = window.width() < self.viewport.x
+                    && columns == 1
+                    && anchor.top + anchor.edge >= self.viewport.y
+                    && anchor.top + edge <= 0.;
             }
         }
         self.viewport = window.size();
@@ -795,7 +819,11 @@ impl Gallery {
                 visible.start
             };
             let top = grid.cell(index, self.offset).top() - window.top();
-            self.anchor = Some((session.occurrence(index), top));
+            self.anchor = Some(Anchor {
+                occurrence: session.occurrence(index),
+                top,
+                edge: grid.edge,
+            });
         }
         // Round the painted edge up so small resizes can reuse sharp textures
         // instead of cancelling every visible decode on each pixel of movement.
