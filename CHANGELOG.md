@@ -4,6 +4,22 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.6.0]
+
+- If a replaced image still looks stale after Refresh, try **Hard Refresh**
+  with **Ctrl+F5** on Linux or **Command+Shift+R** on macOS. It reloads
+  the current image even when file metadata is unchanged, rebuilds
+  thumbnails as they come into view and tries to reconnect folder
+  notifications. Like Refresh, it requires an explicitly opened folder
+  in non-recursive mode. A network share may still return stale data.
+- The gallery fits whole columns across the window as you resize it
+  without changing your preferred thumbnail size.
+- Click a thumbnail in an inactive gallery to focus the window without
+  changing the selection. Click again to open the image.
+- **Path copied** briefly confirms when you copy a path from **File Info**,
+  even if the image failed to open.
+- Menu separators now appear only between visible groups of commands.
+
 ## [0.5.0]
 
 - Keep galleries up to date as images are added, edited, renamed or
