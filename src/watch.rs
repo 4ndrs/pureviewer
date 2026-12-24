@@ -565,7 +565,11 @@ mod tests {
     fn atomic_save_in_an_empty_folder_preserves_the_explicit_root() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("link");
-        std::os::unix::fs::symlink(dir.path(), &root).unwrap();
+        // FSEvents can still report creation of the symlink itself in
+        // the first batch. Keep it outside the watched directory.
+        let gallery = dir.path().join("gallery");
+        fs::create_dir(&gallery).unwrap();
+        std::os::unix::fs::symlink(&gallery, &root).unwrap();
         let watch = WatchWorkers::default()
             .start(&root, Repaint::current(&Default::default()))
             .unwrap();
