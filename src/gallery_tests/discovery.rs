@@ -241,18 +241,9 @@ fn recursive_gallery_shows_zero_before_first_result_and_stops_on_empty_or_unread
         let dir = tempfile::tempdir().unwrap();
         let folder = dir.path().join("folder");
         std::fs::create_dir(&folder).unwrap();
-        // Pause discovery at the directory sort preference, before enumerating paths.
-        let prefs = dir.path().join(".settings");
-        assert!(
-            std::process::Command::new("mkfifo")
-                .arg(&prefs)
-                .status()
-                .unwrap()
-                .success()
-        );
         let ctx = egui::Context::default();
         let mut v = viewer(&ctx, None);
-        v.opening = opening::Opening::new(Some(pureviewer::preferences::Store::new(prefs.clone())));
+        let resume = v.opening.pause_after_folder();
         v.session = Ok(None);
         v.startup = Some(OpenPaths::new(folder.clone(), vec![], Depth::Recursive));
         let deadline = Instant::now() + std::time::Duration::from_secs(3);
@@ -262,7 +253,10 @@ fn recursive_gallery_shows_zero_before_first_result_and_stops_on_empty_or_unread
                 assert_eq!(discovery_label(&frame), Some("Loading… 0 images"));
                 break;
             }
-            assert!(Instant::now() < deadline);
+            assert!(
+                Instant::now() < deadline,
+                "gallery did not open (unreadable={unreadable})"
+            );
         }
         let frame = gallery_frame_at(&ctx, &mut v, Some(1.49));
         assert_eq!(discovery_label(&frame), Some("Loading… 0 images"));
@@ -274,8 +268,7 @@ fn recursive_gallery_shows_zero_before_first_result_and_stops_on_empty_or_unread
         } else {
             "No supported images in directory"
         };
-        // Do not block the test thread if discovery exits unexpectedly.
-        std::thread::spawn(move || std::fs::write(prefs, []).unwrap());
+        resume.send(()).unwrap();
         loop {
             let frame = gallery_frame(&ctx, &mut v);
             if v.opening.started_at().is_none() {
@@ -285,7 +278,10 @@ fn recursive_gallery_shows_zero_before_first_result_and_stops_on_empty_or_unread
                 ));
                 break;
             }
-            assert!(Instant::now() < deadline);
+            assert!(
+                Instant::now() < deadline,
+                "discovery did not finish (unreadable={unreadable})"
+            );
         }
     }
 }
