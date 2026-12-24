@@ -232,7 +232,11 @@ for release-candidate results.
    Dismiss Sort by on blank space and on a cell. Neither should move the
    window or open an image. A subsequent click on a cell should open it.
 9. Open a slow folder without `-g`, then repeat with `-r`. Look for a
-   translucent count over the top-left cell. Repeat the paused pipeline
+   translucent count over the top-left cell. If the count stays at zero
+   for half a second, expect **Waiting for folder…** until the first
+   image arrives. Repeat with `--sort shuffle` and check that a nonzero
+   count replaces the message while the grid is still empty. Replace the
+   folder and check that the old message clears. Repeat the paused pipeline
    with `-g -`, adding `sleep 5` before the first `printf`. Check for zero
    during the first pause and one during the second. In the default
    960-point-wide window, use 192-point cells (press `-` once from 256).

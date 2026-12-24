@@ -183,7 +183,9 @@ than once, the grid highlights the occurrence you were viewing.
 
 While the gallery discovers paths, the top-left overlay shows
 **Loading… 42 images**. The count includes repeated paths and updates
-independently of thumbnail loading. If progressive sorting is still
+independently of thumbnail loading. When you open a single folder and
+the count stays at zero for half a second, **Waiting for folder…**
+appears until discovery finds an image or finishes. If progressive sorting is still
 catching up after discovery, the overlay shows **Sorting… 56 / 80**,
 with the number of images in the sorted grid followed by the total
 discovered. You can click or scroll through the overlay. It disappears

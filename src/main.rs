@@ -577,14 +577,14 @@ impl Viewer {
         {
             self.loader.poll(ctx, Instant::now());
             if self.gallery.visible {
-                let count = if let Some(stdin) = &self.stdin {
-                    stdin.buffered_images()
+                let (count, folder_since) = if let Some(stdin) = &self.stdin {
+                    (stdin.buffered_images(), None)
                 } else {
                     // Global sorts update a counter without queueing one repaint per image.
                     ctx.request_repaint_after(std::time::Duration::from_millis(100));
-                    self.opening.buffered_images()
+                    (self.opening.buffered_images(), self.opening.folder_since())
                 };
-                self.gallery.waiting(ctx, count);
+                self.gallery.waiting(ctx, count, folder_since);
                 return placeholder::drag_window(ctx, tiled);
             }
             return placeholder::waiting(ctx, started_at, tiled);

@@ -32,7 +32,16 @@ fn single_folder_defaults_to_gallery_but_file_and_selection_still_open_directly(
 }
 
 fn gallery_frame(ctx: &egui::Context, v: &mut Viewer) -> crate::test_ui::TestOutput {
+    gallery_frame_at(ctx, v, None)
+}
+
+fn gallery_frame_at(
+    ctx: &egui::Context,
+    v: &mut Viewer,
+    time: Option<f64>,
+) -> crate::test_ui::TestOutput {
     let input = egui::RawInput {
+        time,
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
             egui::Vec2::splat(256.),
@@ -44,7 +53,12 @@ fn gallery_frame(ctx: &egui::Context, v: &mut Viewer) -> crate::test_ui::TestOut
 
 fn discovery_label(frame: &egui::FullOutput) -> Option<&str> {
     frame.shapes.iter().find_map(|s| match &s.shape {
-        egui::Shape::Text(t) if t.galley.text().starts_with("Loading… ") => Some(t.galley.text()),
+        egui::Shape::Text(t)
+            if t.galley.text().starts_with("Loading… ")
+                || t.galley.text() == "Waiting for folder…" =>
+        {
+            Some(t.galley.text())
+        }
         _ => None,
     })
 }
@@ -71,13 +85,17 @@ fn recursive_gallery_shows_zero_before_first_result_and_stops_on_empty_or_unread
         v.startup = Some(OpenPaths::new(folder.clone(), vec![], Depth::Recursive));
         let deadline = Instant::now() + std::time::Duration::from_secs(3);
         loop {
-            let frame = gallery_frame(&ctx, &mut v);
+            let frame = gallery_frame_at(&ctx, &mut v, Some(1.));
             if v.gallery.visible {
                 assert_eq!(discovery_label(&frame), Some("Loading… 0 images"));
                 break;
             }
             assert!(Instant::now() < deadline);
         }
+        let frame = gallery_frame_at(&ctx, &mut v, Some(1.49));
+        assert_eq!(discovery_label(&frame), Some("Loading… 0 images"));
+        let frame = gallery_frame_at(&ctx, &mut v, Some(1.5));
+        assert_eq!(discovery_label(&frame), Some("Waiting for folder…"));
         let reason = if unreadable {
             std::fs::remove_dir(folder).unwrap();
             "Could not read directory"
@@ -97,6 +115,22 @@ fn recursive_gallery_shows_zero_before_first_result_and_stops_on_empty_or_unread
             }
             assert!(Instant::now() < deadline);
         }
+    }
+}
+
+#[test]
+fn buffered_images_replace_the_folder_wait_even_before_shuffle_releases_the_grid() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    for (count, expected) in [(0, "Waiting for folder…"), (1, "Loading… 1 image")] {
+        let frame = ctx.test_pass(
+            egui::RawInput {
+                time: Some(2.),
+                ..Default::default()
+            },
+            |ctx| v.gallery.waiting(ctx, count, Some(1.)),
+        );
+        assert_eq!(discovery_label(&frame), Some(expected));
     }
 }
 
@@ -246,6 +280,8 @@ fn arriving_paths_preserve_gallery_scroll_and_the_open_image() {
     let ctx = egui::Context::default();
     let (mut v, mut producer) = piped_gallery(&ctx, Sort::Original);
     wait_for_label(&ctx, &mut v, "Loading… 0 images");
+    let frame = gallery_frame_at(&ctx, &mut v, Some(10.));
+    assert_eq!(discovery_label(&frame), Some("Loading… 0 images"));
     producer
         .write_all(b"one.png\0two.png\0three.png\0")
         .unwrap();

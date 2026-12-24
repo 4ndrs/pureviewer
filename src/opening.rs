@@ -46,6 +46,7 @@ pub struct Opening {
     latest: Option<OpenPaths>,
     buffered_images: Arc<AtomicUsize>,
     started_at: Option<Instant>,
+    folder_since: Option<f64>,
 }
 
 impl Opening {
@@ -58,6 +59,7 @@ impl Opening {
 
     pub fn submit(&mut self, paths: OpenPaths, ctx: &egui::Context) {
         self.started_at = Some(Instant::now());
+        self.folder_since = None;
         for discovery in &self.active {
             discovery.cancelled.store(true, Ordering::Relaxed);
         }
@@ -163,8 +165,15 @@ impl Opening {
             ctx.request_repaint();
             true
         });
+        if update.folder {
+            self.folder_since = Some(ctx.input(|i| i.time));
+        }
         self.start_latest(ctx);
         update
+    }
+
+    pub fn folder_since(&self) -> Option<f64> {
+        self.folder_since
     }
 
     pub fn buffered_images(&self) -> usize {

@@ -169,8 +169,18 @@ impl Gallery {
         }
     }
 
-    pub fn waiting(&mut self, ctx: &egui::Context, count: usize) {
+    pub fn waiting(&mut self, ctx: &egui::Context, count: usize, folder_since: Option<f64>) {
         self.was_empty = true;
+        if count == 0
+            && let Some(since) = folder_since
+        {
+            let remaining = since + 0.5 - ctx.input(|i| i.time);
+            if remaining <= 0. {
+                Self::overlay(ctx, "Waiting for folder…".into());
+                return;
+            }
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(remaining));
+        }
         Self::progress(ctx, count, "Loading…");
     }
 
