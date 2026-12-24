@@ -122,17 +122,19 @@ impl Gallery {
                 if input.consume_key(egui::Modifiers::COMMAND, Key::F) {
                     return true;
                 }
-                if !editing && input.consume_key(egui::Modifiers::NONE, Key::Slash) {
-                    if let Some(i) = input
-                        .events
-                        .iter()
-                        .position(|e| matches!(e,Event::Text(t) if t=="/"))
-                    {
-                        input.events.remove(i);
-                    }
+                if editing {
+                    return false;
+                }
+                let slash = input.consume_key(egui::Modifiers::NONE, Key::Slash);
+                if let Some(i) = input
+                    .events
+                    .iter()
+                    .position(|e| matches!(e,Event::Text(t) if t=="/"))
+                {
+                    input.events.remove(i);
                     return true;
                 }
-                false
+                slash
             });
         if open {
             self.search.get_or_insert_with(|| Bar {
@@ -200,6 +202,7 @@ impl Gallery {
                 window.center().x - width / 2. - 8.,
                 window.top() + 8. - 38. * (1. - slide),
             ))
+            .enabled(!menu)
             .constrain(false)
             .movable(false)
             .show(ctx, |ui| {
@@ -291,6 +294,9 @@ impl Gallery {
             bar.dirty = true;
         }
         if hold && !first {
+            if bar.dirty || session.searching() {
+                ctx.request_repaint_after(Duration::from_millis(80));
+            }
             return false;
         }
         let changed = std::mem::take(&mut bar.dirty);

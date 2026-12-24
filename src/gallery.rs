@@ -191,6 +191,13 @@ impl Gallery {
     }
 
     pub fn begin_frame(&mut self, ctx: &egui::Context) {
+        // Copy and the context menu inspect secondary presses before the
+        // search controls run. Only the grid can supply a file target.
+        if self.visible && self.search.is_some() {
+            let grid = self.grid_rect(ctx);
+            let popup = egui::Popup::is_any_open(ctx);
+            ctx.input_mut(|input|input.events.retain(|e|!matches!(e,Event::PointerButton{button:egui::PointerButton::Secondary, pos,..} if popup || !grid.contains(*pos))));
+        }
         self.held_cells.clear();
         self.all_cells_held = false;
         let before = self.tiles.retired.len();

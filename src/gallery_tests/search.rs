@@ -315,3 +315,185 @@ fn gallery_search_survives_an_empty_live_selection_and_can_be_closed_there() {
         std::path::Path::new("a/next.png")
     );
 }
+
+#[test]
+fn gallery_search_keeps_drag_and_copy_on_the_pressed_filtered_occurrence() {
+    let _guard = clipboard::COPY_TEST.lock().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let target = PathBuf::from("tests/images/corners-mirror.png");
+    v.session = OpenPaths::new(
+        "hidden.jpg".into(),
+        vec!["tests/images/red.png".into(), target.clone()],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
+    draw(&ctx, &mut v, &[Key::G]);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text(".png".into())]);
+    wait_for_copy_thumbnail(&ctx, &mut v);
+    frame(&ctx, &mut v, vec![press(Key::ArrowDown)]);
+    let pos = egui::pos2(350., 100.);
+    let press_file = |pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame(&ctx, &mut v, vec![press_file(true)]);
+    frame(
+        &ctx,
+        &mut v,
+        vec![Event::PointerMoved(egui::pos2(120., 100.))],
+    );
+    assert_eq!(
+        v.gallery.drag.offered,
+        [std::path::absolute(&target).unwrap()]
+    );
+    frame(&ctx, &mut v, vec![press_file(false)]);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    copy_second_thumbnail(&ctx, &mut v);
+    while v.copy.copied.is_none() {
+        assert!(Instant::now() < deadline);
+        frame(&ctx, &mut v, vec![]);
+    }
+    let pixels = image::load_from_memory(&v.copy.copied.unwrap().bytes)
+        .unwrap()
+        .into_rgba8();
+    assert_eq!(pixels.dimensions(), (3, 2));
+    assert_eq!(pixels.get_pixel(0, 0)[0], 30);
+    assert_eq!(v.session.unwrap().unwrap().index(), 1);
+    assert!(v.gallery.visible);
+}
+
+#[test]
+fn gallery_search_accepts_a_typed_slash_and_the_rest_of_a_batched_query() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    frame(
+        &ctx,
+        &mut v,
+        vec![Event::Text("/".into()), Event::Text("two".into())],
+    );
+    assert!(ctx.egui_wants_keyboard_input());
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
+    let out = frame(&ctx, &mut v, vec![Event::Text("/".into())]);
+    label_rect(&out, "No matches");
+}
+
+#[test]
+fn gallery_search_keeps_the_context_menu_over_the_grid_and_off_the_field() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text("one".into())]);
+    let right_click = |v: &mut Viewer, y| {
+        let pos = egui::pos2(45., y);
+        frame(
+            &ctx,
+            v,
+            vec![
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed: true,
+                    modifiers: Default::default(),
+                },
+                Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Secondary,
+                    pressed: false,
+                    modifiers: Default::default(),
+                },
+            ],
+        );
+    };
+    right_click(&mut v, 120.);
+    frame(&ctx, &mut v, vec![press(Key::Escape)]);
+    assert_eq!(
+        v.session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .matches()
+            .len(),
+        2
+    );
+    right_click(&mut v, 20.);
+    frame(&ctx, &mut v, vec![press(Key::Escape)]);
+    assert_eq!(
+        v.session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .matches()
+            .len(),
+        4
+    );
+}
+
+#[test]
+fn gallery_search_keeps_a_renamed_image_open_and_clears_on_replacement() {
+    use crate::watch::Change;
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    let first = PathBuf::from("a/first.jpg");
+    v.session = Ok(Some(session::Session::first_arrival(
+        first.clone(),
+        Sort::Original,
+    )));
+    let send = v.opening.synthetic_arrivals();
+    send.send("a/skip.png".into()).unwrap();
+    send.send("a/next.jpg".into()).unwrap();
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text(".jpg".into())]);
+    frame(&ctx, &mut v, vec![press(Key::Enter)]);
+    let renamed = PathBuf::from("a/renamed.png");
+    send.send(Change::Rename {
+        from: first,
+        to: renamed.clone(),
+    })
+    .unwrap();
+    frame(&ctx, &mut v, vec![]);
+    assert!(!v.gallery.visible);
+    assert_eq!(
+        v.session.as_ref().unwrap().as_ref().unwrap().current(),
+        renamed
+    );
+    frame(&ctx, &mut v, vec![press(Key::ArrowRight)]);
+    assert_eq!(
+        v.session.as_ref().unwrap().as_ref().unwrap().current(),
+        std::path::Path::new("a/next.jpg")
+    );
+    draw(&ctx, &mut v, &[Key::G]);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    let input = egui::RawInput {
+        dropped_files: vec![session::dropped("tests/images/red.png".into())],
+        ..Default::default()
+    };
+    ctx.test_ui(input, |ui| v.draw(ui, None));
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while v.opening.started_at().is_some() {
+        frame(&ctx, &mut v, vec![]);
+        assert!(Instant::now() < deadline);
+    }
+    let out = frame(&ctx, &mut v, vec![press(Key::G)]);
+    assert!(!ctx.egui_wants_keyboard_input());
+    assert_eq!(
+        v.session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .matches()
+            .len(),
+        1
+    );
+    assert_eq!(outline(&out).top(), 1.);
+}

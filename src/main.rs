@@ -729,6 +729,7 @@ impl Viewer {
         }
 
         let hold = menu_was_open || self.menu.is_open() || self.gallery.hold_order(ctx);
+        let hold_order = hold || matches!(&self.session,Ok(Some(s)) if s.reordering_matches());
         // Delay only a new backlog of live arrivals. More arrivals must not
         // restart the delay or hide ongoing discovery progress.
         let was_extending = matches!(&self.session, Ok(Some(session)) if session.extending());
@@ -738,39 +739,42 @@ impl Viewer {
             &self.gallery,
             &self.loader,
         );
-        let arrived =
-            self.opening
-                .receive_arrivals(ctx, &mut self.session, hold, |update, path, session| {
-                    self.copy.invalidate(path);
-                    match update {
-                        opening::FileUpdate::Deferred { gone } => {
-                            for index in session.live_indices(path) {
-                                self.copy.invalidate(session.image(index));
-                                if self.gallery.visible {
-                                    self.gallery.hold_cell(index, gone);
-                                }
+        let arrived = self.opening.receive_arrivals(
+            ctx,
+            &mut self.session,
+            hold_order,
+            |update, path, session| {
+                self.copy.invalidate(path);
+                match update {
+                    opening::FileUpdate::Deferred { gone } => {
+                        for index in session.live_indices(path) {
+                            self.copy.invalidate(session.image(index));
+                            if self.gallery.visible {
+                                self.gallery.hold_cell(index, gone);
                             }
-                        }
-                        opening::FileUpdate::Present(occurrence) => {
-                            self.loader.invalidate(path);
-                            self.gallery.arrived(ctx, occurrence);
-                            if session.current_occurrence() == occurrence && !self.gallery.visible {
-                                self.initial_load = true;
-                            }
-                        }
-                        opening::FileUpdate::Removed(removal) => {
-                            self.loader.invalidate(path);
-                            if removal.current && !self.gallery.visible {
-                                self.loader.clear(ctx);
-                                self.recent.no_current_image();
-                                self.initial_load = true;
-                                self.gallery.visible = true;
-                                self.gallery.reveal();
-                            }
-                            self.gallery.removed(ctx, session, removal);
                         }
                     }
-                });
+                    opening::FileUpdate::Present(occurrence) => {
+                        self.loader.invalidate(path);
+                        self.gallery.arrived(ctx, occurrence);
+                        if session.current_occurrence() == occurrence && !self.gallery.visible {
+                            self.initial_load = true;
+                        }
+                    }
+                    opening::FileUpdate::Removed(removal) => {
+                        self.loader.invalidate(path);
+                        if removal.current && !self.gallery.visible {
+                            self.loader.clear(ctx);
+                            self.recent.no_current_image();
+                            self.initial_load = true;
+                            self.gallery.visible = true;
+                            self.gallery.reveal();
+                        }
+                        self.gallery.removed(ctx, session, removal);
+                    }
+                }
+            },
+        );
         appended |= arrived;
         // A full deferred queue may hide a change to the pressed file.
         // Discard pending file actions until we can check their targets.
@@ -826,7 +830,7 @@ impl Viewer {
             // Earlier folders can grow above the current viewport.
             self.gallery.order_extended(session, false);
         }
-        if let Some(update) = session.poll_order(ctx, receiving, &self.sort_workers, hold) {
+        if let Some(update) = session.poll_order(ctx, receiving, &self.sort_workers, hold_order) {
             match update {
                 session::SortUpdate::Changed => self.gallery.order_changed(session),
                 session::SortUpdate::Extended => self.gallery.order_extended(session, true),

@@ -2622,4 +2622,38 @@ mod search_tests {
         assert!(!session.navigate(Key::ArrowRight));
         assert!(session.neighbors(1, 1).is_empty());
     }
+
+    #[test]
+    fn search_keeps_a_late_selected_match_during_incremental_reordering() {
+        let mut session = SelectionEntries {
+            items: (0..80_000)
+                .map(|i| (PathBuf::from(format!("root/{i}.jpg")), None))
+                .collect(),
+            directory: true,
+            ..Default::default()
+        }
+        .into_session()
+        .unwrap();
+        session.enable_arrivals();
+        session.set_filter(Filter {
+            text: ".jpg".into(),
+            ..Default::default()
+        });
+        while session.searching() {
+            session.advance_search();
+        }
+        session.select(79_999);
+        let last = session.current_occurrence();
+        session.remove(Path::new("root/0.jpg")).unwrap();
+        session.advance_search();
+        assert!(session.searching());
+        assert_eq!(session.current_occurrence(), last);
+        let matches = session.matches();
+        assert_eq!(matches.position(session.index()), Some(matches.len() - 1));
+        while session.searching() {
+            session.advance_search();
+        }
+        assert_eq!(session.matches().len(), 79_999);
+        assert_eq!(session.matches().position(session.index()), Some(79_998));
+    }
 }

@@ -70,6 +70,7 @@ pub(super) struct Search {
     filter: Filter,
     positions: Vec<usize>,
     scanned: usize,
+    reordering: bool,
     // Source slots are stable through order publications, including repeated paths.
     pub(super) by_source: Vec<Option<bool>>,
 }
@@ -116,6 +117,7 @@ impl Session {
         if let Some(search) = &mut self.search {
             search.positions.clear();
             search.scanned = 0;
+            search.reordering = true;
         }
     }
 
@@ -133,6 +135,7 @@ impl Session {
             filter,
             positions: Vec::new(),
             scanned: 0,
+            reordering: false,
             by_source: Vec::new(),
         });
     }
@@ -141,6 +144,12 @@ impl Session {
             .as_ref()
             .is_some_and(|search| search.scanned < self.len())
     }
+    // Coalesce another sort publication or folder change while rebuilding the
+    // last one. Otherwise every incoming batch could restart the scan at zero.
+    pub fn reordering_matches(&self) -> bool {
+        self.search.as_ref().is_some_and(|s| s.reordering) && self.searching()
+    }
+
     pub fn advance_search(&mut self) {
         use std::time::{Duration, Instant};
         let Some(mut search) = self.search.take() else {
@@ -148,27 +157,45 @@ impl Session {
         };
         let start = Instant::now();
         search.by_source.resize(self.images.len(), None);
-        let end = self.len();
-        let mut checked = 0;
-        while search.scanned < end {
-            let index = search.scanned;
+        let count = self.len();
+        let end = count.min(search.scanned + 65_536);
+        // Keep a known selection past the scanned prefix at the tail until
+        // we reach its actual rank, without duplicating it on the next pass.
+        if search
+            .positions
+            .last()
+            .is_some_and(|&i| i >= search.scanned)
+        {
+            search.positions.pop();
+        }
+        let mut accepts = |index| {
             let source = self.source(index);
-            let accepted = search.by_source[source].get_or_insert_with(|| {
-                checked += 1;
+            *search.by_source[source].get_or_insert_with(|| {
                 self.directory_error(source).is_none()
                     && search.filter.accepts(&self.images[source])
-            });
-            if *accepted {
-                search.positions.push(index);
+            })
+        };
+        while search.scanned < end {
+            let stop = (search.scanned + 256).min(end);
+            for index in search.scanned..stop {
+                if accepts(index) {
+                    search.positions.push(index);
+                }
             }
-            search.scanned += 1;
-            if checked >= 65_536
-                || (checked > 0
-                    && checked % 256 == 0
-                    && start.elapsed() >= Duration::from_millis(4))
-            {
+            search.scanned = stop;
+            if start.elapsed() >= Duration::from_millis(4) {
                 break;
             }
+        }
+        if search.reordering
+            && self.index >= search.scanned
+            && self.index < count
+            && accepts(self.index)
+        {
+            search.positions.push(self.index);
+        }
+        if search.scanned == count {
+            search.reordering = false;
         }
         self.search = Some(search);
     }
