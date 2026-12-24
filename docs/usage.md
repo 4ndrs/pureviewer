@@ -321,9 +321,11 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   gallery window. To start over a thumbnail, hold
   Command on macOS or Alt on Linux while starting the drag.
 - Use `+` and `-`, Ctrl+scroll on Linux or Command+scroll on macOS to change
-  the square cell size. PureViewer saves `thumbnail_size` in preferences.
-  Choose 128, 192, 256 (default), 320, 384 or 512 logical pixels. A narrow
-  window can fit a smaller cell without changing the saved size.
+  the preferred square cell size. PureViewer saves `thumbnail_size` in
+  preferences. Choose 128, 192, 256 (default), 320, 384 or 512 logical
+  pixels. The grid fits whole columns across the window, adjusting cell
+  size without changing your preference. As images arrive, they fill
+  empty slots without resizing earlier cells.
 
 ## Copy an image
 

@@ -250,7 +250,12 @@ for release-candidate results.
    open menu or dialog blocks navigation and image-view Home restarts animation.
 3. Try every [size and shortcut](usage.md#thumbnail-gallery). Check detail
    at different display scales, both size limits, persistence on restart
-   and selection through rapid resizing. Confirm the empty launch history
+   and selection through rapid resizing. At 1,096 logical pixels wide
+   with the default preference, expect four 274-point cells across.
+   Resize across column changes down to one column, including at a
+   fractional scale. Check for square crops, thin even gaps, no wide
+   margins or seams, and a stable highlight while scrolling and resizing.
+   Confirm the empty launch history
    contains only images actually opened.
 4. Repeat the paused pipeline above with `-g -`. Confirm the first thumbnail
    appears before the next record, and that appending preserves position.

@@ -476,16 +476,22 @@ impl Gallery {
         self.tiles.visible = 0..0;
         if self.follow_top {
             self.offset = 0.;
-        } else if let Some((occurrence, top)) = self.anchor
-            && let Some(index) = session.position_of(occurrence)
-        {
-            // Keep the same occurrence across successive sub-row insertions.
-            // Picking the new leftmost cell each time would slowly lose it.
+        } else {
             let grid = Grid::new(
                 Rect::from_min_size(egui::Pos2::ZERO, self.viewport),
                 self.size,
             );
-            self.offset = grid.cell(index, 0.).top() - top;
+            self.align_anchor(session, &grid);
+        }
+    }
+
+    fn align_anchor(&mut self, session: &Session, grid: &Grid) {
+        if let Some((occurrence, top)) = self.anchor
+            && let Some(index) = session.position_of(occurrence)
+        {
+            // Keep the same occurrence across successive sub-row insertions.
+            // Picking the new leftmost cell each time would slowly lose it.
+            self.offset = grid.cell(index, 0.).top() - grid.window.top() - top;
         }
     }
 
@@ -497,10 +503,12 @@ impl Gallery {
             window,
             columns,
             edge,
-            ..
         } = *grid;
         let count = session.len();
         let mut reveal = self.viewport != window.size();
+        if reveal && !self.follow_top {
+            self.align_anchor(session, grid);
+        }
         self.viewport = window.size();
         ctx.input(|i| {
             for event in &i.events {
@@ -777,7 +785,11 @@ impl Gallery {
             let top = grid.cell(index, self.offset).top() - window.top();
             self.anchor = Some((session.occurrence(index), top));
         }
-        let pixels = (grid.edge * ctx.pixels_per_point()).ceil().clamp(1., 1024.) as u32;
+        // Round the painted edge up so small resizes can reuse sharp textures
+        // instead of cancelling every visible decode on each pixel of movement.
+        let edge = thumbnail_rect(grid.cell(0, 0.)).width();
+        let pixels =
+            ((edge * ctx.pixels_per_point()).ceil().clamp(1., 1024.) as u32).next_multiple_of(32);
 
         let now = ctx.input(|i| i.time);
         let moved = self.offset != old_offset;
@@ -986,18 +998,16 @@ struct Grid {
     window: Rect,
     columns: usize,
     edge: f32,
-    left: f32,
 }
 impl Grid {
     fn new(window: Rect, size: u32) -> Self {
-        let edge = window.width().clamp(1., size as f32);
-        let columns = (window.width() / edge).floor().max(1.) as usize;
-        let left = window.center().x - columns as f32 * edge * 0.5;
+        let width = window.width().max(1.);
+        let columns = (width / size as f32).round().max(1.) as usize;
+        let edge = width / columns as f32;
         Self {
             window,
             columns,
             edge,
-            left,
         }
     }
     fn clamp_offset(&self, index: usize, scroll: &mut f32, reveal: bool, max_offset: f32) {
@@ -1005,7 +1015,6 @@ impl Grid {
             window,
             columns,
             edge,
-            ..
         } = *self;
         let mut offset = *scroll;
 
@@ -1022,7 +1031,6 @@ impl Grid {
             window,
             columns,
             edge,
-            ..
         } = *self;
         let start = (offset / edge).floor() as usize * columns;
         let end = (((offset + window.height()) / edge).ceil() as usize * columns).min(count);
@@ -1033,10 +1041,9 @@ impl Grid {
             window,
             columns,
             edge,
-            left,
         } = *self;
         let pos = egui::pos2(
-            left + (n % columns) as f32 * edge,
+            window.left() + (n % columns) as f32 * edge,
             window.top() + (n / columns) as f32 * edge - offset,
         );
         Rect::from_min_size(pos, Vec2::splat(edge))

@@ -292,6 +292,13 @@ intact. The icon is released on drop or cancellation, even if the
 destination requests the URI later. The compositor and destination
 determine cursor feedback.
 
+The gallery rounds the logical window width divided by the preferred
+cell size to the nearest whole column count, with a minimum of one.
+Columns share the full width under the overlay scrollbar. Each square
+cell has a two-point inset. To reuse textures through small resizes,
+the requested crop edge rounds up to a multiple of 32 physical pixels,
+capped at 1,024 pixels and the renderer limit.
+
 During a scrollbar drag the grid keeps painting cached cells. New thumbnail
 jobs resume on release or after 100 ms without movement. Wheel scrolling
 has no such delay.
