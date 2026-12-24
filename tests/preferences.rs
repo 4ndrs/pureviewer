@@ -230,3 +230,49 @@ fn invalid_gallery_window_sizes_leave_other_preferences_usable() {
         assert_eq!(store.read().unwrap().gallery_window_size, Some([780, 640]));
     }
 }
+
+#[test]
+fn settings_save_merges_changed_fields_and_preserves_comments_across_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(
+        &path,
+        "# title\nprefetch_forward = 1 # network\nunknown = 3\n",
+    )
+    .unwrap();
+    let store = Store::new(path.clone());
+    let original = store.read().unwrap().settings();
+    let mut draft = original;
+    draft.forward = 4;
+    draft.budget_mib = 1024;
+    store.set_thumbnail_size(192).unwrap();
+    store.save_settings(original, draft).unwrap();
+    let reopened = Store::new(path.clone()).read().unwrap();
+    assert_eq!(reopened.thumbnail_size, 192);
+    assert_eq!(reopened.prefetch_forward, 4);
+    assert_eq!(reopened.memory_budget_mib, 1024);
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains("# title\nprefetch_forward = 4 # network\nunknown = 3"));
+    assert!(!text.contains("prefetch_backward"));
+}
+
+#[test]
+fn settings_conflicts_or_invalid_edits_leave_every_field_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    let original = store.read().unwrap().settings();
+    let mut draft = original;
+    draft.backward = 1;
+    draft.thumbnail_size = 512;
+    store.set_thumbnail_size(192).unwrap();
+    let saved = std::fs::read(&path).unwrap();
+    assert!(store.save_settings(original, draft).is_err());
+    draft.thumbnail_size = original.thumbnail_size;
+    draft.budget_mib = 0;
+    assert!(store.save_settings(original, draft).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), saved);
+    std::fs::write(&path, "broken = [").unwrap();
+    assert!(store.save_settings(original, original).is_err());
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "broken = [");
+}

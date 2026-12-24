@@ -19,6 +19,28 @@ pub struct Preferences {
     pub prefetch_forward: usize,
 }
 
+/// The subset edited together in Settings.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Settings {
+    pub forward: usize,
+    pub backward: usize,
+    pub budget_mib: u64,
+    pub thumbnail_size: u32,
+    pub directory_sort: Sort,
+}
+
+impl Preferences {
+    pub fn settings(&self) -> Settings {
+        Settings {
+            forward: self.prefetch_forward,
+            backward: self.prefetch_backward,
+            budget_mib: self.memory_budget_mib,
+            thumbnail_size: self.thumbnail_size,
+            directory_sort: self.directory_sort,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Store(PathBuf);
 
@@ -109,6 +131,58 @@ impl Store {
             prefetch_backward: prefetch_count("prefetch_backward")?,
             prefetch_forward: prefetch_count("prefetch_forward")?,
         })
+    }
+
+    pub fn save_settings(&self, original: Settings, draft: Settings) -> io::Result<Settings> {
+        let lock = self.lock_file()?;
+        lock.try_lock().map_err(io::Error::from)?;
+        let mut doc = self.document()?;
+        let current = Self::parse(&doc)?.settings();
+        fn conflicts<T: Eq>(before: T, now: T, edit: T) -> bool {
+            before != edit && before != now && now != edit
+        }
+        if conflicts(original.forward, current.forward, draft.forward)
+            || conflicts(original.backward, current.backward, draft.backward)
+            || conflicts(original.budget_mib, current.budget_mib, draft.budget_mib)
+            || conflicts(
+                original.thumbnail_size,
+                current.thumbnail_size,
+                draft.thumbnail_size,
+            )
+            || conflicts(
+                original.directory_sort,
+                current.directory_sort,
+                draft.directory_sort,
+            )
+        {
+            return Err(io::Error::other(
+                "Settings changed elsewhere. Reopen Settings to review.",
+            ));
+        }
+        let mut replace = |key: &str, mut value: toml_edit::Value| {
+            if let Some(old) = doc.get(key).and_then(toml_edit::Item::as_value) {
+                *value.decor_mut() = old.decor().clone();
+            }
+            doc[key] = toml_edit::Item::Value(value);
+        };
+        if draft.forward != original.forward {
+            replace("prefetch_forward", (draft.forward as i64).into());
+        }
+        if draft.backward != original.backward {
+            replace("prefetch_backward", (draft.backward as i64).into());
+        }
+        if draft.budget_mib != original.budget_mib {
+            replace("memory_budget_mib", (draft.budget_mib as i64).into());
+        }
+        if draft.thumbnail_size != original.thumbnail_size {
+            replace("thumbnail_size", i64::from(draft.thumbnail_size).into());
+        }
+        if draft.directory_sort != original.directory_sort {
+            replace("directory_sort", draft.directory_sort.name().into());
+        }
+        let saved = Self::parse(&doc)?.settings();
+        self.write_document(&doc)?;
+        Ok(saved)
     }
 
     pub fn set_directory_sort(&self, sort: Sort) -> io::Result<()> {
