@@ -567,3 +567,23 @@ background_color = "#000000"
 Valid background names are `black`, `white`, `checkerboard`, `transparent`,
 and `custom`. Use a `#RRGGBB` value for `background_color`. The last custom
 color stays available when switching modes.
+
+## Keep a reference visible
+
+Right-click the image or gallery and select the checkbox for this window.
+Select it again to turn it off, even after changing folders or opening a
+broken image. PureViewer does not save this choice.
+
+- **Always on Top** on macOS keeps a window above ordinary windows on its
+  Space. Each new window starts with this off. Entering fullscreen clears
+  the choice. You can turn it back on after leaving fullscreen.
+- **Pin Across Workspaces** on Hyprland 0.57.2 keeps a floating window
+  visible across workspaces on its monitor. Float the window yourself
+  first. Stay on the intended workspace until the change completes as
+  pinning and unpinning can move the window to the active workspace.
+  Reopen the menu to check the result. Unpin before tiling again.
+  Hyprland controls what happens to a pin during fullscreen.
+- Other Wayland compositors have no such menu action. Use your compositor's
+  own window controls where available.
+
+See [platform limits](technical-notes.md#window-ordering-and-pinning).

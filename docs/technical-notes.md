@@ -576,3 +576,24 @@ batches within a per-frame path budget, then repaints to continue. The
 stdin launches. EOF marks the end of stdin discovery. With
 neighbor prefetch enabled, the existing neighbor lookup can scan past many
 repeated paths while looking for distinct neighbors in a large selection.
+
+## Window ordering and pinning
+
+On macOS, each viewer requests a floating or normal window level on its
+own viewport, including Finder windows. The checkmark reflects the
+requested level. The windowing library provides no readback. Ordering
+among floating windows, Mission Control, other Spaces and other apps'
+fullscreen windows remain under macOS control.
+
+Wayland has no general keep-above request. On Hyprland the
+[layout observer](#hyprland-window-movement) also checks for version
+0.57.2 and a unique stable ID with known pin state. Only a floating,
+windowed viewer qualifies. The worker rechecks identity, visibility,
+layout and pin state, then requests an explicit enable or disable by
+stable ID. The snapshot and request are separate, so switching workspaces
+between them can still move the viewer. A successful reply alone cannot
+confirm a change. The worker reads the same window's state again and
+follows external pin and layout changes. The action is unavailable while
+awaiting confirmation or when support or state is uncertain.
+
+See [Keep a reference visible](usage.md#keep-a-reference-visible) for the controls.

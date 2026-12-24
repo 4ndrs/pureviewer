@@ -1,6 +1,6 @@
 //! Hyprland can advertise tiled edges and maximization even for floating
 //! windows. Observe the compositor's actual layout off the UI thread.
-use crate::window::Layout;
+use crate::window::{Layout, Pin};
 use eframe::egui::{Context, ViewportId};
 use std::{
     io::{self, BufRead, BufReader, Read, Write},
@@ -16,9 +16,33 @@ use rustix::net::{self, AddressFamily, SocketAddrUnix, SocketFlags, SocketType};
 
 #[derive(Default)]
 pub struct Tiling {
-    layout: Arc<Mutex<Layout>>,
-    // Dropping this end wakes the listener even if the compositor is idle.
-    _stop: Option<UnixStream>,
+    state: Arc<Mutex<State>>,
+    // A byte wakes the listener for a request. Dropping this end stops it.
+    wake: Option<UnixStream>,
+}
+
+#[derive(Default)]
+struct State {
+    layout: Layout,
+    pin: Option<Pin>,
+    requested: Option<Pin>,
+}
+
+struct Observer {
+    state: Arc<Mutex<State>>,
+    ctx: Context,
+}
+
+impl Observer {
+    fn publish(&self, layout: Layout, pin: Option<Pin>) {
+        let mut state = self.state.lock().unwrap();
+        if (state.layout, state.pin) != (layout, pin) {
+            state.layout = layout;
+            state.pin = pin;
+            drop(state);
+            self.ctx.request_repaint_of(ViewportId::ROOT);
+        }
+    }
 }
 
 impl Tiling {
@@ -41,46 +65,65 @@ impl Tiling {
     }
 
     fn observe(dir: PathBuf, pid: u32, ctx: Context) -> Self {
-        let Ok((stop, done)) = UnixStream::pair() else {
+        let Ok((stop, mut done)) = UnixStream::pair() else {
             return Self::default();
         };
+        if stop.set_nonblocking(true).is_err() {
+            return Self::default();
+        }
         let state = Self {
-            _stop: Some(stop),
+            wake: Some(stop),
             ..Self::default()
         };
-        let layout = state.layout.clone();
-        let publish = move |next| {
-            let previous = std::mem::replace(&mut *layout.lock().unwrap(), next);
-            if previous != next {
-                // A late snapshot can enable resize tracking on an idle window.
-                ctx.request_repaint_of(ViewportId::ROOT);
-            }
+        let observer = Observer {
+            state: state.state.clone(),
+            ctx,
         };
         let _ = thread::Builder::new().spawn(move || {
             loop {
-                let _ = watch(&dir, pid, &done, &publish);
-                publish(Layout::Unknown);
+                let _ = watch(&dir, pid, &done, &observer);
+                observer.publish(Layout::Unknown, None);
                 let retry = Timespec {
                     tv_sec: 1,
                     tv_nsec: 0,
                 };
-                if !matches!(
-                    poll(&mut [PollFd::new(&done, PollFlags::IN)], Some(&retry)),
-                    Ok(0)
-                ) {
-                    break;
+                // A request queued while a snapshot failed belongs to the old
+                // connection. Drain its wake byte without stopping the worker.
+                observer.state.lock().unwrap().requested = None;
+                match poll(&mut [PollFd::new(&done, PollFlags::IN)], Some(&retry)) {
+                    Ok(0) => {}
+                    Ok(_) if matches!(done.read(&mut [0]), Ok(1)) => {}
+                    _ => break,
                 }
             }
         });
         state
     }
 
+    pub fn pin(&self) -> Option<Pin> {
+        let state = self.state.lock().unwrap();
+        state.pin.filter(|_| state.requested.is_none())
+    }
+
+    pub fn toggle_pin(&self, pin: Pin) {
+        let mut state = self.state.lock().unwrap();
+        if state.pin == Some(pin)
+            && state.requested.is_none()
+            && let Some(mut wake) = self.wake.as_ref()
+            && wake.write_all(&[1]).is_ok()
+        {
+            state.requested = Some(pin);
+        }
+    }
+
     pub fn layout(&self) -> Layout {
-        *self.layout.lock().unwrap()
+        self.state.lock().unwrap().layout
     }
 }
 
 struct ViewerWindow {
+    visible: bool,
+    pin: Option<Pin>,
     id: u64,
     floating: bool,
     fullscreen: Option<u8>,
@@ -101,23 +144,36 @@ impl ViewerWindow {
     }
 }
 
-fn watch(dir: &Path, pid: u32, done: &UnixStream, publish: &impl Fn(Layout)) -> io::Result<()> {
+fn watch(dir: &Path, pid: u32, mut done: &UnixStream, observer: &Observer) -> io::Result<()> {
     // Subscribe before requesting the snapshot so changes in flight are queued.
     let mut events = BufReader::new(connect(&dir.join(".socket2.sock"))?);
     let mut viewer = snapshot(dir, pid)?;
+    let mut supported = None;
     // Socket2 does not acknowledge subscriptions. Reconcile once even if
     // already mapped, in case a change preceded the compositor's accept.
     let mut retry = Some(Instant::now() + Duration::from_secs(1));
     loop {
         if retry.is_some_and(|deadline| Instant::now() >= deadline) {
             retry = None;
+            if supported == Some(false) {
+                supported = None;
+            }
             viewer = snapshot(dir, pid)?;
         }
-        publish(
-            viewer
-                .as_ref()
-                .map_or(Layout::Unknown, ViewerWindow::layout),
-        );
+        let layout = viewer
+            .as_ref()
+            .map_or(Layout::Unknown, ViewerWindow::layout);
+        let pin = viewer
+            .as_ref()
+            .and_then(|v| v.pin)
+            .filter(|_| layout == Layout::Floating)
+            .filter(|_| {
+                *supported.get_or_insert_with(|| {
+                    observer.publish(layout, None);
+                    supports_pin(dir)
+                })
+            });
+        observer.publish(layout, pin);
         if events.buffer().is_empty() {
             let mut fds = [
                 PollFd::new(done, PollFlags::IN),
@@ -129,8 +185,19 @@ fn watch(dir: &Path, pid: u32, done: &UnixStream, publish: &impl Fn(Layout)) -> 
             if poll(&mut fds, timeout.as_ref())? == 0 {
                 continue;
             }
-            if !fds[0].revents().is_empty() {
-                return Ok(());
+            if fds[1].revents().is_empty() {
+                if done.read(&mut [0])? == 0 {
+                    return Ok(());
+                }
+                let requested = {
+                    let mut state = observer.state.lock().unwrap();
+                    state.pin = None;
+                    state.requested.take()
+                };
+                if let Some(request) = requested.filter(|r| Some(*r) == pin) {
+                    viewer = change_pin(dir, pid, request, events.get_ref(), done)?;
+                }
+                continue;
             }
         }
         let mut line = Vec::new();
@@ -145,6 +212,16 @@ fn watch(dir: &Path, pid: u32, done: &UnixStream, publish: &impl Fn(Layout)) -> 
             continue;
         };
         match kind {
+            "pin" | "changefloatingmode"
+                if viewer.as_ref().is_some_and(|window| {
+                    window.pin.is_some()
+                        && data.split_once(',').and_then(|(target, _)| address(target))
+                            == Some(window.id)
+                }) =>
+            {
+                observer.publish(layout, None);
+                viewer = snapshot(dir, pid)?;
+            }
             "changefloatingmode" => {
                 if let Some(window) = &mut viewer
                     && let Some((target, floating @ ("0" | "1"))) = data.split_once(',')
@@ -161,7 +238,7 @@ fn watch(dir: &Path, pid: u32, done: &UnixStream, publish: &impl Fn(Layout)) -> 
                     .is_some_and(|window| window.layout() == Layout::Floating)
                 {
                     // Stop overriding XDG maximization while we wait for IPC.
-                    publish(Layout::Unknown);
+                    observer.publish(Layout::Unknown, None);
                 }
                 viewer = snapshot(dir, pid)?;
             }
@@ -200,6 +277,75 @@ fn address(text: &str) -> Option<u64> {
         .filter(|&value| value != 0)
 }
 
+fn supports_pin(dir: &Path) -> bool {
+    #[derive(serde::Deserialize)]
+    struct Version {
+        version: String,
+    }
+    query(dir, "j/version")
+        .ok()
+        .and_then(|reply| serde_json::from_slice::<Version>(&reply).ok())
+        .is_some_and(|v| v.version == "0.57.2")
+}
+
+fn change_pin(
+    dir: &Path,
+    pid: u32,
+    request: Pin,
+    events: &UnixStream,
+    done: &UnixStream,
+) -> io::Result<Option<ViewerWindow>> {
+    let current = snapshot(dir, pid)?;
+    // Pinning can assign the window to the active workspace. Recheck
+    // visibility here, since switching workspaces need not change layout.
+    if !current
+        .as_ref()
+        .is_some_and(|w| w.visible && w.layout() == Layout::Floating && w.pin == Some(request))
+    {
+        return Ok(current);
+    }
+    // A disconnect or closing viewer invalidates the snapshot. Never
+    // carry an action across event connections.
+    for socket in [events, done] {
+        let flags = net::RecvFlags::PEEK | net::RecvFlags::DONTWAIT;
+        match net::recv(socket, &mut [0], flags) {
+            Ok((_, 0)) => return Err(io::ErrorKind::NotConnected.into()),
+            Err(e) if e != rustix::io::Errno::AGAIN => return Err(e.into()),
+            _ => {}
+        }
+    }
+    let action = if request.checked { "disable" } else { "enable" };
+    let command = format!(
+        r#"/dispatch hl.dsp.window.pin({{window="stableid:{:x}",action="{action}"}})"#,
+        request.stable_id
+    );
+    if query(dir, &command)? != b"ok" {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    // A missing target can return "ok". Only trust the same stable ID.
+    let confirmed = snapshot(dir, pid)?;
+    let expected = Pin {
+        checked: !request.checked,
+        ..request
+    };
+    if confirmed.as_ref().and_then(|w| w.pin) != Some(expected) {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(confirmed)
+}
+
+fn query(dir: &Path, request: &str) -> io::Result<Vec<u8>> {
+    let mut command = connect(&dir.join(".socket.sock"))?;
+    command.write_all(request.as_bytes())?;
+    let mut reply = Vec::new();
+    const LIMIT: u64 = 4 * 1024 * 1024;
+    command.take(LIMIT).read_to_end(&mut reply)?;
+    if reply.len() as u64 == LIMIT {
+        return Err(io::ErrorKind::InvalidData.into());
+    }
+    Ok(reply)
+}
+
 fn snapshot(dir: &Path, pid: u32) -> io::Result<Option<ViewerWindow>> {
     #[derive(serde::Deserialize)]
     struct Client<'a> {
@@ -209,16 +355,13 @@ fn snapshot(dir: &Path, pid: u32) -> io::Result<Option<ViewerWindow>> {
         xwayland: bool,
         floating: bool,
         fullscreen: Option<u8>,
+        #[serde(rename = "stableId")]
+        stable_id: Option<&'a str>,
+        pinned: Option<bool>,
+        visible: Option<bool>,
     }
 
-    let mut command = connect(&dir.join(".socket.sock"))?;
-    command.write_all(b"j/clients")?;
-    let mut reply = Vec::new();
-    const LIMIT: u64 = 4 * 1024 * 1024;
-    command.take(LIMIT).read_to_end(&mut reply)?;
-    if reply.len() as u64 == LIMIT {
-        return Err(io::ErrorKind::InvalidData.into());
-    }
+    let reply = query(dir, "j/clients")?;
     let clients: Vec<Client> = serde_json::from_slice(&reply)?;
     let mut own = clients
         .iter()
@@ -231,13 +374,29 @@ fn snapshot(dir: &Path, pid: u32) -> io::Result<Option<ViewerWindow>> {
     }
     Ok(address(client.address).map(|id| ViewerWindow {
         id,
+        pin: client.stable_id.and_then(|text| {
+            let stable_id = u64::from_str_radix(text, 16).ok()?;
+            // Hyprland matches the lowercase hexadecimal string literally.
+            if stable_id == 0
+                || format!("{stable_id:x}") != text
+                || clients.iter().filter(|c| c.stable_id == Some(text)).count() != 1
+            {
+                return None;
+            }
+            Some(Pin {
+                stable_id,
+                checked: client.pinned?,
+            })
+        }),
         floating: client.floating,
+        visible: client.visible == Some(true),
         fullscreen: client.fullscreen,
     }))
 }
 
 #[cfg(test)]
 mod tests {
+    mod pin;
     use super::*;
     use std::{os::unix::net::UnixListener, time::Instant};
 
