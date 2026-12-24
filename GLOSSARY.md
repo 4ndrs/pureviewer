@@ -41,6 +41,10 @@ A grid of still thumbnails for the images already in a viewing session.
 Each occurrence has its own cell. Opening the highlighted cell shows the
 **current image** in image view.
 
+**Gallery search** filters the **gallery** to matching occurrences in the
+current order. Opening a match keeps the same results for navigation
+in image view.
+
 **Fit mode**:
 A view in which the entire **current image** is centered at the largest size that fits the window while preserving its aspect ratio. The image may be enlarged or reduced.
 _Avoid_: Auto zoom
