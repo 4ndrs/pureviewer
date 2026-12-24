@@ -38,22 +38,7 @@ impl Factory {
     }
 
     pub fn create(&self, image: &egui::ColorImage, qh: &QueueHandle<State>) -> Option<Icon> {
-        // Use two pixels per logical unit, including on fractional outputs.
-        // Round in surface coordinates so each dimension divides by the scale.
-        let [w, h] = image.resolution();
-        if w == 0 || h == 0 {
-            return None;
-        }
-        let longest = w.max(h);
-        let [width, height] = [w, h].map(|n| ((n * EDGE + longest / 2) / longest).max(1) * SCALE);
-        let mut bytes = Vec::with_capacity(width * height * 4);
-        for y in 0..height {
-            for x in 0..width {
-                let [r, g, b, a] = image[(x * w / width, y * h / height)].to_array();
-                // Both formats are premultiplied. Wayland uses native-endian ARGB.
-                bytes.extend(u32::from_be_bytes([a, r, g, b]).to_ne_bytes());
-            }
-        }
+        let (width, height, bytes) = icon_pixels(image)?;
         let mut file = std::fs::File::from(memfd_create(c"drag-icon", MemfdFlags::CLOEXEC).ok()?);
         file.write_all(&bytes).ok()?;
         let pool = self
@@ -91,5 +76,45 @@ impl Drop for Icon {
     fn drop(&mut self) {
         self.surface.destroy();
         self.buffer.destroy();
+    }
+}
+
+fn icon_pixels(image: &egui::ColorImage) -> Option<(usize, usize, Vec<u8>)> {
+    // Use two pixels per logical unit, including on fractional outputs.
+    // Round in surface coordinates so each dimension divides by the scale.
+    let [w, h] = image.resolution();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let longest = w.max(h);
+    let [width, height] = [w, h].map(|n| ((n * EDGE + longest / 2) / longest).max(1) * SCALE);
+    // Average premultiplied samples so narrow strokes on transparent
+    // backgrounds survive reduction. Borrow the existing upload buffer.
+    let source =
+        image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w as u32, h as u32, image.as_raw())?;
+    let mut bytes = image::imageops::thumbnail(&source, width as u32, height as u32).into_raw();
+    for pixel in bytes.as_chunks_mut::<4>().0 {
+        let [r, g, b, a] = *pixel;
+        let argb = u32::from_be_bytes([a, r, g, b]);
+        *pixel = argb.to_ne_bytes();
+    }
+    Some((width, height, bytes))
+}
+
+#[test]
+fn thin_strokes_remain_visible_on_a_transparent_drag_icon() {
+    let mut image = egui::ColorImage::filled([256, 256], egui::Color32::TRANSPARENT);
+    for y in 0..256 {
+        for x in (3..256).step_by(4) {
+            image[(x, y)] = egui::Color32::RED;
+        }
+    }
+    let (width, height, bytes) = icon_pixels(&image).unwrap();
+    assert_eq!((width, height), (192, 192));
+    for row in bytes.chunks_exact(width * 4) {
+        assert!(row.as_chunks::<4>().0.iter().any(|pixel| {
+            let [a, r, g, b] = u32::from_ne_bytes(*pixel).to_be_bytes();
+            a > 0 && a == r && g == 0 && b == 0
+        }));
     }
 }
