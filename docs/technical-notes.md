@@ -73,6 +73,30 @@ ICC conversion, so wide-gamut colors can differ. The viewer does not apply
 HDR gain maps. On Linux, a missing HEVC decoder produces an error
 placeholder. See [build dependencies](install.md#build-from-source).
 
+## Image clipboard
+
+[Copy Image](usage.md#copy-an-image) offers one newly encoded 8-bit SDR
+RGBA PNG, including for JPEG and HEIC input. Color may differ in other
+apps because the PNG omits the source color profile. The source file,
+its path, EXIF, XMP and text chunks are excluded.
+
+One worker shares the image memory budget across windows. The decoder records file
+identity, length and timestamps when loading an image or thumbnail. The
+copy worker checks that version before decoding and after encoding. A blocked filesystem read can delay the newest request.
+A newer image or path copy supersedes pending image copies.
+
+On macOS, PureViewer checks the general pasteboard change count before
+clearing it and writing a single `public.png` item. A failed write after
+clearing can leave the pasteboard empty. macOS can keep the image after exit
+and share it through Universal Clipboard.
+
+On Wayland, PureViewer offers `image/png` through the regular selection on
+the seat used for file drops. It retains the encoded data while it owns
+the selection. Only the latest submitted source retains its PNG, even if
+the compositor ignores a request. Up to four receivers can read concurrently, with ten seconds
+per transfer. The compositor provides no confirmation of a successful
+paste. Persistence after exit depends on a clipboard manager.
+
 ## Preferences storage
 
 The preferences store also validates `remember_recent_images` (defaults

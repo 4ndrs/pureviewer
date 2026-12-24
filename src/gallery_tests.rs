@@ -1317,6 +1317,7 @@ fn failed_gallery_entry_shows_only_its_requested_path() {
 
 #[test]
 fn clicking_abbreviated_missing_path_copies_without_dragging() {
+    let _guard = crate::clipboard::COPY_TEST.lock().unwrap();
     let dir = tempfile::tempdir().unwrap();
     let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
     store.set_show_file_info(true).unwrap();
@@ -2010,4 +2011,121 @@ fn gallery_drag_rejects_parent_segments_that_file_url_receivers_can_normalize() 
     );
     assert!(v.gallery.drag.offered.is_empty());
     assert!(v.gallery.visible);
+}
+
+#[test]
+fn gallery_copy_uses_the_clicked_full_image_without_moving_the_highlight() {
+    let _guard = clipboard::COPY_TEST.lock().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = OpenPaths::new(
+        "tests/images/red.png".into(),
+        vec!["tests/images/corners-mirror.png".into()],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
+    draw(&ctx, &mut v, &[Key::G]);
+    wait_for_copy_thumbnail(&ctx, &mut v);
+    copy_second_thumbnail(&ctx, &mut v);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while v.copy.copied.is_none() {
+        assert!(Instant::now() < deadline);
+        draw(&ctx, &mut v, &[]);
+    }
+    let pixels = image::load_from_memory(&v.copy.copied.unwrap().bytes)
+        .unwrap()
+        .into_rgba8();
+    assert_eq!(pixels.dimensions(), (3, 2));
+    assert_eq!(pixels.get_pixel(0, 0)[0], 30);
+    assert_eq!(v.session.unwrap().unwrap().index(), 0);
+    assert!(v.gallery.visible);
+}
+
+fn wait_for_copy_thumbnail(ctx: &egui::Context, v: &mut Viewer) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while !draw_at(ctx, v, &[], egui::vec2(512., 256.))
+        .uploads()
+        .any(|(_, d)| d.image.resolution().into_iter().min() == Some(2))
+    {
+        assert!(Instant::now() < deadline);
+    }
+}
+fn copy_second_thumbnail(ctx: &egui::Context, v: &mut Viewer) {
+    let _ = ctx.test_ui(
+        egui::RawInput {
+            events: vec![Event::PointerButton {
+                pos: egui::pos2(350., 100.),
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    draw(ctx, v, &[Key::ArrowDown]);
+    draw(ctx, v, &[Key::Enter]);
+}
+#[test]
+fn replacing_a_displayed_thumbnail_source_prevents_copying_the_replacement() {
+    let _guard = clipboard::COPY_TEST.lock().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.png");
+    std::fs::copy("tests/images/corners-mirror.png", &path).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = OpenPaths::new(
+        "tests/images/red.png".into(),
+        vec![path.clone()],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
+    draw(&ctx, &mut v, &[Key::G]);
+    wait_for_copy_thumbnail(&ctx, &mut v);
+    std::fs::copy("tests/images/red.png", &path).unwrap();
+    copy_second_thumbnail(&ctx, &mut v);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let out = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+        assert!(v.copy.copied.is_none());
+        if out.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Image changed since loading")) {break;}
+        assert!(Instant::now() < deadline);
+    }
+}
+
+#[test]
+fn gallery_ignores_copy_hit_when_the_window_resizes_on_press() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = OpenPaths::new(
+        "tests/images/corners-mirror.png".into(),
+        vec!["tests/images/red.png".into()],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
+    draw(&ctx, &mut v, &[Key::G]);
+    wait_for_copy_thumbnail(&ctx, &mut v);
+    let _ = ctx.test_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(440., 256.),
+            )),
+            events: vec![Event::PointerButton {
+                pos: egui::pos2(300., 100.),
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    assert!(
+        !v.copy
+            .has_target(v.session.as_ref().unwrap().as_ref().unwrap())
+    );
 }

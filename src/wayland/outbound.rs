@@ -55,11 +55,11 @@ impl Outbound {
         connection: &Connection,
         globals: &wayland_client::globals::GlobalList,
         manager: WlDataDeviceManager,
+        device: WlDataDevice,
         transfers: QueueHandle<State>,
     ) -> Option<Self> {
         let queue = connection.new_event_queue();
-        let seat: WlSeat = globals.bind(&queue.handle(), 3..=5, ()).ok()?;
-        let device = manager.get_data_device(&seat, &transfers, ());
+        let _: WlSeat = globals.bind(&queue.handle(), 3..=5, ()).ok()?;
         Some(Self {
             manager,
             device,

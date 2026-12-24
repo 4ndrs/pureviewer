@@ -10,6 +10,9 @@ pub enum Turn {
 pub struct Rotation(u8);
 
 impl Rotation {
+    pub fn clockwise_turns(self) -> u8 {
+        self.0
+    }
     pub fn turn(&mut self, turn: Turn) {
         let clockwise = match turn {
             Turn::Left => 3,

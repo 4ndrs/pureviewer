@@ -429,6 +429,39 @@ closes both menus.
    window dimensions, then press `0` and `1` and verify orientation
    stays correct.
 
+## Copy an image
+
+Use synthetic files and a disposable clipboard. Run on macOS and native
+Wayland. Record the viewer revision, compositor, clipboard manager and
+receiving app versions.
+
+1. Copy a transparent PNG with a partially transparent pixel. Paste twice
+   into an editor and a local browser paste target. Check PNG type, original
+   dimensions, alpha and absence of source metadata or paths.
+2. Open an EXIF-rotated JPEG, turn it clockwise, zoom and pan. Copy and
+   check that the full image has both rotations and no viewer UI.
+3. Return to the gallery. Highlight another image and copy the JPEG from
+   its thumbnail. Check source orientation alone and an unchanged highlight.
+   Check gaps, scrollbar, empty space, known errors and animations for
+   absence of **Copy Image**.
+4. Copy a reduced view. Expect full dimensions or a visible error. Remove
+   or replace the source before copying and check that the previous clipboard
+   survives. Right-click during a gallery resize and check that no other
+   thumbnail becomes the copy target.
+   During a slow copy, try a newer copy, a path copy, focus loss and a file
+   drop separately. A late result must never overwrite a newer copy.
+5. Check paste after closing one window and after exit. On Wayland compare
+   runs with and without a clipboard manager. Disconnect and reconnect
+   the seat’s last pointer or keyboard while the viewer stays open. Repeat
+   the copy with that device and paste twice. Verify that dragging files
+   into the viewer still opens them. See [clipboard limits](technical-notes.md#image-clipboard).
+6. Copy one still in the gallery, then
+   [drag a different thumbnail](#drag-a-thumbnail-to-another-app) to a
+   file receiver. Paste into an image editor and check that the first
+   image is still on the clipboard. Repeat with a drop back into PureViewer.
+   The gallery and highlight should stay unchanged. Then drag a file from
+   a file manager into the viewer and check that it opens.
+
 ## Rotate the current image
 
 1. Open a photo with EXIF orientation. Try `r`, Shift+R, and both

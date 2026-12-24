@@ -239,6 +239,24 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   Choose 128, 192, 256 (default), 320, 384 or 512 logical pixels. A narrow
   window can fit a smaller cell without changing the saved size.
 
+## Copy an image
+
+Right-click a still image and choose **Copy Image**. Wait for **Image copied**
+before switching to an editor or browser that accepts PNG. In the gallery,
+right-click the thumbnail you want. The highlight stays where it was.
+
+PureViewer reads the full image from disk and applies source orientation.
+Image view also includes your rotations. Zoom, pan, gallery cropping,
+backgrounds and overlays have no effect. The copy preserves transparency
+and omits the filename and source metadata.
+
+Copying an animation or a broken image is unavailable. Wait for the
+thumbnail to load before opening the menu. If the file changes on disk,
+reopen it before copying. A
+reduced view can be copied only if the full image fits in memory. Keep the
+window focused until copying finishes. On Wayland, keep PureViewer open
+until you paste. See [clipboard limits](technical-notes.md#image-clipboard).
+
 ## Rotate the current image
 
 Press `r` to turn the image clockwise or Shift+R to turn it

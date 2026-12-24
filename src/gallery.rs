@@ -415,6 +415,33 @@ impl Gallery {
         click
     }
 
+    pub fn copy_index(
+        &self,
+        ctx: &egui::Context,
+        session: &Session,
+        pos: egui::Pos2,
+    ) -> Option<(usize, crate::loading::SourceVersion)> {
+        let grid = Grid::new(ctx.content_rect(), self.size);
+        if !self.visible
+            || self.viewport != grid.window.size()
+            || self.was_empty
+            || self.tiles.order != Some(session.order_id)
+            || !grid.window.contains(pos)
+            || Scrollbar::new(ctx, &grid, session.len()).contains(pos)
+        {
+            return None;
+        }
+        let index = self
+            .tiles
+            .visible
+            .clone()
+            .find(|&n| thumbnail_rect(grid.cell(n, self.offset)).contains(pos))?;
+        match self.tiles.loaded.get(&index)? {
+            Tile::Image(preview) if !preview.animated => Some((index, preview.version?)),
+            _ => None,
+        }
+    }
+
     pub fn draw(
         &mut self,
         ctx: &egui::Context,
@@ -761,6 +788,7 @@ struct Preview {
     texture: egui::TextureHandle,
     hold: Reservation,
     original: Option<Vec2>,
+    version: Option<crate::loading::SourceVersion>,
     animated: bool,
 }
 
@@ -768,6 +796,7 @@ struct Thumbnail {
     image: egui::ColorImage,
     hold: Reservation,
     original: Option<Vec2>,
+    version: Option<crate::loading::SourceVersion>,
     animated: bool,
 }
 
@@ -874,6 +903,7 @@ impl Tiles {
                             #[cfg(target_os = "macos")]
                             pixels,
                             hold: tile.hold,
+                            version: tile.version,
                             animated: tile.animated,
                         })
                     }
@@ -1040,6 +1070,7 @@ fn thumbnail(
         image,
         hold,
         original,
+        version: metadata.version,
         animated: metadata.animation.is_some(),
     })
 }

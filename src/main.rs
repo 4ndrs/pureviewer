@@ -1,5 +1,6 @@
 mod animation;
 mod background;
+mod clipboard;
 mod empty;
 mod file_drag;
 mod file_info;
@@ -258,6 +259,7 @@ impl ViewerConfig {
             tiling: Default::default(),
             gallery: gallery::Gallery::new(self.store.clone(), self.budget.clone()),
             menu: Default::default(),
+            copy: clipboard::CopyImage::new(self.budget.clone()),
             session: Ok(None),
             startup: None,
             stdin: None,
@@ -283,6 +285,7 @@ impl ViewerConfig {
 }
 
 struct Viewer {
+    copy: clipboard::CopyImage,
     startup: Option<OpenPaths>,
     // Drop the gallery's Wayland pointer queue before the listener's display handle.
     gallery: gallery::Gallery,
@@ -373,6 +376,11 @@ impl Viewer {
             self.requested_size = true;
         }
 
+        self.copy.poll(
+            ctx,
+            self.session.as_ref().ok().and_then(Option::as_ref),
+            self.gallery.visible,
+        );
         let empty = matches!(self.session, Ok(None))
             && self.opening.started_at().is_none()
             && self.stdin.is_none();
@@ -407,6 +415,20 @@ impl Viewer {
             }
         };
         let image_menu_active = !self.initial_load && self.loader.showing_image();
+        if let Ok(Some(session)) = &self.session
+            && let Some(pos) = menu::secondary_press(ctx)
+        {
+            let index = if self.gallery.visible {
+                self.gallery.copy_index(ctx, session, pos)
+            } else {
+                self.loader
+                    .file_info()
+                    .filter(|_| image_menu_active && self.loader.playing().is_none())
+                    .and_then(|info| info.source.version)
+                    .map(|version| (session.index(), version))
+            };
+            self.copy.target(session, index, self.gallery.visible);
+        }
         if empty {
             match self.menu.show_with_history(
                 ctx,
@@ -462,6 +484,11 @@ impl Viewer {
                 Some(menu::Action::Close) => self.recent.close_window(ctx),
                 Some(menu::Action::Animation(command)) => self.loader.command(command),
                 Some(menu::Action::Rotate(turn)) => session.turn(turn),
+                Some(menu::Action::CopyImage) => self.copy.start(
+                    ctx,
+                    #[cfg(target_os = "linux")]
+                    self.drops.as_ref(),
+                ),
                 None => session.handle_turns(ctx),
             }
         } else if let Ok(Some(session)) = &mut self.session
@@ -473,9 +500,14 @@ impl Viewer {
                 ctx,
                 self.show_file_info,
                 self.recent.enabled(),
-                menu::Mode::Collection(session.sort()),
+                menu::Mode::Collection(session.sort(), self.copy.has_target(session)),
                 self.background.settings(),
             ) {
+                Some(menu::Action::CopyImage) => self.copy.start(
+                    ctx,
+                    #[cfg(target_os = "linux")]
+                    self.drops.as_ref(),
+                ),
                 Some(menu::Action::Sort(sort)) => {
                     session.choose_sort(sort, &mut self.directory_sort)
                 }

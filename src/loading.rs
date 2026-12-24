@@ -105,7 +105,7 @@ pub struct LoadError {
     pub filename: String,
     pub reason: &'static str,
     pub budget_shortfall: Option<u64>,
-    hard_limit: bool,
+    pub(crate) hard_limit: bool,
 }
 
 impl LoadError {
@@ -221,8 +221,31 @@ fn jpeg_input_charge(len: u64) -> Option<u64> {
         .and_then(|bytes| bytes.checked_add(INPUT_BUFFER as u64))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct SourceVersion {
+    device: u64,
+    inode: u64,
+    length: u64,
+    modified: (i64, i64),
+    changed: (i64, i64),
+}
+impl SourceVersion {
+    pub fn read(path: &Path) -> Option<Self> {
+        use std::os::unix::fs::MetadataExt;
+        let m = path.metadata().ok()?;
+        m.is_file().then(|| Self {
+            device: m.dev(),
+            inode: m.ino(),
+            length: m.len(),
+            modified: (m.mtime(), m.mtime_nsec()),
+            changed: (m.ctime(), m.ctime_nsec()),
+        })
+    }
+}
+
 #[derive(Default)]
 pub struct ImageMetadata {
+    pub version: Option<SourceVersion>,
     pub animation: Option<crate::animation::Animation>,
     pub absolute_path: Option<PathBuf>,
     pub format: Option<&'static str>,
@@ -384,6 +407,7 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
         input_reservation: input_reservation
             .or_else(|| png_scratch.map(|(reservation, _)| reservation)),
         metadata: ImageMetadata {
+            version: None,
             absolute_path: std::path::absolute(path).ok(),
             format,
             bytes,
@@ -564,6 +588,7 @@ fn load_animation(
         pixels,
         hold,
         ImageMetadata {
+            version: None,
             animation,
             absolute_path: std::path::absolute(path).ok(),
             format: Some(format.name()),
@@ -574,6 +599,22 @@ fn load_animation(
 }
 
 fn load_with_reader<R: std::io::Read + std::io::Seek>(
+    path: &Path,
+    max_side: usize,
+    budget: &Budget,
+    cancelled: &AtomicBool,
+    mode: LoadMode,
+    read_file: impl Fn(std::fs::File) -> R,
+) -> Result<(image::RgbaImage, Reservation, ImageMetadata), LoadError> {
+    // Capture on the decoder thread, including reduced images and thumbnails.
+    let before = SourceVersion::read(path);
+    let (pixels, hold, mut metadata) =
+        decode_with_reader(path, max_side, budget, cancelled, mode, read_file)?;
+    metadata.version = before.filter(|stamp| Some(*stamp) == SourceVersion::read(path));
+    Ok((pixels, hold, metadata))
+}
+
+fn decode_with_reader<R: std::io::Read + std::io::Seek>(
     path: &Path,
     max_side: usize,
     budget: &Budget,
@@ -650,6 +691,7 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
                 pixels,
                 reservation,
                 ImageMetadata {
+                    version: None,
                     absolute_path: std::path::absolute(path).ok(),
                     format: Some("HEIC"),
                     bytes,

@@ -22,7 +22,7 @@ pub enum Mode {
     Empty,
     Image(Sort),
     Animated(Sort, bool),
-    Collection(Sort),
+    Collection(Sort, bool),
 }
 
 #[derive(Default)]
@@ -48,6 +48,7 @@ pub enum Action {
     ToggleFileInfo,
     ToggleHistory,
     ClearHistory,
+    CopyImage,
     About,
     Close,
 }
@@ -118,6 +119,20 @@ pub fn file_info_shortcut(ctx: &Context) -> bool {
         })
 }
 
+pub fn secondary_press(ctx: &Context) -> Option<egui::Pos2> {
+    ctx.input(|i| {
+        i.events.iter().find_map(|e| match e {
+            egui::Event::PointerButton {
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                pos,
+                ..
+            } => Some(*pos),
+            _ => None,
+        })
+    })
+}
+
 impl Menu {
     pub fn is_open(&self) -> bool {
         self.position.is_some() || self.about.is_some()
@@ -154,10 +169,10 @@ impl Menu {
             ctx.input_mut(|i| i.events.retain(pointer_tracking));
             return None;
         }
-        let empty = matches!(mode, Mode::Empty | Mode::Collection(_));
+        let empty = matches!(mode, Mode::Empty | Mode::Collection(..));
         let sort = match mode {
             Mode::Empty => Sort::Original,
-            Mode::Animated(sort, _) | Mode::Image(sort) | Mode::Collection(sort) => sort,
+            Mode::Animated(sort, _) | Mode::Image(sort) | Mode::Collection(sort, _) => sort,
         };
         let items = [
             (
@@ -209,9 +224,10 @@ impl Menu {
         let items = match mode {
             Mode::Animated(..) => &items[..],
             Mode::Image(_) => &items[2..],
-            Mode::Collection(_) => &items[8..9],
+            Mode::Collection(..) => &items[8..9],
             Mode::Empty => &items[9..],
         };
+
         let options = [
             (
                 Action::ToggleFileInfo,
@@ -272,17 +288,7 @@ impl Menu {
             Submenu::Background => &backgrounds[..],
             Submenu::Options => options,
         };
-        if let Some(pos) = ctx.input(|i| {
-            i.events.iter().find_map(|e| match e {
-                egui::Event::PointerButton {
-                    button: egui::PointerButton::Secondary,
-                    pressed: true,
-                    pos,
-                    ..
-                } => Some(*pos),
-                _ => None,
-            })
-        }) {
+        if let Some(pos) = secondary_press(ctx) {
             // A secondary click can arrive before the window receives focus.
             if !ctx.input(|i| i.focused) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -295,6 +301,13 @@ impl Menu {
         let Some(pos) = self.position else {
             return (!empty && file_info_shortcut(ctx)).then_some(Action::ToggleFileInfo);
         };
+        let mut items = items.to_vec();
+        let copy = (Entry::Run(Action::CopyImage), "Copy Image", "", true);
+        match mode {
+            Mode::Image(_) => items.insert(8, copy),
+            Mode::Collection(_, true) => items.push(copy),
+            _ => {}
+        }
         self.selected = self.selected.min(items.len() - 1);
 
         let mut action = None;
@@ -643,6 +656,7 @@ mod tests {
                 "Background",
                 "Sort by",
                 "Options",
+                "Copy Image",
                 "About PureViewer",
                 "Close",
             ]
@@ -685,8 +699,9 @@ mod tests {
             (2, Action::Fit),
             (3, Action::Actual),
             (4, Action::Fullscreen),
-            (8, Action::About),
-            (9, Action::Close),
+            (8, Action::CopyImage),
+            (9, Action::About),
+            (10, Action::Close),
         ] {
             let ctx = Context::default();
             let mut menu = Menu::default();
@@ -1095,6 +1110,7 @@ mod tests {
 
     #[test]
     fn about_shows_credits_copies_contact_and_opens_project_links() {
+        let _guard = crate::clipboard::COPY_TEST.lock().unwrap();
         let ctx = Context::default();
         let mut menu = Menu::default();
         menu.open_about(&ctx);

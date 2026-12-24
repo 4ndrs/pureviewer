@@ -77,7 +77,7 @@ impl About {
             .on_hover_text("Copy email address")
             .clicked()
         {
-            ui.ctx().copy_text(EMAIL.to_owned());
+            crate::clipboard::copy_text(ui.ctx(), EMAIL.to_owned());
         }
         ui.add_space(4.);
         link_row(ui, &["and", "PureViewer contributors"], |ui, _| {
