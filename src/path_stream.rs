@@ -442,7 +442,80 @@ mod tests {
     }
 
     #[test]
-    fn global_name_order_waits_for_eof_from_a_paused_producer() {
+    fn large_sorted_gallery_stream_inserts_late_ties_and_drains_at_eof() {
+        use std::{
+            io::{BufReader, Write},
+            os::unix::net::UnixStream,
+        };
+        let (reader, mut producer) = UnixStream::pair().unwrap();
+        let ctx = egui::Context::default();
+        let workers = SortWorkers::new(|_| panic!("Name does not need modification times"));
+        let mut stream =
+            PathStream::start(&ctx, 0, move || BufReader::new(reader)).sorted(Sort::Name);
+        let mut session = Ok(None);
+        let mut wait = |session: &mut Result<Option<Session>, LoadError>, count, eof| {
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                if !stream.finished() {
+                    stream.update(&ctx, session, &workers, true);
+                }
+                if let Ok(Some(current)) = session {
+                    current.poll_order(&ctx, !stream.finished(), &workers, false);
+                    if current.len() == count && stream.finished() == eof {
+                        break;
+                    }
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "waiting for {count} sorted occurrences"
+                );
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        // Several worker messages, then one item while the pipe stays open.
+        let writer = std::thread::spawn(move || {
+            let names = (0..8192)
+                .map(|i| format!("img{}.png\0", i % 13))
+                .collect::<String>();
+            producer.write_all(names.as_bytes()).unwrap();
+            producer
+        });
+        wait(&mut session, 8192, false);
+        let mut producer = writer.join().unwrap();
+        let current = session.as_mut().unwrap().as_mut().unwrap();
+        current.select(8000);
+        let selected = current.current_occurrence();
+        producer.write_all(b"img2.png\0").unwrap();
+        wait(&mut session, 8193, false);
+        assert_eq!(session.as_ref().unwrap().as_ref().unwrap().index(), 8001);
+        producer.write_all(b"img1.png\0").unwrap();
+        drop(producer);
+        wait(&mut session, 8194, true);
+        let mut current = session.unwrap().unwrap();
+        let mut expected = Vec::new();
+        for number in 0..13 {
+            expected.extend((number..8192).step_by(13));
+            match number {
+                1 => expected.push(8193),
+                2 => expected.push(8192),
+                _ => {}
+            }
+        }
+        assert_eq!(
+            (0..current.len())
+                .map(|i| current.occurrence(i).1)
+                .collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(current.current_occurrence(), selected);
+        current.request_sort(Sort::Original);
+        assert!(current.update_sort(&ctx, false, &workers));
+        assert_eq!(current.index(), selected.1);
+        assert_eq!(current.image(8193), Path::new("img1.png"));
+    }
+
+    #[test]
+    fn direct_image_name_order_waits_for_eof_from_a_paused_producer() {
         use std::{
             io::{BufReader, Write},
             os::unix::net::UnixStream,

@@ -358,19 +358,23 @@ superseded scan stops at its next filesystem boundary and its result is
 discarded. Calls already blocked in the operating system may still delay a
 queued selection until a worker frees up.
 
-Discovery workers queue the first occurrence and subsequent batches as
-soon as a path is available. A worker can extend a queued batch up to 32
-entries until the viewer takes it. Original can display the first path
-immediately. A slow discovery read cannot hold back an earlier path. Recursive traversal keeps one open
-directory iterator per depth and follows filesystem order. The session
-retains source paths. If a root read fails after yielding images, a directory
-error placeholder follows the available images.
+Discovery workers queue the first available occurrence for progressive
+loading and can extend each queued batch until the viewer takes it.
+Folder and explicit path discovery use batches of up to 256 entries for
+progressive sorts. Original and stdin use up to 32. The viewer drains
+each queue within a path budget and checks a 1 ms time budget between
+batches. Original can display paths as they arrive. Recursive traversal
+keeps one open directory iterator per depth and follows filesystem order.
+The session retains source paths. If a root read fails after yielding
+images, a directory error placeholder follows the available images.
 
 Gallery sessions can publish Name, Newest first and Oldest first before
-discovery finishes. These workers sort incoming runs off the UI thread
-and merge them into the sorted results, coalescing publications as input
-arrives. Sorted launches into image view and Shuffle wait for complete
-input. The order uses source positions for identity and ties, so duplicate
+discovery finishes. Workers sort incoming runs off the UI thread, merge
+them into the sorted results and coalesce publications. An in-flight
+metadata read can delay publication. When switching from Original to a
+progressive sort, the gallery keeps its current visible prefix and buffers
+later arrivals until a sorted result covers that prefix. Sorted launches
+directly into image view and Shuffle wait for complete input. The order uses source positions for identity and ties, so duplicate
 paths stay distinct and Original restores the source order without
 revisiting the filesystem. A Newest first or Oldest first sort reads
 filesystem modification time once per occurrence, with missing times

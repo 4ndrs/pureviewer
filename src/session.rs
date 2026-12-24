@@ -330,9 +330,6 @@ impl Session {
         }
     }
 
-    pub fn len(&self) -> usize {
-        self.order.len(self.images.len())
-    }
     pub fn discovered_len(&self) -> usize {
         self.images.len() - self.unreadable_directories.len()
     }
@@ -1293,6 +1290,57 @@ mod sort_tests {
         assert_eq!(session.len(), 3);
         assert_eq!(session.index(), 0);
         release.send(()).unwrap();
+    }
+
+    #[test]
+    fn switching_from_original_applies_even_when_more_paths_arrive_before_every_poll() {
+        use std::time::{Duration, Instant};
+        let ctx = egui::Context::default();
+        let workers = SortWorkers::default();
+        let paths = |names: &[&str]| SelectionEntries {
+            items: names
+                .iter()
+                .map(|name| (PathBuf::from(name), None))
+                .collect(),
+            ..Default::default()
+        };
+        let mut session = paths(&["z", "a"]).into_session().unwrap();
+        let selected = session.current_occurrence();
+        session.request_sort(Sort::Name);
+        assert!(!session.update_sort(&ctx, true, &workers));
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            std::thread::sleep(Duration::from_millis(1));
+            session.append(paths(&["b"]));
+            if session.update_sort(&ctx, true, &workers) {
+                break;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "a continuous producer starved the sort"
+            );
+        }
+        assert_eq!(session.image(0), Path::new("a"));
+        assert_eq!(session.current_occurrence(), selected);
+        assert_eq!(session.index(), session.len() - 1);
+        session.request_sort(Sort::Original);
+        assert!(session.update_sort(&ctx, true, &workers));
+        assert_eq!(session.index(), 0);
+        assert_eq!(session.len(), session.discovered_len());
+        for sort in [Sort::Newest, Sort::Oldest] {
+            let count = session.len();
+            session.request_sort(sort);
+            session.append(paths(&["late"]));
+            assert_eq!(session.len(), count);
+            session.request_sort(Sort::Original);
+            assert_eq!(session.len(), count + 1);
+            assert_eq!(session.image(count), Path::new("late"));
+        }
+        session.request_sort(Sort::Shuffle);
+        session.append(paths(&["last"]));
+        assert!(!session.update_sort(&ctx, true, &workers));
+        assert_eq!(session.len(), session.discovered_len());
+        assert_eq!(session.image(session.len() - 1), Path::new("last"));
     }
 
     fn settle(session: &mut Session, sort: Sort) {

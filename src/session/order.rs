@@ -253,14 +253,6 @@ impl Order {
         })
     }
 
-    pub fn len(&self, discovered: usize) -> usize {
-        if self.sort == Sort::Original {
-            discovered
-        } else {
-            self.sources.len()
-        }
-    }
-
     pub fn source(&self, index: usize) -> usize {
         self.sources.get(index).copied().unwrap_or(index)
     }
@@ -356,6 +348,7 @@ pub enum SortUpdate {
 
 pub(super) struct Pending {
     sort: Sort,
+    visible_at_request: usize,
     started: Instant,
     cancelled: Arc<AtomicBool>,
     result: Option<Arc<Mutex<Publication>>>,
@@ -422,11 +415,25 @@ impl Session {
         }
         self.pending = Some(Pending {
             sort,
+            visible_at_request: self.len(),
             started: Instant::now(),
             cancelled: Arc::default(),
             result: None,
             feed: None,
         });
+    }
+
+    pub fn len(&self) -> usize {
+        if self.order.sort != Sort::Original {
+            return self.order.sources.len();
+        }
+        // Keep newly arrived paths in the source vector until the first
+        // sorted prefix covers what was on screen at the menu choice. Otherwise
+        // a continuous producer can move the target ahead of every result.
+        match &self.pending {
+            Some(p) if p.sort != Sort::Shuffle => p.visible_at_request,
+            _ => self.images.len(),
+        }
     }
 
     pub fn extending(&self) -> bool {
