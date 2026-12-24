@@ -675,7 +675,7 @@ impl Viewer {
                     toggle_file_info(&mut self.show_file_info);
                 }
                 if self.show_file_info {
-                    gallery::Gallery::position(ctx, session);
+                    gallery::Gallery::position(ctx, session.index(), session.len());
                 }
             }
             return;
