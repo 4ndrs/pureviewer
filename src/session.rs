@@ -8,7 +8,8 @@ mod order;
 use order::Order;
 pub use order::{SortUpdate, SortWorkers};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeMap, HashMap, HashSet},
+    ffi::OsString,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
@@ -24,8 +25,14 @@ fn check_discovery(path: &Path, cancelled: &AtomicBool) -> Result<(), LoadError>
     Ok(())
 }
 
+pub struct Arrival {
+    pub occurrence: (u64, usize),
+    pub added: bool,
+}
+
 pub struct Session {
     images: Arc<Vec<PathBuf>>,
+    live_names: Option<BTreeMap<OsString, usize>>,
     order: Order,
     directory: bool,
     pending: Option<order::Pending>,
@@ -144,6 +151,7 @@ impl SelectionEntries {
         let session_id = NEXT_ORDER.fetch_add(1, Ordering::Relaxed);
         let mut session = Session {
             images: Arc::new(Vec::with_capacity(self.items.len())),
+            live_names: None,
             order: Order::default(),
             directory: self.directory,
             pending: None,
@@ -175,6 +183,7 @@ pub struct OpenPaths {
 #[derive(Debug, PartialEq)]
 pub enum DiscoveryProgress {
     Folder,
+    EmptyFolder(Sort),
     BufferedImage,
 }
 
@@ -209,7 +218,6 @@ impl OpenPaths {
         }
     }
 
-    #[cfg(target_os = "linux")]
     pub fn single_shallow_path(&self) -> bool {
         self.depth == Depth::Shallow && self.remaining.is_empty()
     }
@@ -293,6 +301,9 @@ impl OpenPaths {
         if batches.pending.is_some() {
             return Ok(None);
         }
+        if entries.directory && entries.items.is_empty() {
+            progress(DiscoveryProgress::EmptyFolder(sort));
+        }
         let mut session = entries
             .into_session()
             .ok_or_else(|| LoadError::new(&self.first, "No supported images in directory"))?;
@@ -320,10 +331,71 @@ impl Session {
         OpenPaths::new(path, Vec::new(), Depth::Shallow).open(&AtomicBool::new(false))
     }
 
+    pub fn first_arrival(path: PathBuf, sort: Sort) -> Self {
+        let mut session = SelectionEntries {
+            items: vec![(path, None)],
+            directory: true,
+            sort,
+        }
+        .into_session()
+        .unwrap();
+        session.enable_arrivals();
+        session
+    }
+
+    pub fn accepts_arrivals(&self) -> bool {
+        // A shuffle worker may still own the source vector, even after
+        // a different sort was requested. Its drop wakes the viewer.
+        Arc::strong_count(&self.images) == 1
+            && !(self.pending.is_some() && self.sort() == Sort::Shuffle)
+    }
+
+    // Called on the first streamed batch or on the worker for buffered input.
+    pub fn enable_arrivals(&mut self) {
+        self.live_names = Some(
+            self.images
+                .iter()
+                .enumerate()
+                .filter_map(|(source, path)| {
+                    self.directory_error(source)
+                        .is_none()
+                        .then_some((path.file_name()?.to_owned(), source))
+                })
+                .collect(),
+        );
+    }
+
+    pub fn arrive(&mut self, path: PathBuf) -> Arrival {
+        let names = self.live_names.as_mut().unwrap();
+        let name = path.file_name().unwrap();
+        if let Some(&source) = names.get(name) {
+            return Arrival {
+                occurrence: (self.session_id, source),
+                added: false,
+            };
+        }
+        let images = Arc::get_mut(&mut self.images).unwrap();
+        names.insert(name.to_owned(), images.len());
+        if self.pending.is_none() {
+            self.order.append_shuffled(images.len());
+        }
+        images.push(path);
+        Arrival {
+            occurrence: (self.session_id, images.len() - 1),
+            added: true,
+        }
+    }
+
     pub fn append(&mut self, entries: SelectionEntries) {
         let images = Arc::get_mut(&mut self.images).expect("no sort during discovery");
         images.reserve(entries.items.len());
         for (path, error) in entries.items {
+            if let Some(names) = &mut self.live_names
+                && error.is_none()
+                && let Some(name) = path.file_name()
+            {
+                names.insert(name.to_owned(), images.len());
+            }
             if let Some(error) = error {
                 self.unreadable_directories.push((images.len(), error));
             }
@@ -399,6 +471,7 @@ impl Session {
         let session_id = NEXT_ORDER.fetch_add(1, Ordering::Relaxed);
         Self {
             images: Arc::new(vec![path]),
+            live_names: None,
             order: Order::default(),
             directory: false,
             pending: None,
@@ -1263,6 +1336,108 @@ mod sort_tests {
                 .collect::<Vec<_>>(),
             [0, 1, 2, 3, 4, 5]
         );
+    }
+
+    #[test]
+    fn live_newest_adds_each_name_once_without_rereading_the_folder() {
+        use std::{
+            sync::atomic::AtomicUsize,
+            time::{Duration, Instant, UNIX_EPOCH},
+        };
+        let ctx = egui::Context::default();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let reads = calls.clone();
+        let workers = SortWorkers::new(move |path| {
+            reads.fetch_add(1, Ordering::Relaxed);
+            match path.to_str().unwrap() {
+                "early.png" => Some(UNIX_EPOCH),
+                "Late.PNG" => Some(UNIX_EPOCH + Duration::from_secs(60)),
+                _ => None,
+            }
+        });
+        let mut session = SelectionEntries {
+            items: vec![("missing.png".into(), None), ("early.png".into(), None)],
+            directory: true,
+            sort: Sort::Newest,
+        }
+        .into_session()
+        .unwrap();
+        session.enable_arrivals();
+        let wait = |session: &mut Session, count| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while session.len() < count {
+                session.update_sort(&ctx, false, &workers);
+                assert!(Instant::now() < deadline, "sorted results stalled");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        };
+        wait(&mut session, 2);
+        session.select(0);
+        let selected = session.current_occurrence();
+        session.arrive("early.png".into());
+        session.arrive("Late.PNG".into());
+        session.arrive("Late.PNG".into());
+        session.arrive("late.png".into());
+        wait(&mut session, 4);
+        assert_eq!(session.discovered_len(), 4);
+        assert_eq!(session.image(0), Path::new("Late.PNG"));
+        assert_eq!(session.current_occurrence(), selected);
+        assert_eq!(session.index(), 1);
+        assert_eq!(session.image(2), Path::new("missing.png"));
+        assert_eq!(session.image(3), Path::new("late.png"));
+        assert_eq!(calls.load(Ordering::Relaxed), 4);
+    }
+
+    #[test]
+    fn holding_an_up_to_date_live_order_needs_no_repaint_timer() {
+        use std::time::Duration;
+        let mut session = Session::first_arrival("z.png".into(), Sort::Original);
+        settle(&mut session, Sort::Name);
+        let ctx = egui::Context::default();
+        let workers = SortWorkers::default();
+        for _ in 0..3 {
+            let _ = ctx.test_pass(Default::default(), |_| {});
+        }
+        let held_frame = |session: &mut Session| {
+            let frame = ctx.test_pass(Default::default(), |ctx| {
+                assert!(session.poll_order(ctx, false, &workers, true).is_none());
+            });
+            frame.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+        };
+        assert_eq!(held_frame(&mut session), Duration::MAX);
+        session.arrive("a.png".into());
+        assert_ne!(held_frame(&mut session), Duration::MAX);
+        assert_eq!(session.len(), 1);
+    }
+
+    #[test]
+    fn live_shuffle_keeps_every_existing_position_then_original_appends_in_arrival_order() {
+        let mut session = SelectionEntries {
+            items: (0..80_000)
+                .map(|i| (format!("image{i}.png").into(), None))
+                .collect(),
+            directory: true,
+            ..Default::default()
+        }
+        .into_session()
+        .unwrap();
+        session.enable_arrivals();
+        settle(&mut session, Sort::Shuffle);
+        let before: Vec<_> = (0..session.len()).map(|i| session.occurrence(i)).collect();
+        let order = session.order_id;
+        session.arrive("new.png".into());
+        session.arrive("second.png".into());
+        assert_eq!(session.len(), 80_002);
+        assert_eq!(session.order_id, order);
+        assert!(
+            before
+                .iter()
+                .enumerate()
+                .all(|(i, &id)| session.occurrence(i) == id)
+        );
+        settle(&mut session, Sort::Original);
+        assert_eq!(session.image(80_000), Path::new("new.png"));
+        assert_eq!(session.image(80_001), Path::new("second.png"));
     }
 
     #[test]

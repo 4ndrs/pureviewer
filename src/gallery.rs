@@ -6,13 +6,14 @@ use crate::{
 };
 use eframe::egui::{self, Color32, Event, Key, Rect, Vec2};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     ops::Range,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
         mpsc,
     },
+    time::{Duration, Instant},
 };
 
 use pureviewer::preferences::{Store, THUMBNAIL_SIZES};
@@ -69,6 +70,7 @@ struct CellPress {
 pub struct Gallery {
     pub visible: bool,
     was_empty: bool,
+    arrival_progress_at: Option<f64>,
     tiles: Tiles,
     preview: Option<(Occurrence, Preview)>,
     writer: PreferenceWriter<u32>,
@@ -92,6 +94,7 @@ impl Gallery {
         Self {
             visible: false,
             was_empty: false,
+            arrival_progress_at: None,
             preview: None,
             tiles: Tiles {
                 budget,
@@ -101,6 +104,7 @@ impl Gallery {
                 releases: 0,
                 draining: false,
                 active: Vec::new(),
+                writes: Default::default(),
                 loaded: Default::default(),
                 retired: Vec::new(),
             },
@@ -208,6 +212,7 @@ impl Gallery {
     }
 
     pub fn close(&mut self, ctx: &egui::Context) {
+        self.arrival_progress_at = None;
         self.follow_top = true;
         self.anchor = None;
         self.scrollbar = ScrollState::default();
@@ -312,6 +317,44 @@ impl Gallery {
         } else if session.sort() != pureviewer::discovery::Sort::Original {
             self.reveal();
         }
+    }
+
+    pub fn update_arrival_progress(
+        &mut self,
+        ctx: &egui::Context,
+        session: &Session,
+        started: bool,
+    ) {
+        if !session.extending() || session.pending_since().is_some() {
+            self.arrival_progress_at = None;
+        } else if started {
+            self.arrival_progress_at = Some(ctx.input(|i| i.time) + 0.150);
+        }
+    }
+
+    pub fn showing_sort_progress(&self, ctx: &egui::Context, session: &Session) -> bool {
+        session.extending()
+            && self
+                .arrival_progress_at
+                .is_none_or(|at| ctx.input(|i| i.time) >= at)
+    }
+
+    pub fn arrived(&mut self, occurrence: Occurrence) {
+        // A trailing write can race a failed decode or an in-flight read.
+        // Leave successful thumbnails alone, including nearby cached cells.
+        if matches!(self.tiles.loaded.get(&occurrence), Some(Tile::Image(_))) {
+            return;
+        }
+        for job in &self.tiles.active {
+            if job.occurrence == occurrence {
+                job.cancelled.store(true, Ordering::Relaxed);
+            }
+        }
+        self.tiles.loaded.remove(&occurrence);
+        if self.tiles.writes.len() == 256 {
+            self.tiles.writes.pop_front();
+        }
+        self.tiles.writes.push_back((occurrence, Instant::now(), 0));
     }
 
     pub fn order_extended(&mut self, session: &mut Session) {
@@ -651,6 +694,10 @@ impl Gallery {
                 .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
                 .unwrap_or("Loading…");
             Self::progress(ctx, session.discovered_len(), cue);
+        } else if let Some(at) = self.arrival_progress_at
+            && now < at
+        {
+            ctx.request_repaint_after(Duration::from_secs_f64(at - now));
         } else if session.extending() {
             Self::overlay(
                 ctx,
@@ -909,7 +956,7 @@ impl Tiles {
                 painter.line_segment([r.left_top(), r.right_bottom()], (2., Color32::GRAY));
                 painter.line_segment([r.left_bottom(), r.right_top()], (2., Color32::GRAY));
             }
-            None | Some(Tile::Retry(_)) => {
+            None | Some(Tile::Retry(_) | Tile::Incomplete(_)) => {
                 painter.rect_filled(rect, 0., Color32::from_gray(22));
             }
         }
@@ -950,6 +997,7 @@ struct Thumbnail {
 enum Tile {
     Image(Preview),
     Failed,
+    Incomplete(Instant),
     Retry(Option<u64>),
 }
 
@@ -977,6 +1025,7 @@ struct Tiles {
     releases: u64,
     draining: bool,
     active: Vec<Active>,
+    writes: VecDeque<(Occurrence, Instant, u8)>,
     loaded: HashMap<Occurrence, Tile>,
     retired: Vec<(u64, Reservation)>,
 }
@@ -1065,6 +1114,23 @@ impl Tiles {
                     Some(Err(error)) if error.budget_shortfall.is_some() => {
                         Tile::Retry(job.retry_at)
                     }
+                    Some(Err(error)) if !error.hard_limit => {
+                        if let Some((_, start, attempts)) = self
+                            .writes
+                            .iter_mut()
+                            .rev()
+                            .find(|(id, _, _)| *id == job.occurrence)
+                            && *attempts < 4
+                            && start.elapsed() < Duration::from_secs(4)
+                        {
+                            let delay = Duration::from_millis(200 << *attempts);
+                            *attempts += 1;
+                            ctx.request_repaint_after(delay);
+                            Tile::Incomplete(Instant::now() + delay)
+                        } else {
+                            Tile::Failed
+                        }
+                    }
                     _ => Tile::Failed,
                 };
                 // Failed retries cannot wake one another in a busy loop.
@@ -1128,6 +1194,14 @@ impl Tiles {
             }
             let retry = match self.loaded.get(&session.occurrence(index)) {
                 None => false,
+                Some(Tile::Incomplete(due)) => {
+                    let wait = due.saturating_duration_since(Instant::now());
+                    if !wait.is_zero() {
+                        ctx.request_repaint_after(wait);
+                        continue;
+                    }
+                    false
+                }
                 Some(Tile::Retry(at)) if !started_retry && *at != Some(self.releases) => true,
                 _ => continue,
             };

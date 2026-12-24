@@ -40,6 +40,14 @@ PureViewer skips dotfiles and, by default, subdirectories. A supported extension
 recognized image header makes a file eligible. Corrupt files with supported
 extensions keep their place in the sequence.
 
+To follow new screenshots, open one directory with
+`pview --sort newest ~/Pictures`. New images saved directly in that folder
+appear automatically, even if it started empty. Original and Shuffle append
+them without moving existing images. Recursive browsing, multiple inputs
+and paths from stdin keep their original scope. Reopen the folder to pick
+up changes to existing images or recover [missed notifications](technical-notes.md#folder-notifications),
+particularly on network shares.
+
 Passing several paths starts a **selection** in one window. For example,
 `pview cats/ "favorite image.jpg" dogs/` opens the eligible images in
 `cats/`, then the explicit file, then the eligible images in `dogs/`.
@@ -193,14 +201,21 @@ with the number of images in the sorted grid followed by the total
 discovered. You can click or scroll through the overlay. It disappears
 when the grid catches up, and replacing the selection clears it.
 
-During discovery in **Name**, **Newest first**, and **Oldest first**, the
-gallery follows the top, with the first cell highlighted, until you
-scroll, navigate or open an image. Later sorted batches preserve your
+Once the grid has caught up, new files can appear without flashing the
+sorting count. The count appears only if sorting those arrivals takes
+150 ms or longer. With **Show File Info** on, the position stays visible
+until the count appears.
+
+In **Name**, **Newest first**, and **Oldest first**, the gallery follows
+the top during discovery and as new images arrive. The first cell stays
+highlighted until you scroll, navigate or open an image. Press Home to
+follow the top again. Later sorted batches preserve your
 place and the selected occurrence, including repeated paths. The grid
 holds steady during a press, while a context menu is open, or while you
 drag the scrollbar or a file. An open image stays selected as the order
-changes. In Original order, the grid follows the scrollbar thumb as new
-rows arrive during a drag.
+changes. During initial discovery in Original order, the grid follows the
+scrollbar thumb as rows arrive during a drag. Automatic additions after
+discovery wait for the drag to finish.
 
 With **Show File Info** enabled, the gallery shows the highlighted cell’s
 position in the current order, such as **1,234 of 1,000,000**. Repeated paths
