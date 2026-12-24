@@ -473,28 +473,30 @@ fn gallery_search_keeps_a_renamed_image_open_and_clears_on_replacement() {
     );
     draw(&ctx, &mut v, &[Key::G]);
     frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    assert!(ctx.egui_wants_keyboard_input());
     let input = egui::RawInput {
         dropped_files: vec![session::dropped("tests/images/red.png".into())],
         ..Default::default()
     };
     ctx.test_ui(input, |ui| v.draw(ui, None));
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
-    while v.opening.started_at().is_some() {
+    while v.opening.started_at().is_some() || !v.loader.showing_image() {
         frame(&ctx, &mut v, vec![]);
         assert!(Instant::now() < deadline);
     }
-    let out = frame(&ctx, &mut v, vec![press(Key::G)]);
     assert!(!ctx.egui_wants_keyboard_input());
+    assert!(!v.gallery.visible);
+    // G retires the displayed texture. The grid paints on the next frame.
+    frame(&ctx, &mut v, vec![press(Key::G)]);
+    assert!(v.gallery.visible);
+    let out = frame(&ctx, &mut v, vec![]);
+    assert!(!ctx.egui_wants_keyboard_input());
+    let session = v.session.as_ref().unwrap().as_ref().unwrap();
     assert_eq!(
-        v.session
-            .as_ref()
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .matches()
-            .len(),
-        1
+        session.current(),
+        std::path::Path::new("tests/images/red.png")
     );
+    assert_eq!(session.matches().len(), 1);
     assert_eq!(outline(&out).top(), 1.);
 }
 
