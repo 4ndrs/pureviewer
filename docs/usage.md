@@ -133,8 +133,9 @@ current occurrence first. Only the method is remembered. A new launch
 in Shuffle starts with a new random order.
 
 You can keep browsing while discovery runs. A pending sort shows
-**Sorting…** or **Shuffling…** after a short delay. In the gallery this
-appears beside the running count. The latest choice takes effect as
+**Sorting…** or **Shuffling…** after a short delay. In the gallery the cue
+appears at the top left beside the count during discovery. After discovery
+it temporarily replaces the position if Info is enabled. The latest choice takes effect as
 results become available for that method. When you choose another sort
 method in the gallery, the grid brings the highlighted occurrence into
 view when the result arrives. If you press Home while the sort is
