@@ -21,8 +21,8 @@ find . -type f -iname '*.jpg' -print0 | pview -0 -
 pview
 ```
 
-With no path, click the prompt to choose a file or drop a file or directory
-onto the window. A single directory opens in the
+With no path, choose **Open File** or **Open Folder**, or drop a file or
+directory onto the window. A single directory opens in the
 [thumbnail gallery](docs/usage.md#thumbnail-gallery). Click a thumbnail or
 press Enter to open the highlighted image. In image view, press Right or
 Enter for the next image and Left for the previous one. Press `g` to toggle

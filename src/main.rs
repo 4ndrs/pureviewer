@@ -784,16 +784,24 @@ impl Viewer {
                 // Only a bare launch can be empty, and its picker belongs to the root frame.
                 let Some(frame) = frame else { return };
                 let menu_active = menu_was_open || self.menu.is_open();
-                if let Some(path) = self.recent.show(ui, menu_active) {
-                    self.session = Ok(Some(session::Session::single_file(path)));
-                    self.initial_load = true;
-                    self.requested_size = true;
-                    ui.ctx().request_repaint();
-                } else if let Some(path) = self.picker.show(ui, menu_active, tiled, || {
-                    let selection = rfd::AsyncFileDialog::new().set_parent(frame).pick_file();
-                    async move { selection.await.map(|file| file.path().to_owned()) }
-                }) {
-                    self.session = Ok(Some(session::Session::single_file(path)));
+                let choice = self
+                    .recent
+                    .show(ui, menu_active)
+                    .map(|path| (empty::Action::File, path))
+                    .or_else(|| {
+                        self.picker.show(ui, menu_active, tiled, |action| {
+                            action.pick(rfd::AsyncFileDialog::new().set_parent(frame))
+                        })
+                    });
+                if let Some((action, path)) = choice {
+                    match action {
+                        empty::Action::File => {
+                            self.session = Ok(Some(session::Session::single_file(path)))
+                        }
+                        empty::Action::Folder => self
+                            .opening
+                            .submit(OpenPaths::new(path, vec![], Depth::Shallow), ui.ctx()),
+                    }
                     self.initial_load = true;
                     self.requested_size = true;
                     ui.ctx().request_repaint();
