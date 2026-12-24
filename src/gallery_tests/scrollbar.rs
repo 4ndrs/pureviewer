@@ -73,6 +73,39 @@ fn thumb(out: &egui::FullOutput) -> Option<egui::Rect> {
 }
 
 #[test]
+fn a_full_change_queue_keeps_the_scrollbar_drag_until_release() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::first_arrival(
+        "one.png".into(),
+        Sort::Original,
+    )));
+    let changes = v.opening.synthetic_arrivals();
+    for path in ["two.png", "three.png", "four.png"] {
+        changes.send(path.into()).unwrap();
+    }
+    frame(&ctx, &mut v, 512., vec![]);
+    frame(&ctx, &mut v, 512., vec![button(511., 8., true)]);
+    for index in 0..256 {
+        changes
+            .send(PathBuf::from(format!("new{index}.png")).into())
+            .unwrap();
+    }
+    let out = frame(
+        &ctx,
+        &mut v,
+        512.,
+        vec![Event::PointerMoved(egui::pos2(100., 255.))],
+    );
+    assert_eq!(thumb(&out).unwrap().bottom(), 256.);
+    frame(&ctx, &mut v, 512., vec![button(100., 255., false)]);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().len(), 4);
+    frame(&ctx, &mut v, 512., vec![]);
+    assert_eq!(v.session.unwrap().unwrap().len(), 260);
+}
+
+#[test]
 fn thumb_follows_drag_through_resize_and_discovery() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);

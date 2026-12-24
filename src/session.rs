@@ -30,9 +30,16 @@ pub struct Arrival {
     pub added: bool,
 }
 
+pub struct Removal {
+    pub occurrence: (u64, usize),
+    pub current: bool,
+    pub neighbor: Option<(u64, usize)>,
+}
+
 pub struct Session {
     images: Arc<Vec<PathBuf>>,
     live_names: Option<BTreeMap<OsString, usize>>,
+    removed: order::Gaps,
     order: Order,
     directory: bool,
     pending: Option<order::Pending>,
@@ -152,6 +159,7 @@ impl SelectionEntries {
         let mut session = Session {
             images: Arc::new(Vec::with_capacity(self.items.len())),
             live_names: None,
+            removed: Default::default(),
             order: Order::default(),
             directory: self.directory,
             pending: None,
@@ -354,6 +362,7 @@ impl Session {
         // A shuffle worker may still own the source vector, even after
         // a different sort was requested. Its drop wakes the viewer.
         Arc::strong_count(&self.images) == 1
+            && !self.keys_backlogged()
             && !(self.pending.is_some() && self.sort() == Sort::Shuffle)
     }
 
@@ -372,10 +381,18 @@ impl Session {
         );
     }
 
+    pub fn live_index(&self, path: &Path) -> Option<usize> {
+        let source = self.live_names.as_ref()?.get(path.file_name()?)?;
+        self.position_of((self.session_id, *source))
+    }
+
     pub fn arrive(&mut self, path: PathBuf) -> Arrival {
         let names = self.live_names.as_mut().unwrap();
         let name = path.file_name().unwrap();
         if let Some(&source) = names.get(name) {
+            if matches!(self.sort(), Sort::Newest | Sort::Oldest) {
+                self.refresh_key(source);
+            }
             return Arrival {
                 occurrence: (self.session_id, source),
                 added: false,
@@ -391,6 +408,51 @@ impl Session {
             occurrence: (self.session_id, images.len() - 1),
             added: true,
         }
+    }
+
+    pub fn rename(&mut self, from: &Path, to: &Path) -> Option<((u64, usize), Option<Removal>)> {
+        if from == to {
+            return None;
+        }
+        let source = self.live_names.as_mut()?.remove(from.file_name()?)?;
+        let displaced = self.remove(to);
+        self.live_names
+            .as_mut()
+            .unwrap()
+            .insert(to.file_name().unwrap().to_owned(), source);
+        Arc::get_mut(&mut self.images).unwrap()[source] = to.to_owned();
+        if let Some(rotation) = self.rotations.remove(from) {
+            self.rotations.insert(to.to_owned(), rotation);
+        }
+        self.refresh_key(source);
+        Some(((self.session_id, source), displaced))
+    }
+
+    pub fn remove(&mut self, path: &Path) -> Option<Removal> {
+        let source = self.live_names.as_mut()?.remove(path.file_name()?)?;
+        let occurrence = (self.session_id, source);
+        let position = self.position_of(occurrence);
+        let current = position == Some(self.index);
+        self.rotations.remove(path);
+        Arc::get_mut(&mut self.images).unwrap()[source] = PathBuf::new();
+        self.hide(source);
+        if current {
+            self.view.reset_for_image_change();
+        }
+        let neighbor = position.filter(|_| self.len() > 0).map(|pos| {
+            let next = pos.min(self.len() - 1);
+            if current {
+                self.index = next;
+            } else if pos < self.index {
+                self.index -= 1;
+            }
+            self.occurrence(next)
+        });
+        Some(Removal {
+            occurrence,
+            current,
+            neighbor,
+        })
     }
 
     pub fn append(&mut self, entries: SelectionEntries) {
@@ -411,15 +473,16 @@ impl Session {
     }
 
     pub fn discovered_len(&self) -> usize {
-        self.images.len() - self.unreadable_directories.len()
+        self.images.len() - self.removed.len() - self.unreadable_directories.len()
     }
 
     pub fn published_images(&self) -> usize {
-        // Each published order is a permutation of a contiguous source prefix.
-        let end = self.len();
-        end - self
-            .unreadable_directories
-            .partition_point(|(source, _)| *source < end)
+        // The raw prefix includes slots retired by later notifications.
+        let end = self.raw_len();
+        self.len()
+            - self
+                .unreadable_directories
+                .partition_point(|(source, _)| *source < end)
     }
 
     fn directory_error(&self, source: usize) -> Option<&LoadError> {
@@ -438,11 +501,11 @@ impl Session {
         }
     }
     pub fn image(&self, index: usize) -> &Path {
-        &self.images[self.order.source(index)]
+        &self.images[self.source(index)]
     }
 
     pub fn drag_file(&self, index: usize) -> Option<&Path> {
-        let source = self.order.source(index);
+        let source = self.source(index);
         self.directory_error(source)
             .is_none()
             .then(|| self.images[source].as_path())
@@ -460,7 +523,7 @@ impl Session {
 
     /// Stable across sorting, even when the same path occurs more than once.
     pub fn occurrence(&self, index: usize) -> (u64, usize) {
-        (self.session_id, self.order.source(index))
+        (self.session_id, self.source(index))
     }
 
     pub fn current_occurrence(&self) -> (u64, usize) {
@@ -471,7 +534,7 @@ impl Session {
         self.image(self.index)
     }
     pub fn current_open_error(&self) -> Option<&LoadError> {
-        self.directory_error(self.order.source(self.index))
+        self.directory_error(self.source(self.index))
     }
 
     pub fn single_file(path: PathBuf) -> Self {
@@ -479,6 +542,7 @@ impl Session {
         Self {
             images: Arc::new(vec![path]),
             live_names: None,
+            removed: Default::default(),
             order: Order::default(),
             directory: false,
             pending: None,
@@ -551,7 +615,7 @@ impl Session {
             for (index, available) in indices.into_iter().zip(&mut remaining) {
                 let path = self.image(index);
                 if *available > 0
-                    && self.directory_error(self.order.source(index)).is_none()
+                    && self.directory_error(self.source(index)).is_none()
                     && seen.insert(path)
                 {
                     paths.push(path.to_owned());
@@ -1346,6 +1410,91 @@ mod sort_tests {
     }
 
     #[test]
+    fn paused_save_updates_only_its_rank_and_preserves_the_selected_occurrence() {
+        use std::time::{Duration, Instant, UNIX_EPOCH};
+
+        for sort in [Sort::Newest, Sort::Oldest] {
+            let ctx = egui::Context::default();
+            let finished = Arc::new(AtomicBool::new(false));
+            let complete = finished.clone();
+            let workers = SortWorkers::new(move |path| {
+                let seconds = if path == Path::new("b.png") {
+                    2
+                } else if complete.load(Ordering::Relaxed) {
+                    3
+                } else {
+                    1
+                };
+                Some(UNIX_EPOCH + Duration::from_secs(seconds))
+            });
+            let mut session = Session::first_arrival("a.png".into(), sort);
+            let selected = session.current_occurrence();
+            let wait = |session: &mut Session, rank| {
+                let deadline = Instant::now() + Duration::from_secs(2);
+                while session.len() != 2 || session.index() != rank {
+                    session.update_sort(&ctx, false, &workers);
+                    assert!(Instant::now() < deadline, "wrong final rank in {sort:?}");
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                assert_eq!(session.current_occurrence(), selected);
+            };
+            session.arrive("b.png".into());
+            let first = usize::from(sort == Sort::Newest);
+            wait(&mut session, first);
+            finished.store(true, Ordering::Relaxed);
+            session.arrive("a.png".into());
+            session.arrive("a.png".into());
+            wait(&mut session, 1 - first);
+        }
+    }
+
+    #[test]
+    fn deleting_the_only_published_image_during_a_read_never_revives_its_occurrence() {
+        use std::{
+            sync::mpsc,
+            time::{Duration, Instant, UNIX_EPOCH},
+        };
+        let ctx = egui::Context::default();
+        let (entered, waiting) = mpsc::channel();
+        let (release, stalled) = mpsc::channel();
+        let stalled = Mutex::new(Some(stalled));
+        let workers = SortWorkers::new(move |_| {
+            if let Some(first) = stalled.lock().unwrap().take() {
+                entered.send(()).unwrap();
+                first.recv_timeout(Duration::from_secs(3)).unwrap();
+            }
+            Some(UNIX_EPOCH)
+        });
+        let mut s = Session::first_arrival("a.png".into(), Sort::Newest);
+        let deleted = s.current_occurrence();
+        let survivor = s.arrive("b.png".into()).occurrence;
+        s.update_sort(&ctx, false, &workers);
+        waiting.recv_timeout(Duration::from_secs(3)).unwrap();
+        s.remove(Path::new("a.png")).unwrap();
+        assert_eq!(s.current_occurrence(), survivor);
+        let replacement = s.arrive("a.png".into()).occurrence;
+        assert_ne!(replacement, deleted);
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while s.extending() || s.pending_since().is_some() {
+            s.update_sort(&ctx, false, &workers);
+            assert!(s.position_of(deleted).is_none());
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // Both keys tie, so their order must reflect the new occurrence.
+        assert_eq!(s.occurrence(0), survivor);
+        assert_eq!(s.occurrence(1), replacement);
+        for sort in [Sort::Shuffle, Sort::Original, Sort::Name, Sort::Oldest] {
+            settle(&mut s, sort);
+            assert_eq!(s.len(), 2);
+            assert_eq!(s.current_occurrence(), survivor);
+            assert_eq!(s.position_of(deleted), None);
+            assert_eq!(s.position_of(replacement), Some(1 - s.index()));
+        }
+    }
+
+    #[test]
     fn live_newest_adds_each_name_once_without_rereading_the_folder() {
         use std::{
             sync::atomic::AtomicUsize,
@@ -1392,7 +1541,9 @@ mod sort_tests {
         assert_eq!(session.index(), 1);
         assert_eq!(session.image(2), Path::new("missing.png"));
         assert_eq!(session.image(3), Path::new("late.png"));
-        assert_eq!(calls.load(Ordering::Relaxed), 4);
+        // The repeat of early.png is a possible rewrite. Late.PNG is
+        // still waiting for its first read, so its duplicate folds into it.
+        assert_eq!(calls.load(Ordering::Relaxed), 5);
     }
 
     #[test]

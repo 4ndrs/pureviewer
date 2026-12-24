@@ -315,6 +315,24 @@ impl Loader {
         }
     }
 
+    pub fn invalidate(&mut self, path: &Path) {
+        // Navigation in this frame could otherwise put the displayed
+        // image straight back in the neighbor cache during retirement.
+        if let Some(displayed) = &mut self.displayed
+            && displayed.path == path
+        {
+            displayed.image = None;
+        }
+        self.prefetch.cached.remove(path);
+        self.prefetch.failed.remove(path);
+        self.prefetch.budget_skipped.remove(path);
+        if let Some(active) = &self.prefetch.active
+            && active.job.path == path
+        {
+            active.cancel();
+        }
+    }
+
     pub fn clear(&mut self, ctx: &egui::Context) {
         self.cancel_foreground();
         self.content = Content::Loading;

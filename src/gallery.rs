@@ -82,6 +82,8 @@ pub struct Gallery {
     viewport: Vec2,
     pub drag: crate::file_drag::Source,
     pressed_cell: Option<CellPress>,
+    held_cells: HashMap<usize, bool>,
+    all_cells_held: bool,
     scrollbar: ScrollState,
 }
 
@@ -117,11 +119,26 @@ impl Gallery {
             viewport: Vec2::ZERO,
             drag: Default::default(),
             pressed_cell: None,
+            held_cells: Default::default(),
+            all_cells_held: false,
             scrollbar: ScrollState::default(),
         }
     }
 
+    pub fn hold_cell(&mut self, index: usize, gone: bool) {
+        // A replaced file can't be offered with its old drag preview.
+        // Removal or rename also invalidates a pending click.
+        *self.held_cells.entry(index).or_default() |= gone;
+    }
+
+    pub fn hold_all_cells(&mut self) {
+        self.pressed_cell = None;
+        self.all_cells_held = true;
+    }
+
     pub fn begin_frame(&mut self, ctx: &egui::Context) {
+        self.held_cells.clear();
+        self.all_cells_held = false;
         let before = self.tiles.retired.len();
         self.tiles
             .retired
@@ -129,7 +146,9 @@ impl Gallery {
         if self.tiles.retired.len() != before {
             self.tiles.releases += 1;
         }
-        if !self.visible {
+        // The last cell can be removed with reads still in flight.
+        // An empty watched folder draws a placeholder instead of the grid.
+        if !self.visible || self.tiles.visible.is_empty() {
             self.tiles.poll(ctx);
         }
     }
@@ -339,33 +358,94 @@ impl Gallery {
                 .is_none_or(|at| ctx.input(|i| i.time) >= at)
     }
 
-    pub fn arrived(&mut self, occurrence: Occurrence) {
-        // A trailing write can race a failed decode or an in-flight read.
-        // Leave successful thumbnails alone, including nearby cached cells.
-        if matches!(self.tiles.loaded.get(&occurrence), Some(Tile::Image(_))) {
-            return;
+    fn invalidate(&mut self, ctx: &egui::Context, occurrence: Occurrence) {
+        if self
+            .preview
+            .as_ref()
+            .is_some_and(|(id, _)| *id == occurrence)
+        {
+            self.clear_preview(ctx);
         }
         for job in &self.tiles.active {
             if job.occurrence == occurrence {
                 job.cancelled.store(true, Ordering::Relaxed);
             }
         }
-        self.tiles.loaded.remove(&occurrence);
+        if let Some(Tile::Image(preview)) = self.tiles.loaded.remove(&occurrence) {
+            self.tiles
+                .retired
+                .push((ctx.cumulative_frame_nr(), preview.hold));
+            ctx.request_repaint();
+        }
+        self.tiles.writes.retain(|(id, _, _)| *id != occurrence);
+    }
+
+    pub fn removed(
+        &mut self,
+        ctx: &egui::Context,
+        session: &Session,
+        removal: crate::session::Removal,
+    ) {
+        self.invalidate(ctx, removal.occurrence);
+        if session.len() == 0 {
+            self.close(ctx);
+            self.visible = true;
+            self.reveal();
+            return;
+        }
+        if let Some((id, top)) = self.anchor
+            && id == removal.occurrence
+        {
+            self.anchor = removal.neighbor.map(|next| (next, top));
+        }
+        self.restore_anchor(session);
+    }
+
+    pub fn arrived(&mut self, ctx: &egui::Context, occurrence: Occurrence) {
+        self.invalidate(ctx, occurrence);
         if self.tiles.writes.len() == 256 {
             self.tiles.writes.pop_front();
         }
         self.tiles.writes.push_back((occurrence, Instant::now(), 0));
     }
 
-    pub fn order_extended(&mut self, session: &mut Session) {
+    pub fn retry_open(&mut self, ctx: &egui::Context, session: &Session) -> bool {
+        let Some((_, start, attempts)) = self
+            .tiles
+            .writes
+            .iter_mut()
+            .find(|(id, _, _)| *id == session.current_occurrence())
+        else {
+            return false;
+        };
+        if *attempts >= 4 || start.elapsed() >= Duration::from_secs(4) {
+            return false;
+        }
+        let due = Duration::from_millis(200 * ((2 << *attempts) - 1));
+        let delay = due.saturating_sub(start.elapsed());
+        ctx.request_repaint_after(delay);
+        if delay.is_zero() {
+            *attempts += 1;
+            return true;
+        }
+        false
+    }
+
+    pub fn order_extended(&mut self, session: &mut Session, grew: bool) {
         if !self.visible {
             return;
         }
+        if grew && self.follow_top {
+            session.select(0);
+        }
+        self.restore_anchor(session);
+    }
+
+    fn restore_anchor(&mut self, session: &Session) {
         // A new order can replace every visible cell without changing the range.
         self.tiles.visible = 0..0;
         if self.follow_top {
             self.offset = 0.;
-            session.select(0);
         } else if let Some((occurrence, top)) = self.anchor
             && let Some(index) = session.position_of(occurrence)
         {
@@ -507,6 +587,9 @@ impl Gallery {
                             self.offset = self.scrollbar.press(bar, pos.y, self.offset, input.time);
                             continue;
                         }
+                        if self.all_cells_held {
+                            continue;
+                        }
                         let cancelled = last_wheel.is_some_and(|wheel| index < wheel);
                         let modified = crate::window::drag_modifier(modifiers);
                         self.pressed_cell =
@@ -550,6 +633,7 @@ impl Gallery {
                         }
                         if let Some(press) = self.pressed_cell.take()
                             && !press.moved
+                            && self.held_cells.get(&press.index) != Some(&true)
                             && input.time - press.time <= limits.max_click_duration
                             && press.origin.distance(pos) <= limits.max_click_dist
                             && cell_at(pos, self.offset)
@@ -644,6 +728,7 @@ impl Gallery {
         if let Some(press) = &mut self.pressed_cell
             && press.moved
             && let Some(file) = press.file.take()
+            && !self.held_cells.contains_key(&press.index)
         {
             let preview = self.tiles.drag_preview(session, press.index, &file.path);
             self.drag.start(ctx, file, preview);

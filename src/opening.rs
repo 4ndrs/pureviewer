@@ -1,4 +1,4 @@
-use crate::watch::{Watch, WatchWorkers};
+use crate::watch::{Change, Watch, WatchWorkers};
 use crate::{
     loading::LoadError,
     session::{DiscoveryProgress, OpenPaths, SelectionBatch, Session},
@@ -16,6 +16,7 @@ use std::{
 };
 
 const MAX_DISCOVERIES: usize = 2;
+const CHANGE_LIMIT: usize = 256;
 
 #[derive(Default)]
 pub struct Update {
@@ -43,9 +44,15 @@ impl Drop for Discovery {
     }
 }
 
+pub enum FileUpdate {
+    Deferred { gone: bool },
+    Present((u64, usize)),
+    Removed(crate::session::Removal),
+}
+
 struct Arrivals {
     watch: Watch,
-    waiting: Option<PathBuf>,
+    waiting: std::collections::VecDeque<Change>,
     empty: Option<Sort>,
 }
 
@@ -163,7 +170,7 @@ impl Opening {
                         if !cancelled {
                             self.arrivals = Some(Arrivals {
                                 watch,
-                                waiting: None,
+                                waiting: Default::default(),
                                 empty: None,
                             });
                         }
@@ -229,11 +236,11 @@ impl Opening {
     }
 
     #[cfg(test)]
-    pub fn synthetic_arrivals(&mut self) -> mpsc::SyncSender<PathBuf> {
+    pub fn synthetic_arrivals(&mut self) -> mpsc::SyncSender<crate::watch::Change> {
         let (watch, send) = Watch::synthetic();
         self.arrivals = Some(Arrivals {
             watch,
-            waiting: None,
+            waiting: Default::default(),
             empty: None,
         });
         send
@@ -246,41 +253,112 @@ impl Opening {
         ctx: &egui::Context,
         session: &mut Result<Option<Session>, LoadError>,
         hold: bool,
-        mut received: impl FnMut((u64, usize)),
+        mut received: impl FnMut(FileUpdate, &std::path::Path, &Session),
     ) -> bool {
         let Some(arrivals) = &mut self.arrivals else {
             return false;
         };
-        if self.started_at.is_some() {
+        if self.started_at.is_some()
+            || hold
+            || matches!(session, Ok(Some(s)) if !s.accepts_arrivals())
+        {
+            // Keep the grid still, but stop pending clipboard and file
+            // gestures targeting names that have since been replaced.
+            while arrivals.waiting.len() < CHANGE_LIMIT {
+                let Some(change) = arrivals.watch.try_recv() else {
+                    break;
+                };
+                arrivals.waiting.push_back(change);
+            }
+            if !arrivals.waiting.is_empty() {
+                if let Ok(Some(current)) = session {
+                    for change in &arrivals.waiting {
+                        let path = match change {
+                            Change::Upsert(path) | Change::Remove(path) => path,
+                            Change::Rename { from, to } => {
+                                received(FileUpdate::Deferred { gone: true }, from, current);
+                                to
+                            }
+                        };
+                        received(
+                            FileUpdate::Deferred {
+                                gone: !matches!(change, Change::Upsert(_)),
+                            },
+                            path,
+                            current,
+                        );
+                    }
+                }
+                ctx.request_repaint_after(std::time::Duration::from_millis(80));
+            }
             return false;
         }
         let mut appended = false;
-        for _ in 0..128 {
+        for _ in 0..CHANGE_LIMIT {
             let Some(path) = arrivals
                 .waiting
-                .take()
+                .pop_front()
                 .or_else(|| arrivals.watch.try_recv())
             else {
                 return appended;
             };
-            if hold || matches!(session, Ok(Some(s)) if !s.accepts_arrivals()) {
-                arrivals.waiting = Some(path);
-                ctx.request_repaint_after(std::time::Duration::from_millis(80));
-                return appended;
-            }
+            let path = match path {
+                Change::Remove(path) => {
+                    if let Ok(Some(current)) = session
+                        && let Some(removal) = current.remove(&path)
+                    {
+                        received(FileUpdate::Removed(removal), &path, current);
+                        if current.len() == 0 {
+                            arrivals.empty = Some(current.sort());
+                            *session = Err(LoadError::new(
+                                path.parent().unwrap(),
+                                "No supported images in directory",
+                            ));
+                        }
+                        appended = true;
+                    }
+                    continue;
+                }
+                Change::Rename { from, to } => {
+                    if let Ok(Some(current)) = session
+                        && let Some((id, displaced)) = current.rename(&from, &to)
+                    {
+                        if let Some(removal) = displaced {
+                            received(FileUpdate::Removed(removal), &to, current);
+                        }
+                        received(FileUpdate::Present(id), &from, current);
+                        appended = true;
+                        continue;
+                    }
+                    // If the source was a temporary file or discovery only
+                    // saw the destination, update that name exactly once.
+                    to
+                }
+                Change::Upsert(to) => to,
+            };
             if let Some(sort) = arrivals.empty.take() {
                 let first = Session::first_arrival(path, sort);
-                received(first.current_occurrence());
+                received(
+                    FileUpdate::Present(first.current_occurrence()),
+                    first.current(),
+                    &first,
+                );
                 *session = Ok(Some(first));
                 appended = true;
             } else if let Ok(Some(current)) = session {
-                let arrival = current.arrive(path);
-                received(arrival.occurrence);
+                let arrival = current.arrive(path.clone());
+                received(FileUpdate::Present(arrival.occurrence), &path, current);
                 appended |= arrival.added;
             }
         }
         ctx.request_repaint();
         appended
+    }
+
+    pub fn changes_full(&self) -> bool {
+        self.arrivals
+            .as_ref()
+            .is_some_and(|a| a.waiting.len() == CHANGE_LIMIT)
     }
 
     pub fn folder_since(&self) -> Option<f64> {
@@ -339,6 +417,28 @@ mod tests {
         };
         drop(opening);
         assert!(cancelled.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_stalled_walk_defers_removal_but_invalidates_the_visible_file_action() {
+        let ctx = egui::Context::default();
+        let mut opening = Opening {
+            started_at: Some(Instant::now()),
+            ..Default::default()
+        };
+        let send = opening.synthetic_arrivals();
+        let mut session = Ok(Some(Session::first_arrival(
+            "old.png".into(),
+            Sort::Original,
+        )));
+        send.send(Change::Remove("old.png".into())).unwrap();
+        let mut cancelled = false;
+        opening.receive_arrivals(&ctx, &mut session, true, |update, path, session| {
+            cancelled =
+                matches!(update, FileUpdate::Deferred { gone: true }) && path == session.current();
+        });
+        assert!(cancelled);
+        assert_eq!(session.unwrap().unwrap().len(), 1);
     }
 
     #[test]

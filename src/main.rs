@@ -482,11 +482,6 @@ impl Viewer {
             self.requested_size = true;
         }
 
-        self.copy.poll(
-            ctx,
-            self.session.as_ref().ok().and_then(Option::as_ref),
-            self.gallery.visible,
-        );
         let empty = matches!(self.session, Ok(None))
             && self.opening.started_at().is_none()
             && self.stdin.is_none();
@@ -706,12 +701,52 @@ impl Viewer {
         // Delay only a new backlog of live arrivals. More arrivals must not
         // restart the delay or hide ongoing discovery progress.
         let was_extending = matches!(&self.session, Ok(Some(session)) if session.extending());
-        let arrived = self
-            .opening
-            .receive_arrivals(ctx, &mut self.session, hold, |occurrence| {
-                self.gallery.arrived(occurrence);
-            });
+        let viewing_image = !self.gallery.visible;
+        let arrived =
+            self.opening
+                .receive_arrivals(ctx, &mut self.session, hold, |update, path, session| {
+                    self.copy.invalidate(path);
+                    match update {
+                        opening::FileUpdate::Deferred { gone } => {
+                            if self.gallery.visible
+                                && let Some(index) = session.live_index(path)
+                            {
+                                self.gallery.hold_cell(index, gone);
+                            }
+                        }
+                        opening::FileUpdate::Present(occurrence) => {
+                            self.loader.invalidate(path);
+                            self.gallery.arrived(ctx, occurrence);
+                            if session.current_occurrence() == occurrence && !self.gallery.visible {
+                                self.initial_load = true;
+                            }
+                        }
+                        opening::FileUpdate::Removed(removal) => {
+                            self.loader.invalidate(path);
+                            if removal.current && !self.gallery.visible {
+                                self.loader.clear(ctx);
+                                self.recent.no_current_image();
+                                self.initial_load = true;
+                                self.gallery.visible = true;
+                                self.gallery.reveal();
+                            }
+                            self.gallery.removed(ctx, session, removal);
+                        }
+                    }
+                });
         appended |= arrived;
+        // A full deferred queue may hide a change to the pressed file.
+        // Discard pending file actions until we can check their targets.
+        if self.opening.changes_full() {
+            self.copy.cancel();
+            self.gallery.hold_all_cells();
+        }
+        self.copy.poll(
+            ctx,
+            self.session.as_ref().ok().and_then(Option::as_ref),
+            self.gallery.visible,
+        );
+
         // The backend supplies its texture limit with the first frame.
         let session = match &mut self.session {
             Ok(Some(session)) => session,
@@ -741,14 +776,18 @@ impl Viewer {
                 return placeholder::show(ctx, error, ctx.content_rect(), tiled);
             }
         };
+        if viewing_image && self.gallery.visible {
+            // The open image was removed. Its queued input must not
+            // activate the neighboring cell in the newly revealed grid.
+            ctx.request_repaint();
+            return;
+        }
         let receiving = self.stdin.is_some() || self.opening.started_at().is_some();
         if let Some(update) = session.poll_order(ctx, receiving, &self.sort_workers, hold) {
             match update {
                 session::SortUpdate::Changed => self.gallery.order_changed(session),
-                session::SortUpdate::Extended if self.gallery.visible => {
-                    self.gallery.order_extended(session)
-                }
-                session::SortUpdate::Extended => {}
+                session::SortUpdate::Extended => self.gallery.order_extended(session, true),
+                session::SortUpdate::Reordered => self.gallery.order_extended(session, false),
             }
             appended = true;
         }
@@ -874,7 +913,15 @@ impl Viewer {
                 ctx.request_repaint();
                 return;
             }
-            Content::Error(error) => return show_error(error),
+            Content::Error(error) => {
+                if !error.hard_limit
+                    && error.budget_shortfall.is_none()
+                    && self.gallery.retry_open(ctx, session)
+                {
+                    self.initial_load = true;
+                }
+                return show_error(error);
+            }
             Content::Waiting(delay) => {
                 ctx.request_repaint_after(*delay);
                 let Some(preview) = preview else {

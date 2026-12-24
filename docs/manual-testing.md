@@ -313,7 +313,7 @@ for release-candidate results.
     **Options → Show File Info**, restart with a folder and verify that
     the position returns after discovery.
 
-### New images in one folder
+### Live changes in one folder
 
 1. On macOS and native Wayland, open an empty scratch folder with
    `pview --sort newest`. Save an image there, then publish another by
@@ -333,7 +333,30 @@ for release-candidate results.
    and Shuffle with new files. Original and Shuffle keep earlier cells
    in place. Drop a different folder during discovery and check subsequent
    saves in the old folder leave the new gallery alone.
-4. On a mounted share record which same-client and remote-client writes
+4. In an empty folder in **Newest first**, start writing image A and
+   pause once its cell appears. Save B. Press Right then Left to select B
+   and stop following the top. Finish A with a later modification time.
+   Check that A moves ahead of B without a duplicate and B stays highlighted.
+   Repeat in **Oldest first**, pressing Right then Left to select A before
+   finishing the save. A should move after B and stay highlighted.
+5. Overwrite an open image with visibly different content. Verify the
+   image and thumbnail refresh. Repeat while navigating away and back
+   with neighbor prefetch enabled. Try a slow save and an atomic replacement.
+   Open the context menu on a thumbnail, replace the file, then check
+   that **Copy Image** cannot publish the old image or a neighbor. Repeat
+   during a press before starting a file drag.
+6. In **Name** order, rename an open image across the sort order.
+   A paired move should keep it open with its new path. For separate
+   notifications expect removal and a new cell. Try an ASCII case-only
+   rename on macOS and check for duplicate cells. Move an image outside
+   the folder, then repeat with a hidden destination. Neither old name
+   should remain. Delete the open image from the middle, then the end.
+   Check the next surviving neighbor, then the previous one. Repeat
+   after scrolling down and removing the image anchoring the visible row.
+7. Delete the last image, then save another. Expect an empty-folder
+   message followed by a usable new thumbnail. Replace the collection
+   during a write and confirm late changes leave the new gallery alone.
+8. On a mounted share record which same-client and remote-client writes
    arrive, and verify that reopening shows missed images. See
    [folder notification limits](technical-notes.md#folder-notifications).
 

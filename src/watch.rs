@@ -5,6 +5,7 @@ use notify::{
 };
 use std::{
     collections::{BTreeSet, HashMap},
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -18,7 +19,11 @@ const LIMIT: usize = 1024;
 const RETRIES: u8 = 4;
 const QUIET: Duration = Duration::from_millis(200);
 
+#[derive(Clone)]
 struct Check {
+    replaced: bool,
+    observed: Instant,
+    from: Option<PathBuf>,
     due: Instant,
     deadline: Instant,
     retries: u8,
@@ -27,6 +32,7 @@ struct Check {
 #[derive(Default)]
 struct Pending {
     paths: HashMap<PathBuf, Check>,
+    probing: Option<(PathBuf, Check)>,
     // Reclaim a retry slot without scanning a full queue in the callback.
     retrying: BTreeSet<PathBuf>,
     missed: bool,
@@ -41,9 +47,8 @@ impl Pending {
     fn record(&mut self, directory: &Path, root: &Path, event: Event, now: Instant) -> bool {
         self.missed |= event.need_rescan();
         let immediate = match event.kind {
-            EventKind::Access(AccessKind::Close(AccessMode::Write))
-            | EventKind::Modify(ModifyKind::Name(RenameMode::To | RenameMode::Both)) => true,
-            EventKind::Modify(ModifyKind::Name(RenameMode::From)) => return false,
+            EventKind::Access(AccessKind::Close(AccessMode::Write)) => true,
+            EventKind::Remove(_) => false,
             EventKind::Create(_) | EventKind::Modify(_) | EventKind::Any => false,
             _ => return false,
         };
@@ -51,9 +56,10 @@ impl Pending {
         let paired = matches!(
             event.kind,
             EventKind::Modify(ModifyKind::Name(RenameMode::Both))
-        );
+        ) && event.paths.len() == 2;
         let mut scheduled = false;
-        for path in event.paths.into_iter().skip(usize::from(paired)) {
+        let mut from = None;
+        for (index, path) in event.paths.into_iter().enumerate() {
             let Some(name) = path.file_name() else {
                 continue;
             };
@@ -70,16 +76,49 @@ impl Pending {
             }
             self.retrying.remove(&path);
             scheduled = true;
-            let check = self.paths.entry(path).or_insert(Check {
+            // Keep the source queued for independent verification if the
+            // destination is hidden, superseded or ineligible.
+            let destination = paired && index == 1;
+            // The delivery worker may already be probing an earlier move
+            // when the next event for this name arrives.
+            if let Some((active, check)) = self.probing.take_if(|(active, _)| *active == path) {
+                self.paths.insert(active, check);
+            }
+            let check = self.paths.entry(path.clone()).or_insert(Check {
+                replaced: false,
+                observed: now,
+                from: None,
                 due: now,
                 deadline: now + Duration::from_secs(1),
                 retries: 0,
             });
+            // A → B → C displaced the old B. Following B → C would
+            // redirect the old B occurrence to an unrelated image.
+            if paired && index == 0 && !check.replaced {
+                from = Some(path);
+            }
+            check.replaced |= destination
+                || matches!(
+                    event.kind,
+                    EventKind::Modify(ModifyKind::Name(RenameMode::To))
+                        | EventKind::Remove(_)
+                        | EventKind::Create(_)
+                );
             if check.retries > 0 {
                 check.deadline = now + Duration::from_secs(1);
                 check.retries = 0;
             }
-            check.due = if immediate {
+            // Writes through a still-open file don't break a move pair.
+            let writing = immediate
+                || matches!(
+                    event.kind,
+                    EventKind::Modify(ModifyKind::Data(_) | ModifyKind::Metadata(_))
+                );
+            if !writing || check.from.is_none() {
+                check.observed = now;
+                check.from = if destination { from.take() } else { None };
+            }
+            check.due = if immediate || destination || check.from.is_some() {
                 now
             } else {
                 (now + QUIET).min(check.deadline)
@@ -131,11 +170,31 @@ impl Drop for Slot {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Change {
+    Upsert(PathBuf),
+    Remove(PathBuf),
+    Rename { from: PathBuf, to: PathBuf },
+}
+
+impl From<PathBuf> for Change {
+    fn from(path: PathBuf) -> Self {
+        Self::Upsert(path)
+    }
+}
+
+#[cfg(test)]
+impl From<&str> for Change {
+    fn from(path: &str) -> Self {
+        Self::Upsert(path.into())
+    }
+}
+
 pub struct Watch {
     // Disconnecting this channel releases the native watcher independently
     // of blocked file reads. The UI never joins either worker.
     _registration: mpsc::Sender<()>,
-    arrivals: mpsc::Receiver<PathBuf>,
+    arrivals: mpsc::Receiver<Change>,
     cancelled: Arc<AtomicBool>,
     wake: mpsc::SyncSender<()>,
 }
@@ -151,7 +210,7 @@ impl Watch {
     fn channel(
         wake: mpsc::SyncSender<()>,
         registration: mpsc::Sender<()>,
-    ) -> (Self, mpsc::SyncSender<PathBuf>) {
+    ) -> (Self, mpsc::SyncSender<Change>) {
         let (send, arrivals) = mpsc::sync_channel(256);
         (
             Self {
@@ -165,11 +224,11 @@ impl Watch {
     }
 
     #[cfg(test)]
-    pub fn synthetic() -> (Self, mpsc::SyncSender<PathBuf>) {
+    pub fn synthetic() -> (Self, mpsc::SyncSender<Change>) {
         Self::channel(mpsc::sync_channel(1).0, mpsc::channel().0)
     }
 
-    pub fn try_recv(&mut self) -> Option<PathBuf> {
+    pub fn try_recv(&mut self) -> Option<Change> {
         self.arrivals.try_recv().ok()
     }
 }
@@ -205,6 +264,7 @@ impl WatchWorkers {
             .ok()?;
         let slot = Arc::new(Slot(self.0.clone()));
         let canonical = root.canonicalize().ok()?;
+        let identity = directory_identity(root)?;
         let root = root.to_owned();
 
         let (wake, wait) = mpsc::sync_channel(1);
@@ -241,7 +301,7 @@ impl WatchWorkers {
         // Never hold the callback lock across file I/O, delivery or shutdown.
         std::thread::Builder::new()
             .spawn(move || {
-                deliver(pending, wait, cancelled, send, repaint, metadata);
+                deliver(pending, wait, cancelled, send, repaint, metadata, identity);
                 drop(slot);
             })
             .ok()?;
@@ -249,16 +309,39 @@ impl WatchWorkers {
     }
 }
 
+fn directory_identity(path: &Path) -> Option<(u64, u64)> {
+    let metadata = path.metadata().ok()?;
+    Some((metadata.dev(), metadata.ino()))
+}
+
+// On case-insensitive macOS volumes both spellings can still stat after
+// a case-only move. Check the stored leaf name without listing the folder.
+// Never infer a rename from two paths pointing at the same inode.
+#[cfg(target_os = "macos")]
+fn obsolete_spelling(path: &Path, file: &std::fs::Metadata) -> bool {
+    file.nlink() == 1
+        && path.canonicalize().is_ok_and(|stored| {
+            let (Some(actual), Some(requested)) = (stored.file_name(), path.file_name()) else {
+                return false;
+            };
+            actual != requested
+                && actual.eq_ignore_ascii_case(requested)
+                && path.symlink_metadata().is_ok_and(|entry| entry.is_file())
+        })
+}
+
 fn deliver(
     pending: Arc<Mutex<Pending>>,
     wait: mpsc::Receiver<()>,
     cancelled: Arc<AtomicBool>,
-    send: mpsc::SyncSender<PathBuf>,
+    send: mpsc::SyncSender<Change>,
     repaint: Repaint,
     metadata: impl Fn(&Path) -> std::io::Result<std::fs::Metadata>,
+    identity: (u64, u64),
 ) {
     while !cancelled.load(Ordering::Relaxed) {
         let mut queue = pending.lock().unwrap();
+        queue.probing = None;
         if queue.take_warning() {
             drop(queue);
             eprintln!("Some folder changes may have been missed. Reopen to refresh.");
@@ -274,24 +357,59 @@ fn deliver(
             }
             continue;
         };
+        if check.replaced {
+            queue.probing = Some((path.clone(), check.clone()));
+        }
         drop(queue);
-        let metadata = metadata(&path);
-        if cancelled.load(Ordering::Relaxed) {
-            return;
-        }
-        if metadata.as_ref().is_ok_and(|m| !m.is_file()) {
+        let change = match metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Change::Remove(path.clone())
+            }
+            Ok(file) if !file.is_file() => Change::Remove(path.clone()),
+            #[cfg(target_os = "macos")]
+            Ok(file) if obsolete_spelling(&path, &file) => Change::Remove(path.clone()),
+            // Extension alone qualifies for discovery, even before the
+            // first bytes arrive. Give empty saves a bounded grace period.
+            Ok(file)
+                if (file.len() > 0 || check.retries == RETRIES)
+                    && crate::loading::is_candidate(&path, &cancelled) =>
+            {
+                Change::Upsert(path.clone())
+            }
+            Ok(_) if check.retries == RETRIES => Change::Remove(path.clone()),
+            _ => {
+                pending.lock().unwrap().retry(path, check, Instant::now());
+                continue;
+            }
+        };
+        let missing_source = check.from.filter(|from| {
+            matches!(change, Change::Upsert(_))
+                && metadata(from).is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+        });
+        // A missing child of an unmounted or replaced folder is not a deletion.
+        if cancelled.load(Ordering::Relaxed)
+            || path.parent().and_then(directory_identity) != Some(identity)
+        {
             continue;
         }
-        // Extension alone qualifies for discovery, even before the
-        // first bytes arrive. Give empty saves a bounded grace period.
-        let ready = metadata.is_ok_and(|m| m.len() > 0 || check.retries == RETRIES)
-            && crate::loading::is_candidate(&path, &cancelled);
-        if !ready {
-            pending.lock().unwrap().retry(path, check, Instant::now());
+        let mut queue = pending.lock().unwrap();
+        if queue.paths.contains_key(&path) {
             continue;
         }
-        let superseded = pending.lock().unwrap().paths.contains_key(&path);
-        if !superseded && send.send(path).is_ok() {
+        let change = if let Some(from) = missing_source
+            && queue
+                .paths
+                .get(&from)
+                .is_some_and(|source| source.observed == check.observed)
+        {
+            queue.paths.remove(&from);
+            Change::Rename { from, to: path }
+        } else {
+            change
+        };
+        queue.probing = None;
+        drop(queue);
+        if send.send(change).is_ok() {
             repaint.request();
         }
     }
@@ -301,6 +419,243 @@ fn deliver(
 mod tests {
     use super::*;
     use std::fs;
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn unpaired_case_only_move_retires_only_the_old_spelling() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let old = root.join("Red.png");
+        let new = root.join("red.png");
+        fs::copy("tests/images/red.png", &old).unwrap();
+        fs::rename(&old, &new).unwrap();
+        let watch = WatchWorkers::default()
+            .start_with(
+                root,
+                Repaint::current(&Default::default()),
+                |directory, mut event| {
+                    for name in ["Red.png", "red.png"] {
+                        event(Ok(Event::new(EventKind::Modify(ModifyKind::Name(
+                            RenameMode::Any,
+                        )))
+                        .add_path(directory.join(name))));
+                    }
+                    Some(())
+                },
+                Path::metadata,
+            )
+            .unwrap();
+        let changes = [
+            watch.arrivals.recv_timeout(Duration::from_secs(2)).unwrap(),
+            watch.arrivals.recv_timeout(Duration::from_secs(2)).unwrap(),
+        ];
+        assert!(changes.contains(&Change::Remove(old)), "{changes:?}");
+        assert!(changes.contains(&Change::Upsert(new)), "{changes:?}");
+    }
+
+    #[test]
+    fn overwritten_intermediate_name_cannot_be_followed_as_the_next_source() {
+        for during_probe in [false, true] {
+            let (send, deferred) = mpsc::channel();
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let a = root.join("a.png");
+            let b = root.join("b.png");
+            let c = root.join("c.png");
+            fs::copy("tests/images/red.png", &a).unwrap();
+            fs::copy("tests/images/red.png", &b).unwrap();
+            let watch = WatchWorkers::default()
+                .start_with(
+                    root,
+                    Repaint::current(&Default::default()),
+                    |directory, mut event| {
+                        let directory = directory.to_owned();
+                        let mut rename = move |from: &str, to: &str| {
+                            let source = directory.join(from);
+                            let destination = directory.join(to);
+                            fs::rename(&source, &destination).unwrap();
+                            let moved =
+                                |mode| Event::new(EventKind::Modify(ModifyKind::Name(mode)));
+                            event(Ok(moved(RenameMode::From).add_path(source.clone())));
+                            event(Ok(moved(RenameMode::To).add_path(destination.clone())));
+                            event(Ok(moved(RenameMode::Both)
+                                .add_path(source)
+                                .add_path(destination)));
+                        };
+                        rename("a.png", "b.png");
+                        if during_probe {
+                            send.send(rename).unwrap();
+                        } else {
+                            rename("b.png", "c.png");
+                        }
+                        Some(())
+                    },
+                    move |path| {
+                        let result = path.metadata();
+                        if let Ok(mut rename) = deferred.try_recv() {
+                            rename("b.png", "c.png");
+                        }
+                        result
+                    },
+                )
+                .unwrap();
+            let mut expected = vec![Change::Remove(a), Change::Remove(b), Change::Upsert(c)];
+            while !expected.is_empty() {
+                let change = watch.arrivals.recv_timeout(Duration::from_secs(2)).unwrap();
+                assert!(expected.contains(&change), "unexpected {change:?}");
+                expected.retain(|item| item != &change);
+            }
+        }
+    }
+    #[test]
+    fn separate_move_events_and_their_pair_deliver_one_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let from = dir.path().join("old.png");
+        let to = dir.path().join("new.png");
+        fs::copy("tests/images/red.png", &to).unwrap();
+        let watch = WatchWorkers::default()
+            .start_with(
+                dir.path(),
+                Repaint::current(&Default::default()),
+                |directory, mut event| {
+                    let moved = |mode| Event::new(EventKind::Modify(ModifyKind::Name(mode)));
+                    event(Ok(
+                        moved(RenameMode::From).add_path(directory.join("old.png"))
+                    ));
+                    event(Ok(moved(RenameMode::To).add_path(directory.join("new.png"))));
+                    event(Ok(moved(RenameMode::Both)
+                        .add_path(directory.join("old.png"))
+                        .add_path(directory.join("new.png"))));
+                    let write = EventKind::Modify(ModifyKind::Data(notify::event::DataChange::Any));
+                    event(Ok(Event::new(write).add_path(directory.join("new.png"))));
+                    let time = EventKind::Modify(ModifyKind::Metadata(
+                        notify::event::MetadataKind::WriteTime,
+                    ));
+                    event(Ok(Event::new(time).add_path(directory.join("new.png"))));
+                    let close = EventKind::Access(AccessKind::Close(AccessMode::Write));
+                    event(Ok(Event::new(close).add_path(directory.join("new.png"))));
+                    Some(())
+                },
+                Path::metadata,
+            )
+            .unwrap();
+        assert_eq!(
+            watch.arrivals.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Change::Rename { from, to }
+        );
+        assert_eq!(
+            watch.arrivals.recv_timeout(QUIET * 2),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+    }
+
+    #[test]
+    fn hidden_reused_and_unpaired_names_are_verified_independently() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for name in ["reused.png", "new.png", "arrived.png", "other.png"] {
+            fs::copy("tests/images/red.png", root.join(name)).unwrap();
+        }
+        let watch = WatchWorkers::default()
+            .start_with(
+                root,
+                Repaint::current(&Default::default()),
+                |directory, mut event| {
+                    for (mode, source, target) in [
+                        (RenameMode::Both, "hidden.png", ".gone"),
+                        (RenameMode::Both, ".tmp", "arrived.png"),
+                        (RenameMode::Both, "reused.png", "new.png"),
+                        (RenameMode::Any, "missing.png", "other.png"),
+                    ] {
+                        event(Ok(Event::new(EventKind::Modify(ModifyKind::Name(mode)))
+                            .add_path(directory.join(source))
+                            .add_path(directory.join(target))));
+                    }
+                    event(Ok(Event::new(EventKind::Modify(ModifyKind::Name(
+                        RenameMode::From,
+                    )))
+                    .add_path(directory.join("moved.png"))));
+                    Some(())
+                },
+                Path::metadata,
+            )
+            .unwrap();
+        let mut expected = vec![
+            Change::Remove(root.join("hidden.png")),
+            Change::Upsert(root.join("arrived.png")),
+            Change::Upsert(root.join("reused.png")),
+            Change::Upsert(root.join("new.png")),
+            Change::Remove(root.join("missing.png")),
+            Change::Upsert(root.join("other.png")),
+            Change::Remove(root.join("moved.png")),
+        ];
+        while !expected.is_empty() {
+            let change = watch.arrivals.recv_timeout(Duration::from_secs(2)).unwrap();
+            assert!(expected.contains(&change), "unexpected {change:?}");
+            expected.retain(|item| item != &change);
+        }
+        assert_eq!(
+            watch.arrivals.recv_timeout(QUIET * 2),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+    }
+
+    #[test]
+    fn a_replaced_root_cannot_report_its_former_children_as_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("watched");
+        fs::create_dir(&root).unwrap();
+        fs::copy("tests/images/red.png", root.join("old.png")).unwrap();
+        let watch = WatchWorkers::default()
+            .start_with(
+                &root,
+                Repaint::current(&Default::default()),
+                |directory, mut event| {
+                    fs::rename(&root, dir.path().join("detached")).unwrap();
+                    fs::create_dir(&root).unwrap();
+                    event(Ok(
+                        Event::new(EventKind::Any).add_path(directory.join("old.png"))
+                    ));
+                    Some(())
+                },
+                Path::metadata,
+            )
+            .unwrap();
+        assert_eq!(
+            watch.arrivals.recv_timeout(QUIET * 3),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+    }
+
+    #[test]
+    fn remove_reports_a_missing_file_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("gone.png");
+        let watch = WatchWorkers::default()
+            .start_with(
+                dir.path(),
+                Repaint::current(&Default::default()),
+                |directory, mut event| {
+                    for _ in 0..2 {
+                        event(Ok(Event::new(EventKind::Remove(
+                            notify::event::RemoveKind::File,
+                        ))
+                        .add_path(directory.join("gone.png"))));
+                    }
+                    Some(())
+                },
+                Path::metadata,
+            )
+            .unwrap();
+        assert_eq!(
+            watch.arrivals.recv_timeout(Duration::from_secs(2)).unwrap(),
+            Change::Remove(image)
+        );
+        assert_eq!(
+            watch.arrivals.recv_timeout(QUIET * 2),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+    }
 
     #[test]
     fn replacing_stalled_probes_releases_registrations_and_bounds_workers() {
@@ -349,7 +704,11 @@ mod tests {
     fn atomic_save_in_an_empty_folder_preserves_the_explicit_root() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path().join("link");
-        std::os::unix::fs::symlink(dir.path(), &root).unwrap();
+        // FSEvents can still report creation of the symlink itself in
+        // the first batch. Keep it outside the watched directory.
+        let gallery = dir.path().join("gallery");
+        fs::create_dir(&gallery).unwrap();
+        std::os::unix::fs::symlink(&gallery, &root).unwrap();
         let watch = WatchWorkers::default()
             .start(&root, Repaint::current(&Default::default()))
             .unwrap();
@@ -358,7 +717,7 @@ mod tests {
         fs::rename(root.join(".tmp"), &image).unwrap();
         assert_eq!(
             watch.arrivals.recv_timeout(Duration::from_secs(5)).unwrap(),
-            image
+            Change::Upsert(image)
         );
     }
 
@@ -387,7 +746,7 @@ mod tests {
             .unwrap();
         assert_eq!(
             watch.arrivals.recv_timeout(Duration::from_secs(2)).unwrap(),
-            image
+            Change::Upsert(image)
         );
         assert_eq!(
             watch.arrivals.recv_timeout(QUIET * 2),
@@ -435,7 +794,13 @@ mod tests {
         );
         assert_eq!(pending.take_due(later).unwrap().0, c);
         assert!(pending.take_due(now + Duration::from_millis(250)).is_none());
-        assert_eq!(pending.take_due(now + Duration::from_secs(1)).unwrap().0, a);
+        let due = now + Duration::from_secs(1);
+        let paths = [
+            pending.take_due(due).unwrap().0,
+            pending.take_due(due).unwrap().0,
+        ];
+        assert!(paths.contains(&a));
+        assert!(paths.contains(&root.join("tmp")));
         assert!(pending.take_due(now + Duration::from_secs(1)).is_none());
     }
 
@@ -457,7 +822,7 @@ mod tests {
         fs::copy("tests/images/red.png", &path).unwrap();
         assert_eq!(
             watch.arrivals.recv_timeout(Duration::from_secs(5)).unwrap(),
-            path
+            Change::Upsert(path)
         );
     }
 
