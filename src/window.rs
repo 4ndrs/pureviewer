@@ -1,4 +1,31 @@
-use eframe::egui::{Context, Event, Key, ViewportCommand};
+use eframe::egui::{Context, Event, Key, Vec2, ViewportCommand};
+
+pub fn folder_gallery_size(ctx: &Context, startup_monitor: Option<Vec2>) -> Vec2 {
+    let monitor = ctx.input(|i| i.viewport().monitor_size).or(startup_monitor);
+    #[cfg(target_os = "macos")]
+    let (usable, monitor) = match ctx.input(|i| i.viewport().outer_rect) {
+        Some(rect) => {
+            let (usable, screen) = crate::macos::screen_size(Some(rect.center()));
+            (usable, monitor.or(screen))
+        }
+        None => (None, monitor),
+    };
+    #[cfg(not(target_os = "macos"))]
+    let usable = None;
+    gallery_size(usable, monitor)
+}
+
+pub fn gallery_size(usable: Option<Vec2>, monitor: Option<Vec2>) -> Vec2 {
+    let valid = |size: &Vec2| size.is_finite() && size.x >= 1. && size.y >= 1.;
+    let monitor = monitor.filter(valid);
+    if let Some(area) = usable.filter(valid) {
+        (area.min(monitor.unwrap_or(area)) * 0.85).round()
+    } else if let Some(size) = monitor {
+        (size * 0.8).round()
+    } else {
+        Vec2::new(960., 640.)
+    }
+}
 
 pub fn drag_modifier(modifiers: eframe::egui::Modifiers) -> bool {
     if cfg!(target_os = "macos") {

@@ -31,6 +31,87 @@ fn single_folder_defaults_to_gallery_but_file_and_selection_still_open_directly(
     }
 }
 
+#[test]
+fn folder_gallery_requests_a_fraction_of_its_logical_monitor_once() {
+    for (depth, tiled) in [
+        (Depth::Shallow, false),
+        (Depth::Recursive, false),
+        (Depth::Shallow, true),
+    ] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.session = Ok(None);
+        v.startup = Some(OpenPaths::new("tests/images".into(), vec![], depth));
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        let mut sizes = vec![];
+        loop {
+            let mut input = egui::RawInput::default();
+            let root = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+            root.monitor_size = Some(egui::vec2(1920., 1080.));
+            root.native_pixels_per_point = Some(2.);
+            let output = ctx.test_ui(input, |ui| v.draw_with_tiling(ui, None, tiled));
+            for command in &output.viewport_output[&egui::ViewportId::ROOT].commands {
+                if let egui::ViewportCommand::InnerSize(size) = command {
+                    sizes.push(*size);
+                }
+            }
+            if v.opening.started_at().is_none() {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+        }
+        if tiled {
+            assert!(sizes.is_empty());
+        } else {
+            assert_eq!(sizes, [egui::vec2(1536., 864.)]);
+        }
+    }
+}
+
+#[test]
+fn late_folder_detection_preserves_an_early_resize_or_managed_window() {
+    for (width, maximized, fullscreen) in [
+        (720., false, false),
+        (480., true, false),
+        (480., false, true),
+    ] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.session = Ok(None);
+        draw_at(&ctx, &mut v, &[], egui::vec2(480., 280.));
+        // Deliver the folder after the first frame, independent of disk speed.
+        v.startup = Some(OpenPaths::new(
+            "tests/images".into(),
+            vec![],
+            Depth::Shallow,
+        ));
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let mut input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 280.),
+                )),
+                ..Default::default()
+            };
+            let root = input.viewports.get_mut(&egui::ViewportId::ROOT).unwrap();
+            root.maximized = Some(maximized);
+            root.fullscreen = Some(fullscreen);
+            let output = ctx.test_ui(input, |ui| v.draw(ui, None));
+            assert!(
+                !output.viewport_output[&egui::ViewportId::ROOT]
+                    .commands
+                    .iter()
+                    .any(|cmd| matches!(cmd, egui::ViewportCommand::InnerSize(_)))
+            );
+            if v.gallery.visible {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+        }
+    }
+}
+
 fn gallery_frame(ctx: &egui::Context, v: &mut Viewer) -> crate::test_ui::TestOutput {
     gallery_frame_at(ctx, v, None)
 }

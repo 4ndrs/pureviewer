@@ -191,6 +191,19 @@ for release-candidate results.
    short-lived allocations. Record actual screen timing and process memory
    separately on a desktop.
 
+## Gallery opening size
+
+1. On small and large displays at different scales, launch a folder with
+   `pview DIR`, `pview -r DIR` and `pview -g DIR`. Check the
+   [initial size](technical-notes.md#loading-and-window-sizing) in a floating
+   window with panels or the Dock visible. At 1512 × 920 usable points,
+   expect about 1285 × 782 and five columns by three full rows at 256 points.
+2. Resize during discovery, open a thumbnail and press `g`. Check the
+   window keeps your size. Open a file directly and verify image sizing.
+3. On macOS open another folder from Finder and verify the first window
+   stays unchanged. On Wayland try a tiled layout and verify the compositor
+   retains control without repeated resizing.
+
 ## Thumbnail gallery
 
 1. Open a single file with `pview -g` and check for exactly one cell. Repeat

@@ -211,8 +211,20 @@ OS read or native codec call may finish later. In that case the job keeps
 its reservation until its resources are released, and obsolete results are
 discarded. The cache writes no image data to disk.
 
-Gallery launches request 960 × 640 logical pixels and keep the window size
-when switching views. Each window starts up to four visible thumbnail
+A new gallery requests 85% of each usable display dimension in logical
+points. macOS uses the visible frame of the main screen before window
+creation or the screen containing the window center after folder discovery.
+When only monitor dimensions are available, the request uses 80% of each.
+Wayland uses the first reported output as an estimate until the window has
+a known monitor. It may differ from the compositor’s choice of display or
+fractional scale. Without valid dimensions, the fallback is 960 × 640.
+Explicit `-g` launches set the initial size before window creation. Automatic
+folder galleries request it once on discovery. They skip the request
+if the window has changed size since the first frame or is known to be
+tiled, maximized or fullscreen. The compositor controls the final size.
+Neither path retries.
+
+Each window starts up to four visible thumbnail
 decodes at a time. All windows share the same process-wide image budget.
 The grid samples a square center crop after EXIF orientation, up to 1024
 physical pixels per side. Scrolling cancels obsolete loads. A read or codec call that
