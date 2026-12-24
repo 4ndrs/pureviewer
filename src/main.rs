@@ -552,15 +552,7 @@ impl Viewer {
         #[cfg(target_os = "linux")]
         let pin = self.tiling.pin().filter(|_| !fullscreen);
         self.menu.set_pin(ctx, pin);
-        #[cfg(target_os = "linux")]
-        let toggle_pin = |pin| {
-            self.tiling.toggle_pin(pin);
-            // egui paints a clicked checkbox in its toggled state. Dismiss
-            // that frame before it can imply the compositor has agreed.
-            ctx.request_discard("awaiting Hyprland pin confirmation");
-        };
-        #[cfg(target_os = "macos")]
-        let mut toggle_pin = |pin: window::Pin| self.always_on_top.set(ctx, !pin.checked);
+        let mut change_pin = false;
         let mut chosen_sort = None;
         let can_refresh = self.opening.can_refresh();
         if empty || (self.session.is_err() && (can_refresh || pin.is_some() || menu_was_open)) {
@@ -572,7 +564,7 @@ impl Viewer {
                 menu::Mode::Empty,
                 self.background.settings(),
             ) {
-                Some(menu::Action::TogglePin(pin)) => toggle_pin(pin),
+                Some(menu::Action::TogglePin) => change_pin = true,
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
                 Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
@@ -625,7 +617,7 @@ impl Viewer {
                     #[cfg(target_os = "linux")]
                     self.drops.as_ref(),
                 ),
-                Some(menu::Action::TogglePin(pin)) => toggle_pin(pin),
+                Some(menu::Action::TogglePin) => change_pin = true,
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 None => session.handle_turns(ctx),
             }
@@ -649,7 +641,7 @@ impl Viewer {
                 ),
                 Some(menu::Action::Sort(sort)) => chosen_sort = Some(sort),
                 Some(menu::Action::Reshuffle) => session.request_sort(Sort::Shuffle),
-                Some(menu::Action::TogglePin(pin)) => toggle_pin(pin),
+                Some(menu::Action::TogglePin) => change_pin = true,
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 _ => {}
             }
@@ -659,7 +651,22 @@ impl Viewer {
             self.session.as_mut().ok().and_then(Option::as_mut),
             menu_was_open || self.menu.is_open(),
         );
-        if !menu_was_open && !self.menu.is_open() {
+        let shortcuts = !menu_was_open && !self.menu.is_open();
+        if let Some(pin) = pin
+            && (change_pin || (shortcuts && !self.picker.is_open() && menu::pin_shortcut(ctx)))
+        {
+            #[cfg(target_os = "linux")]
+            {
+                self.tiling.toggle_pin(pin);
+                // Skip egui's optimistic checkbox before IPC confirmation.
+                if change_pin {
+                    ctx.request_discard("awaiting Hyprland pin confirmation");
+                }
+            }
+            #[cfg(target_os = "macos")]
+            self.always_on_top.set(ctx, !pin.checked);
+        }
+        if shortcuts {
             if can_refresh && menu::hard_refresh(ctx) {
                 self.gallery.cancel_pending(ctx);
                 if self.loader.cancel_pending(ctx) {

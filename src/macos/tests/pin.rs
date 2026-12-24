@@ -22,7 +22,20 @@ fn label(frame: &TestOutput, text: &str) -> Option<egui::Pos2> {
 
 fn choose(mut frame: impl FnMut(Vec<Event>) -> TestOutput, text: &str) -> TestOutput {
     frame(click(PointerButton::Secondary, egui::pos2(40., 40.)));
-    let menu = frame(vec![]);
+    let mut menu = frame(vec![]);
+    if text == "Always on Top" {
+        assert!(label(&menu, text).is_none());
+        let options = label(&menu, "Options").expect("Options");
+        let gallery_or_error =
+            label(&menu, "Sort by").is_some() && label(&menu, "Fullscreen").is_none();
+        frame(click(PointerButton::Primary, options));
+        menu = frame(vec![]);
+        assert!(label(&menu, "Shift+T").is_some());
+        if gallery_or_error {
+            assert!(label(&menu, "Remember Recent Images").is_none());
+            assert!(label(&menu, "Clear Recent Images").is_none());
+        }
+    }
     let point = label(&menu, text).unwrap_or_else(|| panic!("missing {text}"));
     frame(click(PointerButton::Primary, point))
 }
@@ -171,6 +184,8 @@ fn menu_key_and_native_fullscreen_entry_clear_the_level_until_reenabled() {
             );
         }
         frame(true, click(PointerButton::Secondary, egui::pos2(40., 40.)));
+        let options = label(&frame(true, vec![]), "Options").unwrap();
+        frame(true, click(PointerButton::Primary, options));
         assert!(label(&frame(true, vec![]), "Always on Top").is_none());
         let exit = frame(false, vec![]);
         assert!(
@@ -220,4 +235,121 @@ fn empty_window_can_disable_after_an_unsuccessful_drop() {
         ViewportId::ROOT,
         WindowLevel::Normal,
     );
+}
+
+fn key_t(modifiers: egui::Modifiers, pressed: bool) -> Event {
+    Event::Key {
+        key: Key::T,
+        pressed,
+        physical_key: None,
+        modifiers,
+        repeat: false,
+    }
+}
+
+fn expect_no_level(out: &TestOutput) {
+    assert!(
+        !out.viewport_output
+            .values()
+            .flat_map(|v| &v.commands)
+            .any(|c| matches!(c, ViewportCommand::WindowLevel(_)))
+    );
+}
+
+#[test]
+fn shift_t_is_exact_and_toggles_once_in_the_focused_window() {
+    use egui::Modifiers;
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx, None, None);
+    let mut frame = |focused, fullscreen, events| {
+        let mut input = egui::RawInput {
+            focused,
+            events,
+            ..Default::default()
+        };
+        input
+            .viewports
+            .get_mut(&ViewportId::ROOT)
+            .unwrap()
+            .fullscreen = Some(fullscreen);
+        ctx.test_ui(input, |ui| run(&mut app, ui))
+    };
+    let shift = Modifiers::SHIFT;
+    let tap = |mods| vec![key_t(mods, true), key_t(mods, false)];
+    for other in [
+        Modifiers::NONE,
+        shift | Modifiers::CTRL,
+        shift | Modifiers::ALT,
+        shift | Modifiers::MAC_CMD,
+    ] {
+        expect_no_level(&frame(true, false, tap(other)));
+    }
+    expect_no_level(&frame(false, false, tap(shift)));
+    expect_no_level(&frame(true, true, tap(shift)));
+    let mut lost_focus = tap(shift);
+    lost_focus.push(Event::WindowFocused(false));
+    expect_no_level(&frame(true, false, lost_focus));
+    expect_level(
+        &frame(true, false, vec![key_t(shift, true)]),
+        ViewportId::ROOT,
+        WindowLevel::AlwaysOnTop,
+    );
+    expect_no_level(&frame(true, false, vec![key_t(shift, true)]));
+    expect_no_level(&frame(true, false, vec![key_t(shift, false)]));
+    expect_level(
+        &frame(true, false, tap(shift)),
+        ViewportId::ROOT,
+        WindowLevel::Normal,
+    );
+}
+
+#[test]
+fn shift_t_leaves_gallery_typing_menus_and_dialogs_alone() {
+    let ctx = egui::Context::default();
+    let mut windows = app(
+        &ctx,
+        Some(Session::single_file("tests/images/red.png".into())),
+        None,
+    );
+    windows.root.as_mut().unwrap().gallery.visible = true;
+    let input = |events| egui::RawInput {
+        events,
+        ..Default::default()
+    };
+    let shift_t = || {
+        vec![
+            key_t(egui::Modifiers::SHIFT, true),
+            Event::Text("T".into()),
+            key_t(egui::Modifiers::SHIFT, false),
+        ]
+    };
+    let mut frame = |events| ctx.test_ui(input(events), |ui| run(&mut windows, ui));
+    frame(vec![Event::Text("/".into())]);
+    frame(vec![]);
+    assert!(ctx.egui_wants_keyboard_input());
+    let typed = frame(shift_t());
+    expect_no_level(&typed);
+    let filtered = frame(vec![]);
+    assert!(label(&filtered, "No matches").is_some());
+    frame(click(PointerButton::Secondary, egui::pos2(150., 180.)));
+    let menu = frame(shift_t());
+    assert!(label(&menu, "Options").is_some());
+    expect_no_level(&menu);
+
+    let ctx = egui::Context::default();
+    let mut empty = app(&ctx, None, None);
+    let picker = &mut empty.root.as_mut().unwrap().picker;
+    ctx.test_ui(
+        input(vec![Event::Key {
+            key: Key::O,
+            modifiers: egui::Modifiers::COMMAND,
+            pressed: true,
+            repeat: false,
+            physical_key: None,
+        }]),
+        |ui| {
+            picker.show(ui, false, false, |_| std::future::pending());
+        },
+    );
+    expect_no_level(&ctx.test_ui(input(shift_t()), |ui| run(&mut empty, ui)));
 }

@@ -909,10 +909,15 @@ Record the build SHA, OS and compositor version for each run. Follow
    Wayland. Check ordinary overlap first. On Hyprland check that tiled
    windows lack the action, then float both. On other Wayland compositors
    confirm neither menu offers either action.
-2. Enable the option for one viewer, switch to the editor and type.
-   The chosen viewer should stay above the editor while the other can
+2. Open **Options** in the image menu. Check that the action appears
+   only there and shows **Shift+T**. Enable it, switch to the editor and
+   type. The chosen viewer should stay above the editor while the other can
    be covered. Text should reach the editor. Reopen both menus and
    check only the chosen viewer is checked. Repeat with the gallery.
+   In a narrow window check that the label and shortcut stay readable.
+   Hold Shift+T to toggle once, then release and press it again to undo.
+   Type a capital T into gallery search and check the pin stays unchanged.
+   Repeat with a menu or dialog open and confirm the shortcut has no effect.
 3. Click without moving, deliberately drag the window, zoom and pan the
    image. Open and dismiss menus with the mouse and keyboard. Compare
    with the option off. Switch images and gallery modes, then drop a

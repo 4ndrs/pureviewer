@@ -298,11 +298,22 @@ fn gallery_menu_only_dispatches_a_confirmed_hyprland_action() {
     let frame = |v: &mut crate::Viewer, events| {
         ctx.test_ui(
             egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(350., 300.),
+                )),
                 events,
                 ..Default::default()
             },
             |ui| v.draw(ui, None),
         )
+    };
+    let key = |key| Event::Key {
+        key,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+        physical_key: None,
     };
     let menu = |v: &mut crate::Viewer| {
         frame(
@@ -322,19 +333,33 @@ fn gallery_menu_only_dispatches_a_confirmed_hyprland_action() {
         };
         assert!(shows("Sort by"));
         assert!(!shows("Always on Top"));
-        out.shapes.iter().find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == "Pin Across Workspaces" => {
-                Some(t.visual_bounding_rect().center())
-            }
-            _ => None,
-        })
-    };
-    let key = |key| Event::Key {
-        key,
-        pressed: true,
-        repeat: false,
-        modifiers: Default::default(),
-        physical_key: None,
+        assert!(!shows("Pin Across Workspaces"));
+        if !shows("Options") {
+            return None;
+        }
+        frame(v, vec![key(Key::ArrowUp), key(Key::ArrowRight)]);
+        let sub = frame(v, vec![]);
+        let bounds = |label| {
+            sub.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    assert!(!t.galley.elided, "{label}");
+                    assert!(t.galley.rows.len() <= 2, "{label} split mid-word");
+                    let rect = t.visual_bounding_rect();
+                    assert!(
+                        s.clip_rect.contains_rect(rect),
+                        "{label} clipped {rect:?} in {:?}",
+                        s.clip_rect
+                    );
+                    Some(rect)
+                }
+                _ => None,
+            })
+        };
+        let name = bounds("Pin Across Workspaces").unwrap();
+        let hint = bounds("Shift+T").unwrap();
+        assert!(!name.intersects(hint));
+        assert!(bounds("Remember Recent Images").is_none());
+        Some(name.center())
     };
     assert!(menu(&mut viewer).is_none());
     frame(&mut viewer, vec![key(Key::Escape)]);
@@ -344,7 +369,7 @@ fn gallery_menu_only_dispatches_a_confirmed_hyprland_action() {
     wait_for(|| server.viewer.pin().is_some());
     viewer.tiling = server.viewer;
     assert!(menu(&mut viewer).is_some());
-    let out = frame(&mut viewer, vec![key(Key::ArrowUp), key(Key::Enter)]);
+    let out = frame(&mut viewer, vec![key(Key::Enter)]);
     assert!(
         !out.viewport_output[&ViewportId::ROOT]
             .commands
@@ -389,7 +414,35 @@ fn gallery_menu_only_dispatches_a_confirmed_hyprland_action() {
             || !out.shapes.iter().any(|s| matches!(&s.shape,
         egui::Shape::Text(t) if t.galley.text() == "Pin Across Workspaces"))
     );
-    let _preflight = client_query(&server.commands);
+    let on = format!("[{}]", CLIENT.replace("pinned\":false", "pinned\":true"));
+    reply(&server.commands, &on);
+    respond(
+        &server.commands,
+        r#"/dispatch hl.dsp.window.pin({window="stableid:180000af",action="disable"})"#,
+        "ok",
+    );
+    reply(&server.commands, &format!("[{CLIENT}]"));
+    wait_for(|| viewer.tiling.pin().is_some_and(|p| !p.checked));
+
+    // The shortcut uses the same explicit target, preflight and confirmation.
+    frame(
+        &mut viewer,
+        vec![Event::Key {
+            key: Key::T,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::SHIFT,
+            physical_key: None,
+        }],
+    );
+    reply(&server.commands, &format!("[{CLIENT}]"));
+    respond(
+        &server.commands,
+        r#"/dispatch hl.dsp.window.pin({window="stableid:180000af",action="enable"})"#,
+        "ok",
+    );
+    reply(&server.commands, &on);
+    wait_for(|| viewer.tiling.pin().is_some_and(|p| p.checked));
 }
 
 #[test]
@@ -450,6 +503,7 @@ fn fullscreen_rechecks_leave_the_open_menu_in_place_and_cancel_stale_pin_input()
             .map(|pressed| button(pos, PointerButton::Secondary, pressed))
             .to_vec(),
     );
+    frame(&mut viewer, vec![key(Key::ArrowRight)]);
     let opened = frame(&mut viewer, vec![]);
     let pin = label(&opened, "Pin Across Workspaces");
     let close = label(&opened, "Close");
@@ -478,7 +532,12 @@ fn fullscreen_rechecks_leave_the_open_menu_in_place_and_cancel_stale_pin_input()
     server.events.write_all(b"fullscreen>>0\n").unwrap();
     let _pending = client_query(&server.commands);
     frame(&mut viewer, vec![key(Key::Enter)]);
-    let out = frame(&mut viewer, vec![key(Key::ArrowDown), key(Key::Enter)]);
+    assert_eq!(
+        label(&frame(&mut viewer, vec![]), "Pin Across Workspaces"),
+        pin
+    );
+    frame(&mut viewer, vec![key(Key::ArrowLeft)]);
+    let out = frame(&mut viewer, vec![key(Key::ArrowUp), key(Key::Enter)]);
     assert!(
         out.viewport_output[&ViewportId::ROOT]
             .commands

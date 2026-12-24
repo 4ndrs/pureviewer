@@ -428,6 +428,7 @@ applied before sizing and fitting.
 | `1` | Center at actual size, one physical display pixel per image pixel |
 | `r` or Shift+R | Rotate 90° clockwise or counterclockwise, respectively |
 | `f` | Toggle fullscreen |
+| Shift+T | [Keep a reference visible](#keep-a-reference-visible) where supported |
 | F5 | Refresh shallow folders from the gallery or image view |
 | Ctrl+F5 (Linux), Command+Shift+R (macOS) | Hard Refresh in either view |
 | Escape | Dismiss the topmost submenu, menu, editor or dialog, leave fullscreen, or return to the gallery, in that order |
@@ -570,9 +571,10 @@ color stays available when switching modes.
 
 ## Keep a reference visible
 
-Right-click the image or gallery and select the checkbox for this window.
-Select it again to turn it off, even after changing folders or opening a
-broken image. PureViewer does not save this choice.
+Right-click the image or gallery, open **Options** and select the checkbox
+for this window. You can also press **Shift+T** while the window has focus.
+Use either control again to turn it off, even after changing folders or
+opening a broken image. PureViewer does not save this choice.
 
 - **Always on Top** on macOS keeps a window above ordinary windows on its
   Space. Each new window starts with this off. Entering fullscreen clears

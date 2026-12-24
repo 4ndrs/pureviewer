@@ -12,7 +12,6 @@ enum Submenu {
 #[derive(Clone, Copy)]
 enum Entry {
     Run(Action),
-    Pin,
     Open(Submenu),
 }
 use crate::rotation::Turn;
@@ -48,7 +47,7 @@ pub enum Action {
     Fit,
     Actual,
     Fullscreen,
-    TogglePin(Pin),
+    TogglePin,
     SetBackground(Background),
     CustomColor,
     ToggleFileInfo,
@@ -116,6 +115,20 @@ pub fn shortcut(ctx: &Context, shortcut: Key) -> bool {
     modified_shortcut(ctx, shortcut, egui::Modifiers::NONE)
 }
 
+pub fn pin_shortcut(ctx: &Context) -> bool {
+    shortcuts_allowed(ctx)
+        && ctx.input(|i| {
+            i.focused
+                && i.viewport().focused != Some(false)
+                && !i.events.contains(&egui::Event::WindowFocused(false))
+                && i.events.iter().any(|e| {
+                    matches!(e, egui::Event::Key {
+                        key: Key::T, pressed: true, repeat: false, modifiers, ..
+                    } if *modifiers == egui::Modifiers::SHIFT)
+                })
+        })
+}
+
 pub fn hard_refresh(ctx: &Context) -> bool {
     #[cfg(target_os = "macos")]
     let chord = (Key::R, egui::Modifiers::MAC_CMD | egui::Modifiers::SHIFT);
@@ -124,10 +137,14 @@ pub fn hard_refresh(ctx: &Context) -> bool {
     modified_shortcut(ctx, chord.0, chord.1)
 }
 
-fn modified_shortcut(ctx: &Context, shortcut: Key, required: egui::Modifiers) -> bool {
+fn shortcuts_allowed(ctx: &Context) -> bool {
     !ctx.egui_wants_keyboard_input()
         && !egui::Popup::is_any_open(ctx)
         && ctx.memory(|m| m.top_modal_layer().is_none())
+}
+
+fn modified_shortcut(ctx: &Context, shortcut: Key, required: egui::Modifiers) -> bool {
+    shortcuts_allowed(ctx)
         && ctx.input(|i| {
             i.events.iter().any(|e| {
                 matches!(e, egui::Event::Key {
@@ -270,6 +287,13 @@ impl Menu {
             Mode::Empty => &items[9..],
         };
 
+        let pin_only =
+            matches!(mode, Mode::Collection(..)) || matches!(mode, Mode::Empty) && can_refresh;
+        if self.position.is_none() || secondary_press(ctx).is_some() {
+            // Reserve the same rows throughout an open menu, including
+            // while the compositor rechecks the viewer's eligibility.
+            self.pin_row = self.pin.is_some();
+        }
         let options = [
             (
                 Action::ToggleFileInfo,
@@ -282,8 +306,26 @@ impl Menu {
                 Some(history_enabled),
             ),
             (Action::ClearHistory, "Clear Recent Images", None),
+            (
+                Action::TogglePin,
+                if cfg!(target_os = "macos") {
+                    "Always on Top"
+                } else {
+                    "Pin Across Workspaces"
+                },
+                self.pin.map(|pin| pin.checked),
+            ),
         ];
-        let options = if empty { &options[1..] } else { &options[..] };
+        let pin_index = options.len() - 1;
+        let first = if pin_only {
+            pin_index
+        } else {
+            usize::from(empty)
+        };
+        let options = &options[first..pin_index + usize::from(self.pin_row)];
+        if options.is_empty() && self.submenu == Some(Submenu::Options) {
+            self.submenu = None;
+        }
         let backgrounds = [
             (
                 Action::SetBackground(Background::Black),
@@ -335,9 +377,6 @@ impl Menu {
             if !ctx.input(|i| i.focused) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
             }
-            // Keep the row positions and keyboard selection stable while
-            // the compositor rechecks the viewer's eligibility.
-            self.pin_row = self.pin.is_some();
             self.position = Some(pos);
             self.selected = 0;
             self.submenu = None;
@@ -362,17 +401,8 @@ impl Menu {
             }
             _ => {}
         }
-        if self.pin_row {
-            let at = items
-                .iter()
-                .position(|row| matches!(row.0, Entry::Run(Action::Close)))
-                .unwrap_or(items.len());
-            let label = if cfg!(target_os = "macos") {
-                "Always on Top"
-            } else {
-                "Pin Across Workspaces"
-            };
-            items.insert(at, (Entry::Pin, label, "", true));
+        if pin_only && self.pin_row {
+            items.push((Entry::Open(Submenu::Options), "Options", "▶", true));
         }
         self.selected = self.selected.min(items.len() - 1);
 
@@ -419,9 +449,6 @@ impl Menu {
                                     self.submenu = Some(submenu);
                                     self.option_selected = 0;
                                 }
-                                Entry::Pin if *key == Key::Enter => {
-                                    action = self.pin.map(Action::TogglePin)
-                                }
                                 Entry::Run(command) if *key == Key::Enter => action = Some(command),
                                 _ => continue,
                             }
@@ -438,7 +465,8 @@ impl Menu {
         });
         let size = (ctx.content_rect().size() - egui::Vec2::splat(16.)).max(egui::Vec2::splat(1.));
         let mut anchor = None;
-        let area = egui::Area::new(egui::Id::unique("viewer menu"))
+        let viewport = ctx.viewport_id();
+        let area = egui::Area::new(egui::Id::unique(("viewer menu", viewport)))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .show(ctx, |ui| {
@@ -457,18 +485,14 @@ impl Menu {
                                 }
                                 let selected = n == self.selected;
                                 let size = egui::vec2(ui.available_width(), 22.);
-                                let response = if let Entry::Pin = item {
-                                    checkbox(ui, label, self.pin.map(|pin| pin.checked), selected)
+                                let button = if shortcut.is_empty() {
+                                    egui::Button::new(label).wrap()
+                                } else if ui.available_width() < 130. {
+                                    egui::Button::new(format!("{label} ({shortcut})")).wrap()
                                 } else {
-                                    let button = if shortcut.is_empty() {
-                                        egui::Button::new(label).wrap()
-                                    } else if ui.available_width() < 130. {
-                                        egui::Button::new(format!("{label} ({shortcut})")).wrap()
-                                    } else {
-                                        egui::Button::new(label).shortcut_text(shortcut)
-                                    };
-                                    ui.add(button.selected(selected).min_size(size))
+                                    egui::Button::new(label).shortcut_text(shortcut)
                                 };
+                                let response = ui.add(button.selected(selected).min_size(size));
                                 if response.hovered()
                                     && self.submenu.is_none()
                                     && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO)
@@ -486,7 +510,6 @@ impl Menu {
                                                 (self.submenu != Some(submenu)).then_some(submenu);
                                             self.option_selected = 0;
                                         }
-                                        Entry::Pin => action = self.pin.map(Action::TogglePin),
                                         Entry::Run(command) => action = Some(command),
                                     }
                                 }
@@ -508,13 +531,18 @@ impl Menu {
             let right = ctx.content_rect().right() - parent.right();
             let left = parent.left() - ctx.content_rect().left();
             // Wrap on the roomier side before allowing overlap in tiny windows.
-            let width = size.x.min((right.max(left) - 16.).clamp(130., 172.));
+            let max_width = if kind == Submenu::Options && self.pin_row {
+                225.
+            } else {
+                172.
+            };
+            let width = size.x.min((right.max(left) - 16.).clamp(130., max_width));
             let popup_left = if right >= width + 16. || right >= left {
                 parent.right()
             } else {
                 parent.left() - width - 16.
             };
-            let submenu = egui::Area::new(egui::Id::unique(("viewer submenu", kind)))
+            let submenu = egui::Area::new(egui::Id::unique(("viewer submenu", viewport, kind)))
                 .order(egui::Order::Foreground)
                 .fixed_pos(egui::pos2(popup_left, anchor.top()))
                 .show(ctx, |ui| {
@@ -558,7 +586,7 @@ impl Menu {
                         && submenu_rect.is_none_or(|rect| !rect.contains(p))
                 })
         });
-        if dismiss {
+        if dismiss || (action == Some(Action::TogglePin) && self.pin.is_none()) {
             action = None;
         }
         if dismiss || action.is_some() {
@@ -570,7 +598,13 @@ impl Menu {
     }
 }
 
-fn checkbox(ui: &mut egui::Ui, label: &str, state: Option<bool>, selected: bool) -> egui::Response {
+fn checkbox(
+    ui: &mut egui::Ui,
+    label: &str,
+    state: Option<bool>,
+    selected: bool,
+    pin: bool,
+) -> egui::Response {
     ui.scope(|ui| {
         let mut checked = state.unwrap_or(false);
         if state.is_none() {
@@ -579,10 +613,18 @@ fn checkbox(ui: &mut egui::Ui, label: &str, state: Option<bool>, selected: bool)
         if selected {
             ui.visuals_mut().widgets.inactive.bg_fill = ui.visuals().selection.bg_fill;
         }
+        let mut atoms = egui::Atoms::new(label);
+        let compact = pin && ui.available_width() < 160.;
+        if !compact {
+            atoms.push_right(egui::Atom::grow());
+        }
+        if pin {
+            let hint = egui::RichText::new("Shift+T").weak();
+            atoms.push_right(if compact { hint.small() } else { hint });
+        }
         ui.add_sized(
             [ui.available_width(), 22.],
-            egui::Checkbox::new(&mut checked, (label, egui::Atom::grow()))
-                .indeterminate(state.is_none()),
+            egui::Checkbox::new(&mut checked, atoms).indeterminate(state.is_none()),
         )
     })
     .inner
@@ -597,8 +639,8 @@ fn choice_row(
     selected: bool,
     custom: [u8; 3],
 ) -> egui::Response {
-    if kind == Submenu::Options && check.is_some() {
-        return checkbox(ui, label, check, selected);
+    if kind == Submenu::Options && choice != Action::ClearHistory {
+        return checkbox(ui, label, check, selected, choice == Action::TogglePin);
     }
     let row = [ui.available_width(), 22.];
     ui.scope(|ui| {
