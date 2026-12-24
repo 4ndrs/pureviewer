@@ -11,7 +11,7 @@ body { margin:0; color-scheme:dark; background:#000; color:#ddd; font:14px/1.4 s
 #viewer { position:fixed; inset:0; overflow:hidden; background:#000 }
 #viewer::before { content:""; position:absolute; inset:-13%; background:url(../../assets/gallery-still.webp) 50% 47% / cover }
 #viewer.image::before { background-image:url(../../assets/Fit.webp) }
-#shade { position:fixed; inset:0; display:grid; place-items:center; padding:10px 10px 68px; background:#0009 }
+#shade { position:fixed; inset:0; display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr); place-items:center; padding:10px 10px 68px; background:#0009 }
 #panel,#menu { width:min(438px,100%); background:#202020; border:1px solid #494949; border-radius:11px; box-shadow:0 12px 45px #0009; overflow:hidden }
 #panel { max-height:calc(100dvh - 78px); display:flex; flex-direction:column; min-width:0 }
 header,footer,.row,.heading,summary { display:flex; align-items:center; justify-content:space-between; gap:8px }
@@ -47,8 +47,10 @@ select,.step { width:148px; max-width:100% }
 #state.on,.link { color:#93ceef }
 .link { font-size:13px; background:none; padding:3px 5px }
 .note { margin-top:7px; color:var(--dim); font-size:12px; flex-wrap:wrap }
-#panel.B { width:min(560px,100%) }
-.B main { display:grid; grid-template-columns:139px minmax(0,1fr) }
+#panel.B { width:min(560px,100%); height:min(510px,100%) }
+.B main { flex:1; min-height:0; overflow:clip; display:grid; grid-template:minmax(0,1fr) / 139px minmax(0,1fr) }
+.B [data-page] { min-height:0; overflow:auto; overscroll-behavior:contain }
+.B .heading { flex-wrap:wrap }
 aside { padding:10px; background:#191919; display:flex; flex-direction:column; gap:4px }
 aside button { text-align:left; background:none }
 .strip { display:flex; gap:5px; justify-content:center; padding:4px 0 10px }
@@ -75,8 +77,8 @@ details:last-child { margin-bottom:6px }
 #switcher strong { min-width:150px; font-weight:600 }
 #switcher small { font-size:10px; font-weight:500; color:#696969; display:block; letter-spacing:.09em; text-transform:uppercase }
 #hint { bottom:68px; background:#181818; color:#fff; white-space:nowrap; padding:8px 15px }
-@media(max-width:510px) {
-  .B main { display:block }
+@media(max-width:510px), (max-height:270px) {
+  .B main { grid-template:auto minmax(0,1fr) / minmax(0,1fr) }
   aside { flex-direction:row; flex-wrap:wrap; padding:6px }
   aside button { text-align:center; flex:1 0 70px; padding-inline:4px; font-size:13px }
 }
@@ -117,8 +119,8 @@ const viewer = $('#viewer'), panel = $('#panel'), shade = $('#shade'), menu = $(
 const variants = { A:'One page', B:'Categories', C:'Quick find' };
 let variant = new URLSearchParams(location.hash.slice(1)).get('variant')
   ?? new URL(location).searchParams.get('variant');
-if (!Object.hasOwn(variants,variant)) variant='A';
-let saved = { forward:0, backward:0, budget:512, size:'256', spacing:'Compact', sort:'Original order' };
+if (!Object.hasOwn(variants,variant)) variant='B';
+let saved = { forward:0, backward:0, budget:512, size:'256', spacing:'4', sort:'Original order' };
 let draft = {...saved};
 const fields = {
   forward:'Forward', backward:'Backward', budget:'Image memory (MiB)',
@@ -132,7 +134,7 @@ function stepper(key) {
 }
 function choice(key,values) {
   return `<label class="row">${fields[key]}<select id="${key}">${values.map(value =>
-    `<option value="${value}" ${draft[key]===value?'selected':''}>${value}${key==='size'?' pt':''}</option>`).join('')}</select></label>`;
+    `<option value="${value}" ${draft[key]===value?'selected':''}>${value}${key==='size'||key==='spacing'?' pt':''}</option>`).join('')}</select></label>`;
 }
 const statusText = '<output id="state" aria-live="polite"></output>';
 function nearby(title=true, diagram=false) {
@@ -140,21 +142,21 @@ function nearby(title=true, diagram=false) {
     <p>Open the next and previous images faster in folders and selections. Loading ahead uses memory and can increase traffic on network drives.</p>
     ${diagram?'<div class="strip" aria-hidden="true">'+Array.from({length:7},(_,i)=>`<i style="--x:${6.6+i*14.45}%"></i>`).join('')+'</div>':''}
     ${stepper('forward')}${stepper('backward')}
-    <div class="row note"><span>0 in both directions turns it off.</span><button class="link" id="reset">Reset to 0</button></div>
+    <div class="row note"><span>Two zeros turn it off. Applies on Save.</span><button class="link" id="reset">Reset to 0</button></div>
   </section>`;
 }
 function memory() {
-  return `<section>${stepper('budget')}<p class="note">Windows share this budget. Fewer images may fit.</p></section>`;
+  return `<section>${stepper('budget')}<p class="note">Windows share this budget. Fewer images may fit. Only budget changes require a restart.</p></section>`;
 }
 function gallery(title=true) {
   return `<section>${title?'<h2>Gallery</h2>':''}
     ${choice('size',['128','192','256','320','384','512'])}
-    ${choice('spacing',['Compact','Comfortable','Spacious'])}
-    <div class="note" id="gap"></div></section>`;
+    ${choice('spacing',['4','8','16'])}
+    <div class="note">Applies on Save. Spacing is a preview.</div></section>`;
 }
 function folders() {
   return `<section>${choice('sort',['Original order','Name','Newest first','Oldest first','Shuffle'])}
-    <div class="note">Applies when you open one folder.</div></section>`;
+    <div class="note">Applies the next time you open a single folder.</div></section>`;
 }
 function VariantA() {
   return nearby()+memory()+gallery()+folders();
@@ -174,7 +176,7 @@ function VariantC() {
     <section id="empty" hidden>No matching settings</section>`;
 }
 function update() {
-  const {forward,backward,spacing}=draft;
+  const {forward,backward}=draft;
   const valid = !panel.querySelector(':invalid');
   $('#state').textContent = [forward,backward].includes(null) ? 'Check counts' :
     (forward || backward) ? `${forward} ahead · ${backward} behind` : 'Off (default)';
@@ -186,9 +188,8 @@ function update() {
     el.previousElementSibling.disabled = Number(el.value)<=Number(el.min);
     el.nextElementSibling.disabled = Number(el.value)>=Number(el.max);
   });
-  $('#gap').textContent = 'Proposed spacing · '+({Compact:4,Comfortable:8,Spacious:16})[spacing]+' pt between thumbnails';
   $('#save').disabled = !valid || Object.keys(saved).every(key=>draft[key]===saved[key]);
-  $('#feedback').textContent = valid?'Takes effect after restart':'Check highlighted values';
+  $('#feedback').textContent = !valid?'Check highlighted values':draft.budget!==saved.budget?'Restart for memory changes':'';
 }
 function show() {
   menu.hidden=true;
@@ -237,7 +238,7 @@ panel.onclick=e=>{
   } else if (el.dataset.tab) {
     panel.querySelectorAll('[data-tab]').forEach(button=>button.setAttribute('aria-pressed',button===el));
     panel.querySelectorAll('[data-page]').forEach((page,i)=>page.hidden=i!==Number(el.dataset.tab));
-    $('main').scrollTop=0;
+    panel.querySelector('[data-page]:not([hidden])').scrollTop=0;
   } else if(el.id==='close'||el.id==='cancel'||el.id==='save') dismiss(el.id==='save');
 };
 shade.onclick=e=>{ if(e.target===shade && $('#save').disabled && !panel.querySelector(':invalid')) dismiss(); };
