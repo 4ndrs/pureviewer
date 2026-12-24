@@ -606,6 +606,15 @@ fn gallery_search_uses_exact_modifiers_and_accepts_a_shifted_slash() {
     frame(
         &ctx,
         &mut v,
+        vec![modified(
+            Key::F,
+            egui::Modifiers::COMMAND | egui::Modifiers::MAC_CMD | egui::Modifiers::CTRL,
+        )],
+    );
+    assert!(!ctx.egui_wants_keyboard_input());
+    frame(
+        &ctx,
+        &mut v,
         vec![
             modified(Key::Slash, egui::Modifiers::SHIFT),
             Event::Text("/".into()),
@@ -732,4 +741,70 @@ fn gallery_search_moves_one_actual_match_after_a_reorder() {
         assert!(Instant::now() < deadline);
     }
     assert_eq!(v.session.unwrap().unwrap().index(), 79_998);
+}
+
+#[test]
+fn gallery_search_cancels_deferred_navigation_when_switching_views() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        (0..205_000).map(|_| PathBuf::from("a.jpg")),
+    )));
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text(".jpg".into())]);
+    let deadline = Instant::now() + std::time::Duration::from_secs(8);
+    while v.session.as_ref().unwrap().as_ref().unwrap().searching() {
+        frame(&ctx, &mut v, vec![]);
+        assert!(Instant::now() < deadline);
+    }
+    frame(&ctx, &mut v, vec![press(Key::Enter)]);
+    v.session
+        .as_mut()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .request_sort(Sort::Name);
+    while v
+        .session
+        .as_ref()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .pending_since()
+        .is_some()
+    {
+        frame(&ctx, &mut v, vec![]);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    frame(&ctx, &mut v, vec![press(Key::ArrowLeft)]);
+    frame(&ctx, &mut v, vec![press(Key::G)]);
+    assert!(v.gallery.visible);
+    while v.session.as_ref().unwrap().as_ref().unwrap().searching() {
+        frame(&ctx, &mut v, vec![]);
+        assert!(Instant::now() < deadline);
+    }
+    frame(&ctx, &mut v, vec![press(Key::ArrowRight)]);
+    frame(&ctx, &mut v, vec![press(Key::Enter)]);
+    frame(&ctx, &mut v, vec![]);
+    assert!(!v.gallery.visible);
+    assert_eq!(v.session.unwrap().unwrap().index(), 1);
+}
+
+#[test]
+fn gallery_search_opening_does_not_retarget_a_queued_press() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    frame(&ctx, &mut v, vec![press(Key::G)]);
+    let click = |pressed| Event::PointerButton {
+        pos: egui::pos2(50., 275.),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    frame(&ctx, &mut v, vec![click(true), press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![click(false)]);
+    assert!(v.gallery.visible);
+    assert!(ctx.egui_wants_keyboard_input());
 }

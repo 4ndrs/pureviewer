@@ -145,6 +145,12 @@ impl Session {
             by_source: Vec::new(),
         });
     }
+    pub fn cancel_pending_step(&mut self) {
+        if let Some(search) = &mut self.search {
+            search.pending_step = None;
+        }
+    }
+
     pub fn searching(&self) -> bool {
         self.search
             .as_ref()

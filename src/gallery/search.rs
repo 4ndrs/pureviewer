@@ -16,6 +16,7 @@ pub(super) struct Bar {
     session: Option<u64>,
     filter: Filter,
     focused: bool,
+    opening_press: bool,
     dirty: bool,
     pub(super) activate: Option<Occurrence>,
     pub(super) pending_move: Option<Event>,
@@ -95,7 +96,7 @@ impl Bar {
 fn take_press(input: &mut egui::InputState, required: egui::Modifiers, desired: Key) -> bool {
     let Some(at) = input.events.iter().position(|event| {
         matches!(event, Event::Key{key,modifiers,pressed:true,repeat:false,..}
-            if *key==desired && modifiers.matches_exact(required))
+            if *key == desired && modifiers.matches_exact(required) && !(modifiers.mac_cmd && modifiers.ctrl))
     }) else {
         return false;
     };
@@ -172,6 +173,23 @@ impl Gallery {
                 slash
             });
         if open {
+            if self.search.is_none() {
+                // The new bar moves the grid below the point of a queued press.
+                self.pressed_cell = None;
+                self.scrollbar.grab = None;
+                ctx.input_mut(|input| {
+                    input.events.retain(|event| {
+                        !matches!(
+                            event,
+                            Event::PointerButton {
+                                button: egui::PointerButton::Primary,
+                                pressed: true,
+                                ..
+                            }
+                        )
+                    })
+                });
+            }
             self.search.get_or_insert_with(|| Bar {
                 previous: session.as_deref().filter(|s| s.len() > 0).map(|session| {
                     Place::Initial {
@@ -184,6 +202,7 @@ impl Gallery {
                 session: session.as_ref().map(|s| s.session_id),
                 filter: Default::default(),
                 focused: false,
+                opening_press: ctx.input(|i| i.pointer.primary_down()),
                 dirty: false,
                 activate: None,
                 pending_move: None,
@@ -275,9 +294,15 @@ impl Gallery {
                         }
                     });
             });
-        if open {
+        // egui also processes the release as an outside click. It still
+        // belongs to the grid that was visible before the shortcut.
+        let released = bar.opening_press && ctx.input(|i| !i.pointer.primary_down());
+        if open || released {
             ctx.memory_mut(|m| m.request_focus(field));
             bar.focused = true;
+            if released {
+                bar.opening_press = false;
+            }
         }
         if popup || egui::Popup::is_any_open(ctx) {
             consume_dialog_input(ctx);

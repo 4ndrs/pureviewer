@@ -316,6 +316,9 @@ impl Gallery {
     }
 
     pub fn close(&mut self, ctx: &egui::Context) {
+        if let Some(bar) = &mut self.search {
+            bar.pending_move = None;
+        }
         self.arrival_progress_at = None;
         self.follow_top = true;
         self.anchor = None;
@@ -840,6 +843,9 @@ impl Gallery {
         receiving: bool,
         menu_active: bool,
     ) {
+        // An image-view step queued during reordering belongs to that
+        // view only, including when a removal returned us to the gallery.
+        session.cancel_pending_step();
         let old_offset = self.offset;
         self.resize(ctx);
         let window = self.grid_rect(ctx);
