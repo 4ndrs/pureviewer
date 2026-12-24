@@ -1405,7 +1405,19 @@ fn clicking_abbreviated_missing_path_copies_without_dragging() {
             .commands
             .contains(&ViewportCommand::StartDrag)
     );
+    let notices = |output: &egui::FullOutput| {
+        output
+            .shapes
+            .iter()
+            .filter(
+                |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Path copied"),
+            )
+            .count()
+    };
+    assert_eq!(notices(&dismissed), 0);
+    assert_eq!(notices(&press), 0);
     let release = frame(vec![click(false)]);
+    assert_eq!(notices(&frame(vec![])), 1);
     assert!(release.platform_output.commands.iter().any(
         |c| matches!(c,egui::OutputCommand::CopyText(text) if text == path.to_str().unwrap())
     ));

@@ -445,7 +445,9 @@ absolute path, pixel dimensions, file size, and format when available.
 It stays at the same window corner when you zoom, pan, rotate, or go
 fullscreen. Click the path to copy its complete text, including when
 a narrow window abbreviates the directories. Hover to see the full path.
-Clipboard copy requires a UTF-8 path.
+**Path copied** appears briefly at the top of the window, including when
+you copy from the path-only panel on an error placeholder. Clipboard
+copy requires a UTF-8 path.
 
 ![File Info at the lower left showing the path, dimensions, size and PNG format](../assets/File-info.webp)
 

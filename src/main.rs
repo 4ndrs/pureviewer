@@ -430,6 +430,12 @@ impl Viewer {
         #[cfg(not(target_os = "macos"))]
         let live_resize = None;
         self.draw_with_window(ui, frame, layout, live_resize);
+        // Let a path click supersede even an image result ready in this frame.
+        self.copy.poll(
+            ui.ctx(),
+            self.session.as_ref().ok().and_then(Option::as_ref),
+            self.gallery.visible,
+        );
     }
 
     fn draw_with_window(
@@ -489,6 +495,7 @@ impl Viewer {
         // Command-W belongs to the window even when a popover consumes keys.
         #[cfg(target_os = "macos")]
         if ctx.input(|i| i.events.iter().any(window::command_w)) {
+            self.copy.cancel();
             self.recent.close_window(ctx);
             return;
         }
@@ -757,11 +764,6 @@ impl Viewer {
             self.copy.cancel();
             self.gallery.hold_all_cells();
         }
-        self.copy.poll(
-            ctx,
-            self.session.as_ref().ok().and_then(Option::as_ref),
-            self.gallery.visible,
-        );
 
         let refresh_failed = self.opening.refresh_failed();
         let refresh =
@@ -890,7 +892,12 @@ impl Viewer {
             {
                 available.set_bottom(
                     self.file_info_hud
-                        .show_error(ctx, path, menu_was_open || self.menu.is_open())
+                        .show_error(
+                            ctx,
+                            path,
+                            menu_was_open || self.menu.is_open(),
+                            &mut self.copy,
+                        )
                         .top(),
                 );
             }
@@ -988,8 +995,12 @@ impl Viewer {
         if self.show_file_info
             && let Some(info) = self.loader.file_info()
         {
-            self.file_info_hud
-                .show(ctx, &info, menu_was_open || self.menu.is_open());
+            self.file_info_hud.show(
+                ctx,
+                &info,
+                menu_was_open || self.menu.is_open(),
+                &mut self.copy,
+            );
         }
         let rotation = session.rotation();
         let target = ctx.input(|input| {
