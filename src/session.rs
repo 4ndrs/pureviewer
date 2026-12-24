@@ -534,6 +534,16 @@ fn replace_from_drop(
 
 impl Session {
     #[cfg(test)]
+    pub fn synthetic_paths(paths: impl Iterator<Item = PathBuf>) -> Self {
+        SelectionEntries {
+            items: paths.map(|path| (path, None)).collect(),
+            ..Default::default()
+        }
+        .into_session()
+        .unwrap()
+    }
+
+    #[cfg(test)]
     pub fn open(path: PathBuf) -> Result<Self, LoadError> {
         OpenPaths::new(path, Vec::new(), Depth::Shallow).open(&AtomicBool::new(false))
     }
@@ -1034,7 +1044,8 @@ impl Session {
         {
             return false;
         }
-        let mut changed = false;
+        let pending = self.search.as_mut().and_then(|s| s.pending_step.take());
+        let mut changed = pending.is_some_and(|key| self.navigate(key));
         ctx.input(|input| {
             for event in &input.events {
                 if let egui::Event::Key {
@@ -1052,6 +1063,15 @@ impl Session {
         changed
     }
     fn navigate(&mut self, key: Key) -> bool {
+        // A selected occurrence beyond the scanned prefix has provisional
+        // neighbors. Keep the latest request until its true neighbors are known.
+        if matches!(key, Key::ArrowRight | Key::ArrowLeft | Key::Enter) && self.reordering_matches()
+        {
+            if let Some(search) = &mut self.search {
+                search.pending_step = Some(key);
+            }
+            return false;
+        }
         let matches = self.matches();
         let Some([next, previous]) = matches.adjacent(self.index) else {
             return false;
@@ -2433,6 +2453,26 @@ mod sort_tests {
 #[cfg(test)]
 mod search_tests {
     use super::*;
+    use crate::test_ui::TestContext;
+
+    fn navigate(session: &mut Session, key: Option<Key>) -> bool {
+        let input = egui::RawInput {
+            events: key
+                .map(|key| egui::Event::Key {
+                    key,
+                    modifiers: Default::default(),
+                    pressed: true,
+                    repeat: false,
+                    physical_key: None,
+                })
+                .into_iter()
+                .collect(),
+            ..Default::default()
+        };
+        let mut changed = false;
+        egui::Context::default().test_pass(input, |ctx| changed = session.handle_navigation(ctx));
+        changed
+    }
     #[test]
     fn search_keeps_duplicates_in_published_order() {
         let mut session = SelectionEntries {
@@ -2592,11 +2632,11 @@ mod search_tests {
         while session.searching() {
             session.advance_search();
         }
-        assert!(session.navigate(Key::ArrowRight));
+        assert!(navigate(&mut session, Some(Key::ArrowRight)));
         assert_eq!(session.current_occurrence(), b);
-        assert!(session.navigate(Key::ArrowRight));
+        assert!(navigate(&mut session, Some(Key::ArrowRight)));
         assert_eq!(session.current_occurrence(), d);
-        assert!(session.navigate(Key::ArrowLeft));
+        assert!(navigate(&mut session, Some(Key::ArrowLeft)));
         session
             .rename(Path::new("root/b.png"), Path::new("root/b.jpg"))
             .unwrap();
@@ -2608,9 +2648,9 @@ mod search_tests {
             session.neighbors(1, 1),
             [PathBuf::from("root/d.png"), PathBuf::from("root/a.png")]
         );
-        assert!(session.navigate(Key::ArrowRight));
+        assert!(navigate(&mut session, Some(Key::ArrowRight)));
         assert_eq!(session.current_occurrence(), d);
-        assert!(session.navigate(Key::Enter));
+        assert!(navigate(&mut session, Some(Key::Enter)));
         assert_eq!(session.current(), Path::new("root/a.png"));
         session.set_filter(Filter {
             text: "none".into(),
@@ -2619,7 +2659,7 @@ mod search_tests {
         while session.searching() {
             session.advance_search();
         }
-        assert!(!session.navigate(Key::ArrowRight));
+        assert!(!navigate(&mut session, Some(Key::ArrowRight)));
         assert!(session.neighbors(1, 1).is_empty());
     }
 
@@ -2650,10 +2690,13 @@ mod search_tests {
         assert_eq!(session.current_occurrence(), last);
         let matches = session.matches();
         assert_eq!(matches.position(session.index()), Some(matches.len() - 1));
+        navigate(&mut session, Some(Key::ArrowLeft));
         while session.searching() {
             session.advance_search();
+            navigate(&mut session, None);
         }
         assert_eq!(session.matches().len(), 79_999);
-        assert_eq!(session.matches().position(session.index()), Some(79_998));
+        assert_eq!(session.current(), Path::new("root/79998.jpg"));
+        assert_eq!(session.matches().position(session.index()), Some(79_997));
     }
 }

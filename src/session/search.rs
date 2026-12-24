@@ -71,6 +71,7 @@ pub(super) struct Search {
     positions: Vec<usize>,
     scanned: usize,
     reordering: bool,
+    pub(super) pending_step: Option<eframe::egui::Key>,
     // Source slots are stable through order publications, including repeated paths.
     pub(super) by_source: Vec<Option<bool>>,
 }
@@ -121,6 +122,10 @@ impl Session {
         }
     }
 
+    pub fn match_position_of(&self, occurrence: (u64, usize)) -> Option<usize> {
+        self.matches().position(self.position_of(occurrence)?)
+    }
+
     pub fn matches(&self) -> Matches<'_> {
         Matches {
             positions: self.search.as_ref().map(|s| s.positions.as_slice()),
@@ -136,6 +141,7 @@ impl Session {
             positions: Vec::new(),
             scanned: 0,
             reordering: false,
+            pending_step: None,
             by_source: Vec::new(),
         });
     }

@@ -1,11 +1,14 @@
 use super::*;
 use crate::session::{FileType, Filter};
 
-struct Place {
-    occurrence: Occurrence,
-    anchor: Option<Anchor>,
-    offset: f32,
-    follow_top: bool,
+enum Place {
+    Selected(Occurrence),
+    Initial {
+        occurrence: Occurrence,
+        anchor: Option<Anchor>,
+        offset: f32,
+        follow_top: bool,
+    },
 }
 
 pub(super) struct Bar {
@@ -14,7 +17,8 @@ pub(super) struct Bar {
     filter: Filter,
     focused: bool,
     dirty: bool,
-    activate: bool,
+    pub(super) activate: Option<Occurrence>,
+    pub(super) pending_move: Option<Event>,
 }
 
 const TYPES: [(FileType, &str); 9] = [
@@ -70,6 +74,7 @@ impl Bar {
         let response = ui.add(
             egui::TextEdit::singleline(&mut self.filter.text)
                 .id(field)
+                .return_key(None)
                 .desired_width(width.max(1.))
                 .hint_text(if self.filter.path {
                     "Search paths"
@@ -81,9 +86,39 @@ impl Bar {
         self.focused = response.has_focus();
     }
 
-    pub(super) fn moved(&mut self) {
-        self.previous = None;
+    pub(super) fn moved(&mut self, occurrence: Occurrence) {
+        self.previous = Some(Place::Selected(occurrence));
+        self.pending_move = None;
     }
+}
+
+fn take_press(input: &mut egui::InputState, required: egui::Modifiers, desired: Key) -> bool {
+    let Some(at) = input.events.iter().position(|event| {
+        matches!(event, Event::Key{key,modifiers,pressed:true,repeat:false,..}
+            if *key==desired && modifiers.matches_exact(required))
+    }) else {
+        return false;
+    };
+    input.events.remove(at);
+    true
+}
+
+fn consume_dialog_input(ctx: &egui::Context) {
+    ctx.input_mut(|i| {
+        i.events.retain(|e| {
+            matches!(
+                e,
+                Event::PointerMoved(_) | Event::PointerGone | Event::WindowFocused(_)
+            )
+        })
+    });
+}
+
+fn consume_typing(ctx: &egui::Context) {
+    ctx.input_mut(|i| {
+        i.events
+            .retain(|e| !matches!(e, Event::Key { .. } | Event::Text(_)))
+    });
 }
 
 impl Gallery {
@@ -119,13 +154,13 @@ impl Gallery {
         let open = !menu
             && !popup
             && ctx.input_mut(|input| {
-                if input.consume_key(egui::Modifiers::COMMAND, Key::F) {
+                if take_press(input, egui::Modifiers::COMMAND, Key::F) {
                     return true;
                 }
                 if editing {
                     return false;
                 }
-                let slash = input.consume_key(egui::Modifiers::NONE, Key::Slash);
+                let slash = take_press(input, egui::Modifiers::NONE, Key::Slash);
                 if let Some(i) = input
                     .events
                     .iter()
@@ -138,28 +173,29 @@ impl Gallery {
             });
         if open {
             self.search.get_or_insert_with(|| Bar {
-                previous: session
-                    .as_deref()
-                    .filter(|s| s.len() > 0)
-                    .map(|session| Place {
+                previous: session.as_deref().filter(|s| s.len() > 0).map(|session| {
+                    Place::Initial {
                         occurrence: session.current_occurrence(),
                         anchor: self.anchor,
                         offset: self.offset,
                         follow_top: self.follow_top,
-                    }),
+                    }
+                }),
                 session: session.as_ref().map(|s| s.session_id),
                 filter: Default::default(),
                 focused: false,
                 dirty: false,
-                activate: false,
+                activate: None,
+                pending_move: None,
             });
             ctx.memory_mut(|m| m.request_focus(field));
         }
         if !menu
             && !popup
             && self.search.is_some()
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Escape))
+            && ctx.input_mut(|i| take_press(i, egui::Modifiers::NONE, Key::Escape))
         {
+            consume_dialog_input(ctx);
             let previous = self.search.take().unwrap().previous;
             ctx.memory_mut(|m| m.surrender_focus(field));
             let Some(session) = session else {
@@ -169,16 +205,26 @@ impl Gallery {
             self.pressed_cell = None;
             self.scrollbar.grab = None;
             self.tiles.visible = 0..0;
-            if let Some(place) = previous
-                && let Some(index) = session.position_of(place.occurrence)
+            if let Some(Place::Initial {
+                occurrence,
+                follow_top,
+                anchor,
+                offset,
+            }) = previous
+                && let Some(index) = session.position_of(occurrence)
             {
                 session.select(index);
-                self.follow_top = place.follow_top;
-                self.anchor = place.anchor;
-                self.offset = place.offset;
+                self.follow_top = follow_top;
+                self.anchor = anchor;
+                self.offset = offset;
                 self.viewport = ctx.content_rect().size();
                 self.restore_anchor(session);
             } else {
+                if let Some(Place::Selected(occurrence)) = previous
+                    && let Some(index) = session.position_of(occurrence)
+                {
+                    session.select(index);
+                }
                 self.anchor = None;
                 self.follow_top = false;
                 self.reveal();
@@ -192,9 +238,16 @@ impl Gallery {
         );
         let Some(bar) = &mut self.search else { return };
         let down =
-            editing && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::ArrowDown));
-        bar.activate =
-            editing && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+            editing && ctx.input_mut(|i| take_press(i, egui::Modifiers::NONE, Key::ArrowDown));
+        // Preserve the occurrence that was highlighted when Enter arrived.
+        // Discovery and live updates run after editing, before the next paint.
+        let enter = editing && ctx.input_mut(|i| take_press(i, egui::Modifiers::NONE, Key::Enter));
+        bar.activate = session
+            .as_deref()
+            .filter(|s| {
+                enter && !self.was_empty && s.len() > 0 && s.matches().position(s.index()).is_some()
+            })
+            .map(Session::current_occurrence);
         let window = ctx.content_rect();
         let width = (window.width() - 32.).clamp(1., 600.);
         egui::Area::new(egui::Id::unique("gallery search"))
@@ -227,14 +280,7 @@ impl Gallery {
             bar.focused = true;
         }
         if popup || egui::Popup::is_any_open(ctx) {
-            ctx.input_mut(|i| {
-                i.events.retain(|e| {
-                    matches!(
-                        e,
-                        Event::PointerMoved(_) | Event::PointerGone | Event::WindowFocused(_)
-                    )
-                })
-            });
+            consume_dialog_input(ctx);
         } else {
             let top = self.grid_rect(ctx).top();
             ctx.input_mut(|i| {
@@ -245,35 +291,30 @@ impl Gallery {
         let Some(bar) = &mut self.search else {
             return;
         };
+        if bar.dirty {
+            bar.activate = None;
+        }
         if editing || open || bar.focused {
             if down {
                 ctx.memory_mut(|m| m.surrender_focus(field));
                 bar.focused = false;
             }
-            ctx.input_mut(|i| {
-                i.events
-                    .retain(|e| !matches!(e, Event::Key { .. } | Event::Text(_)))
-            });
+            consume_typing(ctx);
         }
     }
 
-    pub(super) fn navigated(&mut self, ctx: &egui::Context) {
+    pub fn navigated(&mut self, ctx: &egui::Context, session: &Session) {
         if let Some(bar) = &mut self.search {
-            bar.previous = None;
+            bar.moved(session.current_occurrence());
             bar.focused = false;
             ctx.memory_mut(|m| m.surrender_focus(egui::Id::unique("gallery filter")));
         }
     }
 
-    pub(super) fn take_activation(&mut self, ctx: &egui::Context) -> bool {
-        if let Some(bar) = &mut self.search
-            && std::mem::take(&mut bar.activate)
-        {
-            ctx.memory_mut(|m| m.surrender_focus(egui::Id::unique("gallery filter")));
-            bar.focused = false;
-            return true;
-        }
-        false
+    pub(super) fn take_activation(&mut self, session: &Session) -> bool {
+        self.search.as_mut().and_then(|bar| bar.activate.take())
+            == Some(session.current_occurrence())
+            && self.can_activate(session)
     }
 
     pub fn update_search(
@@ -301,6 +342,7 @@ impl Gallery {
         }
         let changed = std::mem::take(&mut bar.dirty);
         if changed {
+            bar.pending_move = None;
             session.set_filter(bar.filter.clone());
             self.anchor = None;
             self.offset = 0.;

@@ -196,7 +196,16 @@ impl Gallery {
         if self.visible && self.search.is_some() {
             let grid = self.grid_rect(ctx);
             let popup = egui::Popup::is_any_open(ctx);
-            ctx.input_mut(|input|input.events.retain(|e|!matches!(e,Event::PointerButton{button:egui::PointerButton::Secondary, pos,..} if popup || !grid.contains(*pos))));
+            ctx.input_mut(|input| {
+                input.events.retain(|event| match event {
+                    Event::PointerButton {
+                        button: egui::PointerButton::Secondary,
+                        pos,
+                        ..
+                    } => !popup && grid.contains(*pos),
+                    _ => true,
+                });
+            });
         }
         self.held_cells.clear();
         self.all_cells_held = false;
@@ -223,8 +232,15 @@ impl Gallery {
         self.open_current(ctx, session);
     }
 
+    pub fn can_activate(&self, session: &Session) -> bool {
+        session.matches().position(session.index()).is_some()
+            && session.matches().len() > 0
+            && !self.all_cells_held
+            && self.held_cells.get(&session.index()) != Some(&true)
+    }
+
     pub fn open_current(&mut self, ctx: &egui::Context, session: &Session) {
-        self.navigated(ctx);
+        self.navigated(ctx, session);
         self.tiles.poll(ctx);
         let occurrence = session.current_occurrence();
         if self.tiles.order == Some(session.order_id)
@@ -359,7 +375,8 @@ impl Gallery {
         // A ready update must not change the target between the last paint
         // and this frame's input, even for a press and release in one frame.
         self.visible
-            && (self.drag.active()
+            && (self.search.as_ref().is_some_and(|s| s.activate.is_some())
+                || self.drag.active()
                 || self.pressed_cell.is_some()
                 || self.scrollbar.grab.is_some()
                 || ctx.input(|i| {
@@ -529,9 +546,7 @@ impl Gallery {
 
     fn align_anchor(&mut self, session: &Session, grid: &Grid) {
         if let Some(anchor) = self.anchor
-            && let Some(index) = session
-                .position_of(anchor.occurrence)
-                .and_then(|i| session.matches().position(i))
+            && let Some(index) = session.match_position_of(anchor.occurrence)
         {
             // Keep the same occurrence across successive sub-row insertions.
             // Picking the new leftmost cell each time would slowly lose it.
@@ -564,8 +579,9 @@ impl Gallery {
             }
         }
         self.viewport = window.size();
+        let pending = self.search.as_mut().and_then(|bar| bar.pending_move.take());
         ctx.input(|i| {
-            for event in &i.events {
+            for event in pending.iter().chain(&i.events) {
                 if matches!(event, Event::MouseWheel { modifiers, .. } if !modifiers.command) {
                     reveal = false;
                 }
@@ -577,6 +593,22 @@ impl Gallery {
                 } = event
                     && modifiers.is_none()
                 {
+                    if session.reordering_matches()
+                        && matches!(
+                            key,
+                            Key::ArrowUp
+                                | Key::ArrowDown
+                                | Key::ArrowLeft
+                                | Key::ArrowRight
+                                | Key::PageUp
+                                | Key::PageDown
+                                | Key::End
+                        )
+                        && let Some(bar) = &mut self.search
+                    {
+                        bar.pending_move = Some(event.clone());
+                        continue;
+                    }
                     let index = session.matches().position(session.index()).unwrap();
                     let next = match key {
                         Key::Home => {
@@ -601,7 +633,7 @@ impl Gallery {
                         Key::ArrowRight => (index + 1).min(count - 1),
                         Key::ArrowUp => index.saturating_sub(columns),
                         Key::ArrowDown => (index + columns).min(count - 1),
-                        Key::Enter => {
+                        Key::Enter if self.can_activate(session) => {
                             self.visible = false;
                             break;
                         }
@@ -610,7 +642,7 @@ impl Gallery {
                     self.follow_top = *key == Key::Home;
                     session.select(session.matches().session_index(next));
                     if let Some(bar) = &mut self.search {
-                        bar.moved();
+                        bar.moved(session.current_occurrence());
                     }
                     reveal = true;
                 }
@@ -833,7 +865,7 @@ impl Gallery {
             session.select(session.matches().session_index(0));
         }
         let reveal = self.navigate(ctx, session, &grid);
-        if self.take_activation(ctx) {
+        if self.take_activation(session) {
             self.visible = false;
         }
         if !self.visible {
@@ -884,7 +916,13 @@ impl Gallery {
         }
         let visible = grid.rows(hits.len(), self.offset);
         if !self.follow_top && (reveal || self.anchor.is_none() || self.offset != aligned_offset) {
-            let index = if reveal && self.offset == before_pointer {
+            // At large offsets rounding can clamp an anchored row by a few
+            // pixels. That isn't a scroll and must not replace the selection
+            // with the first visible cell of an incomplete result set.
+            let keep_selected = self
+                .anchor
+                .is_some_and(|a| a.occurrence == session.current_occurrence());
+            let index = if (reveal || keep_selected) && self.offset == before_pointer {
                 selected
             } else {
                 visible.start
@@ -1285,10 +1323,7 @@ impl Tiles {
         }
         for job in &self.active {
             if !session
-                .and_then(|s| {
-                    s.position_of(job.occurrence)
-                        .and_then(|index| s.matches().position(index))
-                })
+                .and_then(|s| s.match_position_of(job.occurrence))
                 .is_some_and(|i| visible.contains(&i))
             {
                 job.cancelled.store(true, Ordering::Relaxed);
@@ -1313,10 +1348,7 @@ impl Tiles {
             .copied()
             .filter_map(|occurrence| {
                 let position = session
-                    .and_then(|s| {
-                        s.position_of(occurrence)
-                            .and_then(|index| s.matches().position(index))
-                    })
+                    .and_then(|s| s.match_position_of(occurrence))
                     .unwrap_or(usize::MAX);
                 (!self.visible.contains(&position))
                     .then_some((position.abs_diff(middle), occurrence))

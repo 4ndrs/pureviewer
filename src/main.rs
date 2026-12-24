@@ -729,7 +729,7 @@ impl Viewer {
         }
 
         let hold = menu_was_open || self.menu.is_open() || self.gallery.hold_order(ctx);
-        let hold_order = hold || matches!(&self.session,Ok(Some(s)) if s.reordering_matches());
+        let hold_order = hold || matches!(&self.session, Ok(Some(s)) if s.reordering_matches());
         // Delay only a new backlog of live arrivals. More arrivals must not
         // restart the delay or hide ongoing discovery progress.
         let was_extending = matches!(&self.session, Ok(Some(session)) if session.extending());
@@ -860,7 +860,7 @@ impl Viewer {
                 ctx.request_repaint();
                 return;
             }
-        } else if switch && session.matches().len() > 0 {
+        } else if switch && self.gallery.can_activate(session) {
             self.gallery.open_current(ctx, session);
             return;
         }
@@ -891,6 +891,7 @@ impl Viewer {
         }
         let mut changed = std::mem::take(&mut self.initial_load);
         if session.handle_navigation(ctx) {
+            self.gallery.navigated(ctx, session);
             self.gallery.clear_preview(ctx);
             changed = true;
         }
