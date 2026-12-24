@@ -1,0 +1,296 @@
+<!doctype html>
+<!-- Throwaway #132. Which layout makes loading nearby images easiest to find? Compare ?variant=A, B or C in the viewer. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PureViewer · Settings prototype</title>
+<style>
+* { box-sizing:border-box }
+[hidden] { display:none !important }
+body { margin:0; color-scheme:dark; background:#000; color:#ddd; font:14px/1.4 system-ui,sans-serif; --blue:#075e80; --dim:#afafaf; --rule:#424242 }
+#viewer { position:fixed; inset:0; overflow:hidden; background:#000 }
+#viewer::before { content:""; position:absolute; inset:-13%; background:url(../../assets/gallery-still.webp) 50% 47% / cover }
+#viewer.image::before { background-image:url(../../assets/Fit.webp) }
+#shade { position:fixed; inset:0; display:grid; place-items:center; padding:10px 10px 68px; background:#0009 }
+#panel,#menu { width:min(438px,100%); background:#202020; border:1px solid #494949; border-radius:11px; box-shadow:0 12px 45px #0009; overflow:hidden }
+#panel { max-height:calc(100dvh - 78px); display:flex; flex-direction:column; min-width:0 }
+header,footer,.row,.heading,summary { display:flex; align-items:center; justify-content:space-between; gap:8px }
+header,footer { flex:none; padding:12px 17px; border-bottom:1px solid var(--rule) }
+footer { border-top:1px solid var(--rule); border-bottom:none; justify-content:flex-end }
+footer span { color:var(--dim); margin-right:auto; font-size:12px }
+h1,h2,p { margin:0 }
+h1 { font-size:17px; font-weight:600; color:#eee }
+h2,summary { font-size:14px; font-weight:600; color:#eee }
+p { font-size:13px; color:var(--dim); margin:5px 0 11px }
+main { overflow:auto; overscroll-behavior:contain }
+section { margin:0 17px; padding:14px 0 }
+section+section,details+details { border-top:1px solid var(--rule) }
+.row { flex-wrap:wrap; margin-top:7px }
+.row:first-child { margin-top:0 }
+button,select,input { font:inherit; color:inherit; min-width:0; border-radius:4px; background:#3d3d3d; border:none; min-height:29px; padding:4px 9px }
+button,summary,select { cursor:pointer }
+button:hover:enabled,summary:hover,select:hover { background:#515151 }
+button:disabled { opacity:.5; cursor:default }
+button:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible { outline:2px solid #82c9f3; outline-offset:1px }
+header button { font:21px/1 system-ui; background:none; padding:0; width:29px }
+footer button { min-width:68px }
+#save,button[aria-pressed=true] { background:var(--blue); color:white }
+#save:hover:enabled { background:#13779e }
+input { background:#101010; border:1px solid #444 }
+input[type=number] { width:68px; text-align:center; font-variant-numeric:tabular-nums; appearance:textfield }
+input::-webkit-inner-spin-button { appearance:none }
+input:invalid { border-color:#ff9a89 }
+select,.step { width:148px; max-width:100% }
+.step { display:flex; gap:3px }
+.step button { flex:1; font-size:17px; padding:0 }
+#state { color:#bdbdbd; font-weight:500; font-size:13px }
+#state.on,.link { color:#93ceef }
+.link { font-size:13px; background:none; padding:3px 5px }
+.note { margin-top:7px; color:var(--dim); font-size:12px; flex-wrap:wrap }
+#panel.B { width:min(560px,100%) }
+.B main { display:grid; grid-template-columns:139px minmax(0,1fr) }
+aside { padding:10px; background:#191919; display:flex; flex-direction:column; gap:4px }
+aside button { text-align:left; background:none }
+.strip { display:flex; gap:5px; justify-content:center; padding:4px 0 10px }
+.strip i { width:min(12%,44px); aspect-ratio:1; background:url(../../assets/gallery-still.webp) var(--x) 26.4% / 830% auto; opacity:.26; border-radius:3px }
+.strip i.current { outline:2px solid #fff; outline-offset:1px }
+.strip i.lit,.strip i.current { opacity:1 }
+#panel.C { width:min(395px,100%) }
+#search { width:calc(100% - 24px); margin:12px 12px 6px; padding:6px 9px }
+details { margin:0 12px; padding:4px 0 }
+summary { justify-content:flex-start; padding:8px 6px; list-style:none; border-radius:4px }
+summary::-webkit-details-marker { display:none }
+summary::before { content:"▸"; color:#aaa }
+details[open] summary::before { content:"▾" }
+summary span { margin-right:auto }
+details section { margin:0 6px; padding:0 0 11px }
+details:last-child { margin-bottom:6px }
+#menu { position:fixed; padding:6px; width:min(205px,100%); max-height:100dvh; overflow:auto; border-radius:7px; background:#1b1b1b }
+#menu button,#menu div { display:flex; justify-content:space-between; width:100%; padding:4px 7px; border-radius:3px; margin:3px 0 }
+#menu div { background:#393939; color:#bbb }
+#menu button { background:var(--blue) }
+#switcher,#hint { position:fixed; bottom:13px; left:50%; transform:translateX(-50%); display:flex; align-items:center; background:#f7f7f7; color:#202020; box-shadow:0 3px 20px #0009; padding:4px; border-radius:30px; text-align:center; font-size:13px }
+#switcher button { background:none; font-size:18px; width:36px; border-radius:22px; line-height:1 }
+#switcher button:hover { background:#ddd }
+#switcher strong { min-width:150px; font-weight:600 }
+#switcher small { font-size:10px; font-weight:500; color:#696969; display:block; letter-spacing:.09em; text-transform:uppercase }
+#hint { bottom:68px; background:#181818; color:#fff; white-space:nowrap; padding:8px 15px }
+@media(max-width:510px) {
+  .B main { display:block }
+  aside { flex-direction:row; flex-wrap:wrap; padding:6px }
+  aside button { text-align:center; flex:1 0 70px; padding-inline:4px; font-size:13px }
+}
+@media(max-width:368px) {
+  section { margin-inline:11px }
+  .row { font-size:13px }
+  select,.step { width:126px }
+  footer,header { padding:8px 11px }
+  footer span { font-size:11px }
+  footer button { min-width:50px }
+}
+@media(max-height:400px) {
+  #shade { padding:4px 4px 54px }
+  #panel { max-height:calc(100dvh - 58px) }
+  header,footer { padding-block:5px }
+  #switcher { bottom:4px }
+}
+</style>
+<body>
+<div id="viewer" tabindex="-1" aria-label="Gallery"></div>
+<div id="menu" hidden></div>
+<div id="shade">
+  <div id="panel" role="dialog" aria-modal="true" aria-labelledby="title">
+    <header><h1 id="title">Settings</h1><button id="close" aria-label="Close without saving" title="Cancel (Esc)">×</button></header>
+    <main></main>
+    <footer><span id="feedback" aria-live="polite"></span><button id="cancel">Cancel</button><button id="save">Save</button></footer>
+  </div>
+</div>
+<button id="hint" hidden>Right-click → Settings… · G switches view</button>
+<nav id="switcher" aria-label="Compare settings prototypes">
+  <button id="prev" aria-label="Previous variant">←</button>
+  <strong><small>Prototype</small><span id="layout" aria-live="polite"></span></strong>
+  <button id="next" aria-label="Next variant">→</button>
+</nav>
+<script>
+const $ = selector => document.querySelector(selector);
+const viewer = $('#viewer'), panel = $('#panel'), shade = $('#shade'), menu = $('#menu');
+const variants = { A:'One page', B:'Categories', C:'Quick find' };
+let variant = new URLSearchParams(location.hash.slice(1)).get('variant')
+  ?? new URL(location).searchParams.get('variant');
+if (!Object.hasOwn(variants,variant)) variant='A';
+let saved = { forward:0, backward:0, budget:512, size:'256', spacing:'Compact', sort:'Original order' };
+let draft = {...saved};
+const fields = {
+  forward:'Forward', backward:'Backward', budget:'Image memory (MiB)',
+  size:'Thumbnail size', spacing:'Spacing', sort:'Default folder order'
+};
+function stepper(key) {
+  return `<div class="row"><label for="${key}">${fields[key]}</label>
+    <div class="step"><button data-step="-1" aria-label="Decrease ${fields[key]}">−</button>
+    <input id="${key}" type="number" min="${key==='budget'?1:0}" max="${key==='budget'?17592186044415:9007199254740991}" value="${draft[key]??''}" required>
+    <button data-step="1" aria-label="Increase ${fields[key]}">+</button></div></div>`;
+}
+function choice(key,values) {
+  return `<label class="row">${fields[key]}<select id="${key}">${values.map(value =>
+    `<option value="${value}" ${draft[key]===value?'selected':''}>${value}${key==='size'?' pt':''}</option>`).join('')}</select></label>`;
+}
+const statusText = '<output id="state" aria-live="polite"></output>';
+function nearby(title=true, diagram=false) {
+  return `<section>${title?'<div class="heading"><h2>Load nearby images</h2>'+statusText+'</div>':''}
+    <p>Open the next and previous images faster in folders and selections. Loading ahead uses memory and can increase traffic on network drives.</p>
+    ${diagram?'<div class="strip" aria-hidden="true">'+Array.from({length:7},(_,i)=>`<i style="--x:${6.6+i*14.45}%"></i>`).join('')+'</div>':''}
+    ${stepper('forward')}${stepper('backward')}
+    <div class="row note"><span>0 in both directions turns it off.</span><button class="link" id="reset">Reset to 0</button></div>
+  </section>`;
+}
+function memory() {
+  return `<section>${stepper('budget')}<p class="note">Windows share this budget. Fewer images may fit.</p></section>`;
+}
+function gallery(title=true) {
+  return `<section>${title?'<h2>Gallery</h2>':''}
+    ${choice('size',['128','192','256','320','384','512'])}
+    ${choice('spacing',['Compact','Comfortable','Spacious'])}
+    <div class="note" id="gap"></div></section>`;
+}
+function folders() {
+  return `<section>${choice('sort',['Original order','Name','Newest first','Oldest first','Shuffle'])}
+    <div class="note">Applies when you open one folder.</div></section>`;
+}
+function VariantA() {
+  return nearby()+memory()+gallery()+folders();
+}
+function VariantB() {
+  return `<aside>${['Loading','Gallery','Folders'].map((name,i)=>
+    `<button data-tab="${i}" aria-pressed="${!i}">${name}</button>`).join('')}</aside>
+    <div data-page>${nearby(true,true)+memory()}</div><div data-page hidden>${gallery()}</div>
+    <div data-page hidden>${folders()}</div>`;
+}
+function VariantC() {
+  return `<input type="search" id="search" aria-label="Find a setting" placeholder="Find a setting…">
+    <details data-tags="load nearby images prefetch forward backward speed network memory"><summary><span>Load nearby images</span>${statusText}</summary>${nearby(false)}</details>
+    <details data-tags="image memory budget mib"><summary>Image memory</summary>${memory()}</details>
+    <details data-tags="gallery thumbnail size spacing gaps"><summary>Gallery thumbnails</summary>${gallery(false)}</details>
+    <details data-tags="folders sort order directory"><summary>Folder order</summary>${folders()}</details>
+    <section id="empty" hidden>No matching settings</section>`;
+}
+function update() {
+  const {forward,backward,spacing}=draft;
+  const valid = !panel.querySelector(':invalid');
+  $('#state').textContent = [forward,backward].includes(null) ? 'Check counts' :
+    (forward || backward) ? `${forward} ahead · ${backward} behind` : 'Off (default)';
+  $('#state').classList.toggle('on',!!(forward || backward));
+  panel.querySelectorAll('.strip i').forEach((el,i) => {
+    el.className=i===3?'current':i>=3-backward && i<=3+forward?'lit':'';
+  });
+  panel.querySelectorAll('.step input').forEach(el => {
+    el.previousElementSibling.disabled = Number(el.value)<=Number(el.min);
+    el.nextElementSibling.disabled = Number(el.value)>=Number(el.max);
+  });
+  $('#gap').textContent = 'Proposed spacing · '+({Compact:4,Comfortable:8,Spacious:16})[spacing]+' pt between thumbnails';
+  $('#save').disabled = !valid || Object.keys(saved).every(key=>draft[key]===saved[key]);
+  $('#feedback').textContent = valid?'Takes effect after restart':'Check highlighted values';
+}
+function show() {
+  menu.hidden=true;
+  shade.hidden=false;
+  viewer.inert=true;
+  $('#hint').hidden=true;
+  panel.className=variant;
+  $('main').innerHTML=({A:VariantA,B:VariantB,C:VariantC})[variant]();
+  $('main').scrollTop=0;
+  $('#layout').textContent=variant+' · '+variants[variant];
+  update();
+  ($('#search')||$('#close')).focus({preventScroll:true});
+  console.info('Settings prototype',variant,{saved:{...saved},draft:{...draft}});
+}
+function dismiss(save=false) {
+  if(save) saved={...draft};
+  draft={...saved};
+  shade.hidden=true;
+  menu.hidden=true;
+  viewer.inert=false;
+  $('#hint').hidden=false;
+  viewer.focus();
+}
+panel.oninput=e=>{
+  const el=e.target;
+  if(el.id==='search') {
+    const terms=el.value.toLowerCase().trim().split(/\s+/);
+    panel.querySelectorAll('details').forEach(d=>{
+      d.hidden=!terms.every(term=>d.dataset.tags.includes(term));
+    });
+    $('#empty').hidden=!!panel.querySelector('details:not([hidden])');
+    return;
+  }
+  draft[el.id]=el.type==='number' ? (el.validity.valid?Number(el.value):null) : el.value;
+  update();
+};
+panel.onclick=e=>{
+  const el=e.target;
+  if (el.dataset.step) {
+    const input=el.parentElement.querySelector('input');
+    Number(el.dataset.step)>0?input.stepUp():input.stepDown();
+    input.dispatchEvent(new Event('input',{bubbles:true}));
+  } else if (el.id==='reset') {
+    for(const key of ['forward','backward']) $('#'+key).value=draft[key]=0;
+    update();
+  } else if (el.dataset.tab) {
+    panel.querySelectorAll('[data-tab]').forEach(button=>button.setAttribute('aria-pressed',button===el));
+    panel.querySelectorAll('[data-page]').forEach((page,i)=>page.hidden=i!==Number(el.dataset.tab));
+    $('main').scrollTop=0;
+  } else if(el.id==='close'||el.id==='cancel'||el.id==='save') dismiss(el.id==='save');
+};
+shade.onclick=e=>{ if(e.target===shade && $('#save').disabled && !panel.querySelector(':invalid')) dismiss(); };
+$('#hint').onclick=show;
+viewer.oncontextmenu=e=>{
+  e.preventDefault();
+  const items=viewer.classList.contains('image')?['Fit to Window','Actual Size','Fullscreen','Background ▸','Sort by ▸','Options ▸']:['Sort by ▸','Copy Image','Refresh'];
+  menu.innerHTML=items.map(label=>'<div>'+label+'</div>').join('')+'<button>Settings… <span>'+(/Mac/.test(navigator.platform)?'⌘,':'Ctrl+,')+'</span></button>';
+  menu.hidden=false;
+  menu.style.left=Math.min(e.clientX,innerWidth-menu.offsetWidth)+'px';
+  menu.style.top=Math.min(e.clientY,innerHeight-menu.offsetHeight)+'px';
+  menu.querySelector('button').onclick=show;
+  menu.querySelector('button').focus();
+};
+viewer.onclick=()=>menu.hidden=true;
+function cycle(delta) {
+  variant='ABC'[('ABC'.indexOf(variant)+delta+3)%3];
+  const url=new URL(location);
+  url.searchParams.set('variant',variant);
+  url.hash='';
+  try { history.replaceState(null,'',url); }
+  catch {
+    // Some browsers only allow same-document fragment changes on file URLs.
+    location.replace('#variant='+variant);
+  }
+  show();
+}
+$('#prev').onclick=()=>cycle(-1);
+$('#next').onclick=()=>cycle(1);
+document.addEventListener('keydown',e=>{
+  if(e.defaultPrevented) return;
+  if(e.key==='Escape') {
+    e.preventDefault();
+    if(e.repeat) return;
+    if(!menu.hidden) { menu.hidden=true; viewer.focus(); }
+    else if(!shade.hidden) dismiss();
+  } else if((e.metaKey||e.ctrlKey)&&e.key===',') {
+    e.preventDefault();
+    if(shade.hidden) show();
+  } else if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey && e.key!=='Tab') return;
+  else if(e.key==='Tab'&&!shade.hidden) {
+    const targets=[...panel.querySelectorAll('button:enabled,input,select,summary')].filter(el=>el.getClientRects().length);
+    const idx=targets.indexOf(document.activeElement);
+    e.preventDefault();
+    targets[(idx+(e.shiftKey?-1:1)+targets.length)%targets.length].focus();
+  } else if(e.target.closest('input,textarea,select,[contenteditable]')) return;
+  else if(e.key==='ArrowRight'||e.key==='ArrowLeft') {
+    e.preventDefault(); cycle(e.key==='ArrowRight'?1:-1);
+  } else if(e.key==='g'&&shade.hidden&&menu.hidden) {
+    viewer.setAttribute('aria-label',viewer.classList.toggle('image')?'Image view':'Gallery');
+  }
+});
+show();
+</script>
+</body>
+</html>
