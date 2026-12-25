@@ -642,6 +642,60 @@ mod tests {
     }
 
     #[test]
+    fn recursive_refresh_keeps_a_failed_subtree_until_a_successful_retry() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("blocked");
+        let photo = blocked.join("day/photo.png");
+        let sibling = dir.path().join("available.png");
+        fs::create_dir_all(photo.parent().unwrap()).unwrap();
+        fs::write(&photo, []).unwrap();
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        let mut session = Ok(None);
+        opening.submit(
+            OpenPaths::new(
+                dir.path().into(),
+                vec![],
+                pureviewer::discovery::Depth::Recursive,
+            ),
+            &ctx,
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while opening.started_at().is_some() {
+            opening.update(&ctx, &mut session);
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let selected = session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .current_occurrence();
+        fs::write(&sibling, []).unwrap();
+        fs::remove_file(&photo).unwrap();
+        let permissions = fs::metadata(&blocked).unwrap().permissions();
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0)).unwrap();
+        let unreadable = fs::read_dir(&blocked).is_err();
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        fs::set_permissions(&blocked, permissions).unwrap();
+        if unreadable {
+            let current = session.as_ref().unwrap().as_ref().unwrap();
+            assert_eq!(current.current_occurrence(), selected);
+            assert_eq!(current.image(1), sibling);
+            assert!(opening.refresh_failed());
+        }
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert!(!opening.refresh_failed());
+        let current = session.unwrap().unwrap();
+        assert_eq!(current.len(), 1);
+        assert_eq!(current.current(), sibling);
+    }
+
+    #[test]
     fn refresh_routes_changes_to_repeated_overlapping_roots_and_keeps_fixed_files() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();

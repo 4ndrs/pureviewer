@@ -1,5 +1,7 @@
 use std::{
+    collections::HashSet,
     fs, io,
+    os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::atomic::{AtomicBool, Ordering},
 };
@@ -116,9 +118,52 @@ pub fn visit_directory_images(
     is_candidate: impl Fn(&Path) -> bool,
     visit: impl FnMut(PathBuf),
 ) -> io::Result<()> {
-    walk(root, depth, cancelled, is_candidate, visit, |path| {
-        fs::read_dir(path)
-    })
+    walk(
+        root,
+        depth,
+        cancelled,
+        is_candidate,
+        visit,
+        |path| fs::read_dir(path),
+        None,
+    )
+}
+
+#[derive(Default)]
+struct Coverage {
+    visited: Vec<(PathBuf, u64, u64)>,
+    incomplete: HashSet<PathBuf>,
+}
+
+/// As for initial discovery, but report descendant prefixes that cannot
+/// establish additions or removals. The caller verifies the explicit root,
+/// which may itself be a symlink.
+pub fn revisit_directory_images(
+    root: &Path,
+    depth: Depth,
+    cancelled: &AtomicBool,
+    is_candidate: impl Fn(&Path) -> bool,
+    visit: impl FnMut(PathBuf),
+) -> io::Result<HashSet<PathBuf>> {
+    let mut coverage = Coverage::default();
+    walk(
+        root,
+        depth,
+        cancelled,
+        is_candidate,
+        visit,
+        |path| fs::read_dir(path),
+        Some(&mut coverage),
+    )?;
+    for (path, device, inode) in coverage.visited {
+        check_cancelled(cancelled)?;
+        if !fs::symlink_metadata(&path)
+            .is_ok_and(|m| m.is_dir() && m.dev() == device && m.ino() == inode)
+        {
+            coverage.incomplete.insert(path);
+        }
+    }
+    Ok(coverage.incomplete)
 }
 
 fn walk(
@@ -128,18 +173,28 @@ fn walk(
     is_candidate: impl Fn(&Path) -> bool,
     mut visit: impl FnMut(PathBuf),
     mut read_dir: impl FnMut(&Path) -> io::Result<fs::ReadDir>,
+    mut coverage: Option<&mut Coverage>,
 ) -> io::Result<()> {
     check_cancelled(cancelled)?;
     if !depth.lists_directory(0) {
         return Ok(());
     }
-    let mut directories = vec![read_dir(root)?];
-    while let Some(entries) = directories.last_mut() {
+    let mut directories = vec![(root.to_owned(), read_dir(root)?)];
+    while let Some((directory, entries)) = directories.last_mut() {
         check_cancelled(cancelled)?;
         let entry = match entries.next() {
             Some(Ok(entry)) => entry,
-            Some(Err(error)) if directories.len() == 1 => return Err(error),
-            Some(Err(_)) | None => {
+            Some(Err(error)) => {
+                if directory == root {
+                    return Err(error);
+                }
+                if let Some(report) = coverage.as_deref_mut() {
+                    report.incomplete.insert(directory.clone());
+                }
+                directories.pop();
+                continue;
+            }
+            None => {
                 directories.pop();
                 continue;
             }
@@ -152,17 +207,37 @@ fn walk(
         let kind = entry.file_type().ok();
         if kind.is_some_and(|kind| kind.is_dir()) {
             // The directory may have been replaced by a symlink since enumeration.
-            if depth.lists_directory(directories.len())
-                && fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir())
+            if !depth.lists_directory(directories.len()) {
+                continue;
+            }
+            if let Ok(metadata) = fs::symlink_metadata(&path)
+                && metadata.is_dir()
                 && let Ok(children) = read_dir(&path)
             {
-                directories.push(children);
+                if let Some(report) = coverage.as_deref_mut() {
+                    report
+                        .visited
+                        .push((path.clone(), metadata.dev(), metadata.ino()));
+                }
+                directories.push((path, children));
+            } else if let Some(report) = coverage.as_deref_mut() {
+                report.incomplete.insert(path);
             }
             continue;
         }
         let regular = match kind {
             Some(kind) if !kind.is_symlink() => kind.is_file(),
-            _ => path.is_file(),
+            _ => match path.metadata() {
+                Ok(metadata) => metadata.is_file(),
+                Err(error) => {
+                    if (kind.is_none() || error.kind() != io::ErrorKind::NotFound)
+                        && let Some(report) = coverage.as_deref_mut()
+                    {
+                        report.incomplete.insert(path);
+                    }
+                    continue;
+                }
+            },
         };
         if regular && is_candidate(&path) {
             check_cancelled(cancelled)?;
@@ -214,6 +289,7 @@ mod tests {
                             }
                             fs::read_dir(path)
                         },
+                        None,
                     )
                     .unwrap();
                     images.sort();

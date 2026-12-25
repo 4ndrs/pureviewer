@@ -61,7 +61,7 @@ impl Drop for Slot {
 
 enum Output {
     Changes(Vec<Change>),
-    Done { uncovered: bool },
+    Done { uncovered: bool, partial: bool },
 }
 
 #[derive(Default)]
@@ -293,7 +293,7 @@ impl Run {
                 let uncovered = depth == pureviewer::discovery::Depth::Shallow
                     && !installed
                     && (force || !previous.covers(std::slice::from_ref(&root)));
-                let Some(changes) = reconcile(
+                let Some((changes, partial)) = reconcile(
                     &root,
                     &cancelled,
                     input,
@@ -312,7 +312,7 @@ impl Run {
                     }
                     slot.repaint.request();
                 }
-                let _ = output.send(Output::Done { uncovered });
+                let _ = output.send(Output::Done { uncovered, partial });
             });
         }
         self.jobs.retain_mut(|job| {
@@ -327,7 +327,8 @@ impl Run {
                     ctx.request_repaint();
                     true
                 }
-                Ok(Output::Done { uncovered }) => {
+                Ok(Output::Done { uncovered, partial }) => {
+                    *failed |= partial;
                     if session.is_none_or(Session::has_directory_errors) {
                         self.recovered = Some(job.root.clone());
                     }
@@ -402,7 +403,7 @@ fn reconcile(
     cached: &Cached,
     (before, depth): ((u64, u64), pureviewer::discovery::Depth),
     force: bool,
-) -> Option<Vec<Change>> {
+) -> Option<(Vec<Change>, bool)> {
     let mut previous = HashMap::new();
     loop {
         let page = input.recv().ok()?;
@@ -426,7 +427,7 @@ fn reconcile(
         }
     }
     let mut changes = Vec::new();
-    pureviewer::discovery::visit_directory_images(
+    let incomplete = pureviewer::discovery::revisit_directory_images(
         root,
         depth,
         cancelled,
@@ -456,5 +457,16 @@ fn reconcile(
             .map(|name| Change::Remove(root.join(name))),
     );
     changes.rotate_left(upserts);
-    Some(changes)
+    if !incomplete.is_empty() {
+        changes.retain(|change| {
+            let path = match change {
+                Change::Upsert(path) | Change::Remove(path) => path,
+                Change::Rename { .. } => unreachable!(),
+            };
+            !path
+                .ancestors()
+                .any(|ancestor| incomplete.contains(ancestor))
+        });
+    }
+    Some((changes, !incomplete.is_empty()))
 }
