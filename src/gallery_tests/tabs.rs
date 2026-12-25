@@ -994,7 +994,7 @@ fn filmstrip(frame: &crate::test_ui::TestOutput) -> Vec<(egui::TextureId, egui::
         .shapes
         .iter()
         .filter_map(|s| match &s.shape {
-            egui::Shape::Mesh(mesh) if mesh.calc_bounds().size() == egui::vec2(30., 30.) => {
+            egui::Shape::Mesh(mesh) if mesh.calc_bounds().size() == egui::vec2(48., 48.) => {
                 Some((mesh.texture_id, mesh.calc_bounds()))
             }
             _ => None,
@@ -1027,7 +1027,7 @@ fn filmstrip_survives_switch_without_the_file_or_gallery_texture() {
     assert!(
         !again
             .uploads()
-            .any(|(_, d)| d.image.resolution() == [30, 30])
+            .any(|(_, d)| d.image.resolution() == [92, 92])
     );
     click_panel(&ctx, &mut v, strip[0].1.center());
     assert!(v.gallery.visible);
@@ -1143,9 +1143,14 @@ fn revealing_an_inactive_filmstrip_leaves_uncached_files_unopened() {
 fn filmstrip_center_crops_three_of_four_loaded_thumbnails() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("wide.bmp");
-    image::RgbImage::from_fn(120, 40, |x, _| {
-        if (40..80).contains(&x) {
-            image::Rgb([255, 0, 0])
+    // Alternating red and green columns must blend in a 2:1 reduction.
+    image::RgbImage::from_fn(368, 184, |x, _| {
+        if (92..276).contains(&x) {
+            if x % 2 == 0 {
+                image::Rgb([255, 0, 0])
+            } else {
+                image::Rgb([0, 255, 0])
+            }
         } else {
             image::Rgb([0, 0, 255])
         }
@@ -1153,6 +1158,7 @@ fn filmstrip_center_crops_three_of_four_loaded_thumbnails() {
     .save(&path)
     .unwrap();
     let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(2.);
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
     v.session = Ok(Some(session::Session::synthetic_paths(
@@ -1167,10 +1173,15 @@ fn filmstrip_center_crops_three_of_four_loaded_thumbnails() {
         let out = draw_at(&ctx, &mut v, &[], size);
         for (_, delta) in out.uploads() {
             match delta.image.resolution() {
-                [120, 40] => loaded += 1,
-                [30, 30] => {
+                [368, 184] => loaded += 1,
+                [92, 92] => {
                     let egui::ImageData::Color(image) = &delta.image;
-                    assert!(image.pixels().iter().all(|&pixel| pixel == Color32::RED));
+                    assert!(
+                        image
+                            .pixels()
+                            .iter()
+                            .all(|&pixel| pixel == Color32::from_rgb(128, 128, 0))
+                    );
                     crops += 1;
                 }
                 _ => {}
@@ -1182,7 +1193,7 @@ fn filmstrip_center_crops_three_of_four_loaded_thumbnails() {
     assert_eq!(crops, 3);
     let strip = filmstrip(&draw_at(&ctx, &mut v, &[Key::F6], size));
     assert_eq!(strip.len(), 3);
-    assert_eq!(strip[2].1.right() - strip[0].1.left(), 94.);
+    assert_eq!(strip[2].1.right() - strip[0].1.left(), 148.);
 }
 
 #[test]

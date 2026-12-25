@@ -113,7 +113,10 @@ Wayland. Check both a floating window and a tiled window where available.
 
 9. Browse landscape and portrait thumbnails, then open a fresh tab. Check
    that the previous row keeps up to three centered square crops and the
-   empty row stays blank. Click a crop to switch. Replace the collection
+   empty row stays blank. On standard and high-density displays check
+   fine details and diagonal edges, and confirm the larger previews
+   leave room for names, counts and the edit button.
+   Click a crop to switch. Replace the collection
    and check that its old crops disappear. Shrink the window until the
    strip hides and confirm the name and edit button remain usable.
 10. Repeat with 40 tabs and a low image memory limit. Scroll and reopen

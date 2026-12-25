@@ -1,8 +1,8 @@
 use super::*;
 use std::sync::{Mutex, Weak};
 
-const SIDE: usize = 30;
-const BYTES: u64 = (SIDE * SIDE * 8) as u64;
+// Three samples in each of 40 tabs fit in 8 MiB at 92 pixels per side.
+const SIDE: u32 = 92;
 
 struct Frame {
     viewport: egui::ViewportId,
@@ -24,7 +24,7 @@ pub(crate) struct Pool {
 impl Pool {
     pub(crate) fn new(limit: u64) -> Self {
         Self {
-            allowance: Budget::new((limit / 64).min(1 << 20)),
+            allowance: Budget::new((limit / 64).min(8 << 20)),
             windows: Default::default(),
         }
     }
@@ -94,7 +94,15 @@ impl Filmstrips {
     ) {
         let source = &thumbnail.image;
         self.check(ctx, |id| id == occurrence, thumbnail.version);
-        if ctx.input(|i| i.max_texture_side) < SIDE {
+        let allowance = &budget.filmstrips().allowance;
+        // Keep the smaller crop when even two full-size samples would exceed the quota.
+        let side = if allowance.limit() < 2 * 8 * u64::from(SIDE).pow(2) {
+            30
+        } else {
+            SIDE
+        };
+        let bytes = 8 * u64::from(side).pow(2);
+        if ctx.input(|i| i.max_texture_side) < side as usize {
             return;
         }
         let mut count = 0;
@@ -109,21 +117,22 @@ impl Filmstrips {
                 }
             }
         }
-        let Ok(quota) = budget.filmstrips().allowance.try_reserve(BYTES) else {
+        let Ok(quota) = allowance.try_reserve(bytes) else {
             return;
         };
-        let Ok(hold) = budget.try_reserve(BYTES) else {
+        let Ok(hold) = budget.try_reserve(bytes) else {
             return;
         };
-        let (w, h) = (source.width(), source.height());
+        // Borrow the premultiplied thumbnail. The filter output and upload
+        // buffer fit the same two-image reservation used for texture storage.
+        let (w, h) = (source.width() as u32, source.height() as u32);
         let edge = w.min(h);
-        let sample = |i| (2 * i + 1) * edge / (2 * SIDE);
-        let mut crop = egui::ColorImage::filled([SIDE, SIDE], Color32::TRANSPARENT);
-        for y in 0..SIDE {
-            for x in 0..SIDE {
-                crop[(x, y)] = source[((w - edge) / 2 + sample(x), (h - edge) / 2 + sample(y))];
-            }
-        }
+        let pixels =
+            image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(w, h, source.as_raw()).unwrap();
+        let square = image::imageops::crop_imm(&pixels, (w - edge) / 2, (h - edge) / 2, edge, edge);
+        let filtered = image::imageops::thumbnail(&*square, side, side);
+        let crop = egui::ColorImage::from_rgba_premultiplied([side as usize; 2], &filtered);
+        drop(filtered);
         self.frames.lock().unwrap().push(Frame {
             viewport: ctx.viewport_id(),
             occurrence,
@@ -220,4 +229,40 @@ fn a_cancelled_delivery_cannot_restore_an_invalidated_filmstrip() {
             .any(|(_, d)| d.image.resolution() == [30, 30])
     );
     assert!(budget.reserve(budget.limit()).is_some());
+}
+
+#[test]
+fn default_budget_fits_three_filtered_crops_for_forty_tabs() {
+    use crate::test_ui::TestContext;
+    let ctx = egui::Context::default();
+    let budget = Budget::new(pureviewer::preferences::DEFAULT_MEMORY_BUDGET_MIB << 20);
+    let mut gallery = Gallery::new(None, budget.clone());
+    let tile = Thumbnail {
+        image: egui::ColorImage::filled([128, 128], Color32::BLUE),
+        hold: budget.reserve(128 * 128 * 8).unwrap(),
+        original: None,
+        version: None,
+        animated: false,
+    };
+    let frame = ctx.test_pass(Default::default(), |ctx| {
+        for _ in 0..40 {
+            let session = Session::synthetic_paths(std::iter::repeat_n("image.bmp".into(), 3));
+            for i in 0..3 {
+                gallery
+                    .tiles
+                    .filmstrips
+                    .capture(ctx, &budget, session.occurrence(i), &tile);
+            }
+            assert_eq!(gallery.filmstrip(&session).len(), 3);
+        }
+    });
+    assert_eq!(
+        frame
+            .uploads()
+            .filter(|(_, d)| d.image.resolution() == [92, 92])
+            .count(),
+        120
+    );
+    drop(tile);
+    assert!(budget.reserve(budget.limit() - (8 << 20)).is_some());
 }

@@ -422,15 +422,18 @@ full image and gallery textures after painting. Inactive tabs retain path
 indexes and search results outside the pixel budget. Large collections
 increase memory use even when their images are no longer displayed.
 
-Each accepted gallery thumbnail can supply a 30 × 30 center crop for the
-tab list. The first three available samples stay with their occurrences.
+Each accepted gallery thumbnail can supply a filtered center crop for the
+tab list. The viewer displays 92 × 92 pixel crops in 48-point squares.
+The first three available samples stay with their occurrences.
 Showing the list never schedules reads or decodes. A folder refresh drops
 samples whose tiles are no longer cached, avoiding additional metadata
 lookups. Inactive previews can reflect the last visit until reconciliation.
 
 All tabs and windows sharing an image budget share a filmstrip allowance
-of 1/64 of that budget, capped at 1 MiB. Each sample reserves 7,200 bytes
-within both limits for upload and texture storage through its last paint.
+of 1/64 of that budget, capped at 8 MiB. Each sample reserves 67,712 bytes
+within both limits through its last paint. The default budget fits three
+samples for each of 40 tabs. When the allowance cannot fit two standard
+samples, the viewer uses 30 × 30 pixel crops at 7,200 bytes each.
 A visible thumbnail or image that runs short of memory can evict the
 samples across all windows before retrying. If animation playback needs
 that space, the loader keeps its decoded first frame until the textures
