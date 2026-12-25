@@ -303,7 +303,7 @@ impl Menu {
             // while the compositor rechecks the viewer's eligibility.
             self.pin_row = self.pin.is_some();
         }
-        let options = [
+        let mut options = [
             (
                 Action::ToggleFileInfo,
                 "Show File Info",
@@ -325,13 +325,17 @@ impl Menu {
                 self.pin.map(|pin| pin.checked),
             ),
         ];
-        let pin_index = options.len() - 1;
+        let regular_count = options.len() - 1;
+        if self.pin_row && !pin_only {
+            // Place Pin before the history pair, after File Info when present.
+            options[1..].rotate_right(1);
+        }
         let first = if pin_only {
-            pin_index
+            regular_count
         } else {
             usize::from(empty)
         };
-        let options = &options[first..pin_index + usize::from(self.pin_row)];
+        let options = &options[first..regular_count + usize::from(self.pin_row)];
         if options.is_empty() && self.submenu == Some(Submenu::Options) {
             self.submenu = None;
         }

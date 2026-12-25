@@ -506,6 +506,7 @@ fn fullscreen_rechecks_leave_the_open_menu_in_place_and_cancel_stale_pin_input()
     frame(&mut viewer, vec![key(Key::ArrowRight)]);
     let opened = frame(&mut viewer, vec![]);
     let pin = label(&opened, "Pin Across Workspaces");
+    assert!(pin.y < label(&opened, "Remember Recent Images").y);
     let close = label(&opened, "Close");
     frame(&mut viewer, vec![Event::PointerMoved(pin)]);
     frame(&mut viewer, vec![button(pin, PointerButton::Primary, true)]);
@@ -527,6 +528,9 @@ fn fullscreen_rechecks_leave_the_open_menu_in_place_and_cancel_stale_pin_input()
     );
     assert_eq!(label(&frame(&mut viewer, vec![]), "Close"), close);
 
+    // Reopen with the keyboard. Pin is first in the empty window.
+    frame(&mut viewer, vec![key(Key::ArrowLeft)]);
+    frame(&mut viewer, vec![key(Key::ArrowRight)]);
     // While the next query is pending, Enter on the pin row does
     // nothing. Navigation and activation of unrelated rows still work.
     server.events.write_all(b"fullscreen>>0\n").unwrap();

@@ -34,6 +34,15 @@ fn choose(mut frame: impl FnMut(Vec<Event>) -> TestOutput, text: &str) -> TestOu
         if gallery_or_error {
             assert!(label(&menu, "Remember Recent Images").is_none());
             assert!(label(&menu, "Clear Recent Images").is_none());
+        } else {
+            let pin = label(&menu, text).unwrap().y;
+            if label(&menu, "Fullscreen").is_some() {
+                assert!(label(&menu, "Show File Info").unwrap().y < pin);
+            } else {
+                assert!(label(&menu, "Show File Info").is_none());
+            }
+            let history = label(&menu, "Remember Recent Images").unwrap().y;
+            assert!(pin < history && history < label(&menu, "Clear Recent Images").unwrap().y);
         }
     }
     let point = label(&menu, text).unwrap_or_else(|| panic!("missing {text}"));
@@ -68,7 +77,7 @@ fn finder_image_and_root_gallery_change_level_independently() {
         None,
     );
     app.root.as_mut().unwrap().gallery.visible = true;
-    open("tests/images/corners-rotate.png");
+    open("tests/images/red.gif");
     let root = draw(&ctx, &mut app, false);
     let (&id, child) = root
         .viewport_output
