@@ -87,17 +87,10 @@ impl FolderStatus {
         self.affected += usize::from(!matches!(coverage, Coverage::Watching(_)));
     }
 
-    fn scanned(&mut self, roots: &Roots, root: &std::path::Path, complete: bool) {
+    fn scanned(&mut self, roots: &Roots, root: &std::path::Path, coverage: Coverage) {
         if roots.depth != pureviewer::discovery::Depth::Shallow {
             for &input in roots.at(root) {
-                self.set(
-                    input,
-                    if complete {
-                        Coverage::Snapshot("Notifications unavailable")
-                    } else {
-                        Coverage::Unavailable
-                    },
-                );
+                self.set(input, coverage);
             }
         }
     }
@@ -821,6 +814,10 @@ mod tests {
             finish_refresh(&ctx, &mut opening, &mut session);
         });
         assert!(opening.refresh_failed());
+        assert!(matches!(
+            opening.folder_status().unwrap().inputs[&0],
+            Coverage::Snapshot("Some items could not be checked")
+        ));
         assert_eq!(session.as_ref().unwrap().as_ref().unwrap().current(), image);
         fs::write(&image, b"text").unwrap();
         opening.request_refresh(&ctx);
@@ -957,6 +954,10 @@ mod tests {
             assert_eq!(current.current_occurrence(), selected);
             assert_eq!(current.image(1), sibling);
             assert!(opening.refresh_failed());
+            assert!(matches!(
+                opening.folder_status().unwrap().inputs[&0],
+                Coverage::Snapshot("Some items could not be checked")
+            ));
         }
         opening.request_refresh(&ctx);
         finish_refresh(&ctx, &mut opening, &mut session);

@@ -697,7 +697,7 @@ impl Viewer {
         if !self.requested_size && self.first_window_origin.is_none() {
             self.first_window_origin = origin();
         }
-        if self.gallery.panel_input(ctx) {
+        if self.gallery.panel_input(ctx, self.opening.refreshing()) {
             self.opening.request_refresh(ctx);
         }
         self.gallery.begin_frame(ctx);
@@ -1241,7 +1241,13 @@ impl Viewer {
         if let Some(label) = refresh {
             placeholder::status(ctx, label);
         } else if let Some(started) = session.pending_since() {
-            placeholder::sorting(ctx, started, session.sort());
+            if self.gallery.snapshot {
+                if let Some(label) = placeholder::sorting_label(ctx, started, session.sort()) {
+                    self.gallery.overlay(ctx, label.into());
+                }
+            } else {
+                placeholder::sorting(ctx, started, session.sort());
+            }
         }
         let mut changed = std::mem::take(&mut self.initial_load);
         if session.handle_navigation(ctx) {

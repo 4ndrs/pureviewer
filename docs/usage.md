@@ -93,6 +93,18 @@ changes. This includes empty folders and folders that become
 unavailable after opening. A path already missing when opened is
 handled as an unavailable input.
 
+In recursive collections, **Snapshot** means changes between scans can
+go unnoticed. Click **Refresh** in the status panel to check all folders.
+**Checking…** appears while the scan runs. A successful scan updates the
+snapshot. It does not turn on automatic updates.
+
+Open the status with a click, or use Tab and Enter. For multiple folders,
+the details identify each input by its position in the original list,
+counting files too. If a folder is unavailable or some items could not
+be checked, restore access and retry. In very short windows the panel
+can shrink to just **Refresh**. Close gallery search or enlarge the window
+to see the details.
+
 Recursive browsing uses the same depth and exclusions as when you
 opened the collection. A limit of zero leaves no folders to refresh.
 Standard-input browsing has no folder refresh.

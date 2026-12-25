@@ -9,6 +9,10 @@ fn refresh_id() -> egui::Id {
     egui::Id::unique("folder status refresh")
 }
 
+pub fn status_focused(ctx: &egui::Context) -> bool {
+    ctx.memory(|m| m.has_focus(toggle_id()) || m.has_focus(refresh_id()))
+}
+
 fn summary(status: &FolderStatus) -> String {
     if status.inputs.len() == 1 {
         if matches!(status.inputs.values().next(), Some(Coverage::Unavailable)) {
@@ -72,7 +76,7 @@ fn button(ui: &mut egui::Ui, id: egui::Id, rect: Rect, text: &str, enabled: bool
 }
 
 impl Gallery {
-    pub fn panel_input(&mut self, ctx: &egui::Context) -> bool {
+    pub fn panel_input(&mut self, ctx: &egui::Context, checking: bool) -> bool {
         if !self.panel_bounds.is_positive() {
             self.details = false;
             self.progress_slot = None;
@@ -88,18 +92,27 @@ impl Gallery {
             return false;
         }
         // The grid processes raw Enter presses before the panel is painted.
+        let mut activate = false;
         ctx.input_mut(|input| {
-            if input.consume_key(egui::Modifiers::NONE, Key::Enter)
-                || input.consume_key(egui::Modifiers::NONE, Key::Space)
-            {
-                if id == toggle_id() {
-                    self.details = !self.details;
-                } else {
-                    return true;
+            input.events.retain(|event| {
+                if let Event::Key {
+                    key: Key::Enter | Key::Space,
+                    pressed: true,
+                    repeat,
+                    modifiers,
+                    ..
+                } = event
+                {
+                    activate |= !repeat && modifiers.is_none();
+                    return false;
                 }
-            }
-            input.consume_key(egui::Modifiers::NONE, Key::F5)
-        })
+                true
+            })
+        });
+        if activate && id == toggle_id() {
+            self.details = !self.details;
+        }
+        activate && id == refresh_id() && !checking
     }
 
     pub fn snapshot_panel(
@@ -163,6 +176,33 @@ impl Gallery {
         if self.visible && search.expand(8.).intersects(rect + frame.total_margin()) {
             rect = rect.translate(Vec2::new(0., search.bottom() - window.top()));
         }
+        let refresh_button = |ui: &mut egui::Ui, rect: Rect| {
+            let clicked = button(ui, refresh_id(), rect, "Refresh", !checking);
+            painter.galley(
+                rect.min,
+                if checking || clicked { busy } else { action },
+                Color32::WHITE,
+            );
+            clicked
+        };
+        // A two-line search bar can leave only one row for status.
+        // Keep Refresh reachable even when the summary has to collapse.
+        let remaining = available.bottom() - rect.top();
+        if remaining < row.y {
+            if remaining < action_size.y {
+                return false;
+            }
+            let compact = Rect::from_min_size(rect.min, action_size);
+            self.panel_bounds = compact + frame.total_margin();
+            painter.add(frame.paint(compact));
+            return refresh_button(ui, compact);
+        }
+        let slot = if rect.bottom() > available.bottom() {
+            rect.set_height(row.y);
+            Vec2::ZERO
+        } else {
+            slot
+        };
         let background = painter.add(egui::Shape::Noop);
         if let Some(p) = progress
             && p.size().y <= slot.y
@@ -196,12 +236,7 @@ impl Gallery {
             );
         }
         let refresh = Rect::from_min_size(start + offset, action_size);
-        let clicked = button(ui, refresh_id(), refresh, "Refresh", !checking);
-        painter.galley(
-            refresh.min,
-            if checking || clicked { busy } else { action },
-            Color32::WHITE,
-        );
+        let clicked = refresh_button(ui, refresh);
         if self.details && rect.bottom() + 20. < available.bottom() {
             let space = Rect::from_min_max(
                 rect.left_bottom() + egui::vec2(0., 4.),

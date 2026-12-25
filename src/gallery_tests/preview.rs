@@ -1,6 +1,6 @@
 use super::*;
 
-fn displayed_mesh(out: &egui::FullOutput) -> Option<&egui::Mesh> {
+pub(super) fn displayed_mesh(out: &egui::FullOutput) -> Option<&egui::Mesh> {
     out.shapes.iter().find_map(|s| match &s.shape {
         egui::Shape::Mesh(mesh) if mesh.texture_id != egui::TextureId::default() => {
             Some(mesh.as_ref())

@@ -59,6 +59,7 @@ fn grouped_count(count: usize) -> String {
 
 mod search;
 mod status;
+pub use status::status_focused;
 
 type Occurrence = (u64, usize);
 
@@ -219,10 +220,18 @@ impl Gallery {
             && ctx.memory(|m| m.top_modal_layer().is_none())
         {
             ctx.input_mut(|input| {
-                input.events.retain(|event| {
-                    !matches!(event,
-                        Event::PointerButton { pos, pressed:true, .. } if bounds.contains(*pos)
-                    )
+                // Keep egui's smooth delta for the details scroll area. Only
+                // the viewer and grid consume the raw wheel events.
+                let over_panel = input
+                    .pointer
+                    .latest_pos()
+                    .is_some_and(|p| bounds.contains(p));
+                input.events.retain(|event| match event {
+                    Event::PointerButton {
+                        pos, pressed: true, ..
+                    } => !bounds.contains(*pos),
+                    Event::MouseWheel { .. } | Event::Zoom(_) => !over_panel,
+                    _ => true,
                 })
             });
         }
