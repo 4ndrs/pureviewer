@@ -14,24 +14,33 @@ pub enum Action {
 }
 
 impl Action {
-    pub fn paths(self, path: PathBuf) -> crate::OpenPaths {
+    fn paths(self, paths: Vec<PathBuf>) -> Option<crate::OpenPaths> {
+        let mut paths = paths.into_iter();
         let depth = match self {
             Self::File => Depth::Shallow,
             Self::Folder(depth) => depth,
         };
-        crate::OpenPaths::new(path, vec![], depth)
+        Some(
+            crate::OpenPaths::new(paths.next()?, paths.collect(), depth)
+                .for_gallery(matches!(self, Self::Folder(_))),
+        )
     }
 
-    pub async fn pick(self, dialog: rfd::AsyncFileDialog) -> Option<PathBuf> {
+    pub async fn pick(self, dialog: rfd::AsyncFileDialog) -> Option<Vec<PathBuf>> {
         let selected = match self {
-            Self::File => dialog.pick_file().await,
-            Self::Folder(_) => dialog.pick_folder().await,
+            Self::File => dialog.pick_files().await,
+            Self::Folder(_) => dialog.pick_folders().await,
         };
-        selected.map(|file| file.path().to_owned())
+        selected.map(|files| {
+            files
+                .into_iter()
+                .map(|file| file.path().to_owned())
+                .collect()
+        })
     }
 }
 
-type Dialog = Pin<Box<dyn Future<Output = Option<PathBuf>> + Send>>;
+type Dialog = Pin<Box<dyn Future<Output = Option<Vec<PathBuf>>> + Send>>;
 
 pub struct PromptBounds {
     pub bottom: f32,
@@ -64,9 +73,9 @@ impl Picker {
         menu_active: bool,
         tiled: bool,
         pick: impl FnOnce(Action) -> F,
-    ) -> Option<(Action, PathBuf)>
+    ) -> Option<crate::OpenPaths>
     where
-        F: Future<Output = Option<PathBuf>> + Send + 'static,
+        F: Future<Output = Option<Vec<PathBuf>>> + Send + 'static,
     {
         let request = prompt(ui, menu, menu_active, tiled, &mut self.prompt_bounds);
         self.update(ui.ctx(), request, pick)
@@ -77,9 +86,9 @@ impl Picker {
         ctx: &egui::Context,
         request: Option<Action>,
         pick: impl FnOnce(Action) -> F,
-    ) -> Option<(Action, PathBuf)>
+    ) -> Option<crate::OpenPaths>
     where
-        F: Future<Output = Option<PathBuf>> + Send + 'static,
+        F: Future<Output = Option<Vec<PathBuf>>> + Send + 'static,
     {
         if self.pending.is_none()
             && self.superseded_frame != Some(ctx.cumulative_frame_nr())
@@ -95,9 +104,9 @@ impl Picker {
             .poll(&mut std::task::Context::from_waker(&waker))
         {
             Poll::Pending => None,
-            Poll::Ready(path) => {
+            Poll::Ready(paths) => {
                 self.pending = None;
-                self.action.take().zip(path)
+                self.action.take()?.paths(paths?)
             }
         }
     }
@@ -607,21 +616,30 @@ mod tests {
                                 cx.waker().wake_by_ref();
                                 return std::task::Poll::Pending;
                             }
-                            std::task::Poll::Ready(selected.then(|| PathBuf::from("chosen.png")))
+                            std::task::Poll::Ready(
+                                selected.then(|| vec![PathBuf::from("chosen.png")]),
+                            )
                         })
                     });
                 },
             );
         }
         assert_eq!(calls, 2);
-        assert_eq!(path, Some((Action::File, "chosen.png".into())));
+        assert_eq!(
+            path,
+            Some(crate::OpenPaths::new(
+                "chosen.png".into(),
+                vec![],
+                Depth::Shallow
+            ))
+        );
     }
 
     fn waiting_viewer(
         ctx: &egui::Context,
         store: Option<pureviewer::preferences::Store>,
         request: Action,
-    ) -> (crate::Viewer, std::sync::mpsc::Sender<PathBuf>) {
+    ) -> (crate::Viewer, std::sync::mpsc::Sender<Vec<PathBuf>>) {
         let mut viewer = crate::ViewerConfig {
             store,
             budget: crate::memory::Budget::new(32 << 20),
@@ -645,6 +663,43 @@ mod tests {
     }
 
     #[test]
+    fn picked_folders_share_one_gallery_and_depth_in_picker_order() {
+        let dir = tempfile::tempdir().unwrap();
+        let roots = ["z", "a"].map(|name| dir.path().join(name));
+        for root in &roots {
+            std::fs::create_dir_all(root.join("b/c/d/e")).unwrap();
+            for level in ["", "b", "b/c", "b/c/d", "b/c/d/e"] {
+                std::fs::write(root.join(level).join("photo.png"), []).unwrap();
+            }
+        }
+        for (depth, count) in [
+            (Depth::Shallow, 1),
+            (Depth::Limited(2), 2),
+            (Depth::Limited(3), 3),
+            (Depth::Limited(4), 4),
+            (Depth::Recursive, 5),
+        ] {
+            let ctx = egui::Context::default();
+            let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::Folder(depth));
+            if count > 1 {
+                viewer.session = Ok(Some(crate::session::Session::single_file(
+                    "original.png".into(),
+                )));
+            }
+            selection.send(roots.to_vec()).unwrap();
+            finish_opening(&ctx, &mut viewer);
+            let session = opened_session(&viewer);
+            assert!(viewer.gallery.visible);
+            assert_eq!(session.len(), count * 2);
+            for (i, root) in roots.iter().enumerate() {
+                assert!(
+                    (0..count).all(|offset| session.image(i * count + offset).starts_with(root))
+                );
+            }
+        }
+    }
+
+    #[test]
     fn chosen_folder_opens_a_shallow_gallery_in_the_saved_order() {
         let dir = tempfile::tempdir().unwrap();
         let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
@@ -656,7 +711,7 @@ mod tests {
         let ctx = egui::Context::default();
         let (mut viewer, selection) =
             waiting_viewer(&ctx, Some(store), Action::Folder(Depth::Shallow));
-        selection.send(dir.path().into()).unwrap();
+        selection.send(vec![dir.path().into()]).unwrap();
         finish_opening(&ctx, &mut viewer);
         let session = opened_session(&viewer);
         assert!(viewer.gallery.visible);
@@ -684,7 +739,7 @@ mod tests {
         viewer.session = Ok(Some(crate::session::Session::single_file(
             "original.png".into(),
         )));
-        selection.send(dir.path().into()).unwrap();
+        selection.send(vec![dir.path().into()]).unwrap();
         finish_opening(&ctx, &mut viewer);
         let session = opened_session(&viewer);
         assert!(viewer.gallery.visible);
@@ -710,7 +765,7 @@ mod tests {
         viewer.session = Ok(Some(crate::session::Session::single_file(
             "original.png".into(),
         )));
-        selection.send(dir.path().into()).unwrap();
+        selection.send(vec![dir.path().into()]).unwrap();
         finish_opening(&ctx, &mut viewer);
         let session = opened_session(&viewer);
         assert!(viewer.gallery.visible);
@@ -759,7 +814,9 @@ mod tests {
                 viewer.picker.is_open(),
                 "a second dialog must wait until the first closes"
             );
-            selection.send("late-folder".into()).unwrap();
+            selection
+                .send(vec!["late-folder".into(), "another-folder".into()])
+                .unwrap();
             finish_opening(&ctx, &mut viewer);
             assert_eq!(opened_session(&viewer).current(), dropped);
             let mut frame = eframe::Frame::_new_kittest();
@@ -783,7 +840,9 @@ mod tests {
             },
             |ui| viewer.draw(ui, None),
         );
-        selection.send("late.png".into()).unwrap();
+        selection
+            .send(vec!["late.png".into(), "later.png".into()])
+            .unwrap();
         ctx.test_ui(Default::default(), |ui| viewer.draw(ui, None));
         assert!(!viewer.picker.is_open());
         assert!(matches!(viewer.session, Ok(None)));
@@ -803,7 +862,9 @@ mod tests {
             .unwrap()
             .events
             .push(egui::ViewportEvent::Close);
-        selection.send("late-folder".into()).unwrap();
+        selection
+            .send(vec!["late-folder".into(), "another-folder".into()])
+            .unwrap();
         let _ = ctx.test_ui(input, |ui| viewer.draw(ui, None));
         assert_eq!(
             opened_session(&viewer).current(),
@@ -822,8 +883,9 @@ mod tests {
             },
             |ctx| {
                 picker.supersede(ctx);
-                let choice =
-                    picker.update(ctx, None, |_| std::future::ready(Some("late.png".into())));
+                let choice = picker.update(ctx, None, |_| {
+                    std::future::ready(Some(vec!["late.png".into(), "later.png".into()]))
+                });
                 assert_eq!(choice, None);
             },
         );
@@ -880,11 +942,14 @@ mod tests {
     }
 
     #[test]
-    fn cancelling_a_folder_picker_keeps_the_gallery_and_its_current_image() {
-        for request in [
-            Action::Folder(Depth::Shallow),
-            Action::Folder(Depth::Recursive),
-            Action::Folder(Depth::Limited(3)),
+    fn cancelled_or_empty_replies_keep_the_gallery_and_its_current_image() {
+        for (request, empty_reply) in [
+            (Action::File, false),
+            (Action::File, true),
+            (Action::Folder(Depth::Shallow), false),
+            (Action::Folder(Depth::Recursive), false),
+            (Action::Folder(Depth::Limited(3)), false),
+            (Action::Folder(Depth::Limited(4)), true),
         ] {
             let ctx = egui::Context::default();
             let (mut viewer, selection) = waiting_viewer(&ctx, None, request);
@@ -894,6 +959,9 @@ mod tests {
             viewer.gallery.visible = true;
             let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, None));
             assert!(viewer.gallery.visible);
+            if empty_reply {
+                selection.send(vec![]).unwrap();
+            }
             drop(selection);
             let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, None));
             assert!(!viewer.picker.is_open());
@@ -912,7 +980,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         viewer.session = crate::session::Session::open(dir.path().into()).map(Some);
         assert!(viewer.session.is_err());
-        selection.send("chosen.png".into()).unwrap();
+        selection.send(vec!["chosen.png".into()]).unwrap();
         finish_opening(&ctx, &mut viewer);
         assert_eq!(
             opened_session(&viewer).current(),
@@ -928,13 +996,54 @@ mod tests {
             "original.png".into(),
         )));
         viewer.gallery.visible = true;
-        selection.send("chosen.png".into()).unwrap();
+        selection.send(vec!["chosen.png".into()]).unwrap();
         finish_opening(&ctx, &mut viewer);
         assert_eq!(
             opened_session(&viewer).current(),
             std::path::Path::new("chosen.png")
         );
         assert!(!viewer.gallery.visible);
+    }
+
+    #[test]
+    fn picked_files_open_in_image_view_and_navigate_in_returned_order() {
+        for loaded in [false, true] {
+            let ctx = egui::Context::default();
+            let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::File);
+            if loaded {
+                viewer.session = Ok(Some(crate::session::Session::single_file(
+                    "original.png".into(),
+                )));
+                viewer.gallery.visible = true;
+            }
+            selection
+                .send(vec!["z.png".into(), "a.png".into(), "b.png".into()])
+                .unwrap();
+            finish_opening(&ctx, &mut viewer);
+            assert!(!viewer.gallery.visible);
+            assert_eq!(opened_session(&viewer).len(), 3);
+            assert_eq!(
+                opened_session(&viewer).current(),
+                std::path::Path::new("z.png")
+            );
+            for next in ["a.png", "b.png"] {
+                let input = RawInput {
+                    events: vec![Event::Key {
+                        key: Key::ArrowRight,
+                        physical_key: None,
+                        pressed: true,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                    }],
+                    ..Default::default()
+                };
+                ctx.test_ui(input, |ui| viewer.draw(ui, None));
+                assert_eq!(
+                    opened_session(&viewer).current(),
+                    std::path::Path::new(next)
+                );
+            }
+        }
     }
 
     #[test]
@@ -945,7 +1054,7 @@ mod tests {
         std::fs::write(dir.path().join("neighbor.png"), []).unwrap();
         let ctx = egui::Context::default();
         let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::File);
-        selection.send(image.clone()).unwrap();
+        selection.send(vec![image.clone()]).unwrap();
         let mut frame = eframe::Frame::_new_kittest();
         let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, Some(&mut frame)));
         let session = opened_session(&viewer);

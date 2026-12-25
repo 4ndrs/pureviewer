@@ -558,26 +558,65 @@ fn picking_a_folder_in_a_new_tab_follows_the_first_sorted_arrival() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, Some(store));
     shortcut(&ctx, &mut v, command(), Key::T);
-    let folder = dir.path().to_owned();
-    let mut wait = true;
-    let folder_request = empty::Action::Folder(Depth::Shallow);
-    v.picker.update(&ctx, Some(folder_request), |_| {
-        std::future::poll_fn(move |_| {
-            if std::mem::take(&mut wait) {
-                std::task::Poll::Pending
-            } else {
-                std::task::Poll::Ready(Some(folder.clone()))
-            }
-        })
-    });
-    wait_until(&ctx, &mut v, |v| {
-        v.opening.started_at().is_none() && matches!(v.session, Ok(Some(_)))
-    });
+    pick_in_tab(
+        &ctx,
+        &mut v,
+        empty::Action::Folder(Depth::Shallow),
+        vec![dir.path().to_owned()],
+    );
     assert_eq!(current(&v).current(), dir.path().join("20.png"));
     std::fs::write(dir.path().join("10.png"), []).unwrap();
     draw(&ctx, &mut v, &[Key::F5]);
     wait_until(&ctx, &mut v, |v| current(v).len() == 2);
     assert_eq!(current(&v).current(), dir.path().join("10.png"));
+}
+
+fn pick_in_tab(
+    ctx: &egui::Context,
+    v: &mut Viewer,
+    action: empty::Action,
+    paths: Vec<std::path::PathBuf>,
+) {
+    let mut wait = true;
+    v.picker.update(ctx, Some(action), |_| {
+        std::future::poll_fn(move |_| {
+            if std::mem::take(&mut wait) {
+                std::task::Poll::Pending
+            } else {
+                std::task::Poll::Ready(Some(paths.clone()))
+            }
+        })
+    });
+    wait_until(ctx, v, |v| {
+        !v.picker.is_open() && v.opening.started_at().is_none() && matches!(v.session, Ok(Some(_)))
+    });
+}
+
+#[test]
+fn picking_multiple_files_replaces_only_the_current_tab() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G, Key::End]);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    pick_in_tab(
+        &ctx,
+        &mut v,
+        empty::Action::File,
+        vec!["a".into(), "b".into()],
+    );
+    pick_in_tab(
+        &ctx,
+        &mut v,
+        empty::Action::File,
+        vec!["c".into(), "d".into()],
+    );
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    assert!(v.gallery.visible);
+    assert_eq!(current(&v).index(), 3);
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    assert!(!v.gallery.visible);
+    assert_eq!(current(&v).len(), 2);
+    assert_eq!(current(&v).current(), std::path::Path::new("c"));
 }
 
 #[test]

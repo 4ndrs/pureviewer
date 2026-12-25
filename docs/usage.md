@@ -11,24 +11,32 @@ to standard error and exit with a nonzero status.
 Right-click an image or the gallery and choose **Open** at the top of the menu. The empty window
 shows **Open File** and **Open Folder** as buttons.
 
-- **Open File** (Command+O on macOS, Ctrl+O on Linux) opens one image.
-- **Open Folder** (Command+Shift+O or Ctrl+Shift+O) opens the folder’s
-  direct images in the gallery using the saved directory sort order.
+- **Open File** (Command+O on macOS, Ctrl+O on Linux) opens one or more
+  files in image view. Start at the first file and navigate through only
+  the chosen files in the order the dialog returns them.
+- **Open Folder** (Command+Shift+O or Ctrl+Shift+O) opens the direct
+  images from one or more folders in a single gallery. One folder uses
+  the saved directory sort order. Multiple folders start in Original
+  order, grouped by folder in the order the dialog returns them.
 - Use the arrow beside **Open Folder** in an empty tab, or **Open →
   Open Folder Recursively…** in the gallery or image view, to choose
-  how far to look before selecting a folder. Use ↑ and ↓ to highlight
+  how far to look before selecting folders. Use ↑ and ↓ to highlight
   a choice, Enter to select it and Escape to cancel.
 
-The chosen folder is level 1. **This folder only** on the arrow menu
+Each chosen folder is level 1. **This folder only** on the arrow menu
 opens direct images. **One level down** includes immediate subfolders
 (`--max-depth 2`), and **Two levels down** includes their subfolders too
 (`--max-depth 3`). **All subfolders** has no depth limit (`-r`).
 For **Custom depth…**, enter a maximum level of 2 or more and select
-**Choose Folder…**. The choice applies just once. The saved sort order
-and [folder notification limits](technical-notes.md#folder-notifications)
-still apply.
+**Choose Folder…**. The depth applies to every folder in this
+selection. The usual [folder notification limits](technical-notes.md#folder-notifications)
+apply.
 
-Choosing a path or dropping it replaces only the [active tab](#collection-tabs).
+Use separate dialogs for files and folders. To mix them, pass paths
+on the command line or drop them together. See
+[native dialog limits](technical-notes.md#native-open-dialogs).
+
+Choosing or dropping paths replaces only the [active tab](#collection-tabs).
 Cancel to keep your current image, zoom, gallery position and
 search. Leave the search field before using the shortcuts.
 

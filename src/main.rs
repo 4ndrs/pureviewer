@@ -644,6 +644,11 @@ impl Viewer {
         self.gallery.reset_search(ctx);
         self.stdin = None;
         self.session = Ok(None);
+        // Single directories signal gallery mode when discovery identifies them.
+        if paths.gallery && paths.single_path().is_none() {
+            self.gallery.visible = true;
+            self.gallery.reveal();
+        }
         self.opening.submit(paths, ctx);
         self.menu = Default::default();
         self.background.dismiss();
@@ -1009,7 +1014,7 @@ impl Viewer {
         if ctx.input(|i| i.viewport().close_requested()) {
             self.picker.supersede(ctx);
         }
-        let pick_path = |action: empty::Action| {
+        let pick_paths = |action: empty::Action| {
             let dialog = rfd::AsyncFileDialog::new();
             // Finder viewports have no Frame. rfd uses AppKit's main window.
             action.pick(match frame.as_deref() {
@@ -1018,9 +1023,9 @@ impl Viewer {
             })
         };
         if (pick.is_some() || (!empty && shortcuts && !self.background.editing()))
-            && let Some((action, path)) = self.picker.update(ctx, pick, pick_path)
+            && let Some(paths) = self.picker.update(ctx, pick, pick_paths)
         {
-            self.replace_collection(ctx, action.paths(path));
+            self.replace_collection(ctx, paths);
             ctx.request_repaint();
             return;
         }
@@ -1176,20 +1181,17 @@ impl Viewer {
                     .show(ui, menu_active)
                     .map(|path| {
                         self.picker.supersede(ui.ctx());
-                        (empty::Action::File, path)
+                        OpenPaths::new(path, vec![], Depth::Shallow)
                     })
                     .or_else(|| {
                         self.picker
-                            .show(ui, &mut self.menu, menu_active, tiled, pick_path)
+                            .show(ui, &mut self.menu, menu_active, tiled, pick_paths)
                     });
-                if let Some((action, path)) = choice {
-                    match action {
-                        empty::Action::File => {
-                            self.session = Ok(Some(session::Session::single_file(path)))
-                        }
-                        empty::Action::Folder(_) => {
-                            self.opening.submit(action.paths(path), ui.ctx())
-                        }
+                if let Some(paths) = choice {
+                    if !paths.gallery && paths.single_path().is_some() {
+                        self.session = Ok(Some(session::Session::single_file(paths.first)));
+                    } else {
+                        self.replace_collection(ui.ctx(), paths);
                     }
                     self.initial_load = true;
                     self.requested_size = true;

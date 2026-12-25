@@ -451,6 +451,19 @@ retry after 120 ms on the tab. Explicit Refresh skips the delay and
 checks every input. Live sort feeds release their workers on switching
 and rebuild from the saved order and available dates on return.
 
+### Native Open dialogs
+
+PureViewer uses separate file and directory requests through `rfd`.
+On macOS, both use AppKit’s multi-selection open panel. On Linux, the
+XDG portal receives a request for multiple items, with directory mode
+enabled for folders. The installed chooser controls which combinations
+it supports and the order it returns. Click order may differ.
+
+If the portal is unavailable, `rfd` can fall back to Zenity with
+`--multiple`. This fallback splits paths on `|`, so use the command line
+for names containing that character. An empty result leaves the active
+tab unchanged.
+
 ### Selection discovery
 
 Finder requests, CLI paths and drops resolve
