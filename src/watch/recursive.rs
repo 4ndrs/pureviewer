@@ -315,9 +315,11 @@ struct Native {
     permits: HashMap<PathBuf, (Identity, NativePermit)>,
     paths: HashMap<Identity, PathBuf>,
     #[cfg(target_os = "linux")]
-    watcher: Option<notify::RecommendedWatcher>,
+    shared: Arc<Mutex<inotify::Shared>>,
+    #[cfg(target_os = "linux")]
+    watcher: Option<inotify::Subscription>,
     #[cfg(target_os = "macos")]
-    streams: HashMap<PathBuf, notify::RecommendedWatcher>,
+    streams: HashMap<PathBuf, fsevents::Stream>,
     #[cfg(target_os = "macos")]
     count: Arc<AtomicUsize>,
 }
@@ -386,16 +388,16 @@ impl Native {
             None => self.reserve()?,
         };
         let inbox = inbox.clone();
-        let start = || notify::recommended_watcher(move |event| inbox.record(event));
         #[cfg(target_os = "linux")]
         {
-            if self.watcher.is_none() {
-                self.watcher = Some(start().map_err(|_| UNSUPPORTED)?);
-            }
             self.watcher
-                .as_mut()
-                .unwrap()
-                .watch(path, RecursiveMode::NonRecursive)
+                .get_or_insert_with(|| {
+                    inotify::Subscription::new(
+                        &self.shared,
+                        Box::new(move |event| inbox.record(event)),
+                    )
+                })
+                .watch(path)
                 .map_err(|error| {
                     if matches!(error.kind, notify::ErrorKind::MaxFilesWatch) {
                         Coverage::Snapshot("System watch limit reached")
@@ -406,10 +408,11 @@ impl Native {
         }
         #[cfg(target_os = "macos")]
         {
-            let mut stream = start().map_err(|_| UNSUPPORTED)?;
-            stream
-                .watch(path, RecursiveMode::Recursive)
-                .map_err(|_| UNSUPPORTED)?;
+            let stream = fsevents::watch(
+                &[path.to_owned()],
+                Box::new(move |event| inbox.record(event)),
+            )
+            .ok_or(UNSUPPORTED)?;
             self.streams.insert(path.to_owned(), stream);
         }
         self.preferred.remove(&id);
@@ -422,7 +425,7 @@ impl Native {
         let (id, permit) = self.permits.remove(path)?;
         self.paths.remove(&id);
         #[cfg(target_os = "linux")]
-        let _ = self.watcher.as_mut().unwrap().unwatch(path);
+        self.watcher.as_mut().unwrap().unwatch(path);
         #[cfg(target_os = "macos")]
         self.streams.remove(path);
         Some(permit)
@@ -707,7 +710,11 @@ impl WatchWorkers {
         let (status, received) = mpsc::channel();
         let signals = Arc::new(Signals::default());
         let registry = Arc::new(Registry {
-            native: Mutex::default(),
+            native: Mutex::new(Native {
+                #[cfg(target_os = "linux")]
+                shared: self.0.native.clone(),
+                ..Default::default()
+            }),
             trees: Mutex::default(),
             budget: self.1.clone(),
             inbox: Arc::new(Inbox {

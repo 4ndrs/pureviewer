@@ -5,6 +5,8 @@ use std::thread;
 #[derive(Default)]
 pub(super) struct Pool {
     pub(super) busy: Arc<AtomicUsize>,
+    #[cfg(target_os = "linux")]
+    pub(super) native: Arc<Mutex<inotify::Shared>>,
     workers: OnceLock<Option<Arc<Workers>>>,
 }
 

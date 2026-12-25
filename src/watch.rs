@@ -1,10 +1,14 @@
+#[cfg(target_os = "macos")]
+mod fsevents;
 mod pool;
 pub mod recursive;
 use crate::window::Repaint;
 use notify::{
-    Event, EventKind, RecursiveMode, Watcher,
+    Event, EventKind,
     event::{AccessKind, AccessMode, ModifyKind, RenameMode},
 };
+#[cfg(target_os = "linux")]
+mod inotify;
 use std::{
     collections::{BTreeSet, HashMap},
     os::unix::fs::MetadataExt,
@@ -425,18 +429,22 @@ impl WatchWorkers {
             repaint,
             cancelled,
             |directories, events| {
-                let mut watcher = notify::recommended_watcher(events).ok()?;
-                // Batch additions so FSEvents only starts its stream once.
-                let mut paths = watcher.paths_mut();
-                directories.retain(|directory| {
-                    !cancelled.load(Ordering::Relaxed)
-                        && paths.add(directory, RecursiveMode::NonRecursive).is_ok()
-                });
-                if directories.is_empty() || cancelled.load(Ordering::Relaxed) {
-                    return None;
+                #[cfg(target_os = "macos")]
+                {
+                    if cancelled.load(Ordering::Relaxed) {
+                        return None;
+                    }
+                    fsevents::watch(directories, events)
                 }
-                paths.commit().ok()?;
-                Some(watcher)
+                #[cfg(target_os = "linux")]
+                {
+                    let mut subscription = inotify::Subscription::new(&self.0.native, events);
+                    directories.retain(|directory| {
+                        !cancelled.load(Ordering::Relaxed) && subscription.watch(directory).is_ok()
+                    });
+                    (!directories.is_empty() && !cancelled.load(Ordering::Relaxed))
+                        .then_some(subscription)
+                }
             },
             Path::metadata,
         )
