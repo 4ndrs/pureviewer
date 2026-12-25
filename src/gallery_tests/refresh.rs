@@ -903,8 +903,14 @@ fn short_gallery_keeps_refresh_reachable_below_search() {
     );
     let tiny = egui::vec2(180., 85.);
     draw_at(&ctx, &mut v, &[], tiny);
+    // Keep the gallery's search bounds but isolate the panel from thumbnail wakeups.
+    let panel_ctx = egui::Context::default();
     let mut hidden = || {
-        ctx.test_ui(egui::RawInput::default(), |ui| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, tiny)),
+            ..Default::default()
+        };
+        panel_ctx.test_ui(input, |ui| {
             v.gallery.panel_input(ui.ctx(), false);
             v.gallery.begin_frame(ui.ctx());
             v.gallery
