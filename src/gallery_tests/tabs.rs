@@ -318,6 +318,79 @@ fn many_tabs_share_watch_workers() {
 }
 
 #[test]
+fn shared_folders_deliver_changes_while_away_and_survive_closing_one_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let old = root.join("old.png");
+    let new = root.join("new.png");
+    let image = image::RgbImage::new(1, 1);
+    image.save(&old).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    for depth in [Depth::Shallow, Depth::Limited(2)] {
+        v.replace_collection(&ctx, OpenPaths::new(root.into(), vec![], depth));
+        wait_until(&ctx, &mut v, |v| v.opening.started_at().is_none());
+        assert!(v.opening.folder_status().is_none());
+        shortcut(&ctx, &mut v, command(), Key::T);
+    }
+
+    image.save(&new).unwrap();
+    std::fs::remove_file(old).unwrap();
+    draw(&ctx, &mut v, &[]);
+    assert!(matches!(v.session, Ok(None)));
+    for _ in 0..2 {
+        shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+        wait_until(&ctx, &mut v, |v| {
+            assert!(!v.opening.refreshing());
+            matches!(&v.session, Ok(Some(s)) if s.len() == 1 && s.current() == new)
+        });
+    }
+
+    shortcut(&ctx, &mut v, command(), Key::W);
+    assert!(matches!(v.session, Ok(None)));
+    image.save(root.join("later.png")).unwrap();
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    wait_until(&ctx, &mut v, |v| {
+        assert!(!v.opening.refreshing());
+        current(v).len() == 2
+    });
+}
+
+#[test]
+fn returning_to_partial_coverage_rechecks_only_the_snapshot_until_f5() {
+    let dir = tempfile::tempdir().unwrap();
+    let live = dir.path().join("live");
+    let snapshot = dir.path().join("snapshot");
+    std::fs::create_dir(&live).unwrap();
+    std::fs::create_dir(&snapshot).unwrap();
+    std::fs::write(live.join("first.png"), []).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.replace_collection(
+        &ctx,
+        OpenPaths::new(live.clone(), vec![snapshot.clone()], Depth::Shallow),
+    );
+    wait_until(&ctx, &mut v, |v| v.opening.started_at().is_none());
+    let roots = std::sync::Arc::new([(0, live.clone()), (1, snapshot.clone())].into());
+    v.opening.silent_folders(roots, None);
+    v.opening
+        .set_coverage(1, opening::Coverage::Snapshot("Notifications unavailable"));
+    shortcut(&ctx, &mut v, command(), Key::T);
+    // Simulate a network save that produced no notification in a healthy root.
+    std::fs::write(live.join("silent.png"), []).unwrap();
+    std::fs::write(snapshot.join("missed.png"), []).unwrap();
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    wait_until(&ctx, &mut v, |v| {
+        current(v).len() > 1 && !v.opening.refreshing()
+    });
+    assert_eq!(current(&v).len(), 2);
+    assert_eq!(current(&v).image(1), snapshot.join("missed.png"));
+    draw(&ctx, &mut v, &[Key::F5]);
+    wait_until(&ctx, &mut v, |v| !v.opening.refreshing());
+    assert_eq!(current(&v).len(), 3);
+}
+
+#[test]
 fn returning_to_a_snapshot_shows_retained_results_then_reconciles_at_the_original_depth() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();

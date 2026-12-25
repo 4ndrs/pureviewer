@@ -289,8 +289,8 @@ impl Inbox {
     }
 }
 
-// A second inotify instance pays for its own mark on the same inode.
-// On macOS each explicit canonical root stream owns a separate run loop.
+// Linux counts recursive subscriptions conservatively even when tabs
+// share a mark. macOS reserves one stream per explicit canonical root.
 struct NativePermit(Arc<AtomicUsize>);
 
 impl Drop for NativePermit {

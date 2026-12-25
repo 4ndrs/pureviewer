@@ -41,6 +41,27 @@ impl Routes {
                         }
                     }
                 }
+                // notify also removes descendant marks after a watched
+                // ancestor moves. Tabs watching only a descendant would
+                // otherwise receive no event and retain a dead route.
+                if matches!(
+                    event.kind,
+                    EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(RenameMode::From))
+                ) && let Some(path) = event.paths.first()
+                    && let Some(direct) = self.subscribers.get(path)
+                {
+                    let lost = self
+                        .subscribers
+                        .iter()
+                        .filter(|(root, _)| root.starts_with(path))
+                        .flat_map(|(_, subscribed)| subscribed.difference(direct).copied())
+                        .collect::<HashSet<_>>();
+                    for id in lost {
+                        self.handlers.get_mut(&id).unwrap()(Ok(
+                            Event::new(EventKind::Other).set_info("root changed")
+                        ));
+                    }
+                }
                 for id in ids {
                     self.handlers.get_mut(&id).unwrap()(Ok(event.clone()));
                 }
@@ -141,14 +162,12 @@ impl Subscription {
             state.marks.insert(path.to_owned(), identity);
             self.paths.insert(path.to_owned());
         } else {
-            state
-                .routes
-                .lock()
-                .unwrap()
-                .subscribers
-                .get_mut(path)
-                .unwrap()
-                .remove(&self.id);
+            let mut routes = state.routes.lock().unwrap();
+            let ids = routes.subscribers.get_mut(path).unwrap();
+            ids.remove(&self.id);
+            if ids.is_empty() {
+                routes.subscribers.remove(path);
+            }
         }
         result
     }

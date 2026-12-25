@@ -32,16 +32,11 @@ pub(super) fn watch(
         .collect::<Result<Vec<_>, _>>()
         .ok()?;
     let pointers: Vec<_> = roots.iter().map(|p| p.as_ptr()).collect();
-    let handler = Arc::new(Mutex::new(callback));
+    let handler = Arc::into_raw(Arc::new(Mutex::new(callback)));
     // The paths and initial Arc live through creation. FSEvents copies the
     // path array and calls retain/release for the stream's own Arc reference.
-    let stream = unsafe {
-        pv_watch(
-            pointers.as_ptr(),
-            pointers.len(),
-            Arc::as_ptr(&handler).cast(),
-        )
-    };
+    let stream = unsafe { pv_watch(pointers.as_ptr(), pointers.len(), handler.cast()) };
+    unsafe { Arc::decrement_strong_count(handler) };
     NonNull::new(stream).map(Stream)
 }
 
@@ -69,7 +64,12 @@ unsafe extern "C" fn pv_event(context: *const Handler, path: *const c_char, kind
         3 => Event::new(EventKind::Remove(RemoveKind::Any)),
         4 => Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::Any))),
         5 => Event::new(EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any))),
-        _ => Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content))),
+        6 => Event::new(EventKind::Modify(ModifyKind::Data(DataChange::Content))),
+        _ => Event::new(EventKind::Other).set_info("root changed"),
     };
-    handler.lock().unwrap()(Ok(event.add_path(OsStr::from_bytes(bytes).into())));
+    // Never unwind through the native dispatch callback.
+    let mut handler = handler.lock().unwrap_or_else(|e| e.into_inner());
+    let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        handler(Ok(event.add_path(OsStr::from_bytes(bytes).into())));
+    }));
 }

@@ -173,7 +173,7 @@ impl Run {
     ) -> Self {
         let roots = &arrivals.roots;
         let mut todo = roots.paths();
-        let requested = if !arrivals.manual
+        let requested = if !arrivals.all_roots
             && (!arrivals.dirty.is_empty() || !arrivals.interrupted.is_empty())
         {
             todo.retain(|root| {
@@ -247,6 +247,20 @@ impl Run {
                     self.registration.pending = None;
                     self.registration.installed = true;
                     self.registration.previous = watch.registration();
+                    // A partial retry can also lose a previously covered
+                    // sibling. Report that gap even if its listing was skipped.
+                    for (input, root) in self.registration.roots.folder_inputs() {
+                        if !self.registration.previous.registered(root)
+                            && matches!(
+                                recovery.status.inputs.get(&input),
+                                Some(Coverage::Watching(_))
+                            )
+                        {
+                            recovery
+                                .status
+                                .set(input, Coverage::Snapshot("Notifications unavailable"));
+                        }
+                    }
                     recovery.replacement = Some(watch);
                     // Cover saves between the first listing and installation.
                     self.todo.extend(

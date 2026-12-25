@@ -135,7 +135,7 @@ impl FolderStatus {
 struct Arrivals {
     interrupted: std::collections::HashSet<PathBuf>,
     dirty: std::collections::HashMap<PathBuf, Arc<crate::watch::recursive::Scope>>,
-    manual: bool,
+    all_roots: bool,
     hard_refresh: bool,
     recovery: refresh::Recovery,
     watch: Watch,
@@ -145,6 +145,22 @@ struct Arrivals {
 }
 
 impl Arrivals {
+    fn pause(&self, paused: bool) {
+        self.watch.pause(paused);
+        if let Some(replacement) = &self.recovery.replacement {
+            replacement.pause(paused);
+        }
+    }
+
+    fn interrupt(&mut self, run: &mut refresh::Run) {
+        if let Some(requested) = run.requested.take() {
+            self.interrupted.extend(requested);
+        } else {
+            self.all_roots = true;
+        }
+        self.hard_refresh |= run.hard_refresh;
+    }
+
     fn take_rescan(&mut self) -> bool {
         if let Some(trees) = &self.watch.trees {
             let dirty = trees.take_dirty();
@@ -152,7 +168,10 @@ impl Arrivals {
             self.dirty.extend(dirty);
             requested
         } else {
-            self.watch.take_rescan()
+            let lost = self.watch.take_rescan();
+            // The shallow stream reports loss for the entire subscription.
+            self.all_roots |= lost;
+            lost
         }
     }
 }
@@ -160,7 +179,7 @@ impl Arrivals {
 #[derive(Default)]
 pub struct Opening {
     pub name: Option<String>,
-    inactive: Arc<AtomicBool>,
+    inactive: bool,
     resume_at: Option<f64>,
     #[cfg(test)]
     resume_after_folder: Option<mpsc::Receiver<()>>,
@@ -203,27 +222,27 @@ impl Opening {
     }
 
     pub fn suspend(&mut self) {
-        self.inactive.store(true, Ordering::Release);
+        self.inactive = true;
         if let Some(arrivals) = &self.arrivals {
-            arrivals.watch.pause(true);
+            arrivals.pause(true);
         }
         // A cancelled refresh may already have retired a root. Reconcile
         // on return, but keep the other subscriptions and pending changes.
-        if self.refresh.take().is_some() {
+        if let Some(mut run) = self.refresh.take()
+            && let Some(arrivals) = &mut self.arrivals
+        {
             self.refresh_requested.get_or_insert_with(Instant::now);
-            if let Some(arrivals) = &mut self.arrivals {
-                arrivals.manual = true;
-            }
+            arrivals.interrupt(&mut run);
         }
         self.cached = Default::default();
     }
 
     pub fn resume(&mut self, ctx: &egui::Context) {
-        self.inactive.store(false, Ordering::Release);
+        self.inactive = false;
         if let Some(arrivals) = &self.arrivals {
-            arrivals.watch.pause(false);
+            arrivals.pause(false);
         }
-        if self.folder_status().is_some() || self.refresh_failed {
+        if self.folder_status().is_some() {
             self.resume_at = Some(ctx.input(|i| i.time) + 0.12);
         }
     }
@@ -240,7 +259,7 @@ impl Opening {
         if let Some(arrivals) = &mut self.arrivals {
             self.resume_at = None;
             arrivals.recovery.attempts = 0;
-            arrivals.manual = true;
+            arrivals.all_roots = true;
             self.refresh_requested.get_or_insert_with(Instant::now);
             ctx.request_repaint();
         }
@@ -462,11 +481,11 @@ impl Opening {
                         if let Ok(Some(current)) = session {
                             current.enable_roots(roots.clone());
                         }
-                        watch.pause(self.inactive.load(Ordering::Acquire));
+                        watch.pause(self.inactive);
                         self.arrivals = Some(Arrivals {
                             interrupted: Default::default(),
                             dirty: Default::default(),
-                            manual: false,
+                            all_roots: false,
                             hard_refresh: false,
                             recovery: refresh::Recovery {
                                 status: FolderStatus::new(&roots, &watch),
@@ -550,10 +569,25 @@ impl Opening {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
             } else {
                 self.resume_at = None;
-                self.request_refresh(ctx);
+                if let Some(arrivals) = &mut self.arrivals {
+                    let recovery = &mut arrivals.recovery;
+                    for (input, root) in arrivals.roots.folder_inputs() {
+                        if matches!(
+                            recovery.status.inputs.get(&input),
+                            Some(Coverage::Snapshot(_) | Coverage::Unavailable)
+                        ) {
+                            arrivals.interrupted.insert(root.to_owned());
+                        }
+                    }
+                    if !arrivals.interrupted.is_empty() {
+                        recovery.attempts = 0;
+                        self.refresh_requested.get_or_insert_with(Instant::now);
+                        ctx.request_repaint();
+                    }
+                }
             }
         }
-        if self.latest.is_some() && !self.inactive.load(Ordering::Acquire) {
+        if self.latest.is_some() && !self.inactive {
             self.start_latest(crate::window::Repaint::current(ctx));
         }
         update
@@ -574,7 +608,7 @@ impl Opening {
         self.arrivals = Some(Arrivals {
             interrupted: Default::default(),
             dirty: Default::default(),
-            manual: false,
+            all_roots: false,
             hard_refresh: false,
             recovery: refresh::Recovery {
                 status: FolderStatus::new(&roots, &watch),
@@ -625,12 +659,7 @@ impl Opening {
             {
                 // An interrupted pass may have detached a root before a
                 // blocked listing. Preserve that request alongside newer loss.
-                if let Some(requested) = run.requested.take() {
-                    arrivals.interrupted.extend(requested);
-                } else {
-                    arrivals.manual = true;
-                }
-                arrivals.hard_refresh |= run.hard_refresh;
+                arrivals.interrupt(run);
                 self.refresh = None;
                 self.refresh_requested.get_or_insert_with(Instant::now);
             }
@@ -656,7 +685,7 @@ impl Opening {
                 std::mem::take(&mut self.cached),
             ));
             arrivals.hard_refresh = false;
-            arrivals.manual = false;
+            arrivals.all_roots = false;
             arrivals.dirty.clear();
             arrivals.interrupted.clear();
             self.refresh_failed = false;

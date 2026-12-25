@@ -27,9 +27,9 @@ static void receive(ConstFSEventStreamRef stream, void *context, size_t count,
                  kFSEventStreamEventFlagEventIdsWrapped |
                  kFSEventStreamEventFlagKernelDropped |
                  kFSEventStreamEventFlagUserDropped)) pv_event(context, path, 0);
-        if (f & (kFSEventStreamEventFlagRootChanged |
-                 kFSEventStreamEventFlagMount |
+        if (f & (kFSEventStreamEventFlagMount |
                  kFSEventStreamEventFlagUnmount)) pv_event(context, path, 1);
+        if (f & kFSEventStreamEventFlagRootChanged) pv_event(context, path, 7);
         if (f & kFSEventStreamEventFlagItemCreated) pv_event(context, path, 2);
         if (f & kFSEventStreamEventFlagItemRemoved) pv_event(context, path, 3);
         if (f & kFSEventStreamEventFlagItemRenamed) pv_event(context, path, 4);
@@ -59,7 +59,8 @@ FSEventStreamRef pv_watch(const char *const paths[], size_t count, void *context
     FSEventStreamContext info = {0, context, pv_events_retain, pv_events_release, NULL};
     FSEventStreamRef stream = FSEventStreamCreate(
         NULL, receive, &info, roots, kFSEventStreamEventIdSinceNow, 0,
-        kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer);
+        kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer |
+        kFSEventStreamCreateFlagWatchRoot);
     CFRelease(roots);
     if (!stream) return NULL;
     FSEventStreamSetDispatchQueue(stream, queue);

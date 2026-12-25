@@ -87,6 +87,11 @@ Wayland. Check both a floating window and a tiled window where available.
    beyond its depth limit. Return and check the saved grid appears before
    it catches up. Verify a later save appears under live coverage, and
    try F5 in a Snapshot folder. Cycle rapidly while a folder is slow.
+   Cycle through eight quiet, watched folders twice. Expect no Refresh
+   progress. Open the same folder in two tabs, switch to a third tab,
+   then add and remove images in that folder. Return to each copy and
+   check both update. Close one copy and verify the other still updates.
+   If a network save produces no notification, use F5 to pick it up.
 4. Switch away from a [paused pipeline](#progressive-stdin-selections),
    resume the producer and check all paths arrive in order. Leave an
    animation, then return and check that playback starts over.

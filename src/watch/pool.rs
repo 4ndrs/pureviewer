@@ -1,5 +1,6 @@
 use super::*;
-use std::sync::{OnceLock, Weak};
+use std::collections::VecDeque;
+use std::sync::Weak;
 use std::thread;
 
 #[derive(Default)]
@@ -7,12 +8,16 @@ pub(super) struct Pool {
     pub(super) busy: Arc<AtomicUsize>,
     #[cfg(target_os = "linux")]
     pub(super) native: Arc<Mutex<inotify::Shared>>,
-    workers: OnceLock<Option<Arc<Workers>>>,
+    workers: Mutex<Option<Arc<Workers>>>,
 }
 
 impl Pool {
     pub(super) fn workers(&self) -> Option<Arc<Workers>> {
-        self.workers.get_or_init(Workers::start).clone()
+        let mut workers = self.workers.lock().unwrap();
+        if workers.is_none() {
+            *workers = Workers::start();
+        }
+        workers.clone()
     }
 }
 
@@ -49,16 +54,16 @@ pub(super) struct Lease {
 
 impl Drop for Lease {
     fn drop(&mut self) {
-        let registration = self.native.take().unwrap();
-        registration.1.0.fetch_add(1, Ordering::Relaxed);
-        let _ = self.workers.retire.send(registration);
+        let (native, slot) = self.native.take().unwrap();
+        slot.0.fetch_add(1, Ordering::Relaxed);
+        let _ = self.workers.retire.send((native, slot));
     }
 }
 
 #[derive(Default)]
 struct Schedule {
     shutdown: AtomicBool,
-    deliveries: Mutex<Vec<Weak<Delivery>>>,
+    deliveries: Mutex<VecDeque<Weak<Delivery>>>,
 }
 
 pub(super) struct Workers {
@@ -106,7 +111,7 @@ impl Workers {
         let delivery = Arc::new(delivery);
         let mut subscriptions = self.schedule.deliveries.lock().unwrap();
         subscriptions.retain(|d| d.strong_count() > 0);
-        subscriptions.push(Arc::downgrade(&delivery));
+        subscriptions.push_back(Arc::downgrade(&delivery));
         drop(subscriptions);
         delivery.ready.notify_all();
         // A healthy registration consumes no setup or retirement slot.

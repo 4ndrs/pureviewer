@@ -761,6 +761,58 @@ mod tests {
     }
 
     #[test]
+    fn paused_backlog_yields_to_the_active_folder_and_rejects_late_replies() {
+        let dir = tempfile::tempdir().unwrap();
+        let workers = WatchWorkers::default();
+        let mut events = Vec::new();
+        let mut start = || {
+            workers
+                .start_with(
+                    dir.path(),
+                    Repaint::current(&Default::default()),
+                    |path, event| {
+                        events.push((path.to_owned(), event));
+                        Some(())
+                    },
+                    Path::metadata,
+                )
+                .unwrap()
+        };
+        let mut paused = start();
+        paused.pause(true);
+        let active = start();
+        let close = EventKind::Access(AccessKind::Close(AccessMode::Write));
+        let mut send = |index: usize, name: &str| {
+            let (root, event) = &mut events[index];
+            event(Ok(Event::new(close).add_path(root.join(name))));
+        };
+        for i in 0..=LIMIT {
+            send(0, &format!("{i}.png"));
+        }
+        assert!(paused.take_rescan());
+        assert!(!paused.take_rescan());
+        send(1, "now.png");
+        assert_eq!(
+            active
+                .arrivals
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap(),
+            Change::Remove(dir.path().join("now.png"))
+        );
+        assert!(paused.try_recv().is_none());
+        drop(paused);
+        send(0, "late.png");
+        send(1, "next.png");
+        assert_eq!(
+            active
+                .arrivals
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap(),
+            Change::Remove(dir.path().join("next.png"))
+        );
+    }
+
+    #[test]
     fn queue_overflow_requests_one_refresh_and_keeps_a_newer_close() {
         let dir = tempfile::tempdir().unwrap();
         let image = dir.path().join("0.png");
@@ -851,6 +903,41 @@ mod tests {
             Path::metadata,
         );
         assert!(watch.is_some());
+    }
+
+    #[test]
+    fn moving_a_watched_ancestor_while_paused_requests_recovery() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp.path().join("parent");
+        let root = parent.join("album");
+        fs::create_dir_all(&root).unwrap();
+        let workers = WatchWorkers::default();
+        let _ancestor = workers
+            .start(
+                &[temp.path().to_owned(), parent.clone()],
+                &HashMap::new(),
+                Repaint::current(&Default::default()),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+        let mut watch = workers
+            .start(
+                &[root],
+                &HashMap::new(),
+                Repaint::current(&Default::default()),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+        watch.pause(true);
+        fs::rename(parent, temp.path().join("moved")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !watch.take_rescan() {
+            assert!(
+                Instant::now() < deadline,
+                "watched path disappeared silently"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]
