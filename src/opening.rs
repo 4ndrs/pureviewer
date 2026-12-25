@@ -103,7 +103,7 @@ impl FolderStatus {
 }
 
 struct Arrivals {
-    dirty: std::collections::HashSet<PathBuf>,
+    dirty: std::collections::HashMap<PathBuf, Arc<crate::watch::recursive::Scope>>,
     manual: bool,
     hard_refresh: bool,
     recovery: refresh::Recovery,
@@ -764,6 +764,57 @@ impl Opening {
 mod tests {
     use super::*;
     use std::time::Duration;
+    #[test]
+    fn setup_loss_cannot_readmit_a_root_after_it_falls_back_to_snapshot() {
+        use pureviewer::discovery::Depth;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let child = root.join("child");
+        std::fs::create_dir(&child).unwrap();
+        let mut roots = crate::session::RootSet::from([(0, root.to_owned())]);
+        roots.depth = Depth::Recursive;
+        let roots = Arc::new(roots);
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        opening.set_watch_budget(1);
+        let watch = opening
+            .watch_workers
+            .recursive(roots.clone(), crate::window::Repaint::current(&ctx))
+            .unwrap();
+        let client = watch.registration().recursive.unwrap();
+        let (send, result) = mpsc::channel();
+        opening.started_at = Some(Instant::now());
+        opening.active.push(Discovery {
+            first: root.to_owned(),
+            cancelled: Arc::default(),
+            result,
+        });
+        send.send(Message::Watch(watch, roots)).unwrap();
+        send.send(Message::EmptyFolder(Sort::Original)).unwrap();
+        let mut session = Ok(None);
+        opening.update(&ctx, &mut session);
+        let mut pass = client.begin(root, &AtomicBool::new(false));
+        pass.before(root, None);
+        client.inject(
+            notify::Event::new(notify::EventKind::Other).set_flag(notify::event::Flag::Rescan),
+        );
+        opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+        assert!(opening.refreshing());
+        pass.before(&child, crate::watch::directory_identity(&child));
+        pass.discovered(Some(true));
+        std::fs::remove_dir(&child).unwrap();
+        std::fs::write(root.join("silent.png"), []).unwrap();
+        send.send(Message::Done(Ok(None))).unwrap();
+        finish_discovery(&ctx, &mut opening, &mut session);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert!(opening.folder_status().is_some());
+        assert!(matches!(session, Ok(None)));
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert!(opening.folder_status().is_none());
+        assert_eq!(session.unwrap().unwrap().len(), 1);
+    }
+
     #[cfg(target_os = "macos")]
     #[test]
     fn mac_stream_limit_counts_distinct_explicit_roots_only() {

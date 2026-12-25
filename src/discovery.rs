@@ -175,6 +175,14 @@ pub fn visit_listings(
         |path, identity| {
             before(path, identity);
             check_cancelled(cancelled)?;
+            // Native registration can block while a directory is replaced.
+            // Revalidate the leaf before following it into a new listing.
+            if let Some((device, inode)) = identity {
+                let current = fs::symlink_metadata(path)?;
+                if !current.is_dir() || current.dev() != device || current.ino() != inode {
+                    return Err(io::Error::other("Directory changed during registration"));
+                }
+            }
             fs::read_dir(path)
         },
         Some(&mut coverage),
@@ -295,6 +303,32 @@ fn walk(
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+    #[test]
+    fn registration_cannot_open_a_descendant_replaced_by_a_directory_symlink() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let child = root.path().join("child");
+        fs::create_dir(&child).unwrap();
+        fs::write(outside.path().join("outside.png"), []).unwrap();
+        let mut images = Vec::new();
+        let incomplete = visit_listings(
+            root.path(),
+            Depth::Recursive,
+            &AtomicBool::new(false),
+            |_| Ok(true),
+            |path| images.push(path),
+            |directory, _| {
+                if directory == child {
+                    fs::remove_dir(&child).unwrap();
+                    symlink(outside.path(), &child).unwrap();
+                }
+            },
+            false,
+        )
+        .unwrap();
+        assert!(images.is_empty());
+        assert_eq!(incomplete, HashSet::from([child]));
+    }
 
     fn children(root: &Path) -> impl Iterator<Item = PathBuf> {
         fs::read_dir(root)

@@ -69,7 +69,7 @@ impl Drop for Reservation {
 
 use crate::opening::Coverage;
 use pureviewer::discovery::Depth;
-use std::{collections::HashSet, sync::Weak};
+use std::sync::Weak;
 
 const UNSUPPORTED: Coverage = Coverage::Snapshot("Notifications unavailable");
 const INCOMPLETE: Coverage = Coverage::Snapshot("Some items could not be checked");
@@ -96,7 +96,7 @@ struct Route {
 
 #[derive(Default)]
 struct Signals {
-    dirty: Mutex<HashSet<PathBuf>>,
+    dirty: Mutex<HashMap<PathBuf, Arc<Scope>>>,
 }
 
 pub(super) struct Inbox {
@@ -110,14 +110,15 @@ pub(super) struct Inbox {
 }
 
 impl Inbox {
-    fn signal(&self, scope: &Scope) {
+    fn signal(&self, scope: &Arc<Scope>) {
         if scope.active()
             && self
                 .signals
                 .dirty
                 .lock()
                 .unwrap()
-                .insert(scope.root.to_path_buf())
+                .insert(scope.root.to_path_buf(), scope.clone())
+                .is_none()
         {
             self.repaint.request();
         }
@@ -602,7 +603,7 @@ pub struct Updates {
 }
 
 impl Updates {
-    pub fn take_dirty(&self) -> HashSet<PathBuf> {
+    pub fn take_dirty(&self) -> HashMap<PathBuf, Arc<Scope>> {
         std::mem::take(&mut *self.signals.dirty.lock().unwrap())
     }
 }
@@ -711,8 +712,14 @@ mod tests {
                 .add_path(child.canonicalize().unwrap()),
         );
         assert_eq!(
-            watch.trees.as_ref().unwrap().take_dirty(),
-            HashSet::from([root.to_owned(), nested])
+            watch
+                .trees
+                .as_ref()
+                .unwrap()
+                .take_dirty()
+                .into_keys()
+                .collect::<std::collections::HashSet<_>>(),
+            std::collections::HashSet::from([root.to_owned(), nested])
         );
     }
 
@@ -771,7 +778,14 @@ mod tests {
         old.finish(None);
         assert!(matches!(current.finish(Some(true)), Coverage::Watching(_)));
         client.inject(Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan));
-        assert!(watch.trees.as_ref().unwrap().take_dirty().contains(root));
+        assert!(
+            watch
+                .trees
+                .as_ref()
+                .unwrap()
+                .take_dirty()
+                .contains_key(root)
+        );
     }
 
     #[test]

@@ -184,7 +184,7 @@ impl Run {
         let roots = &arrivals.roots;
         let mut todo = roots.paths();
         if !arrivals.manual && !arrivals.dirty.is_empty() {
-            todo.retain(|root| arrivals.dirty.contains(root));
+            todo.retain(|root| arrivals.dirty.get(root).is_some_and(|scope| scope.active()));
         }
         todo.reverse();
         let mut ready = VecDeque::new();
