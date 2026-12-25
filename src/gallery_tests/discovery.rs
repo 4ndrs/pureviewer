@@ -1164,7 +1164,6 @@ fn populated_gallery_sort_cues_replace_position_until_cancelled() {
             .as_mut()
             .unwrap()
             .request_sort(sort);
-        std::thread::sleep(std::time::Duration::from_millis(160));
         let frame = draw_at(&ctx, &mut v, &[], size);
         let labels: Vec<_> = frame
             .shapes

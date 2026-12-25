@@ -1077,11 +1077,8 @@ impl Gallery {
         show_position: bool,
         refresh: Option<&str>,
     ) {
-        if let Some(cue) = session
-            .pending_since()
-            .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
-        {
-            self.overlay(ctx, cue.into());
+        if session.pending_since().is_some() {
+            self.overlay(ctx, crate::placeholder::sort_cue(session.sort()).into());
         } else if show_position && let Some(index) = session.matches().position(session.index()) {
             self.position(ctx, index, session.matches().len(), refresh);
         } else if let Some(label) = refresh {

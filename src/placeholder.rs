@@ -118,14 +118,15 @@ pub fn sorting_label(
     started: std::time::Instant,
     sort: pureviewer::discovery::Sort,
 ) -> Option<&'static str> {
-    if !progress_due(ctx, started) {
-        return None;
-    }
-    Some(if sort == pureviewer::discovery::Sort::Shuffle {
+    progress_due(ctx, started).then(|| sort_cue(sort))
+}
+
+pub fn sort_cue(sort: pureviewer::discovery::Sort) -> &'static str {
+    if sort == pureviewer::discovery::Sort::Shuffle {
         "Shuffling…"
     } else {
         "Sorting…"
-    })
+    }
 }
 
 pub fn sorting(
