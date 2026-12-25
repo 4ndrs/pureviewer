@@ -20,6 +20,7 @@ enum Category {
     Loading,
     Gallery,
     Folders,
+    Window,
 }
 
 #[derive(Clone, Copy)]
@@ -157,7 +158,7 @@ impl Dialog {
         );
         tabs.spacing_mut().item_spacing = vec2(4., 4.);
         let width = if compact {
-            (nav.width() - 8.) / 3.
+            (nav.width() - 12.) / 4.
         } else {
             nav.width()
         };
@@ -165,11 +166,17 @@ impl Dialog {
             (Category::Loading, "Loading"),
             (Category::Gallery, "Gallery"),
             (Category::Folders, "Folders"),
+            (Category::Window, "Window"),
         ] {
             if tabs
                 .add_sized(
                     [width, control],
-                    egui::Button::new(title).selected(category == self.category),
+                    egui::Button::new(egui::RichText::new(title).size(if compact && width < 65. {
+                        11.
+                    } else {
+                        14.
+                    }))
+                    .selected(category == self.category),
                 )
                 .clicked()
             {
@@ -251,6 +258,7 @@ fn region(ui: &mut Ui, rect: Rect, layout: Layout) -> Ui {
 
 struct Draft {
     original: Settings,
+    fit_window_to_image: bool,
     forward: String,
     backward: String,
     budget: String,
@@ -262,6 +270,7 @@ struct Draft {
 impl Draft {
     fn new(original: Settings) -> Self {
         Self {
+            fit_window_to_image: original.fit_window_to_image,
             forward: original.forward.to_string(),
             backward: original.backward.to_string(),
             budget: original.budget_mib.to_string(),
@@ -286,6 +295,7 @@ impl Draft {
             .filter(|n| *n > 0 && n.checked_mul(MIB).is_some())
             .ok_or("Enter a positive image budget in MiB.")?;
         Ok(Settings {
+            fit_window_to_image: self.fit_window_to_image,
             forward: count(&self.forward)?,
             backward: count(&self.backward)?,
             budget_mib,
@@ -297,6 +307,24 @@ impl Draft {
 
     fn page(&mut self, ui: &mut Ui, category: Category) {
         match category {
+            Category::Window => {
+                choice(
+                    ui,
+                    "Open images at",
+                    &mut self.fit_window_to_image,
+                    [false, true],
+                    |fit| {
+                        if fit {
+                            "Fit window to image"
+                        } else {
+                            "Gallery size"
+                        }
+                        .into()
+                    },
+                );
+                ui.weak("Applies to new windows only.");
+                ui.weak("Fit window to image waits up to 150 ms for the image dimensions. If the file is slow to open or the dimensions are unavailable, PureViewer opens at gallery size instead. The window keeps that size when the image appears. This applies only to this window. Your saved preference stays unchanged.");
+            }
             Category::Loading => self.loading(ui),
             Category::Gallery => {
                 choice(

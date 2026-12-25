@@ -10,6 +10,7 @@ pub const THUMBNAIL_SPACINGS: [(u32, &str); 3] =
     [(4, "Compact"), (8, "Comfortable"), (16, "Spacious")];
 
 pub struct Preferences {
+    pub fit_window_to_image: bool,
     pub directory_sort: Sort,
     pub show_file_info: bool,
     pub background: Background,
@@ -31,6 +32,7 @@ pub struct Settings {
     pub budget_mib: u64,
     pub thumbnail_size: u32,
     pub thumbnail_spacing: u32,
+    pub fit_window_to_image: bool,
     pub directory_sort: Sort,
 }
 
@@ -42,6 +44,7 @@ impl Preferences {
             budget_mib: self.memory_budget_mib,
             thumbnail_size: self.thumbnail_size,
             thumbnail_spacing: self.thumbnail_spacing,
+            fit_window_to_image: self.fit_window_to_image,
             directory_sort: self.directory_sort,
         }
     }
@@ -120,7 +123,14 @@ impl Store {
                 .and_then(Sort::parse)
                 .ok_or_else(|| io::Error::other("invalid directory_sort"))?,
         };
+        let fit_window_to_image = match doc.get("fit_window_to_image") {
+            None => false,
+            Some(item) => item
+                .as_bool()
+                .ok_or_else(|| io::Error::other("expected boolean fit_window_to_image"))?,
+        };
         Ok(Preferences {
+            fit_window_to_image,
             directory_sort,
             show_file_info,
             background,
@@ -205,6 +215,9 @@ impl Store {
                 "thumbnail_spacing",
                 i64::from(draft.thumbnail_spacing).into(),
             );
+        }
+        if draft.fit_window_to_image != original.fit_window_to_image {
+            replace("fit_window_to_image", draft.fit_window_to_image.into());
         }
         if draft.directory_sort != original.directory_sort {
             replace("directory_sort", draft.directory_sort.name().into());
