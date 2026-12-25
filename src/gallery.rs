@@ -99,7 +99,9 @@ struct CellPress {
 pub struct Gallery {
     pub snapshot: bool,
     progress_label: Option<String>,
+    progress_slot: Option<(Vec2, Vec2)>,
     panel_bounds: Rect,
+    details: bool,
     search: Option<search::Bar>,
     closing_search: Option<Box<search::Bar>>,
     pub visible: bool,
@@ -131,7 +133,9 @@ impl Gallery {
         Self {
             snapshot: false,
             progress_label: None,
+            progress_slot: None,
             panel_bounds: Rect::NOTHING,
+            details: false,
             search: None,
             closing_search: None,
             visible: false,
@@ -215,9 +219,11 @@ impl Gallery {
             && ctx.memory(|m| m.top_modal_layer().is_none())
         {
             ctx.input_mut(|input| {
-                input
-                    .events
-                    .retain(|e| !matches!(e, Event::PointerButton{pos,..} if bounds.contains(*pos)))
+                input.events.retain(|event| {
+                    !matches!(event,
+                        Event::PointerButton { pos, pressed:true, .. } if bounds.contains(*pos)
+                    )
+                })
             });
         }
         // Copy and the context menu inspect secondary presses before the

@@ -650,7 +650,11 @@ impl Viewer {
         #[cfg(not(target_os = "macos"))]
         let live_resize = None;
         self.draw_with_window(ui, frame, layout, live_resize);
-        if self.opening.snapshot() && self.gallery.snapshot_panel(ui, self.opening.refreshing()) {
+        if let Some(status) = self.opening.folder_status()
+            && self
+                .gallery
+                .snapshot_panel(ui, status, self.opening.refreshing())
+        {
             self.opening.request_refresh(ui.ctx());
         }
         // Let a path click supersede even an image result ready in this frame.
@@ -692,6 +696,9 @@ impl Viewer {
         let origin = || ctx.input(|i| i.viewport().outer_rect.map(|r| r.min));
         if !self.requested_size && self.first_window_origin.is_none() {
             self.first_window_origin = origin();
+        }
+        if self.gallery.panel_input(ctx) {
+            self.opening.request_refresh(ctx);
         }
         self.gallery.begin_frame(ctx);
         if let Some(paths) = self.startup.take() {
@@ -1016,7 +1023,7 @@ impl Viewer {
             }
         }
         let update = self.opening.update(ctx, &mut self.session);
-        self.gallery.snapshot = self.opening.snapshot();
+        self.gallery.snapshot = self.opening.folder_status().is_some();
         appended |= update.appended;
         if update.folder {
             self.gallery.visible = true;
@@ -1112,7 +1119,7 @@ impl Viewer {
         }
 
         let refresh_failed = self.opening.refresh_failed();
-        let refresh = if self.opening.snapshot() {
+        let refresh = if self.opening.folder_status().is_some() {
             None
         } else {
             placeholder::refresh_label(ctx, self.opening.refreshing_since(), refresh_failed)

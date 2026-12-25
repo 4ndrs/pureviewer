@@ -567,3 +567,152 @@ fn recursive_snapshot_keeps_position_and_refresh_in_place_during_f5() {
     }
     assert_eq!(location(&before, "Refresh"), location(&after, "Checking…"));
 }
+
+#[test]
+fn keyboard_discloses_scoped_snapshot_reasons_and_clears_after_recovery() {
+    use opening::Coverage;
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    let roots: session::Roots = std::sync::Arc::new(
+        [
+            (0, "private".into()),
+            (1, "direct".into()),
+            (3, "backup".into()),
+        ]
+        .into(),
+    );
+    v.opening.silent_folders(roots, None);
+    v.opening
+        .set_coverage(0, Coverage::Snapshot("Folder limit reached"));
+    v.opening.set_coverage(3, Coverage::Unavailable);
+    let size = egui::vec2(400., 320.);
+    let before = draw_at(&ctx, &mut v, &[], size);
+    assert!(shows(&before, "2 folders need refresh"));
+    draw_at(&ctx, &mut v, &[Key::Tab], size);
+    let details = draw_at(&ctx, &mut v, &[Key::Enter], size);
+    assert!(v.gallery.visible);
+    for line in [
+        "Input 1 · Snapshot · Folder limit reached",
+        "Input 2 · Watching direct images",
+        "Input 4 · Folder unavailable",
+        "F5 · Refresh all folders",
+    ] {
+        assert!(shows(&details, line), "missing {line}");
+    }
+    v.opening
+        .set_coverage(3, Coverage::Watching(Depth::Recursive));
+    let partial = draw_at(&ctx, &mut v, &[], size);
+    assert!(shows(&partial, "1 folder needs refresh"));
+    assert!(shows(&partial, "Input 4 · Watching subfolders"));
+    v.opening
+        .set_coverage(0, Coverage::Watching(Depth::Recursive));
+    let clear = draw_at(&ctx, &mut v, &[], size);
+    assert!(!shows(&clear, "Refresh"));
+    assert!(!shows(&clear, "1 folder needs refresh"));
+}
+
+fn panel_rect(out: &crate::test_ui::TestOutput) -> egui::Rect {
+    out.shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Rect(r)
+                if r.fill == crate::file_info::overlay_frame().fill
+                    && r.stroke.color == crate::file_info::overlay_frame().stroke.color =>
+            {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .expect("shared status panel")
+}
+
+#[test]
+fn narrow_gallery_refresh_click_stays_below_search_and_does_not_open_a_cell() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(2.);
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.show_file_info = true;
+    let mut roots: session::Roots = std::sync::Arc::new([(0, dir.path().to_owned())].into());
+    std::sync::Arc::get_mut(&mut roots).unwrap().depth = Depth::Limited(1);
+    v.opening.silent_folders(roots, None);
+    let size = egui::vec2(210., 220.);
+    draw_at(&ctx, &mut v, &[Key::Slash], size);
+    for _ in 0..15 {
+        draw_at(&ctx, &mut v, &[], size);
+    }
+    let before = draw_at(&ctx, &mut v, &[], size);
+    let text = |label: &str| {
+        before
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {label}"))
+    };
+    let panel = panel_rect(&before);
+    assert!(ctx.content_rect().contains_rect(panel));
+    assert!(panel.top() > text("Type").bottom());
+    for label in ["1 of 4", "Snapshot", "Refresh"] {
+        assert!(panel.contains_rect(text(label)));
+    }
+    let pos = text("Refresh").center();
+    let mut events = vec![Event::PointerMoved(pos)];
+    events.extend([true, false].map(|pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    }));
+    let after = ctx.test_ui(
+        egui::RawInput {
+            events,
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    assert!(shows(&after, "Checking…"));
+    assert_eq!(panel_rect(&after), panel);
+    assert!(v.gallery.visible);
+    assert!(v.opening.refreshing());
+}
+
+#[test]
+fn checking_keeps_the_shared_panel_in_place_when_loading_finishes() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.gallery.snapshot = true;
+    let roots: session::Roots = std::sync::Arc::new([(0, "input".into())].into());
+    v.opening.silent_folders(roots, None);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Folder updates interrupted"));
+    let mut frame = |loading: bool, checking: bool| {
+        ctx.test_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(180., 160.),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                v.gallery.begin_frame(ui.ctx());
+                if loading {
+                    v.gallery.waiting(ui.ctx(), 178, None);
+                }
+                v.gallery
+                    .snapshot_panel(ui, v.opening.folder_status().unwrap(), checking);
+            },
+        )
+    };
+    let before = frame(true, false);
+    let after = frame(false, true);
+    assert!(shows(&before, "Loading… 178 images"));
+    assert!(shows(&after, "Checking…"));
+    assert_eq!(panel_rect(&before), panel_rect(&after));
+}

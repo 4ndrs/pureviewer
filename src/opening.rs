@@ -51,6 +51,58 @@ pub enum FileUpdate {
     Removed(crate::session::Removal),
 }
 
+#[derive(Clone, Copy)]
+pub enum Coverage {
+    Watching(pureviewer::discovery::Depth),
+    Snapshot(&'static str),
+    Unavailable,
+}
+
+#[derive(Default)]
+pub struct FolderStatus {
+    pub inputs: std::collections::BTreeMap<usize, Coverage>,
+    pub affected: usize,
+}
+
+impl FolderStatus {
+    fn new(roots: &Roots) -> Self {
+        let mut status = Self::default();
+        for input in roots.folder_inputs() {
+            status.set(
+                input,
+                if roots.depth == pureviewer::discovery::Depth::Shallow {
+                    Coverage::Watching(roots.depth)
+                } else {
+                    Coverage::Snapshot("Notifications unavailable")
+                },
+            );
+        }
+        status
+    }
+
+    fn set(&mut self, input: usize, coverage: Coverage) {
+        if let Some(old) = self.inputs.insert(input, coverage) {
+            self.affected -= usize::from(!matches!(old, Coverage::Watching(_)));
+        }
+        self.affected += usize::from(!matches!(coverage, Coverage::Watching(_)));
+    }
+
+    fn scanned(&mut self, roots: &Roots, root: &std::path::Path, complete: bool) {
+        if roots.depth != pureviewer::discovery::Depth::Shallow {
+            for &input in roots.at(root) {
+                self.set(
+                    input,
+                    if complete {
+                        Coverage::Snapshot("Notifications unavailable")
+                    } else {
+                        Coverage::Unavailable
+                    },
+                );
+            }
+        }
+    }
+}
+
 struct Arrivals {
     hard_refresh: bool,
     recovery: refresh::Recovery,
@@ -113,10 +165,21 @@ impl Opening {
             .or(self.refresh_requested)
     }
 
-    pub fn snapshot(&self) -> bool {
+    pub fn folder_status(&self) -> Option<&FolderStatus> {
         self.arrivals
             .as_ref()
-            .is_some_and(|a| a.roots.depth != pureviewer::discovery::Depth::Shallow)
+            .map(|a| &a.recovery.status)
+            .filter(|s| s.affected > 0)
+    }
+
+    #[cfg(test)]
+    pub fn set_coverage(&mut self, input: usize, coverage: Coverage) {
+        self.arrivals
+            .as_mut()
+            .unwrap()
+            .recovery
+            .status
+            .set(input, coverage);
     }
 
     pub fn refreshing(&self) -> bool {
@@ -290,7 +353,10 @@ impl Opening {
                             }
                             self.arrivals = Some(Arrivals {
                                 hard_refresh: false,
-                                recovery: Default::default(),
+                                recovery: refresh::Recovery {
+                                    status: FolderStatus::new(&roots),
+                                    ..Default::default()
+                                },
                                 watch,
                                 roots,
                                 waiting: Default::default(),
@@ -376,7 +442,10 @@ impl Opening {
         let (watch, send) = Watch::synthetic();
         self.arrivals = Some(Arrivals {
             hard_refresh: false,
-            recovery: Default::default(),
+            recovery: refresh::Recovery {
+                status: FolderStatus::new(&roots),
+                ..Default::default()
+            },
             watch,
             roots,
             waiting: Default::default(),

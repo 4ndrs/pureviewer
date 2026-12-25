@@ -66,6 +66,7 @@ enum Output {
 
 #[derive(Default)]
 pub(super) struct Recovery {
+    pub status: FolderStatus,
     #[cfg(test)]
     pub delay: Option<mpsc::Receiver<Watch>>,
     pub replacement: Option<Watch>,
@@ -338,6 +339,9 @@ impl Run {
                     true
                 }
                 Ok(Output::Done { uncovered, partial }) => {
+                    recovery
+                        .status
+                        .scanned(&self.registration.roots, &job.root, !partial);
                     *failed |= partial;
                     if session.is_none_or(Session::has_directory_errors) {
                         self.recovered = Some(job.root.clone());
@@ -353,6 +357,9 @@ impl Run {
                     false
                 }
                 Err(TryRecvError::Disconnected) => {
+                    recovery
+                        .status
+                        .scanned(&self.registration.roots, &job.root, false);
                     *failed = true;
                     false
                 }
