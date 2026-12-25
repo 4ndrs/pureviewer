@@ -84,6 +84,7 @@ impl Source {
         let mut file = super::CancelableFile { file, cancelled };
         check_brand(&mut file, path)?;
         let (exif, mut estimate) = metadata::inspect(&mut file, path, max_side, budget.limit())?;
+        check()?;
         let mut reservation = reserve(path, budget, estimate)?;
         let name = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| invalid())?;
         let mut info = Info::default();
@@ -99,6 +100,7 @@ impl Source {
             info,
             orientation,
         };
+        check()?;
         let (w, h) = (source.info.width, source.info.height);
         if w == 0 || h == 0 {
             return Err(invalid());

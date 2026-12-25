@@ -238,18 +238,37 @@ pub fn drag_modifier(modifiers: eframe::egui::Modifiers) -> bool {
 }
 
 // A worker can finish while another viewport is drawing.
-pub struct Repaint(Context, eframe::egui::ViewportId);
+#[derive(Clone)]
+pub struct Repaint(
+    Context,
+    eframe::egui::ViewportId,
+    Option<std::sync::Weak<std::sync::atomic::AtomicBool>>,
+);
 
 impl Repaint {
-    pub fn for_viewport(ctx: &Context, id: eframe::egui::ViewportId) -> Self {
-        Self(ctx.clone(), id)
+    #[cfg(target_os = "macos")]
+    pub fn deferred(
+        ctx: &Context,
+        id: eframe::egui::ViewportId,
+        registered: &std::sync::Arc<std::sync::atomic::AtomicBool>,
+    ) -> Self {
+        Self(ctx.clone(), id, Some(std::sync::Arc::downgrade(registered)))
     }
 
     pub fn current(ctx: &Context) -> Self {
-        Self(ctx.clone(), ctx.viewport_id())
+        Self(ctx.clone(), ctx.viewport_id(), None)
     }
 
     pub fn request(&self) {
+        // A repaint request creates an egui viewport. Until the host submits
+        // the sized builder, it polls discovery itself.
+        if let Some(flag) = &self.2
+            && !flag
+                .upgrade()
+                .is_some_and(|registered| registered.load(std::sync::atomic::Ordering::Acquire))
+        {
+            return;
+        }
         self.0.request_repaint_of(self.1);
     }
 }

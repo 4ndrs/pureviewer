@@ -1,7 +1,11 @@
 use crate::{StartupSize, loading, memory};
 use std::{
     path::PathBuf,
-    sync::mpsc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     time::{Duration, Instant},
 };
 
@@ -32,6 +36,17 @@ pub fn first_image(
         );
     }
     StartupSize::Gallery
+}
+
+#[test]
+fn fit_requests_only_a_header_for_a_large_jpeg() {
+    let file = tempfile::Builder::new().suffix(".jpg").tempfile().unwrap();
+    image::RgbImage::new(120, 60).save(file.path()).unwrap();
+    file.as_file().set_len(8 << 20).unwrap();
+    let budget = memory::Budget::new(2 << 20);
+    let size = Probe::file(Instant::now(), file.path().into(), budget.clone()).wait();
+    assert!(matches!(size, StartupSize::Image([120., 60.])));
+    assert!(budget.reserve(2 << 20).is_some());
 }
 
 #[test]
@@ -73,6 +88,14 @@ fn fit_uses_the_sorted_selection_for_arguments_and_streams() {
 pub struct Probe {
     deadline: Instant,
     result: mpsc::Receiver<StartupSize>,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl Drop for Probe {
+    fn drop(&mut self) {
+        // A kernel read can outlive the deadline. Stop at the next I/O boundary.
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
 }
 
 impl Probe {
@@ -88,17 +111,23 @@ impl Probe {
     pub fn file(start: Instant, path: PathBuf, budget: memory::Budget) -> Self {
         let deadline = start + LIMIT;
         let (sender, result) = mpsc::channel();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let worker = cancelled.clone();
         std::thread::spawn(move || {
             if Instant::now() >= deadline {
                 return;
             }
-            let size = loading::display_dimensions(&path, &budget)
+            let size = loading::probe_dimensions(&path, &budget, &worker)
                 .map_or(StartupSize::Gallery, StartupSize::Image);
             if Instant::now() < deadline {
                 let _ = sender.send(size);
             }
         });
-        Self { deadline, result }
+        Self {
+            deadline,
+            result,
+            cancelled,
+        }
     }
 
     pub fn wait(self) -> StartupSize {

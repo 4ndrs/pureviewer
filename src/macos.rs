@@ -76,6 +76,7 @@ pub fn opening_viewport(
 
 struct Child {
     id: ViewportId,
+    registered: Arc<std::sync::atomic::AtomicBool>,
     viewport: egui::ViewportBuilder,
     pending: Option<(std::time::Instant, Option<crate::startup::Probe>)>,
     viewer: Arc<Mutex<Option<Viewer>>>,
@@ -222,8 +223,12 @@ impl eframe::App for Windows {
             let id = ViewportId::from_hash_of(self.next_id);
             let mut viewer = self.config.viewer(ctx, id);
             let mut probe = None;
+            let registered = Arc::default();
             if fit && paths.single_path().is_none() {
-                viewer.opening.submit_to(paths, ctx, id);
+                viewer.opening.submit_to(
+                    paths,
+                    crate::window::Repaint::deferred(ctx, id, &registered),
+                );
             } else {
                 if fit {
                     probe = Some(crate::startup::Probe::file(
@@ -240,6 +245,7 @@ impl eframe::App for Windows {
             viewer.requested_size = true;
             self.children.push(Child {
                 id,
+                registered,
                 pending: fit.then_some((start, probe)),
                 viewport: opening_viewport(
                     self.viewport.clone(),
@@ -294,6 +300,9 @@ impl eframe::App for Windows {
                         viewer.draw(ui, None);
                     }
                 });
+            child
+                .registered
+                .store(true, std::sync::atomic::Ordering::Release);
         }
     }
 }
@@ -440,6 +449,13 @@ mod tests {
             Some(Session::single_file("tests/images/red.png".into())),
             None,
         );
+        open("tests/images/red.png");
+        let visible = draw(&ctx, &mut app, false);
+        let existing = *visible
+            .viewport_output
+            .keys()
+            .find(|id| **id != ViewportId::ROOT)
+            .unwrap();
         let dir = tempfile::tempdir().unwrap();
         let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
         let original = store.read().unwrap().settings();
@@ -453,14 +469,21 @@ mod tests {
             Depth::Shallow,
         ));
         let first = draw(&ctx, &mut app, false);
-        assert_eq!(first.viewport_output.len(), 1);
+        assert_eq!(first.viewport_output.len(), 2);
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let intervening = draw_child(&ctx, &first, existing, false);
+        assert_eq!(
+            intervening.viewport_output.len(),
+            2,
+            "discovery registered a window before placement"
+        );
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
         loop {
             let frame = draw(&ctx, &mut app, false);
             if let Some((&id, child)) = frame
                 .viewport_output
                 .iter()
-                .find(|(id, _)| **id != ViewportId::ROOT)
+                .find(|(id, _)| **id != ViewportId::ROOT && **id != existing)
             {
                 assert_eq!(
                     child.builder.inner_size,

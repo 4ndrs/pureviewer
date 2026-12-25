@@ -176,13 +176,16 @@ Reserved reduced output, orientation copies, and color conversion buffers
 use fallible allocation. Codec internals and graphics uploads still depend on
 their library allocators.
 
-For JPEGs larger than 8 KiB, foreground opens and Linux startup sizing try
+For JPEGs larger than 8 KiB, foreground opens and optional startup sizing try
 the standard JPEG header parser on the first buffered 8 KiB. A hard limit
 can then trigger scaled decoding before reading the rest of the file.
-Startup sizing can use the same prefix for dimensions and EXIF orientation.
-If the header is incomplete, for example because of a large metadata segment,
-the standard decoder still buffers the file and a reduced open can read it
-again. Ordinary full-resolution opens reuse the buffered bytes.
+Startup sizing uses that prefix for dimensions and EXIF orientation.
+If the header is incomplete, the sizing probe reads up to 256 KiB in total
+from the JPEG decoder input. Longer headers can lead to gallery size.
+Timeout cancels further reads at I/O boundaries. A blocked system call or
+native codec can retain its reservation until it returns. A foreground
+decode can buffer the complete file and a reduced open can read it again.
+Ordinary full-resolution opens reuse the buffered bytes.
 
 The JPEG fallback uses the statically bundled MozJPEG decoder at half, quarter
 or eighth resolution. It accepts single-scan grayscale and three-component
