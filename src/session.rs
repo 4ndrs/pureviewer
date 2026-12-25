@@ -49,6 +49,7 @@ pub struct KnownImage {
 #[derive(Debug, Default, PartialEq)]
 pub struct RootSet {
     pub(crate) devices: HashMap<PathBuf, u64>,
+    pub depth: Depth,
     folders: BTreeMap<usize, PathBuf>,
     by_parent: HashMap<PathBuf, Vec<usize>>,
     base: PathBuf,
@@ -62,6 +63,7 @@ impl RootSet {
         }
         Self {
             devices: HashMap::new(),
+            depth: Depth::Shallow,
             folders,
             by_parent,
             base,
@@ -77,8 +79,11 @@ impl RootSet {
     }
 
     fn segments(&self, path: &Path) -> &[usize] {
-        path.parent()
-            .and_then(|root| self.by_parent.get(root))
+        path.ancestors()
+            .skip(1)
+            .enumerate()
+            .take_while(|(level, _)| self.depth.lists_directory(*level))
+            .find_map(|(_, root)| self.by_parent.get(root))
             .map_or(&[], Vec::as_slice)
     }
 }
@@ -92,7 +97,7 @@ impl<const N: usize> From<[(usize, PathBuf); N]> for RootSet {
 
 struct Live {
     roots: Roots,
-    // Keep only the basename in each directory index. An explicit file
+    // Keep paths relative to their argument in each directory index. An explicit file
     // can share pixels and invalidations without joining that index.
     names: BTreeMap<usize, BTreeMap<OsString, usize>>,
     fixed: HashMap<PathBuf, Vec<usize>>,
@@ -100,13 +105,11 @@ struct Live {
 
 impl Live {
     fn add(&mut self, segment: usize, path: &Path, source: usize) {
-        if self.roots.folders.contains_key(&segment)
-            && let Some(name) = path.file_name()
-        {
-            self.names
-                .entry(segment)
-                .or_default()
-                .insert(name.to_owned(), source);
+        if let Some(root) = self.roots.folders.get(&segment) {
+            self.names.entry(segment).or_default().insert(
+                path.strip_prefix(root).unwrap().as_os_str().to_owned(),
+                source,
+            );
         } else {
             self.fixed
                 .entry(self.roots.base.join(path))
@@ -127,12 +130,12 @@ impl Live {
 
     fn sources(&self, path: &Path) -> Vec<usize> {
         let mut sources = self.fixed_sources(path);
-        sources.extend(
-            self.roots
-                .segments(path)
-                .iter()
-                .filter_map(|i| self.names.get(i)?.get(path.file_name()?).copied()),
-        );
+        sources.extend(self.roots.segments(path).iter().filter_map(|i| {
+            self.names
+                .get(i)?
+                .get(path.strip_prefix(&self.roots.folders[i]).ok()?.as_os_str())
+                .copied()
+        }));
         sources
     }
 }
@@ -389,7 +392,7 @@ impl OpenPaths {
         let mut sort = self.sort.unwrap_or_default();
         let mut batches = Batches::default();
         let mut roots: Option<Roots> = None;
-        // Only repeated shallow roots need a replay buffer. Keep basenames
+        // Only repeated roots need a replay buffer. Keep relative paths
         // from their first walk, including any directory error at its end.
         let mut repeated: HashMap<PathBuf, Option<Vec<Option<OsString>>>> = HashMap::new();
         let mut inputs = std::iter::once(&self.first)
@@ -413,7 +416,7 @@ impl OpenPaths {
                     sort = prefs.directory_sort;
                 }
             }
-            if directory && self.depth == Depth::Shallow && roots.is_none() {
+            if directory && self.depth.lists_directory(0) && roots.is_none() {
                 // Register as a set before the first enumeration. Leading file
                 // arguments have already been published in streaming modes.
                 let mut folders = BTreeMap::from([(index, path.clone())]);
@@ -434,6 +437,7 @@ impl OpenPaths {
                 let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
                 let mut set = RootSet::new(folders, base);
                 set.devices = devices;
+                set.depth = self.depth;
                 let folders = Arc::new(set);
                 progress(DiscoveryProgress::Watch(folders.clone()));
                 roots = Some(folders);
@@ -474,12 +478,9 @@ impl OpenPaths {
                         selection,
                         cancelled,
                         |entry| {
-                            names.push(
-                                entry
-                                    .1
-                                    .is_none()
-                                    .then(|| entry.0.file_name().unwrap().to_owned()),
-                            );
+                            names.push(entry.1.is_none().then(|| {
+                                entry.0.strip_prefix(path).unwrap().as_os_str().to_owned()
+                            }));
                             add(entry);
                         },
                     )?;
@@ -494,7 +495,7 @@ impl OpenPaths {
                     add,
                 )
                 .inspect_err(|_| {
-                    // A shallow directory can disappear between classification
+                    // A directory can disappear between classification
                     // and read_dir. Keep the known root available for retry.
                     if roots.is_some() && !selection && !cancelled.load(Ordering::Relaxed) {
                         progress(DiscoveryProgress::EmptyFolder(sort));
@@ -661,10 +662,11 @@ impl Session {
 
     fn take_folder_source(&mut self, path: &Path) -> Option<usize> {
         let live = self.live.as_mut()?;
-        live.roots
-            .segments(path)
-            .iter()
-            .find_map(|i| live.names.get_mut(i)?.remove(path.file_name()?))
+        live.roots.segments(path).iter().find_map(|i| {
+            live.names
+                .get_mut(i)?
+                .remove(path.strip_prefix(&live.roots.folders[i]).ok()?.as_os_str())
+        })
     }
 
     #[cfg(test)]
@@ -685,13 +687,19 @@ impl Session {
             })
             .collect();
         for &segment in segments {
-            if let Some(&source) = self
-                .live
-                .as_ref()
-                .unwrap()
-                .names
-                .get(&segment)
-                .and_then(|names| names.get(path.file_name()?))
+            if let Some(&source) =
+                self.live
+                    .as_ref()
+                    .unwrap()
+                    .names
+                    .get(&segment)
+                    .and_then(|names| {
+                        names.get(
+                            path.strip_prefix(&roots.folders[&segment])
+                                .ok()?
+                                .as_os_str(),
+                        )
+                    })
             {
                 if matches!(self.sort(), Sort::Newest | Sort::Oldest) {
                     self.refresh_key(source);

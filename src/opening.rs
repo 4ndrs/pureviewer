@@ -224,14 +224,18 @@ impl Opening {
                     }
                     DiscoveryProgress::Watch(roots) => {
                         let paths = roots.paths();
-                        let watch = watch_workers
-                            .start(
-                                &paths,
-                                &roots.devices,
-                                watch_repaint.take().unwrap(),
-                                &worker_cancelled,
-                            )
-                            .unwrap_or_else(Watch::inactive);
+                        let watch = if roots.depth == pureviewer::discovery::Depth::Shallow {
+                            watch_workers
+                                .start(
+                                    &paths,
+                                    &roots.devices,
+                                    watch_repaint.take().unwrap(),
+                                    &worker_cancelled,
+                                )
+                                .unwrap_or_else(Watch::inactive)
+                        } else {
+                            Watch::inactive()
+                        };
                         watching = Some(roots.clone());
                         send(Message::Watch(watch, roots));
                     }
@@ -629,6 +633,49 @@ mod tests {
             opening.receive_arrivals(ctx, session, false, |_, _, _| {});
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn refresh_reuses_depth_and_preserves_the_surviving_duplicate_basename() {
+        use pureviewer::discovery::Depth;
+        for depth in [Depth::Recursive, Depth::Limited(2)] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let a = root.join("a/same.png");
+            let b = root.join("b/same.png");
+            let deep = root.join("a/deep/new.png");
+            std::fs::create_dir_all(deep.parent().unwrap()).unwrap();
+            std::fs::create_dir(root.join("b")).unwrap();
+            for file in [&a, &b] {
+                std::fs::write(file, []).unwrap();
+            }
+            let ctx = egui::Context::default();
+            let mut opening = Opening::default();
+            let mut session = Ok(None);
+            opening.submit(OpenPaths::new(root.into(), vec![], depth), &ctx);
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while opening.started_at().is_some() {
+                opening.update(&ctx, &mut session);
+                assert!(Instant::now() < deadline);
+                std::thread::yield_now();
+            }
+            let current = session.as_mut().unwrap().as_mut().unwrap();
+            current.select(usize::from(current.current() != b));
+            let selected = current.current_occurrence();
+            std::fs::remove_file(a).unwrap();
+            std::fs::write(&deep, []).unwrap();
+            opening.request_refresh(&ctx);
+            finish_refresh(&ctx, &mut opening, &mut session);
+            let current = session.unwrap().unwrap();
+            assert_eq!(current.current_occurrence(), selected);
+            assert_eq!(current.current(), b);
+            assert_eq!(current.image(0), b);
+            if depth == Depth::Recursive {
+                assert_eq!(current.image(1), deep);
+            } else {
+                assert_eq!(current.len(), 1);
+            }
         }
     }
 

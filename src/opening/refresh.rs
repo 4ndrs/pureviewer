@@ -127,7 +127,7 @@ struct Job {
 }
 
 impl Job {
-    // Copy bounded pages of the existing basename index. Never clone the
+    // Copy bounded pages of the existing relative path index. Never clone the
     // gallery or retain its source vector across a filesystem call.
     fn feed(&mut self, current: Option<&Session>) {
         let Some(input) = &self.input else { return };
@@ -269,6 +269,7 @@ impl Run {
             let cancelled = self.cancelled.clone();
             let cached = self.cached.clone();
             let previous = self.registration.previous.clone();
+            let depth = self.registration.roots.depth;
             let installed = self.registration.installed;
             let device = self
                 .registration
@@ -286,11 +287,18 @@ impl Run {
                 if device.is_some_and(|old| old != before.0) {
                     return;
                 }
-                let uncovered =
-                    !installed && (force || !previous.covers(std::slice::from_ref(&root)));
-                let Some(changes) =
-                    reconcile(&root, &cancelled, input, slot, &cached, before, force)
-                else {
+                let uncovered = depth == pureviewer::discovery::Depth::Shallow
+                    && !installed
+                    && (force || !previous.covers(std::slice::from_ref(&root)));
+                let Some(changes) = reconcile(
+                    &root,
+                    &cancelled,
+                    input,
+                    slot,
+                    &cached,
+                    (before, depth),
+                    force,
+                ) else {
                     return;
                 };
                 let mut changes = changes.into_iter();
@@ -386,7 +394,7 @@ fn reconcile(
     input: mpsc::Receiver<Vec<KnownImage>>,
     slot: &Slot,
     cached: &Cached,
-    before: (u64, u64),
+    (before, depth): ((u64, u64), pureviewer::discovery::Depth),
     force: bool,
 ) -> Option<Vec<Change>> {
     let mut previous = HashMap::new();
@@ -414,11 +422,11 @@ fn reconcile(
     let mut changes = Vec::new();
     pureviewer::discovery::visit_directory_images(
         root,
-        pureviewer::discovery::Depth::Shallow,
+        depth,
         cancelled,
         |path| crate::loading::is_candidate(path, cancelled),
         |path| {
-            let old = previous.remove(path.file_name().unwrap());
+            let old = previous.remove(path.strip_prefix(root).unwrap().as_os_str());
             if old.is_none()
                 || cached.changed(&path, force)
                 || old.flatten().is_some_and(|time| {
