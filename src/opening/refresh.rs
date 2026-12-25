@@ -11,7 +11,7 @@ use std::{
 // A blocked share must not occupy the only worker. Replaced requests keep
 // their slots until any outstanding filesystem calls have returned.
 const MAX_ACTIVE: usize = 2;
-const MAX_WORKERS: usize = 4;
+pub(super) const MAX_WORKERS: usize = 4;
 const PAGE: usize = 2048;
 pub(super) const MAX_TOUCHED: usize = 16_384;
 
@@ -59,10 +59,24 @@ enum Output {
 #[derive(Default)]
 pub(super) struct Recovery {
     pub status: FolderStatus,
+    pub failed_roots: HashSet<PathBuf>,
     #[cfg(test)]
     pub delay: Option<mpsc::Receiver<Watch>>,
     pub replacement: Option<Watch>,
     pub attempts: usize,
+}
+
+impl Recovery {
+    pub fn retry_needed(&self, running: Option<&Run>) -> bool {
+        // Show progress while a failed root is being checked. Only a
+        // successful listing of that root can clear the failure.
+        let Some(run) = running else {
+            return !self.failed_roots.is_empty();
+        };
+        self.failed_roots
+            .iter()
+            .any(|root| run.jobs.iter().all(|job| job.root != *root))
+    }
 }
 
 struct Registration {
@@ -238,7 +252,6 @@ impl Run {
         ctx: &egui::Context,
         session: Option<&Session>,
         slots: &Arc<AtomicUsize>,
-        failed: &mut bool,
         recovery: &mut Recovery,
     ) -> bool {
         if let Some(pending) = &self.registration.pending {
@@ -393,7 +406,11 @@ impl Run {
                             coverage
                         },
                     );
-                    *failed |= partial;
+                    if partial {
+                        recovery.failed_roots.insert(job.root.clone());
+                    } else {
+                        recovery.failed_roots.remove(&job.root);
+                    }
                     if session.is_none_or(Session::has_directory_errors) {
                         self.recovered = Some(job.root.clone());
                     }
@@ -413,7 +430,7 @@ impl Run {
                         &job.root,
                         Coverage::Unavailable,
                     );
-                    *failed = true;
+                    recovery.failed_roots.insert(job.root.clone());
                     false
                 }
                 Err(TryRecvError::Empty) => true,
