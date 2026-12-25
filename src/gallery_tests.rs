@@ -265,7 +265,7 @@ fn open_sort_submenu(ctx: &egui::Context, v: &mut Viewer) {
         v.session.as_ref().unwrap().as_ref().unwrap().index(),
         selected
     );
-    draw(ctx, v, &[Key::ArrowRight]);
+    draw(ctx, v, &[Key::ArrowDown, Key::ArrowRight]);
 }
 
 fn gallery_sort(ctx: &egui::Context, v: &mut Viewer, row: usize) {
@@ -1469,13 +1469,15 @@ fn clicking_abbreviated_missing_path_copies_without_dragging() {
     };
     frame(vec![menu(true)]);
     frame(vec![menu(false)]);
-    frame(vec![Event::Key {
-        key: Key::ArrowRight,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: Default::default(),
-    }]);
+    for key in [Key::ArrowDown, Key::ArrowRight] {
+        frame(vec![Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }]);
+    }
     let opened = frame(vec![]);
     assert!(
         opened
@@ -2197,7 +2199,7 @@ fn copy_second_thumbnail(ctx: &egui::Context, v: &mut Viewer) {
         },
         |ui| v.draw(ui, None),
     );
-    draw(ctx, v, &[Key::ArrowDown]);
+    draw(ctx, v, &[Key::ArrowDown; 2]);
     draw(ctx, v, &[Key::Enter]);
 }
 #[test]

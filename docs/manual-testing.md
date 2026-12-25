@@ -44,7 +44,8 @@ empty window for each selection.
 
 ## Replace a collection
 
-1. Zoom an image. Right-click and choose **Open → Open Folder**. Cancel
+1. Zoom an image. Right-click and check **Open** is first, even in a short
+   window. Choose **Open → Open Folder**. Cancel
    and check the same image and zoom. Repeat from a scrolled, filtered
    gallery with **Open → Open File**. Check the query, highlight and scroll.
 2. Try both shortcuts above in each view. Holding the shortcut should open

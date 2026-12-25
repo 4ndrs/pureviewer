@@ -8,7 +8,7 @@ Prefix a relative filename beginning with a dash with `./`, for example
 usage without opening a window. Invalid arguments print the same usage
 to standard error and exit with a nonzero status.
 
-Right-click an image or the gallery and choose **Open**. The empty window
+Right-click an image or the gallery and choose **Open** at the top of the menu. The empty window
 shows both actions directly.
 
 - **Open File** (Command+O on macOS, Ctrl+O on Linux) opens one image.
