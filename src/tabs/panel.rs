@@ -3,6 +3,7 @@ use egui::{Color32, Context, Rect, vec2};
 
 #[derive(Default)]
 pub(super) struct Panel {
+    compact_opacity: f32,
     editor: Option<editor::Editor>,
     focus: Option<usize>,
     first: usize,
@@ -76,9 +77,7 @@ impl Panel {
         } else {
             self.motion(ctx, viewer, layout.bounds, previous)
         };
-        if viewer.always_show_tab_dots && progress != Some(1.) {
-            compact_dots(ctx, &viewer.tabs, 1. - progress.unwrap_or_default());
-        }
+        self.compact_opacity = 1. - progress.unwrap_or_default();
         let progress = progress?;
         layout.bounds = layout.bounds.translate(vec2(-12. * (1. - progress), 0.));
         self.previous_bounds = Some(layout.bounds);
@@ -345,24 +344,35 @@ impl Panel {
 
 // Paint only. The existing left-edge gesture still owns reveal and the
 // underlying view keeps any pan or drag that started outside the panel.
-fn compact_dots(ctx: &Context, tabs: &Tabs, opacity: f32) {
-    let window = ctx.content_rect();
-    let pitch = 18.;
-    let count = tabs.inactive.len() + 1;
-    let visible = count.min((window.height() / pitch) as usize);
-    let first = tabs.active.saturating_sub(visible / 2).min(count - visible);
-    let mut painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Middle,
-        egui::Id::unique("compact tab dots"),
-    ));
-    painter.multiply_opacity(opacity);
-    let x = window.left() + 16_f32.min(window.width() * 0.5);
-    let top = window.center().y - pitch * (visible as f32 - 1.) * 0.5;
-    for slot in 0..visible {
-        let index = first + slot;
-        let center = egui::pos2(x, top + slot as f32 * pitch);
-        painter.circle_filled(center, 7., Color32::from_black_alpha(170));
-        dot(&painter, center, tabs.color(index), index == tabs.active);
+impl Viewer {
+    pub(crate) fn paint_tab_dots(&self, ctx: &Context) {
+        let tabs = &self.tabs;
+        let opacity = tabs.panel.compact_opacity;
+        if !self.always_show_tab_dots || opacity <= 0. {
+            return;
+        }
+        let mut window = ctx.content_rect();
+        window.min.y = window.top().max(self.gallery.status_bottom());
+        if let Some(top) = self.file_info_hud.top {
+            window.max.y = window.bottom().min(top);
+        }
+        let pitch = 18.;
+        let count = tabs.inactive.len() + 1;
+        let visible = count.min((window.height() / pitch) as usize);
+        let first = tabs.active.saturating_sub(visible / 2).min(count - visible);
+        let mut painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Middle,
+            egui::Id::unique("compact tab dots"),
+        ));
+        painter.multiply_opacity(opacity);
+        let x = window.left() + 16_f32.min(window.width() * 0.5);
+        let top = window.center().y - pitch * (visible as f32 - 1.) * 0.5;
+        for slot in 0..visible {
+            let index = first + slot;
+            let center = egui::pos2(x, top + slot as f32 * pitch);
+            painter.circle_filled(center, 7., Color32::from_black_alpha(170));
+            dot(&painter, center, tabs.color(index), index == tabs.active);
+        }
     }
 }
 

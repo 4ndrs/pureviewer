@@ -133,7 +133,9 @@ Wayland. Check both a floating window and a tiled window where available.
     dot stays visible in a short window and the colors remain legible on
     light and dark images. Confirm the image and gallery keep their size
     and position. Pan and drag across the dots, then open Settings and the
-    context menu. The list should stay collapsed throughout.
+    context menu. The list should stay collapsed throughout. With many
+    tabs, enable File Info and check the dots leave room for the gallery
+    count, folder status and image path, including wrapped paths.
 
 ## Recent images
 

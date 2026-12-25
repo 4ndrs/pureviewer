@@ -825,6 +825,43 @@ fn short_windows_keep_the_active_dot_visible_through_drag_and_reveal() {
 }
 
 #[test]
+fn compact_dots_leave_room_for_file_info_in_image_and_gallery_views() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "always_show_tab_dots = true\nshow_file_info = true").unwrap();
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    for _ in 1..20 {
+        shortcut(&ctx, &mut v, command(), Key::T);
+    }
+    v.session = Ok(Some(session::Session::single_file(
+        "tests/images/red.png".into(),
+    )));
+    wait_until(&ctx, &mut v, |v| v.loader.showing_image());
+    let size = egui::vec2(320., 216.);
+    for (keys, text) in [(vec![], "red.png"), (vec![Key::G], "1 of 1")] {
+        draw_at(&ctx, &mut v, &keys, size);
+        let frame = draw_at(&ctx, &mut v, &[], size);
+        let info = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text().contains(text) => {
+                    Some(t.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .expect(text);
+        let visible = dots(&frame);
+        assert!(visible.iter().any(|dot| dot.fill != Color32::TRANSPARENT));
+        for dot in visible {
+            assert!(!info.expand(7.).contains(dot.center), "dot covers {text}");
+        }
+    }
+}
+
+#[test]
 fn left_edge_reveals_tabs_without_moving_the_gallery() {
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);

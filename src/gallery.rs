@@ -129,6 +129,7 @@ pub struct Gallery {
     progress_label: Option<String>,
     progress_slot: Option<(Vec2, Vec2)>,
     panel_bounds: Rect,
+    overlay_bounds: Rect,
     motion: status::Motion,
     details: bool,
     details_height: Option<f32>,
@@ -165,6 +166,7 @@ impl Gallery {
             progress_label: None,
             progress_slot: None,
             panel_bounds: Rect::NOTHING,
+            overlay_bounds: Rect::NOTHING,
             motion: Default::default(),
             details: false,
             details_height: None,
@@ -246,6 +248,7 @@ impl Gallery {
 
     pub fn begin_frame(&mut self, ctx: &egui::Context) {
         self.progress_label = None;
+        self.overlay_bounds = Rect::NOTHING;
         let bounds = std::mem::replace(&mut self.panel_bounds, Rect::NOTHING);
         if bounds.is_positive()
             && !egui::Popup::is_any_open(ctx)
@@ -389,6 +392,10 @@ impl Gallery {
         self.overlay(ctx, format!("{cue} {} {noun}", grouped_count(count)));
     }
 
+    pub fn status_bottom(&self) -> f32 {
+        self.panel_bounds.bottom().max(self.overlay_bounds.bottom())
+    }
+
     pub fn overlay(&mut self, ctx: &egui::Context, text: String) {
         if self.snapshot {
             self.progress_label = Some(text);
@@ -411,6 +418,7 @@ impl Gallery {
         if search.expand(8.).intersects(rect + frame.total_margin()) {
             rect = rect.translate(Vec2::new(0., search.bottom() - window.top()));
         }
+        self.overlay_bounds = rect + frame.total_margin();
         painter.add(frame.paint(rect));
         painter.galley(rect.min, label, Color32::WHITE);
     }

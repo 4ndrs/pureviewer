@@ -672,6 +672,7 @@ impl Viewer {
         let live_resize = Some(macos::take_live_resize(ui.ctx()));
         #[cfg(not(target_os = "macos"))]
         let live_resize = None;
+        self.file_info_hud.top = None;
         self.draw_with_window(ui, frame, layout, live_resize);
         if self.show_file_info
             && let Some(status) = self.opening.folder_status()
@@ -685,6 +686,8 @@ impl Viewer {
         } else {
             self.gallery.hide_snapshot(ui.ctx());
         }
+        // Both File Info overlays have now measured their wrapped content.
+        self.paint_tab_dots(ui.ctx());
         // Let a path click supersede even an image result ready in this frame.
         self.copy.poll(
             ui.ctx(),
