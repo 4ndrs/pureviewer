@@ -583,11 +583,14 @@ no extension. See [search controls](usage.md#search-the-gallery).
 1. Put distinct copies of `same.png` under `tree/a/` and `tree/b/`.
    Run `pview -rg tree tree/a tree`. Highlight the last copy from
    `tree/b/`, search for `same` and scroll away from the top if possible.
-   Move `tree/a/` outside the tree, add a populated sibling and press F5.
-   Check the surviving highlight, sort, search and scroll position.
+   Move `tree/a/` outside the tree and add a populated sibling. Without
+   pressing F5, check the new contents, surviving highlight, sort, search
+   and scroll position. Save another image in the new subtree.
    The unavailable explicit root keeps its old entry. Restore it and retry.
 2. Repeat with `--max-depth 2` and an initially empty tree. Add images at
-   depths 1, 2 and 3. Check that only the first two appear after F5.
+   depths 1, 2 and 3. Check that only the first two appear automatically.
+   Move a populated folder across the depth boundary in both directions.
+   Check the same results after F5.
    Open one, replace its pixels, use Hard Refresh and check it stays open
    with the new pixels. Add a directory symlink and verify it stays excluded.
 3. On a large tree, replace the collection during Refresh. Check that no
@@ -595,7 +598,10 @@ no extension. See [search controls](usage.md#search-the-gallery).
    its cells survive while readable siblings update. Restore permissions
    and check that another Refresh reconciles deletions.
 
-4. With a recursive folder open, press `i` to show **Snapshot** with the
+4. In a fresh process, open a tree with 4,095 direct child directories
+   and no deeper directories. Confirm that saves appear automatically.
+   Add an empty directory to cross the limit and press `i` if needed.
+   Check **Snapshot** with the
    gallery position. In image view, toggle **Options → Show File Info**
    and check that the status and image details appear and disappear
    together. Restart to verify the preference. With Info hidden, verify
@@ -606,7 +612,10 @@ no extension. See [search controls](usage.md#search-the-gallery).
    should rotate the chevron and slide the details into view without
    changing the panel width. On macOS, enable Reduce Motion and verify
    that the panel and details appear immediately. Remove one folder,
-   refresh, restore it and retry. Its status should return to **Snapshot**.
+   refresh, restore it and retry. The oversized tree should return to
+   **Snapshot** while smaller covered inputs still update. Remove the
+   extra directory, retry with F5 in a fresh single-root window and check
+   that the warning clears and new saves appear automatically.
 5. Check both appearances at normal and high display scale. Narrow the
    window, open search and start a slow sort. Check that progress shares
    the panel and stays clear of search. Click **Refresh**, then try F5
@@ -615,6 +624,14 @@ no extension. See [search controls](usage.md#search-the-gallery).
 6. Scroll a long list of folder details. The grid and image zoom should
    stay still. Replace the collection with one shallow folder and verify
    the previous status disappears.
+7. On macOS open 65 distinct small recursive roots in one collection.
+   Confirm that the last one reports **Folder stream limit reached**.
+   Repeat with one alias replacing the last root. All should update.
+8. Compare time to the first painted thumbnail and keyboard or scroll
+   response during discovery, a burst of writes and recovery. Repeat
+   with a late first image and with two windows sharing a subtree.
+   Close or replace the first collection during loading, then retry
+   the second. Confirm the old window contributes no later changes.
 
 ### Gallery scrollbar
 

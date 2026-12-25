@@ -150,6 +150,8 @@ impl Job {
     }
 }
 
+type TouchedPaths = HashMap<PathBuf, Option<Arc<crate::watch::recursive::Scope>>>;
+
 pub(super) struct Run {
     registration: Registration,
     pub cached: Arc<Cached>,
@@ -162,7 +164,8 @@ pub(super) struct Run {
     ready_root: Option<Arc<Path>>,
     ready: VecDeque<Change>,
     pub recovered: Option<PathBuf>,
-    touched: HashSet<PathBuf>,
+    touched: HashMap<Option<Arc<Path>>, TouchedPaths>,
+    touched_count: usize,
 }
 
 impl Drop for Run {
@@ -225,7 +228,8 @@ impl Run {
             ready_root: None,
             ready,
             recovered: None,
-            touched: HashSet::new(),
+            touched: HashMap::new(),
+            touched_count: 0,
         }
     }
 
@@ -242,6 +246,7 @@ impl Run {
                 Ok(Some(watch)) => {
                     self.registration.pending = None;
                     self.registration.installed = true;
+                    self.registration.previous = watch.registration();
                     recovery.replacement = Some(watch);
                     // Cover saves between the first listing and installation.
                     self.todo.extend(
@@ -371,6 +376,12 @@ impl Run {
                         &job.root,
                         if partial {
                             Coverage::Snapshot("Some items could not be checked")
+                        } else if self.registration.roots.depth
+                            == pureviewer::discovery::Depth::Shallow
+                            && (!uncovered || self.registration.installed)
+                            && self.registration.previous.registered(&job.root)
+                        {
+                            Coverage::Watching(self.registration.roots.depth)
                         } else {
                             coverage
                         },
@@ -415,14 +426,24 @@ impl Run {
     }
 
     // A stalled folder must not retain an unbounded history of live paths.
-    pub fn saturated_by(&mut self, change: &Change) -> bool {
+    pub fn saturated_by(
+        &mut self,
+        change: &Change,
+        scope: Option<&Arc<crate::watch::recursive::Scope>>,
+    ) -> bool {
+        let touched = self
+            .touched
+            .entry(scope.map(|scope| scope.root.clone()))
+            .or_default();
         let paths = match change {
             Change::Upsert(path) | Change::Remove(path) => [Some(path), None],
             Change::Rename { from, to } => [Some(from), Some(to)],
         };
         for path in paths.into_iter().flatten() {
-            self.touched.insert(path.clone());
-            if self.touched.len() == MAX_TOUCHED {
+            if touched.insert(path.clone(), scope.cloned()).is_none() {
+                self.touched_count += 1;
+            }
+            if self.touched_count == MAX_TOUCHED {
                 return true;
             }
         }
@@ -438,9 +459,17 @@ impl Run {
     }
 
     pub fn next(&mut self) -> Option<(Change, Option<Arc<Path>>)> {
+        let key = if self.registration.roots.depth == pureviewer::discovery::Depth::Shallow {
+            None
+        } else {
+            self.ready_root.clone()
+        };
+        let touched = self.touched.get(&key);
         std::iter::from_fn(|| self.ready.pop_front())
             .find(|change| match change {
-                Change::Upsert(path) | Change::Remove(path) => !self.touched.contains(path),
+                Change::Upsert(path) | Change::Remove(path) => !touched
+                    .and_then(|names| names.get(path))
+                    .is_some_and(|scope| scope.as_ref().is_none_or(|scope| scope.active())),
                 Change::Rename { .. } => unreachable!(),
             })
             .map(|change| (change, self.ready_root.clone()))

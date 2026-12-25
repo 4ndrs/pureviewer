@@ -289,6 +289,14 @@ pub struct Registration {
 }
 
 impl Registration {
+    pub fn registered(&self, root: &Path) -> bool {
+        #[cfg(test)]
+        if self.synthetic {
+            return true;
+        }
+        self.identities.contains_key(root)
+    }
+
     pub fn device(&self, root: &Path) -> Option<u64> {
         self.identities.get(root).map(|id| id.0)
     }
@@ -614,7 +622,11 @@ impl<M: Fn(&Path) -> std::io::Result<std::fs::Metadata>> Delivery<M> {
         while !self.cancelled.load(Ordering::Relaxed) {
             if queue.take_missed() {
                 drop(queue);
-                self.rescan.request(&self.repaint);
+                if let Some(inbox) = &self.recursive {
+                    inbox.overflow();
+                } else {
+                    self.rescan.request(&self.repaint);
+                }
                 queue = self.pending.lock().unwrap();
                 continue;
             }

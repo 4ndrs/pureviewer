@@ -53,6 +53,7 @@ pub enum FileUpdate {
 
 #[derive(Clone, Copy)]
 pub enum Coverage {
+    Checking,
     Watching(pureviewer::discovery::Depth),
     Snapshot(&'static str),
     Unavailable,
@@ -65,33 +66,38 @@ pub struct FolderStatus {
 }
 
 impl FolderStatus {
-    fn new(roots: &Roots) -> Self {
+    fn new(roots: &Roots, watch: &Watch) -> Self {
         let mut status = Self::default();
-        for input in roots.folder_inputs() {
-            status.set(
-                input,
-                if roots.depth == pureviewer::discovery::Depth::Shallow {
-                    Coverage::Watching(roots.depth)
-                } else {
-                    Coverage::Snapshot("Notifications unavailable")
-                },
-            );
+        let registration = watch.registration();
+        for (input, root) in roots.folder_inputs() {
+            let coverage = if registration.recursive.is_some() {
+                Coverage::Checking
+            } else if roots.depth == pureviewer::discovery::Depth::Shallow
+                && registration.registered(root)
+            {
+                Coverage::Watching(roots.depth)
+            } else {
+                Coverage::Snapshot("Notifications unavailable")
+            };
+            status.set(input, coverage);
         }
         status
     }
 
     fn set(&mut self, input: usize, coverage: Coverage) {
         if let Some(old) = self.inputs.insert(input, coverage) {
-            self.affected -= usize::from(!matches!(old, Coverage::Watching(_)));
+            self.affected -=
+                usize::from(!matches!(old, Coverage::Watching(_) | Coverage::Checking));
         }
-        self.affected += usize::from(!matches!(coverage, Coverage::Watching(_)));
+        self.affected += usize::from(!matches!(
+            coverage,
+            Coverage::Watching(_) | Coverage::Checking
+        ));
     }
 
     fn scanned(&mut self, roots: &Roots, root: &std::path::Path, coverage: Coverage) {
-        if roots.depth != pureviewer::discovery::Depth::Shallow {
-            for &input in roots.at(root) {
-                self.set(input, coverage);
-            }
+        for &input in roots.at(root) {
+            self.set(input, coverage);
         }
     }
 }
@@ -109,21 +115,13 @@ struct Arrivals {
 
 impl Arrivals {
     fn take_rescan(&mut self) -> bool {
-        let lost = self.watch.take_rescan();
         if let Some(trees) = &self.watch.trees {
-            if lost {
-                for root in self.roots.paths() {
-                    if self.roots.at(&root).first().is_some_and(|input| {
-                        matches!(self.recovery.status.inputs[input], Coverage::Watching(_))
-                    }) {
-                        self.dirty.insert(root);
-                    }
-                }
-            }
-            self.dirty.extend(trees.take_dirty());
-            !self.dirty.is_empty()
+            let dirty = trees.take_dirty();
+            let requested = !dirty.is_empty();
+            self.dirty.extend(dirty);
+            requested
         } else {
-            lost
+            self.watch.take_rescan()
         }
     }
 }
@@ -385,7 +383,7 @@ impl Opening {
                                 manual: false,
                                 hard_refresh: false,
                                 recovery: refresh::Recovery {
-                                    status: FolderStatus::new(&roots),
+                                    status: FolderStatus::new(&roots, &watch),
                                     ..Default::default()
                                 },
                                 watch,
@@ -486,7 +484,7 @@ impl Opening {
             manual: false,
             hard_refresh: false,
             recovery: refresh::Recovery {
-                status: FolderStatus::new(&roots),
+                status: FolderStatus::new(&roots, &watch),
                 ..Default::default()
             },
             watch,
@@ -525,9 +523,12 @@ impl Opening {
                 }
                 break;
             };
+            if scope.as_ref().is_some_and(|scope| !scope.active()) {
+                continue;
+            }
             arrivals.recovery.attempts = 0;
             if let Some(run) = &mut self.refresh
-                && run.saturated_by(&change)
+                && run.saturated_by(&change, scope.as_ref())
             {
                 arrivals.hard_refresh |= run.hard_refresh;
                 self.refresh = None;
@@ -763,6 +764,76 @@ impl Opening {
 mod tests {
     use super::*;
     use std::time::Duration;
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn mac_stream_limit_counts_distinct_explicit_roots_only() {
+        use pureviewer::discovery::Depth;
+        let temp = tempfile::tempdir().unwrap();
+        let roots: Vec<_> = (0..65).map(|i| temp.path().join(i.to_string())).collect();
+        for root in &roots {
+            std::fs::create_dir_all(root.join("child")).unwrap();
+        }
+        let alias = temp.path().join("alias");
+        std::os::unix::fs::symlink(&roots[0], &alias).unwrap();
+        std::fs::write(roots[64].join("child/photo.png"), []).unwrap();
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        let mut session = Ok(None);
+        opening.submit(OpenPaths::new(alias, roots, Depth::Recursive), &ctx);
+        finish_discovery(&ctx, &mut opening, &mut session);
+        let status = opening.folder_status().expect("65th stream must fall back");
+        assert_eq!(status.affected, 1);
+        assert!(matches!(
+            status.inputs[&65],
+            Coverage::Snapshot("Folder stream limit reached")
+        ));
+        assert_eq!(session.unwrap().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn nested_event_during_refresh_does_not_hide_the_same_path_in_a_snapshot() {
+        use pureviewer::discovery::Depth;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let album = root.join("album");
+        std::fs::create_dir(&album).unwrap();
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        opening.set_watch_budget(1);
+        let mut session = Ok(None);
+        opening.submit(
+            OpenPaths::new(album.clone(), vec![root.into()], Depth::Recursive),
+            &ctx,
+        );
+        finish_discovery(&ctx, &mut opening, &mut session);
+        let image = album.join("photo.png");
+        std::fs::copy("tests/images/red.png", &image).unwrap();
+        opening.request_refresh(&ctx);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let client = opening
+            .arrivals
+            .as_ref()
+            .unwrap()
+            .watch
+            .registration()
+            .recursive
+            .unwrap();
+        loop {
+            opening.receive_arrivals(&ctx, &mut session, true, |_, _, _| {});
+            let close = notify::EventKind::Access(notify::event::AccessKind::Close(
+                notify::event::AccessMode::Write,
+            ));
+            client.inject(notify::Event::new(close).add_path(image.canonicalize().unwrap()));
+            if !opening.arrivals.as_ref().unwrap().waiting.is_empty() {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert_eq!(session.unwrap().unwrap().len(), 2);
+    }
+
     #[test]
     fn growth_past_the_budget_keeps_incoming_images_and_refresh_can_restore_coverage() {
         use pureviewer::discovery::Depth;
@@ -1458,6 +1529,12 @@ mod tests {
         let registration = opening.arrivals.as_ref().unwrap().watch.registration();
         assert!(registration.device(&root).is_none());
         assert!(registration.device(sibling.path()).is_some());
+        let status = opening.folder_status().expect("uncovered shallow input");
+        assert!(matches!(status.inputs[&0], Coverage::Unavailable));
+        assert!(matches!(
+            status.inputs[&1],
+            Coverage::Watching(pureviewer::discovery::Depth::Shallow)
+        ));
         assert_eq!(session.unwrap().unwrap().current(), file);
     }
 

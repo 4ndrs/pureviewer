@@ -23,10 +23,25 @@ impl Budget {
         }
     }
 
+    #[cfg(test)]
     fn reserve(&self, id: Identity) -> Option<Reservation> {
+        self.renew(id, &mut Vec::new())
+    }
+
+    // Keep an existing tree's place during Refresh. A renamed or replaced
+    // directory may trade one exclusive retired identity for a new one
+    // without briefly offering the slot to another window.
+    fn renew(&self, id: Identity, retained: &mut Vec<Reservation>) -> Option<Reservation> {
         let mut counts = self.counts.lock().unwrap();
         if counts.len() == self.limit && !counts.contains_key(&id) {
-            return None;
+            let position = retained
+                .iter()
+                .rposition(|old| counts.get(&old.id) == Some(&1))?;
+            let mut slot = retained.swap_remove(position);
+            counts.remove(&slot.id);
+            slot.id = id;
+            counts.insert(id, 1);
+            return Some(slot);
         }
         *counts.entry(id).or_default() += 1;
         Some(Reservation {
@@ -74,6 +89,7 @@ impl Scope {
 
 #[derive(Clone)]
 struct Route {
+    invalid: bool,
     scope: Arc<Scope>,
     id: Identity,
 }
@@ -107,27 +123,46 @@ impl Inbox {
         }
     }
 
-    fn record(&self, event: notify::Result<Event>) {
+    pub(super) fn overflow(&self) {
         let routes = self.routes.lock().unwrap();
-        let Ok(event) = event else {
-            for route in routes.values().flatten() {
+        for (path, links) in routes.iter() {
+            for route in links.iter().filter(|r| r.scope.canonical == *path) {
                 self.signal(&route.scope);
             }
-            return;
+        }
+    }
+
+    fn record(&self, event: notify::Result<Event>) {
+        let Ok(event) = event else {
+            return self.overflow();
         };
         if event.need_rescan() || matches!(event.info(), Some("mount" | "root changed")) {
-            for route in routes.values().flatten() {
-                self.signal(&route.scope);
-            }
-            return;
+            return self.overflow();
         }
+        let mut routes = self.routes.lock().unwrap();
         if matches!(event.kind, EventKind::Access(kind) if kind != AccessKind::Close(AccessMode::Write))
         {
             return;
         }
         let mut aliases = HashMap::new();
         for path in &event.paths {
-            if let Some(known) = routes.get(path) {
+            if routes.contains_key(path)
+                && matches!(
+                    event.kind,
+                    EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+                )
+            {
+                // notify can retire descendant marks when an ancestor moves,
+                // including marks shared with independently supplied roots.
+                for (directory, links) in routes.iter_mut() {
+                    if directory.starts_with(path) {
+                        for route in links {
+                            route.invalid = true;
+                            self.signal(&route.scope);
+                        }
+                    }
+                }
+            } else if let Some(known) = routes.get(path) {
                 for route in known {
                     self.signal(&route.scope);
                 }
@@ -193,8 +228,8 @@ impl Inbox {
             return;
         }
         let observed = directory_identity(parent);
-        for Route { scope, id } in routes {
-            if !scope.active() {
+        for Route { scope, id, invalid } in routes {
+            if invalid || !scope.active() {
                 continue;
             }
             let Ok(relative) = path.strip_prefix(&scope.canonical) else {
@@ -221,44 +256,98 @@ impl Inbox {
     }
 }
 
+// A second inotify instance pays for its own mark on the same inode.
+// On macOS each explicit canonical root stream owns a separate run loop.
+struct NativePermit(Arc<AtomicUsize>);
+
+impl Drop for NativePermit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+#[derive(Default)]
+struct Retired {
+    directories: Vec<Reservation>,
+    permits: Vec<NativePermit>,
+}
+
 #[derive(Default)]
 struct Native {
+    permits: HashMap<PathBuf, NativePermit>,
     #[cfg(target_os = "linux")]
     watcher: Option<notify::RecommendedWatcher>,
     #[cfg(target_os = "macos")]
     streams: HashMap<PathBuf, notify::RecommendedWatcher>,
+    #[cfg(target_os = "macos")]
+    count: Arc<AtomicUsize>,
 }
 
 impl Native {
-    fn add(&mut self, path: &Path, inbox: &Arc<Inbox>) -> notify::Result<()> {
+    fn reserve(&self) -> Result<NativePermit, Coverage> {
+        #[cfg(target_os = "linux")]
+        static MARKS: std::sync::LazyLock<Arc<AtomicUsize>> =
+            std::sync::LazyLock::new(Arc::default);
+        #[cfg(target_os = "linux")]
+        let (count, limit, reason) = (&*MARKS, 4096, "Folder limit reached");
+        #[cfg(target_os = "macos")]
+        let (count, limit, reason) = (&self.count, 64, "Folder stream limit reached");
+        count
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < limit).then_some(n + 1)
+            })
+            .map_err(|_| Coverage::Snapshot(reason))?;
+        Ok(NativePermit(count.clone()))
+    }
+
+    fn add(
+        &mut self,
+        path: &Path,
+        inbox: &Arc<Inbox>,
+        retained: &mut Retired,
+    ) -> Result<(), Coverage> {
+        let permit = match self.remove(path).or_else(|| retained.permits.pop()) {
+            Some(permit) => permit,
+            None => self.reserve()?,
+        };
         let inbox = inbox.clone();
         let start = || notify::recommended_watcher(move |event| inbox.record(event));
         #[cfg(target_os = "linux")]
         {
             if self.watcher.is_none() {
-                self.watcher = Some(start()?);
+                self.watcher = Some(start().map_err(|_| UNSUPPORTED)?);
             }
             self.watcher
                 .as_mut()
                 .unwrap()
-                .watch(path, RecursiveMode::NonRecursive)?;
+                .watch(path, RecursiveMode::NonRecursive)
+                .map_err(|error| {
+                    if matches!(error.kind, notify::ErrorKind::MaxFilesWatch) {
+                        Coverage::Snapshot("System watch limit reached")
+                    } else {
+                        UNSUPPORTED
+                    }
+                })?;
         }
         #[cfg(target_os = "macos")]
         {
-            let mut stream = start()?;
-            stream.watch(path, RecursiveMode::Recursive)?;
+            let mut stream = start().map_err(|_| UNSUPPORTED)?;
+            stream
+                .watch(path, RecursiveMode::Recursive)
+                .map_err(|_| UNSUPPORTED)?;
             self.streams.insert(path.to_owned(), stream);
         }
+        self.permits.insert(path.to_owned(), permit);
         Ok(())
     }
 
-    fn remove(&mut self, path: &Path) {
+    fn remove(&mut self, path: &Path) -> Option<NativePermit> {
+        let permit = self.permits.remove(path)?;
         #[cfg(target_os = "linux")]
-        if let Some(watcher) = &mut self.watcher {
-            let _ = watcher.unwatch(path);
-        }
+        let _ = self.watcher.as_mut().unwrap().unwatch(path);
         #[cfg(target_os = "macos")]
         self.streams.remove(path);
+        Some(permit)
     }
 }
 
@@ -279,7 +368,12 @@ struct Registry {
 // Keep the callback index separate from native mutation. inotify can invoke
 // the callback while the registering worker is waiting for watch/unwatch.
 impl Registry {
-    fn remove(&self, root: &Path, expected: Option<&Arc<Scope>>, cancelled: &AtomicBool) {
+    fn remove(
+        &self,
+        root: &Path,
+        expected: Option<&Arc<Scope>>,
+        cancelled: &AtomicBool,
+    ) -> Retired {
         let mut trees = self.trees.lock().unwrap();
         if cancelled.load(Ordering::Acquire)
             || expected.is_some_and(|scope| {
@@ -288,16 +382,17 @@ impl Registry {
                     .is_none_or(|tree| !Arc::ptr_eq(&tree.scope, scope))
             })
         {
-            return;
+            return Retired::default();
         }
         let Some(tree) = trees.remove(root) else {
-            return;
+            return Retired::default();
         };
         tree.scope.active.store(false, Ordering::Release);
         self.inbox.signals.dirty.lock().unwrap().remove(root);
         let mut native = self.native.lock().unwrap();
         drop(trees);
-        for (path, _reservation) in tree.directories {
+        let mut retained = Retired::default();
+        for (path, reservation) in tree.directories {
             let mut routes = self.inbox.routes.lock().unwrap();
             let links = routes.get_mut(&path).unwrap();
             links.retain(|route| !Arc::ptr_eq(&route.scope, &tree.scope));
@@ -311,16 +406,24 @@ impl Registry {
             }
             drop(routes);
             if release {
-                native.remove(&path);
+                retained.permits.extend(native.remove(&path));
             }
+            retained.directories.push(reservation);
         }
+        retained
     }
 
-    fn add(&self, scope: &Arc<Scope>, path: &Path, id: Identity) -> Result<(), Coverage> {
+    fn add(
+        &self,
+        scope: &Arc<Scope>,
+        path: &Path,
+        id: Identity,
+        retained: &mut Retired,
+    ) -> Result<(), Coverage> {
         let root = scope.root.as_ref();
         let reservation = self
             .budget
-            .reserve(id)
+            .renew(id, &mut retained.directories)
             .ok_or(Coverage::Snapshot("Folder limit reached"))?;
         let mut trees = self.trees.lock().unwrap();
         let tree = trees
@@ -335,27 +438,33 @@ impl Registry {
         let mut native = self.native.lock().unwrap();
         let mut routes = self.inbox.routes.lock().unwrap();
         let links = routes.entry(canonical.clone()).or_default();
-        let install = cfg!(target_os = "linux") && links.is_empty()
+        let covered = |route: &Route| !route.invalid && route.id == id;
+        let install = cfg!(target_os = "linux") && !links.iter().any(covered)
             || cfg!(target_os = "macos")
                 && path == root
-                && !links.iter().any(|r| r.scope.canonical == canonical);
+                && !links
+                    .iter()
+                    .any(|r| r.scope.canonical == canonical && covered(r));
         Arc::make_mut(&mut self.inbox.pending.lock().unwrap().identities)
             .insert(canonical.clone(), id);
         links.push(Route {
+            invalid: false,
             scope: tree.scope.clone(),
             id,
         });
         drop(routes);
         tree.directories.push((canonical.clone(), reservation));
         drop(trees);
-        if install {
-            native.add(&canonical, &self.inbox).map_err(|error| {
-                if matches!(error.kind, notify::ErrorKind::MaxFilesWatch) {
-                    Coverage::Snapshot("System watch limit reached")
-                } else {
-                    UNSUPPORTED
+        if install && let Err(reason) = native.add(&canonical, &self.inbox, retained) {
+            if let Some(links) = self.inbox.routes.lock().unwrap().get_mut(&canonical) {
+                for link in links
+                    .iter_mut()
+                    .filter(|link| Arc::ptr_eq(&link.scope, scope))
+                {
+                    link.invalid = true;
                 }
-            })?;
+            }
+            return Err(reason);
         }
         Ok(())
     }
@@ -386,12 +495,13 @@ impl Client {
     }
 
     pub fn begin(&self, root: &Path, cancelled: &AtomicBool) -> Pass {
+        let mut retained = Retired::default();
         let registered = self
             .registry
             .upgrade()
             .ok_or(UNSUPPORTED)
             .and_then(|registry| {
-                registry.remove(root, None, cancelled);
+                retained = registry.remove(root, None, cancelled);
                 if cancelled.load(Ordering::Acquire) {
                     return Err(UNSUPPORTED);
                 }
@@ -427,11 +537,13 @@ impl Client {
             client: self.clone(),
             root: root.into(),
             registered,
+            retained,
         }
     }
 }
 
 pub struct Pass {
+    retained: Retired,
     client: Client,
     root: PathBuf,
     registered: Result<Arc<Scope>, Coverage>,
@@ -444,8 +556,9 @@ impl Pass {
             return;
         };
         let id = identity.unwrap_or(scope.id);
-        if let Err(reason) = registry.add(scope, path, id) {
+        if let Err(reason) = registry.add(scope, path, id, &mut self.retained) {
             registry.remove(&self.root, Some(scope), &AtomicBool::new(false));
+            self.retained = Retired::default();
             self.registered = Err(reason);
         }
     }
@@ -566,6 +679,80 @@ impl WatchWorkers {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn moving_a_watched_ancestor_rechecks_nested_inputs_but_ignores_unrelated_roots() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let child = root.join("child");
+        let nested = child.join("nested");
+        std::fs::create_dir_all(&nested).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let mut roots = crate::session::RootSet::from([
+            (0, root.to_owned()),
+            (1, nested.clone()),
+            (2, other.path().to_owned()),
+        ]);
+        roots.depth = Depth::Recursive;
+        let watch = WatchWorkers::default()
+            .recursive(Arc::new(roots), Repaint::current(&Default::default()))
+            .unwrap();
+        let client = watch.registration().recursive.unwrap();
+        for path in [root, &nested, other.path()] {
+            let mut pass = client.begin(path, &AtomicBool::new(false));
+            pass.before(path, None);
+            if path == root {
+                pass.before(&child, directory_identity(&child));
+                pass.before(&nested, directory_identity(&nested));
+            }
+            assert!(matches!(pass.finish(Some(true)), Coverage::Watching(_)));
+        }
+        client.inject(
+            Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::From)))
+                .add_path(child.canonicalize().unwrap()),
+        );
+        assert_eq!(
+            watch.trees.as_ref().unwrap().take_dirty(),
+            HashSet::from([root.to_owned(), nested])
+        );
+    }
+
+    #[test]
+    fn concurrent_retry_does_not_take_a_healthy_roots_reservation() {
+        let root = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let budget = Budget::new(1);
+        let window = |path: &Path| {
+            let mut roots = crate::session::RootSet::from([(0, path.to_owned())]);
+            roots.depth = Depth::Recursive;
+            WatchWorkers(Arc::default(), budget.clone())
+                .recursive(Arc::new(roots), Repaint::current(&Default::default()))
+                .unwrap()
+        };
+        let first = window(root.path());
+        let second = window(other.path());
+        let cancelled = AtomicBool::new(false);
+        let client = first.registration().recursive.unwrap();
+        let mut initial = client.begin(root.path(), &cancelled);
+        initial.before(root.path(), None);
+        assert!(matches!(initial.finish(Some(true)), Coverage::Watching(_)));
+        let mut refreshing = client.begin(root.path(), &cancelled);
+        let mut retry = second
+            .registration()
+            .recursive
+            .unwrap()
+            .begin(other.path(), &cancelled);
+        retry.before(other.path(), None);
+        assert!(matches!(
+            retry.finish(Some(true)),
+            Coverage::Snapshot("Folder limit reached")
+        ));
+        refreshing.before(root.path(), None);
+        assert!(matches!(
+            refreshing.finish(Some(true)),
+            Coverage::Watching(_)
+        ));
+    }
+
     #[test]
     fn cancelled_walk_finishing_late_cannot_detach_a_replacement() {
         let temp = tempfile::tempdir().unwrap();

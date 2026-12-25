@@ -87,8 +87,10 @@ impl RootSet {
         path.parent().map_or(&[], |root| self.at(root))
     }
 
-    pub fn folder_inputs(&self) -> impl Iterator<Item = usize> + '_ {
-        self.folders.keys().copied()
+    pub fn folder_inputs(&self) -> impl Iterator<Item = (usize, &Path)> {
+        self.folders
+            .iter()
+            .map(|(&input, root)| (input, root.as_path()))
     }
 
     pub fn at(&self, root: &Path) -> &[usize] {
