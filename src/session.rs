@@ -327,7 +327,7 @@ pub struct OpenPaths {
     remaining: Vec<PathBuf>,
     depth: Depth,
     sort: Option<Sort>,
-    gallery: bool,
+    pub gallery: bool,
 }
 
 #[derive(Debug, PartialEq)]

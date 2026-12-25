@@ -81,6 +81,23 @@ empty window for each selection.
    stale results and verify [recursive refresh](#refresh-recursive-folders)
    behavior, including the warning when coverage is partial.
 
+## Multiple selections in Open dialogs
+
+Repeat on macOS and Linux. Record the Linux portal backend or Zenity
+fallback and any restrictions on selecting more than one folder.
+
+1. Keep a second tab open with a highlighted image. From an empty tab,
+   choose several files with **Open File**. Check image view, navigation
+   through only those files and wraparound. Repeat from a loaded gallery
+   using the shortcut and **Open** submenu. Cancel once in each view.
+2. Select two folders with direct and nested images. Check one shallow
+   gallery grouped by folder. Repeat with **One level down**, **Custom
+   depth…** and **All subfolders**. Check the same cutoff in both trees.
+3. Add an eligible image to each root. Check arrivals and **Refresh**.
+   Switch back to the second tab and check the original highlight.
+   Where a drop is possible while choosing, drop an image and then
+   confirm several paths. The dropped image should remain open.
+
 ## Collection tabs
 
 Use the [tab shortcuts](usage.md#collection-tabs) on macOS and native
