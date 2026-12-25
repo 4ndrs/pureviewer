@@ -988,3 +988,199 @@ fn holding_escape_cancels_the_edit_without_dismissing_the_list() {
     assert!(label(&held, "Edit tab").is_none());
     assert!(v.gallery.visible);
 }
+
+fn filmstrip(frame: &crate::test_ui::TestOutput) -> Vec<(egui::TextureId, egui::Rect)> {
+    frame
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Mesh(mesh) if mesh.calc_bounds().size() == egui::vec2(30., 30.) => {
+                Some((mesh.texture_id, mesh.calc_bounds()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn filmstrip_survives_switch_without_the_file_or_gallery_texture() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.png");
+    image::RgbImage::new(120, 60).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::single_file(path.clone())));
+    v.gallery.visible = true;
+    let original = wait_for_gallery_texture(&ctx, &mut v, 60);
+    std::fs::remove_file(path).unwrap();
+    let switched = shortcut(&ctx, &mut v, command(), Key::T);
+    assert!(switched.textures_delta.free.contains(&original));
+    let size = egui::vec2(512., 256.);
+    let shown = draw_at(&ctx, &mut v, &[Key::F6], size);
+    let strip = filmstrip(&shown);
+    assert_eq!(strip.len(), 1);
+    assert_ne!(strip[0].0, original);
+    assert!(filmstrip(&draw_at(&ctx, &mut v, &[], egui::vec2(180., 135.))).is_empty());
+    let again = draw_at(&ctx, &mut v, &[], size);
+    assert_eq!(filmstrip(&again), strip);
+    assert!(
+        !again
+            .uploads()
+            .any(|(_, d)| d.image.resolution() == [30, 30])
+    );
+    click_panel(&ctx, &mut v, strip[0].1.center());
+    assert!(v.gallery.visible);
+}
+
+#[test]
+fn closing_the_tab_keeps_its_filmstrip_charged_until_after_paint() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.png");
+    image::RgbImage::new(120, 60).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    let budget = memory::Budget::new(8 << 20);
+    let mut v = ViewerConfig {
+        budget: budget.clone(),
+        prefetch: [0; 2],
+        alpha: false,
+        store: None,
+    }
+    .viewer(&ctx, egui::ViewportId::ROOT);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    v.session = Ok(Some(session::Session::single_file(path)));
+    v.gallery.visible = true;
+    wait_for_gallery_texture(&ctx, &mut v, 60);
+    let close = shortcut(&ctx, &mut v, command(), Key::W);
+    assert_eq!(close.textures_delta.free.len(), 2);
+    assert!(budget.reserve(budget.limit() - 120 * 60 * 8).is_none());
+    draw(&ctx, &mut v, &[]);
+    assert!(budget.reserve(budget.limit()).is_some());
+}
+
+#[test]
+fn filmstrip_updates_when_a_restored_thumbnail_has_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.png");
+    image::RgbImage::new(120, 60).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::single_file(path.clone())));
+    v.gallery.visible = true;
+    wait_for_gallery_texture(&ctx, &mut v, 60);
+    let initial = v.gallery.filmstrip(current(&v));
+    shortcut(&ctx, &mut v, command(), Key::T);
+    image::RgbImage::new(60, 160).save(&path).unwrap();
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    wait_for_gallery_texture(&ctx, &mut v, 60);
+    let reloaded = v.gallery.filmstrip(current(&v));
+    assert_eq!(reloaded.len(), 1);
+    assert_ne!(initial, reloaded);
+}
+
+#[test]
+fn forty_tabs_share_a_filmstrip_allowance_without_blocking_visible_tiles() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let budget = memory::Budget::new(1 << 20);
+    let config = ViewerConfig {
+        budget: budget.clone(),
+        prefetch: [0; 2],
+        alpha: false,
+        store: None,
+    };
+    let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.bmp");
+    image::RgbImage::new(47, 47).save(&path).unwrap();
+    for _ in 0..39 {
+        v.session = Ok(Some(session::Session::single_file(path.clone())));
+        v.gallery.visible = true;
+        wait_for_gallery_texture(&ctx, &mut v, 47);
+        shortcut(&ctx, &mut v, command(), Key::T);
+    }
+    // A 16 KiB allowance fits two 7,200-byte previews, with no full tiles.
+    let frame = draw_at(&ctx, &mut v, &[Key::F6, Key::Home], egui::vec2(512., 300.));
+    assert_eq!(filmstrip(&frame).len(), 2);
+    assert!(budget.reserve(budget.limit() - 14400).is_some());
+    assert!(budget.reserve(budget.limit() - 14399).is_none());
+
+    // A second viewer sharing the same image budget cannot exceed the quota.
+    let other_ctx = egui::Context::default();
+    let mut other = config.viewer(&other_ctx, egui::ViewportId::ROOT);
+    other.session = Ok(Some(session::Session::single_file(path)));
+    other.gallery.visible = true;
+    wait_for_gallery_texture(&other_ctx, &mut other, 47);
+    assert!(other.gallery.filmstrip(current(&other)).is_empty());
+}
+
+#[test]
+fn revealing_an_inactive_filmstrip_leaves_uncached_files_unopened() {
+    let dir = tempfile::tempdir().unwrap();
+    let (slow, opened) = blocked_path(dir.path());
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        ["tests/images/corners-rotate.png".into(), slow.clone()].into_iter(),
+    )));
+    v.gallery.visible = true;
+    wait_for_gallery_texture(&ctx, &mut v, 2);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    let frame = draw_at(&ctx, &mut v, &[Key::F6], egui::vec2(512., 256.));
+    assert_eq!(filmstrip(&frame).len(), 1);
+    assert!(opened.recv_timeout(Duration::from_millis(100)).is_err());
+    // Release the waiting pipe writer.
+    let _reader = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(slow)
+        .unwrap();
+    opened.recv_timeout(Duration::from_secs(2)).unwrap();
+}
+
+#[test]
+fn filmstrip_center_crops_three_of_four_loaded_thumbnails() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wide.bmp");
+    image::RgbImage::from_fn(120, 40, |x, _| {
+        if (40..80).contains(&x) {
+            image::Rgb([255, 0, 0])
+        } else {
+            image::Rgb([0, 0, 255])
+        }
+    })
+    .save(&path)
+    .unwrap();
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        std::iter::repeat_n(path, 4),
+    )));
+    v.gallery.visible = true;
+    let size = egui::vec2(1024., 256.);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut loaded = 0;
+    let mut crops = 0;
+    while loaded < 4 {
+        let out = draw_at(&ctx, &mut v, &[], size);
+        for (_, delta) in out.uploads() {
+            match delta.image.resolution() {
+                [120, 40] => loaded += 1,
+                [30, 30] => {
+                    let egui::ImageData::Color(image) = &delta.image;
+                    assert!(image.pixels().iter().all(|&pixel| pixel == Color32::RED));
+                    crops += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(crops, 3);
+    let strip = filmstrip(&draw_at(&ctx, &mut v, &[Key::F6], size));
+    assert_eq!(strip.len(), 3);
+    assert_eq!(strip[2].1.right() - strip[0].1.left(), 94.);
+}

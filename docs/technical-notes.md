@@ -418,9 +418,21 @@ the final window closes.
 Each window draws one [active tab](usage.md#collection-tabs). Switching
 keeps the session and its gallery position in memory. The window cancels
 outstanding image and thumbnail requests, stops playback and releases
-textures after painting. Inactive tabs retain path indexes and search
-results outside the pixel budget. Large collections increase memory use
-even when their images are no longer displayed.
+full image and gallery textures after painting. Inactive tabs retain path
+indexes and search results outside the pixel budget. Large collections
+increase memory use even when their images are no longer displayed.
+
+Each accepted gallery thumbnail can supply a 30 × 30 center crop for the
+tab list. The first three available samples stay with their occurrences.
+Showing the list never schedules reads or decodes. A folder refresh drops
+samples whose tiles are no longer cached, avoiding additional metadata
+lookups. Inactive previews can reflect the last visit until reconciliation.
+
+All tabs and windows sharing an image budget share a filmstrip allowance
+of 1/64 of that budget, capped at 1 MiB. Each sample reserves 7,200 bytes
+within both limits for upload and texture storage through its last paint.
+A visible thumbnail or image that runs short of memory can evict the
+window’s samples before retrying.
 
 The window continues draining an incoming pipe and any running discovery.
 Each tab receives only its own results. Inactive folders release native

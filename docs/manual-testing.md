@@ -111,6 +111,17 @@ Wayland. Check both a floating window and a tiled window where available.
    Escape again to dismiss the list before leaving the underlying view.
    Close an inactive tab from **…** and check the active view stays put.
 
+9. Browse landscape and portrait thumbnails, then open a fresh tab. Check
+   that the previous row keeps up to three centered square crops and the
+   empty row stays blank. Click a crop to switch. Replace the collection
+   and check that its old crops disappear. Shrink the window until the
+   strip hides and confirm the name and edit button remain usable.
+10. Repeat with 40 tabs and a low image memory limit. Scroll and reopen
+    the list over a slow collection. Check for responsive input and no
+    additional file activity on hover. Missing crops are expected.
+    Change a pictured file and check that its old crop disappears after
+    the viewer processes the change.
+
 ## Recent images
 
 1. Open a collection with several valid files and a broken file. View two

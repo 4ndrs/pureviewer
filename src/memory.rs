@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone)]
 pub struct Budget(Arc<Pool>, u64);
@@ -6,6 +6,7 @@ pub struct Budget(Arc<Pool>, u64);
 struct Pool {
     limit: u64,
     used: Mutex<u64>,
+    filmstrips: OnceLock<Budget>,
 }
 
 impl Budget {
@@ -14,9 +15,23 @@ impl Budget {
             Arc::new(Pool {
                 limit,
                 used: Mutex::new(0),
+                filmstrips: OnceLock::new(),
             }),
             0,
         )
+    }
+
+    // Every viewer sharing the pool also shares this smaller allowance.
+    // Keep both reservations together through texture retirement.
+    pub fn reserve_filmstrip(&self, bytes: u64) -> Option<[Reservation; 2]> {
+        let allowance = self
+            .0
+            .filmstrips
+            .get_or_init(|| Self::new((self.limit() / 64).min(1 << 20)));
+        Some([
+            allowance.try_reserve(bytes).ok()?,
+            self.try_reserve(bytes).ok()?,
+        ])
     }
 
     pub fn with_headroom(&self, bytes: u64) -> Self {

@@ -625,6 +625,7 @@ impl Viewer {
     }
 
     fn replace_collection(&mut self, ctx: &egui::Context, paths: OpenPaths) {
+        self.gallery.forget_filmstrip(ctx, &self.session);
         self.gallery.clear_preview(ctx);
         self.gallery.close(ctx);
         self.gallery.reset_search(ctx);
@@ -1079,6 +1080,11 @@ impl Viewer {
             &self.gallery,
             &self.loader,
         );
+        if self.opening.refreshing()
+            && let Ok(Some(session)) = &self.session
+        {
+            self.gallery.refresh_filmstrip(ctx, session);
+        }
         let arrived = self.opening.receive_arrivals(
             ctx,
             &mut self.session,
@@ -1337,7 +1343,8 @@ impl Viewer {
             Content::Image(texture) => (texture.id(), texture.resolution_vec2()),
             Content::Error(error)
                 if error.budget_shortfall.is_some()
-                    && (preview.is_some()
+                    && (self.gallery.evict_filmstrips(ctx)
+                        || preview.is_some()
                         || (self.retry_after_gallery && !self.gallery.draining())) =>
             {
                 self.initial_load = true;
