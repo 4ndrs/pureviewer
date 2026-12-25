@@ -94,3 +94,7 @@ bool pureviewer_screen_geometry(bool hasCenter, double x, double y, float *geome
     geometry[5] = screen.frame.size.height;
     return true;
 }
+
+bool pureviewer_reduce_motion(void) {
+    return NSThread.isMainThread && NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}

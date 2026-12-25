@@ -318,8 +318,8 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   possible. On compact Mac keyboards, use Fn + Left or Right for Home or
   End and Fn + Up or Down for Page Up or Page Down.
 - If an uncropped thumbnail is ready, you can zoom and pan the preview
-  while the image opens. After 150 ms, a small loading message appears
-  in the top left until the image opens or fails. Only a completed image
+  while the image opens. The [loading dots](#loading-and-errors) stay
+  hidden while you have a preview. Only a completed image
   can enter recent history. Animation previews stay still until playback starts
   and the playback controls become available.
 - Press `g` to switch back. The grid highlights the current image and
@@ -485,7 +485,13 @@ _The image context menu includes Fit to Window, Actual Size and Fullscreen._
 
 ## Loading and errors
 
-Images decode in the background. A slow load displays “Loading…”.
+Images decode in the background. In the gallery, gray tiles mark pending
+thumbnails. After 350 ms of active loading, three dots rise in sequence.
+Queued tiles stay still and the dots hide during scrolling. In image view,
+larger dots appear after 150 ms if there’s no preview. The dots settle
+after two waves. With Reduce Motion on macOS, the gallery stays still
+and image view shows “Loading…” instead.
+
 A missing, unreadable, unsupported, corrupt, or oversized image shows an
 error placeholder with a broken-image symbol, a reason, and the filename.
 Empty or unreadable directories also report a reason. Window controls stay
@@ -596,7 +602,7 @@ _Choose a background from the image context menu._
 
 The background fills the margins and shows through transparent pixels.
 Switching backgrounds preserves the image, zoom, and pan. The empty
-prompt, loading message, and error placeholder use black. Other viewer
+prompt, loading screen, and error placeholder use black. Other viewer
 windows reload the saved background when they regain focus. See
 [transparency limits](technical-notes.md#window-transparency).
 

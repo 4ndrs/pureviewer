@@ -75,7 +75,8 @@ fn start_decode(
 
 pub enum Content {
     Waiting(Duration),
-    Loading,
+    Idle,
+    Loading(Duration),
     Image(egui::TextureHandle),
     Error(LoadError),
 }
@@ -339,7 +340,7 @@ impl Loader {
             request_id: 0,
             wanted: None,
             active: None,
-            content: Content::Loading,
+            content: Content::Idle,
             displayed: None,
             retired: Vec::new(),
             playback: None,
@@ -386,7 +387,7 @@ impl Loader {
 
     pub fn clear(&mut self, ctx: &egui::Context) {
         self.cancel_foreground();
-        self.content = Content::Loading;
+        self.content = Content::Idle;
         self.retire_display(ctx, false);
         self.wanted = None;
         self.prefetch.reset();
@@ -733,7 +734,7 @@ impl Loader {
         if let Some(wanted) = &self.wanted {
             self.content = match wanted.deadline.checked_duration_since(now) {
                 Some(delay) if !delay.is_zero() => Content::Waiting(delay),
-                _ => Content::Loading,
+                _ => Content::Loading(now.duration_since(wanted.deadline)),
             };
         }
         &self.content
@@ -980,7 +981,7 @@ mod tests {
                     tx.send(error).unwrap();
                 }
                 let later = now + Duration::from_millis(151);
-                assert!(matches!(loader.poll(ctx, later), Content::Loading));
+                assert!(matches!(loader.poll(ctx, later), Content::Loading(_)));
                 let (path, retry) = jobs.try_recv().unwrap();
                 assert_eq!(path, PathBuf::from("next.png"));
                 retry
@@ -1221,7 +1222,7 @@ mod tests {
         );
         assert!(matches!(
             loader.poll(&ctx, now + Duration::from_millis(150)),
-            Content::Loading
+            Content::Loading(Duration::ZERO)
         ));
     }
 
@@ -1263,7 +1264,7 @@ mod tests {
         loader.request(&ctx, "bad.png".into(), now);
         let (_, tx) = jobs.try_recv().unwrap();
         let later = now + Duration::from_secs(1);
-        assert!(matches!(loader.poll(&ctx, later), Content::Loading));
+        assert!(matches!(loader.poll(&ctx, later), Content::Loading(_)));
         tx.send(Err(LoadError::new(
             Path::new("bad.png"),
             "Invalid or corrupt image",
@@ -1365,7 +1366,7 @@ mod tests {
         loader.request(&ctx, "queued.png".into(), now);
         loader.clear(&ctx);
         tx.send(pixels()).unwrap();
-        assert!(matches!(loader.poll(&ctx, now), Content::Loading));
+        assert!(matches!(loader.poll(&ctx, now), Content::Idle));
         assert!(jobs.try_recv().is_err());
         loader.request(&ctx, "new.png".into(), now);
         assert_eq!(jobs.try_recv().unwrap().0, PathBuf::from("new.png"));

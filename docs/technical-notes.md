@@ -210,8 +210,14 @@ chunks or output rows. A read already blocked in the kernel can still delay it.
 
 ## Loading and window sizing
 
-The loader decodes the current image off the UI thread and shows
-“Loading…” only if a request is still pending after 150 ms. It keeps only
+The [loading dots](usage.md#loading-and-errors) follow the current request
+deadline or the start of a visible thumbnail job. Each dot repeats once
+after 900 ms, with a 110 ms stagger between dots. The cue requests no
+more frames after the last dot lands. PureViewer checks the macOS Reduce
+Motion setting when drawing a cue and respects disabled egui animations.
+On Wayland, the current egui integration provides no desktop motion setting.
+
+The loader decodes the current image off the UI thread. It keeps only
 the latest waiting request and discards stale results. Optional directory
 prefetch uses one separate decode slot. It keeps canonical decoded pixels
 in RAM and uploads a texture when the image becomes current. The worker

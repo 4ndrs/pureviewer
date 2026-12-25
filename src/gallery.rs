@@ -1032,6 +1032,7 @@ impl Gallery {
                 thumbnail_rect(grid.cell(n, self.offset), spacing),
                 session.occurrence(hits.session_index(n)),
                 selected == n,
+                self.scrollbar.defer_until,
             );
         }
         let expanded = self.scrollbar.grab.is_some()
@@ -1122,13 +1123,11 @@ impl ScrollState {
     }
 
     fn scrubbing(&mut self, ctx: &egui::Context, moved: bool, now: f64) -> bool {
-        if self.grab.is_none() {
-            return false;
-        }
+        // Pause loading cues on any scroll. Only a thumb drag defers work.
         if moved {
             self.defer_until = now + Self::SETTLE_SECONDS;
         }
-        if now >= self.defer_until {
+        if self.grab.is_none() || now >= self.defer_until {
             return false;
         }
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(self.defer_until - now));
@@ -1302,7 +1301,14 @@ impl Tiles {
             .then_some(&tile.pixels)
     }
 
-    fn paint(&self, painter: &egui::Painter, rect: Rect, occurrence: Occurrence, selected: bool) {
+    fn paint(
+        &self,
+        painter: &egui::Painter,
+        rect: Rect,
+        occurrence: Occurrence,
+        selected: bool,
+        settle: f64,
+    ) {
         match self.loaded.get(&occurrence) {
             Some(Tile::Image(preview)) => {
                 let texture = &preview.texture;
@@ -1323,7 +1329,12 @@ impl Tiles {
                 painter.line_segment([r.left_bottom(), r.right_top()], (2., Color32::GRAY));
             }
             None | Some(Tile::Retry(_) | Tile::Incomplete(_)) => {
-                painter.rect_filled(rect, 0., Color32::from_gray(22));
+                painter.rect_filled(rect, 0., Color32::from_gray(48));
+                if let Some(job) = self.active.iter().find(|job| {
+                    job.occurrence == occurrence && !job.cancelled.load(Ordering::Relaxed)
+                }) {
+                    crate::placeholder::thumbnail_wait(painter, rect, job.started, settle);
+                }
             }
         }
         if selected {
@@ -1370,6 +1381,7 @@ enum Tile {
 const MAX_THUMBNAIL_JOBS: usize = 4;
 
 struct Active {
+    started: f64,
     path: std::path::PathBuf,
     retry_at: Option<u64>,
     occurrence: Occurrence,
@@ -1604,6 +1616,7 @@ impl Tiles {
         let (send, result) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
         self.active.push(Active {
+            started: ctx.input(|i| i.time),
             path: path.clone(),
             retry_at: retry.then_some(self.releases),
             occurrence: session.occurrence(index),
@@ -1733,4 +1746,113 @@ fn panorama_keeps_full_cell_detail_without_a_large_preview() {
         assert_eq!(image[(4, 4)], Color32::RED);
         assert_eq!(hold.bytes(), 512);
     }
+}
+
+#[test]
+fn gallery_wave_only_marks_active_visible_work_and_stops_repainting() {
+    use crate::{Depth, OpenPaths, test_ui::TestContext};
+    let ctx = egui::Context::default();
+    let mut gallery = Gallery::new(None, Budget::new(1 << 20));
+    gallery.visible = true;
+    // Repeated occurrences must wait for the same path's active read.
+    let path = std::path::PathBuf::from("pending.png");
+    let mut session = OpenPaths::new(path.clone(), vec![path.clone(); 2], Depth::Shallow)
+        .open(&Default::default())
+        .unwrap();
+    let (_send, result) = mpsc::channel();
+    gallery.tiles.order = Some(session.order_id);
+    gallery.tiles.edge = 256;
+    gallery.tiles.active.push(Active {
+        started: 0.,
+        path,
+        occurrence: session.current_occurrence(),
+        retry_at: None,
+        result,
+        cancelled: Default::default(),
+    });
+    let mut draw = |time, events| {
+        ctx.test_pass(
+            egui::RawInput {
+                time: Some(time),
+                events,
+                screen_rect: Some(Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(512., 256.),
+                )),
+                ..Default::default()
+            },
+            |ctx| gallery.draw(ctx, false, &mut session, false, false, false),
+        )
+    };
+    let dots = |out: &egui::FullOutput| {
+        out.shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Circle(c) => Some(c.center),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut frame = |time| draw(time, Vec::new());
+    let first = frame(0.);
+    assert_eq!(
+        first
+            .shapes
+            .iter()
+            .filter(
+                |s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == Color32::from_gray(48))
+            )
+            .count(),
+        2
+    );
+    // Drain egui’s startup repaints before checking the scheduled wake.
+    let _ = frame(0.050);
+    let pending = frame(0.150);
+    let delay = pending.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+    assert!(!delay.is_zero() && delay <= Duration::from_millis(200));
+    assert!(dots(&frame(0.349)).is_empty());
+    let resting = vec![
+        egui::pos2(116., 128.),
+        egui::pos2(128., 128.),
+        egui::pos2(140., 128.),
+    ];
+    assert_eq!(dots(&frame(0.350)), resting);
+    let rising = frame(0.602);
+    assert_eq!(
+        rising.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        Duration::ZERO
+    );
+    let wave = dots(&rising);
+    assert_eq!(wave[0].y, 122.);
+    assert!(wave[0].y < wave[1].y && wave[1].y < wave[2].y);
+    ctx.global_style_mut(|style| style.animation_time = 0.);
+    assert!(dots(&frame(0.7)).is_empty());
+    ctx.global_style_mut(|style| style.animation_time = 0.1);
+    // Scroll down and back while the first row is still visible. The second
+    // wheel event should extend the pause, without resetting the job clock.
+    let wheel = |y| {
+        vec![Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0., y),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Default::default(),
+        }]
+    };
+    assert!(dots(&draw(1.370, wheel(-32.))).is_empty());
+    assert!(dots(&draw(1.402, wheel(32.))).is_empty());
+    let mut frame = |time| draw(time, Vec::new());
+    assert!(dots(&frame(1.501)).is_empty());
+    assert_eq!(dots(&frame(1.502)), wave);
+    assert_eq!(dots(&frame(2.402)), resting);
+    let idle = frame(4.5);
+    assert_eq!(
+        idle.viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        Duration::MAX
+    );
+    gallery.cancel_pending(&ctx);
+    let cancelled = ctx.test_pass(Default::default(), |ctx| {
+        gallery.draw(ctx, false, &mut session, false, false, false)
+    });
+    assert!(dots(&cancelled).is_empty());
 }
