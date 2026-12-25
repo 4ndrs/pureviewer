@@ -4,6 +4,14 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.11.1]
+
+- On Wayland, opening PureViewer without a file now uses your saved
+  gallery size. Resizing an empty window leaves that preference unchanged.
+- If Refresh can’t read a folder or some of its contents, updates in other
+  folders no longer clear the warning. A successful refresh of the affected
+  folder clears it.
+
 ## [0.11.0]
 
 - Open a new collection tab with **Command+T** on macOS or **Ctrl+T** on
