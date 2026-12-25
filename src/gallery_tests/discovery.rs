@@ -1634,3 +1634,61 @@ fn returning_to_the_displayed_date_order_shows_the_new_request_until_publication
         assert!(Instant::now() < deadline);
     }
 }
+
+#[test]
+fn home_follows_fresh_dates_and_pixels_when_returning_to_the_displayed_order() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.png");
+    let second = dir.path().join("second.png");
+    let save = |path: &std::path::Path, edge, seconds| {
+        image::RgbImage::new(edge, edge).save(path).unwrap();
+        std::fs::File::open(path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+    };
+    save(&first, 32, 200);
+    save(&second, 48, 100);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        [first.clone(), second.clone()].into_iter(),
+    )));
+    gallery_sort(&ctx, &mut v, 2);
+    assert_eq!(gallery_session(&v).current(), first);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let draw_grid = |v: &mut Viewer, keys: &[Key]| {
+        assert!(Instant::now() < deadline);
+        draw_at(&ctx, v, keys, egui::vec2(512., 256.))
+    };
+    while draw_grid(&mut v, &[])
+        .shapes
+        .iter()
+        .filter(|s| matches!(s.shape, egui::Shape::Mesh(_)))
+        .count()
+        < 2
+    {
+        std::thread::yield_now();
+    }
+    save(&second, 64, 300);
+    let session = v.session.as_mut().unwrap().as_mut().unwrap();
+    session.request_sort(Sort::Oldest);
+    session.request_sort(Sort::Newest);
+    draw_grid(&mut v, &[Key::Home]);
+    loop {
+        let frame = draw_grid(&mut v, &[]);
+        if gallery_session(&v).pending_since().is_none() {
+            assert_eq!(gallery_session(&v).current(), second);
+            assert_eq!(outline(&frame).left(), 2.);
+            if frame
+                .uploads()
+                .any(|(_, d)| d.image.resolution() == [64, 64])
+            {
+                break;
+            }
+        }
+        std::thread::yield_now();
+    }
+}

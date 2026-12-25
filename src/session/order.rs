@@ -1026,7 +1026,9 @@ impl Session {
                 self.index = raw - order.hidden.before(raw);
             }
         }
-        if order.sort != self.order.sort || order.sort == Sort::Shuffle {
+        // Returning to the displayed method can still change dates and pixels.
+        // Only the first publication of a manual request resets the grid.
+        if self.pending_since().is_some() || order.sort != self.order.sort {
             self.order_id = NEXT_ORDER.fetch_add(1, Ordering::Relaxed);
         }
         if order.sort == Sort::Original
