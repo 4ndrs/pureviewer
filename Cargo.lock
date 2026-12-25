@@ -2052,6 +2052,7 @@ dependencies = [
  "calloop-wayland-source 0.4.2",
  "cc",
  "eframe",
+ "egui",
  "fastrand",
  "gif",
  "image",
