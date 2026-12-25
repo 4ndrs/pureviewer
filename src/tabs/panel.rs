@@ -3,13 +3,13 @@ use egui::{Color32, Context, Rect, vec2};
 
 #[derive(Default)]
 pub(super) struct Panel {
-    compact_opacity: f32,
     editor: Option<editor::Editor>,
     focus: Option<usize>,
     first: usize,
     wheel: f32,
     reveal: bool,
     previous_bounds: Option<Rect>,
+    resting: Option<Rect>,
     entered: Option<f64>,
     leave_at: Option<f64>,
     dismissed: bool,
@@ -46,8 +46,30 @@ impl Layout {
         }
     }
 
+    fn pinned(window: Rect, count: usize) -> Self {
+        let padding = (window.height() - 36.).clamp(0., 14.);
+        let usable = (window.height() - padding).max(2.);
+        let pitch = (usable * 0.5).min(44.);
+        let rows = count.min((usable / pitch) as usize - 1);
+        let size = vec2(
+            (window.width() - 20.).clamp(1., 334.),
+            padding + pitch * (rows + 1) as f32,
+        );
+        let pos = window.left_center() + vec2(10., -size.y * 0.5);
+        Self {
+            bounds: Rect::from_min_size(pos, size),
+            count,
+            rows,
+            pitch,
+        }
+    }
+
+    fn marker(&self, slot: usize) -> egui::Pos2 {
+        self.bounds.left_center() + vec2(14., self.pitch * (slot as f32 - self.rows as f32 * 0.5))
+    }
+
     fn row(&self, slot: usize) -> Rect {
-        let center = self.bounds.center_top() + vec2(0., 7. + self.pitch * (0.5 + slot as f32));
+        let center = egui::pos2(self.bounds.center().x, self.marker(slot).y);
         Rect::from_center_size(
             center,
             vec2(
@@ -68,18 +90,30 @@ impl Panel {
 
     pub(super) fn show(&mut self, ctx: &Context, viewer: &Viewer) -> Option<Command> {
         let count = viewer.tabs.inactive.len() + 1;
-        let mut layout = Layout::new(ctx.content_rect(), count);
+        let pinned = viewer.always_show_tab_dots;
+        let window = ctx.content_rect();
+        let mut layout = if pinned {
+            Layout::pinned(viewer.tabs.pinned_window.unwrap_or(window), count)
+        } else {
+            Layout::new(window, count)
+        };
         let rows = layout.rows;
-        let previous = self.previous_bounds.take();
+        let previous = self.previous_bounds.take().or(self.resting.take());
         let editing = self.editor.is_some();
         let progress = if editing {
             Some(1.)
         } else {
             self.motion(ctx, viewer, layout.bounds, previous)
         };
-        self.compact_opacity = 1. - progress.unwrap_or_default();
         let progress = progress?;
-        layout.bounds = layout.bounds.translate(vec2(-12. * (1. - progress), 0.));
+        let width = layout.bounds.width();
+        if pinned {
+            layout
+                .bounds
+                .set_width(egui::lerp(28_f32.min(width)..=width, progress));
+        } else {
+            layout.bounds = layout.bounds.translate(vec2(-12. * (1. - progress), 0.));
+        }
         self.previous_bounds = Some(layout.bounds);
         self.first = self.first.min(count - rows);
         let mut action = if editing {
@@ -93,7 +127,9 @@ impl Panel {
                 self.first = self.first.clamp((target + 1).saturating_sub(rows), target);
             }
         }
-        egui::Area::new(egui::Id::unique("collection tabs"))
+        let visible = layout.bounds;
+        layout.bounds.set_width(width);
+        tab_area()
             .order(egui::Order::Foreground)
             .enabled(!editing)
             .fixed_pos(layout.bounds.min)
@@ -104,17 +140,13 @@ impl Panel {
                 if ui.is_sizing_pass() {
                     ctx.request_discard("measure collection tabs");
                 }
-                ui.set_min_size(layout.bounds.size());
-                ui.set_opacity(progress);
-                let painter = ui.painter();
-
-                painter.rect(
-                    layout.bounds,
-                    16.,
-                    Color32::from_rgba_unmultiplied(22, 22, 25, 240),
-                    (1., Color32::from_gray(62)),
-                    egui::StrokeKind::Inside,
-                );
+                ui.set_min_size(visible.size());
+                if pinned {
+                    ui.set_clip_rect(visible);
+                } else {
+                    ui.set_opacity(progress);
+                }
+                backdrop(ui.painter(), visible, pinned);
                 for (slot, index) in (self.first..self.first + rows).chain([count]).enumerate() {
                     let tab = (index < count).then(|| viewer.tab_row(index));
                     if let Some(clicked) = row_button(
@@ -123,6 +155,7 @@ impl Panel {
                         index,
                         tab.as_ref(),
                         self.focus == Some(index),
+                        pinned,
                     ) {
                         self.focus = None;
                         action = Some(clicked);
@@ -273,7 +306,15 @@ impl Panel {
             self.reveal = true;
             self.entered.get_or_insert(now);
         }
-        let edge = pos.is_some_and(|p| p.x <= ctx.content_rect().left() + 24.);
+        let edge = pos.is_some_and(|p| {
+            if viewer.always_show_tab_dots {
+                p.x <= bounds.left() + 28.
+                    && (bounds.y_range().contains(p.y)
+                        || previous.is_some_and(|rect| rect.contains(p)))
+            } else {
+                p.x <= ctx.content_rect().left() + 24.
+            }
+        });
         if !edge {
             self.dismissed = false;
         }
@@ -292,6 +333,14 @@ impl Panel {
             };
             return None;
         }
+        if viewer.always_show_tab_dots
+            && self.entered.is_none()
+            && ctx.input(|i| i.pointer.any_pressed())
+        {
+            // The press landed on the resting strip. Other presses returned above.
+            self.entered = Some(now);
+            self.dismissed = false;
+        }
         if self.entered.is_none() {
             if !edge || self.dismissed || down {
                 self.dismissed |= edge && down;
@@ -308,7 +357,11 @@ impl Panel {
             ctx.request_repaint();
             return None;
         }
+        let pinned = viewer.always_show_tab_dots;
         let nearby = pos.is_some_and(|p| {
+            if pinned {
+                return bounds.expand(12.).contains(p);
+            }
             p.x <= bounds.left() + 42.
                 || bounds.expand(16.).contains(p)
                 || p.x <= bounds.right() + 16.
@@ -316,73 +369,154 @@ impl Panel {
                         || (p.y > bounds.bottom() && moved.y < 0.))
         });
         let reduced = crate::placeholder::reduced_motion(ctx);
+        let duration = if pinned { 0.205 } else { 0.2 };
+        let close_time = if pinned { duration } else { 0.15 };
         let mut progress = if reduced {
             1.
         } else {
-            ((now - self.entered?) / 0.2).clamp(0., 1.)
+            ((now - self.entered?) / duration).clamp(0., 1.)
         };
         if nearby || self.focus.is_some() {
-            self.leave_at = None;
+            if let Some(at) = self.leave_at.take()
+                && pinned
+                && !reduced
+                && now > at
+            {
+                // Reverse from the current width rather than snapping open.
+                progress = (1. - (now - at) / close_time).max(0.);
+                self.entered = Some(now - progress * duration);
+            }
         } else {
             let at = *self.leave_at.get_or_insert(now + 0.24);
             if now < at {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(at - now));
-            } else if reduced || now >= at + 0.15 {
+            } else if reduced || now >= at + close_time {
                 self.entered = None;
                 self.leave_at = None;
                 return None;
             } else {
-                progress = 1. - (now - at) / 0.15;
+                progress = 1. - (now - at) / close_time;
             }
         }
         if progress < 1. {
             ctx.request_repaint();
         }
-        Some(egui::emath::easing::quadratic_out(progress as f32))
+        Some(if pinned {
+            egui::emath::easing::cubic_out(progress as f32)
+        } else {
+            egui::emath::easing::quadratic_out(progress as f32)
+        })
     }
 }
 
-// Paint only. The existing left-edge gesture still owns reveal and the
-// underlying view keeps any pan or drag that started outside the panel.
+// Paint the resting strip after measuring the current overlays. On hover
+// the interactive area takes over with exactly the same row positions.
 impl Viewer {
-    pub(crate) fn paint_tab_dots(&self, ctx: &Context) {
-        let tabs = &self.tabs;
-        let opacity = tabs.panel.compact_opacity;
-        if !self.always_show_tab_dots || opacity <= 0. {
+    pub(crate) fn paint_tab_dots(&mut self, ctx: &Context) {
+        if !self.always_show_tab_dots {
+            self.tabs.pinned_window = None;
             return;
         }
         let mut window = ctx.content_rect();
-        let x = window.left() + 16_f32.min(window.width() * 0.5);
-        let radius = 7.;
-        let column = window.with_min_x(x - radius).with_max_x(x + radius);
+        let column = window
+            .with_min_x(window.left() + 10.)
+            .with_max_x(window.left() + 38.);
         window.min.y = window.top().max(self.gallery.overlay_bottom(column));
         if let Some(top) = self.file_info_hud.top {
             window.max.y = window.bottom().min(top);
         }
         if let Some(prompt) = &self.picker.prompt_bounds {
-            // The empty prompt ends above the Recent images strip.
             window.max.y = if prompt.controls.intersects(column) {
                 prompt.controls.top()
             } else {
                 prompt.bottom
             };
         }
-        let pitch = 18.;
-        let count = tabs.inactive.len() + 1;
-        let visible = count.min((window.height() / pitch) as usize);
-        let first = tabs.active.saturating_sub(visible / 2).min(count - visible);
-        let mut painter = ctx.layer_painter(egui::LayerId::new(
-            egui::Order::Middle,
-            egui::Id::unique("compact tab dots"),
-        ));
-        painter.multiply_opacity(opacity);
-        let top = window.center().y - pitch * (visible as f32 - 1.) * 0.5;
-        for slot in 0..visible {
-            let index = first + slot;
-            let center = egui::pos2(x, top + slot as f32 * pitch);
-            painter.circle_filled(center, radius, Color32::from_black_alpha(170));
-            dot(&painter, center, tabs.color(index), index == tabs.active);
+        let tabs = &mut self.tabs;
+        let available = (window.height() >= 36.).then_some(window);
+        let changed = tabs.pinned_window != available;
+        tabs.pinned_window = available;
+        if tabs.panel.previous_bounds.is_some() {
+            if changed {
+                ctx.request_repaint();
+            }
+            return;
         }
+        if window.height() < 16. {
+            return;
+        }
+        let layout = Layout::pinned(window, tabs.inactive.len() + 1);
+        let first = tabs
+            .panel
+            .first
+            .min(layout.count - layout.rows)
+            .clamp((tabs.active + 1).saturating_sub(layout.rows), tabs.active);
+        tabs.panel.first = first;
+        let strip = layout.bounds.with_max_x(layout.bounds.left() + 28.);
+        tabs.panel.resting = Some(strip);
+        tab_area()
+            .order(egui::Order::Middle)
+            .fixed_pos(strip.min)
+            .movable(false)
+            .fade_in(false)
+            .constrain(false)
+            .show(ctx, |ui| {
+                if ui.is_sizing_pass() {
+                    ctx.request_discard("measure pinned tabs");
+                }
+                ui.set_min_size(strip.size());
+                backdrop(ui.painter(), strip, true);
+                if available.is_none() {
+                    // There is room only for the active dot. On reveal the
+                    // full list can use the viewport above the other controls.
+                    dot(ui.painter(), strip.center(), tabs.color(tabs.active), true);
+                    return;
+                }
+                for (slot, index) in (first..first + layout.rows)
+                    .chain([layout.count])
+                    .enumerate()
+                {
+                    ui.interact(
+                        layout.row(slot).intersect(strip),
+                        ui.scope_id().with(index),
+                        egui::Sense::CLICK,
+                    );
+                    let center = layout.marker(slot);
+                    if index == layout.count {
+                        plus(ui.painter(), center);
+                    } else {
+                        dot(
+                            ui.painter(),
+                            center,
+                            tabs.color(index),
+                            index == tabs.active,
+                        );
+                    }
+                }
+            });
+    }
+}
+
+fn tab_area() -> egui::Area {
+    egui::Area::new(egui::Id::unique("collection tabs"))
+}
+
+fn backdrop(painter: &egui::Painter, bounds: Rect, pinned: bool) {
+    painter.rect(
+        bounds,
+        16.,
+        Color32::from_rgba_unmultiplied(22, 22, 25, if pinned { 230 } else { 240 }),
+        (1., Color32::from_gray(62)),
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn plus(painter: &egui::Painter, center: egui::Pos2) {
+    for axis in [egui::Vec2::X, egui::Vec2::Y] {
+        painter.line_segment(
+            [center - axis * 6., center + axis * 6.],
+            (1.7, Color32::WHITE),
+        );
     }
 }
 
@@ -401,9 +535,10 @@ fn row_button(
     index: usize,
     tab: Option<&Row>,
     focused: bool,
+    pinned: bool,
 ) -> Option<Action> {
     let painter = ui.painter();
-    let center = row.left_center() + vec2(13., 0.);
+    let center = row.left_center() + vec2(if pinned { 9. } else { 13. }, 0.);
     let start = center + vec2(18., 0.);
     let can_edit = tab.is_some() && row.width() > 57.;
     let pick = if can_edit {
@@ -471,7 +606,33 @@ fn row_button(
                 .on_hover_text("Edit or close tab");
         }
         dot(painter, center, tab.color, active);
-        if row.width() >= 320. {
+        if pinned && row.width() >= 216. && row.height() >= 30. {
+            let slots = if row.width() >= 306. { 3 } else { 1 };
+            let width = slots as f32 * 32. - 2.;
+            right -= width;
+            let strip = Rect::from_min_size(egui::pos2(right, center.y - 15.), vec2(width, 30.));
+            if tab.previews.is_empty() {
+                painter.rect_filled(strip, 5., Color32::from_white_alpha(13));
+            }
+            for (slot, &texture) in tab.previews.iter().take(slots).enumerate() {
+                let rect =
+                    Rect::from_min_size(strip.min + vec2(slot as f32 * 32., 0.), vec2(30., 30.));
+                let left = if slot == 0 { 5 } else { 0 };
+                let right = if slot + 1 == slots { 5 } else { 0 };
+                let corners = egui::CornerRadius {
+                    nw: left,
+                    sw: left,
+                    ne: right,
+                    se: right,
+                };
+                let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
+                painter.add(
+                    egui::epaint::RectShape::filled(rect, corners, Color32::WHITE)
+                        .with_texture(texture, uv),
+                );
+            }
+            right -= 12.;
+        } else if !pinned && row.width() >= 320. {
             right -= 148.;
             for (slot, &texture) in tab.previews.iter().enumerate() {
                 let rect = Rect::from_min_size(
@@ -487,7 +648,7 @@ fn row_button(
             }
             right -= 12.;
         }
-        if row.width() >= 132. {
+        if row.width() >= if pinned { 216. } else { 132. } {
             right = painter
                 .text(
                     egui::pos2(right, center.y),
@@ -500,12 +661,7 @@ fn row_button(
                 - 6.;
         }
     } else {
-        for axis in [egui::Vec2::X, egui::Vec2::Y] {
-            painter.line_segment(
-                [center - axis * 6., center + axis * 6.],
-                (1.7, Color32::WHITE),
-            );
-        }
+        plus(painter, center);
     }
     let color = if active || tab.is_none() {
         Color32::WHITE

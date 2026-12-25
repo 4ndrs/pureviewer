@@ -741,6 +741,88 @@ fn dots(out: &crate::test_ui::TestOutput) -> Vec<&egui::epaint::CircleShape> {
 }
 
 #[test]
+fn pinned_strip_expands_in_place_and_keeps_plus_and_tab_targets_aligned() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "always_show_tab_dots = true").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    shortcut(&ctx, &mut v, command(), Key::T);
+    let initial = draw_at(&ctx, &mut v, &[], egui::vec2(512., 300.));
+    let width = |out: &crate::test_ui::TestOutput| {
+        let dots = dots(out);
+        assert_eq!(dots.len(), 2);
+        assert_eq!(dots[0].center, egui::pos2(24., 106.));
+        assert_eq!(dots[1].center, egui::pos2(24., 150.));
+        assert!(
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::LineSegment {points, ..}
+            if points[0].lerp(points[1], 0.5) == egui::pos2(24., 194.)))
+        );
+        out.shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r)
+                    if r.rect.left() == 10.
+                        && r.rect.height() == 146.
+                        && r.fill.a() > 180
+                        && r.fill.a() < 255 =>
+                {
+                    Some(r.rect.width())
+                }
+                _ => None,
+            })
+            .expect("one continuous translucent strip")
+    };
+    assert_eq!(width(&initial), 28.);
+    let hover = Event::PointerMoved(egui::pos2(33., 106.));
+    assert_eq!(width(&panel_frame(&ctx, &mut v, 1., vec![hover])), 28.);
+    let opening = width(&panel_frame(&ctx, &mut v, 1.1, vec![]));
+    assert!(opening > 181. && opening < 334.);
+    assert_eq!(width(&panel_frame(&ctx, &mut v, 1.21, vec![])), 334.);
+    panel_frame(
+        &ctx,
+        &mut v,
+        2.,
+        vec![Event::PointerMoved(egui::pos2(24., 8.))],
+    );
+    let closing = width(&panel_frame(&ctx, &mut v, 2.34, vec![]));
+    assert!(closing > 28. && closing < 334.);
+    let back = panel_frame(
+        &ctx,
+        &mut v,
+        2.35,
+        vec![Event::PointerMoved(egui::pos2(24., 106.))],
+    );
+    assert!((width(&back) - closing).abs() < 45.);
+    assert_eq!(width(&panel_frame(&ctx, &mut v, 2.6, vec![])), 334.);
+    let selected = click_panel(&ctx, &mut v, egui::pos2(24., 106.));
+    assert!(label(&selected, "Open File").is_none());
+    let opened = click_panel(&ctx, &mut v, egui::pos2(24., 194.));
+    assert!(label(&opened, "Open File").is_some());
+}
+
+#[test]
+fn pressing_the_resting_plus_without_a_hover_frame_opens_a_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "always_show_tab_dots = true").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    let out = draw_at(&ctx, &mut v, &[Key::G], egui::vec2(512., 300.));
+    let plus = dots(&out)[0].center + egui::vec2(0., 44.);
+    panel_frame(
+        &ctx,
+        &mut v,
+        1.,
+        vec![Event::PointerMoved(plus), mouse(plus, true)],
+    );
+    let opened = panel_frame(&ctx, &mut v, 1.02, vec![mouse(plus, false)]);
+    assert!(label(&opened, "Open File").is_some());
+}
+
+#[test]
 fn saved_dots_follow_focus_and_restart_and_expand_without_moving_the_gallery() {
     let dir = tempfile::tempdir().unwrap();
     let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
@@ -798,7 +880,7 @@ fn short_windows_keep_the_active_dot_visible_through_drag_and_reveal() {
     }
     let out = draw_at(&ctx, &mut v, &[], egui::vec2(180., 96.));
     let visible = dots(&out);
-    assert!(visible.len() < 40 && visible.len() > 1);
+    assert!(visible.len() < 40 && !visible.is_empty());
     assert!(
         visible
             .iter()
@@ -883,7 +965,7 @@ fn compact_dots_clear_search_during_open_and_close_without_file_info() {
     shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
     let size = egui::vec2(320., 216.);
     let before = draw_at(&ctx, &mut v, &[Key::G], size);
-    assert_eq!(dots(&before).len(), 12);
+    assert_eq!(dots(&before).len(), 3);
     shortcut(&ctx, &mut v, command(), Key::F);
     let start = ctx.input(|i| i.time);
     for elapsed in [0.1, 0.25, 0.35] {
@@ -912,7 +994,7 @@ fn compact_dots_clear_search_during_open_and_close_without_file_info() {
     }
     assert_eq!(
         dots(&panel_frame(&ctx, &mut v, start + 0.5, vec![])).len(),
-        12
+        3
     );
 }
 
@@ -1524,6 +1606,52 @@ fn revealing_an_inactive_filmstrip_leaves_uncached_files_unopened() {
         .open(slow)
         .unwrap();
     opened.recv_timeout(Duration::from_secs(2)).unwrap();
+}
+
+#[test]
+fn pinned_panel_uses_a_rounded_three_preview_strip_with_two_point_gaps() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "always_show_tab_dots = true").unwrap();
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    let files = (0..3).map(|i| {
+        let photo = dir.path().join(format!("{i}.png"));
+        image::RgbImage::new(120, 60).save(&photo).unwrap();
+        photo
+    });
+    v.session = Ok(Some(session::Session::synthetic_paths(files)));
+    let size = egui::vec2(1024., 256.);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    let mut crops = 0;
+    let mut frame = draw_at(&ctx, &mut v, &[Key::G], size);
+    while crops < 3 {
+        crops += frame
+            .uploads()
+            .filter(|(_, delta)| delta.image.resolution() == [92, 92])
+            .count();
+        assert!(Instant::now() < deadline);
+        frame = draw_at(&ctx, &mut v, &[], size);
+    }
+    let frame = draw_at(&ctx, &mut v, &[Key::F6], size);
+    let strip: Vec<_> = frame
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.brush.is_some() && r.rect.size() == egui::vec2(30., 30.) => {
+                Some(r)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(strip.len(), 3);
+    assert_eq!(strip[0].corner_radius.nw, 5);
+    assert_eq!(strip[2].corner_radius.se, 5);
+    for pair in strip.windows(2) {
+        assert_eq!(pair[1].rect.left() - pair[0].rect.right(), 2.);
+    }
+    assert_eq!(strip[0].rect.center().y, dots(&frame)[0].center.y);
 }
 
 #[test]

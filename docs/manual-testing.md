@@ -141,7 +141,9 @@ Wayland. Check both a floating window and a tiled window where available.
     Check the dots appear here, in another window when focused and after
     relaunch. Disable the option and verify the same windows hide the dots.
 12. With dots enabled, repeat steps 6–10. Hover over the dots to reveal
-    names and previews. Move away to return to the dots. Check the filled
+    names and smaller, rounded previews. Check the strip expands in place
+    and that the dots and **+** stay aligned with their click targets.
+    Move away, then return midway through collapse. Check the filled
     dot stays visible in a short window and the colors remain legible on
     light and dark images. Confirm the image and gallery keep their size
     and position. Pan and drag across the dots, then open Settings and the

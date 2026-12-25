@@ -206,8 +206,10 @@ may hide counts and shorten names.
 
 By default the list disappears when you move away. To keep the colored
 dots visible, enable **Settings → Window → Always show tab dots** and
-choose **Save**. Hover over the dots to see the list again. In a short
-window the dots show a subset of tabs that includes the active tab.
+choose **Save**. Hover over the narrow strip to expand it in place.
+Click a dot to switch or **+** to add a tab. With this setting on,
+the list uses smaller previews. In a short window the strip shows
+a subset of tabs that includes the active tab.
 Controls and File Info take priority if there is no room for even one dot.
 
 Each row can show up to three small previews from thumbnails the gallery
