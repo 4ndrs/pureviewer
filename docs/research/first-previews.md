@@ -9,7 +9,10 @@ still no usable image. The [original priority](https://github.com/4ndrs/pureview
 was to distinguish empty cells from the dark background while preserving
 the visible work budget. This feedback does not advance recognizable
 pixels. Keep the existing sharp preview transfer, worker limits and
-memory cache. The motion and timings below are prototype choices.
+memory cache. The owner approved the native wave for
+[#244](https://github.com/4ndrs/pureviewer/issues/244). The browser
+prototype illustrates the motion. The probes below measured the existing
+decode paths without the wave.
 
 ## Visual comparison
 
@@ -101,7 +104,9 @@ on occlusion, motion reduction or scroll. Leave queued cells and retry
 delays static. Overlapping jobs can extend the burst. Check idle redraws
 and power separately from this browser animation.
 
-## Local decode probes
+## Decode probes
+
+### Local macOS baseline
 
 macOS 27.3 arm64, local files, release build, one worker. A private harness
 copied [loading](../../src/loading.rs), [memory](../../src/memory.rs),
@@ -139,6 +144,49 @@ view produced a full RGBA raster. No queueing or display presentation was
 timed. An ordinary PNG gallery decode saved considerable peak memory but
 took longer than opening the whole image. Generating it in front of a
 foreground open would delay final quality.
+
+### Matched local and mounted SMB inputs
+
+Both clients used the same four synthetic 4K files in one temporary SMB
+folder, first macOS and then Gentoo Linux (CIFS). The mounted checksums
+matched the local fixtures after both clients ran. Each client used its
+own native release build of the same single-worker harness. Dimensions
+and reservations agreed across filesystems. The Linux build emitted a
+GCC `-Wclobbered` warning in the unchanged `pv_jpeg_open` adapter.
+
+Each pair is **first call / median of five repeat calls in milliseconds**.
+The macOS local columns repeat the baseline above. Gallery rows ran before
+image rows, so even a fresh image process could benefit from gallery reads.
+The Linux local control followed staging and checksum verification.
+Filesystem, client and server caches were uncontrolled. No first call
+establishes a cold network read.
+
+| Client and input | Gallery local | Gallery SMB | Image local | Image SMB |
+| --- | ---: | ---: | ---: | ---: |
+| macOS · Baseline JPEG | 18.9 / 9.7 | 104.4 / 36.8 | 15.9 / 11.9 | 38.7 / 38.4 |
+| macOS · Progressive JPEG | 61.6 / 36.2 | 137.7 / 81.0 | 37.7 / 30.2 | 65.6 / 59.2 |
+| macOS · Ordinary PNG | 54.7 / 57.0 | 459.7 / 79.8 | 31.1 / 28.6 | 55.5 / 53.8 |
+| macOS · Adam7 PNG | 66.4 / 62.3 | 440.4 / 85.6 | 55.2 / 52.1 | 78.1 / 75.7 |
+| Gentoo · Baseline JPEG | 14.2 / 13.6 | 69.4 / 62.4 | 53.4 / 26.2 | 69.0 / 39.8 |
+| Gentoo · Progressive JPEG | 119.2 / 80.3 | 143.8 / 96.6 | 105.7 / 68.4 | 117.9 / 82.4 |
+| Gentoo · Ordinary PNG | 103.7 / 103.6 | 1,164.7 / 1,154.6 | 63.5 / 38.6 | 1,097.7 / 1,062.5 |
+| Gentoo · Adam7 PNG | 104.0 / 78.5 | 1,149.3 / 1,108.4 | 92.2 / 66.6 | 1,134.4 / 1,106.9 |
+
+**Where would a cue help?** The first mounted PNG gallery calls passed
+350 ms on both clients. The macOS repeat medians fell below 86 ms. The
+Gentoo repeat medians stayed above a second in both views. Only the
+Gentoo mounted PNG image calls shown here crossed 150 ms. The JPEG
+figures stayed below the respective delays. These comparisons assume an
+empty cell or canvas. They predict neither actual cue counts nor time
+on screen. A retained preview suppresses the proposed wave.
+
+The ordinary PNG gallery path on Gentoo averaged 104.2 ms of process CPU
+locally and 134.2 ms on SMB, while the repeat wall median rose by over a
+second. The caller waited far longer than it spent computing. The probe
+did not count reads, metadata operations or wire bytes. File sizes alone
+cannot establish network traffic or identify the cause of the delay.
+Physical link types were unverified. Four encodings of one synthetic
+screen cannot predict how common these waits are in a real collection.
 
 ### What happens when four workers fill a grid?
 
@@ -232,15 +280,13 @@ atomic replacement, explicit byte and age limits, eviction, purge and
 opt-out. Never write into source folders or shares or delete another
 application's files. Keep paths and content out of logs.
 
-## Remaining evidence before implementation
+## Remaining checks
 
-- **Mounted Samba pending.** Use the same synthetic byte streams on
-  local and mounted storage, verify identity without prewarming the
-  first read, record link type and cache conditions, and separate the
-  first application visit, repeated decode and true texture hits. Add a
-  larger synthetic screenshot collection and representative JPEGs. Report
-  macOS and Gentoo separately. Count logical reads, opens and metadata
-  requests separately from measured wire bytes.
+- Repeat the mounted comparison with a larger screenshot collection
+  and representative JPEGs. Record the physical link, alternate which
+  view goes first and distinguish controlled cold reads, repeated decodes
+  and true texture hits. Measure logical reads, opens and metadata requests
+  separately from wire traffic.
 - Measure time from navigation to the first recognizable **presented**
   image and to final quality, first useful grid, input latency, canceled
   work, CPU, peak memory, GPU uploads, redraws and power. Include cold,
