@@ -304,6 +304,38 @@ fn shift_t_is_exact_and_toggles_once_in_the_focused_window() {
 }
 
 #[test]
+fn shift_t_taps_in_one_frame_request_only_the_final_level() {
+    let ctx = egui::Context::default();
+    let mut app = app(&ctx, None, None);
+    let mut taps = |count| {
+        let events = (0..count)
+            .flat_map(|_| [true, false].map(|pressed| key_t(egui::Modifiers::SHIFT, pressed)))
+            .collect();
+        ctx.test_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| run(&mut app, ui),
+        )
+    };
+    expect_no_level(&taps(2));
+    let out = taps(3);
+    let levels: Vec<_> = out.viewport_output[&ViewportId::ROOT]
+        .commands
+        .iter()
+        .filter_map(|command| {
+            if let ViewportCommand::WindowLevel(level) = command {
+                Some(*level)
+            } else {
+                None
+            }
+        })
+        .collect();
+    assert_eq!(levels, [WindowLevel::AlwaysOnTop]);
+}
+
+#[test]
 fn shift_t_leaves_gallery_typing_menus_and_dialogs_alone() {
     let ctx = egui::Context::default();
     let mut windows = app(

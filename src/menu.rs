@@ -118,14 +118,23 @@ pub fn shortcut(ctx: &Context, shortcut: Key) -> bool {
 pub fn pin_shortcut(ctx: &Context) -> bool {
     shortcuts_allowed(ctx)
         && ctx.input(|i| {
-            i.focused
-                && i.viewport().focused != Some(false)
-                && !i.events.contains(&egui::Event::WindowFocused(false))
-                && i.events.iter().any(|e| {
+            if !i.focused
+                || i.viewport().focused == Some(false)
+                || i.events.contains(&egui::Event::WindowFocused(false))
+            {
+                return false;
+            }
+            // Multiple taps can arrive together after a delayed frame.
+            let presses = i
+                .events
+                .iter()
+                .filter(|e| {
                     matches!(e, egui::Event::Key {
                         key: Key::T, pressed: true, repeat: false, modifiers, ..
                     } if *modifiers == egui::Modifiers::SHIFT)
                 })
+                .count();
+            !presses.is_multiple_of(2)
         })
 }
 
