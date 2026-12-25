@@ -4,6 +4,9 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+- Fixed missing submenu arrows and macOS Command symbols (⌘) in the
+  right-click menu’s shortcut hints.
+
 ## [0.7.0]
 
 - Search the current gallery with `/`, **Command+F** on macOS or **Ctrl+F**
