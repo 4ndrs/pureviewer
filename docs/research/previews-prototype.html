@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Throwaway #133. Compare gallery waits via ?variant=A (current), B (static) or C (delayed). -->
+<!-- Throwaway #133. Compare empty gallery and image waits via ?variant=A (current), B (static) or C (delayed wave, default). -->
 <html lang="en">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -26,17 +26,26 @@ main { position:relative; flex:1; min-height:0 }
 #gallery { position:absolute; inset:0; overflow:auto; scrollbar-width:thin; scrollbar-color:#ffffff70 transparent; overscroll-behavior:contain }
 #grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(158px,45%),1fr)); gap:4px }
 .tile,button.tile:hover { display:block; position:relative; padding:0; overflow:hidden; aspect-ratio:1; background:transparent; border:0; border-radius:0 }
-#grid .tile:empty { background:#303030 }
+#grid .tile:empty,#grid .tile.wait { background:#303030 }
 #grid.A .tile:empty { background:#161616 }
 .tile canvas { width:100%; height:100%; display:block }
 button.tile { cursor:zoom-in }
 button.tile:hover { outline:2px solid #fff9; outline-offset:-2px }
 .selected { outline:2px solid #ccc; outline-offset:-2px }
-.tile.wait::before { content:""; position:absolute; top:50%; left:50%; width:4px; height:4px; margin:-2px; background:#797979; border-radius:50%; box-shadow:-8px 0 #797979,8px 0 #797979; animation:signal 1.6s steps(8) 2 }
-@keyframes signal { 0%,100% { opacity:.48 } 50% { opacity:1 } }
+.wave { --dot:6px; --lift:-6px; display:flex; align-items:center; justify-content:center; gap:var(--dot); position:absolute; inset:0; pointer-events:none; color:#c3c3c6 }
+.wave i { width:var(--dot); height:var(--dot); border-radius:50%; background:currentColor; opacity:.72; animation:lift .9s ease-in-out 2 }
+.wave i:nth-child(2) { animation-delay:110ms }
+.wave i:nth-child(3) { animation-delay:220ms }
+@keyframes lift {
+  0%,56%,100% { transform:translateY(0); opacity:.72 }
+  28% { transform:translateY(var(--lift)); opacity:1 }
+}
+@media (prefers-reduced-motion:reduce) { .wave i { animation:none } }
 #photo { container-type:size; display:grid; place-items:center; position:absolute; inset:0; cursor:zoom-out; background:#080808 }
 #photo canvas { width:min(100cqw,calc(100cqh * var(--aspect))); height:min(100cqh,calc(100cqw / var(--aspect))); position:absolute; inset:0; margin:auto }
 #cue { position:absolute; background:#17171ad9; padding:5px 10px; border-radius:6px; font-size:18px }
+#cue.center { inset:0; width:100%; height:100%; background:none; padding:0 }
+#cue .wave { --dot:9px; --lift:-10px; color:#e4e4e7 }
 #cue.corner { top:12px; right:12px; font-size:13px }
 footer { justify-content:space-between; padding:10px 15px; gap:6px 15px; background:#151516; min-height:60px }
 #progress { font-variant-numeric:tabular-nums; min-width:155px }
@@ -74,7 +83,7 @@ footer { justify-content:space-between; padding:10px 15px; gap:6px 15px; backgro
   <div id="progress"></div>
   <div id="detail"></div>
 </footer>
-<nav id="switcher" aria-label="Gallery placeholder">
+<nav id="switcher" aria-label="Loading feedback">
   <button id="prev" aria-label="Previous variant">←</button>
   <span id="variant" aria-live="polite"></span>
   <button id="next" aria-label="Next variant">→</button>
@@ -82,9 +91,9 @@ footer { justify-content:space-between; padding:10px 15px; gap:6px 15px; backgro
 <script>
 const $=id=>document.getElementById(id);
 const grid=$('grid'), gallery=$('gallery'), photo=$('photo'), cache=$('cache'), reduce=$('reduce');
-const variants={A:'Current dark', B:'Neutral still', C:'Delayed dots'};
+const variants={A:'Current dark', B:'Neutral still', C:'Delayed wave'};
 let variant=new URLSearchParams(location.hash.slice(1)).get('variant')||new URL(location.href).searchParams.get('variant');
-if (!Object.hasOwn(variants,variant)) variant='B';
+if (!Object.hasOwn(variants,variant)) variant='C';
 let slow=true, imageView=false, selection=0, generation=0, scrolled=false;
 const osMotion=matchMedia('(prefers-reduced-motion: reduce)');
 const sources=['assets/autumn-still.webp','assets/gallery-still.webp','pureviewer.png','assets/Fit.webp'];
@@ -119,13 +128,38 @@ function later(ms,action) {
   return timer;
 }
 function cancel(timer) { clearTimeout(timer); timers.delete(timer) }
+function wave() {
+  const dots=document.createElement('span');
+  dots.className='wave';
+  dots.setAttribute('role','img');
+  dots.setAttribute('aria-label','Loading');
+  dots.innerHTML='<i></i><i></i><i></i>';
+  return dots;
+}
+function scheduleWave(i,job) {
+  if (!slow||variant!=='C'||reduce.checked||scrolled||cells[i].firstChild) return;
+  job.cue=later(350,()=>{
+    if (active.get(i)!==job||scrolled||cells[i].firstChild) return;
+    cells[i].classList.add('wait');
+    cells[i].append(wave());
+  });
+}
+function stopWave(i,job) {
+  cancel(job.cue);
+  cells[i].classList.remove('wait');
+  cells[i].querySelector('.wave')?.remove();
+}
+function clearCue() {
+  $('cue').hidden=true;
+  $('cue').replaceChildren();
+}
 function clearWork() {
   generation++;
   for (const timer of timers) clearTimeout(timer);
   timers.clear(); active.clear(); scrolled=false; visible=[];
   for (const cell of cells) { cell.classList.remove('wait'); cell.replaceChildren() }
   photo.querySelector('canvas')?.remove();
-  $('cue').hidden=true;
+  clearCue();
 }
 function updateState() {
   $('variant').textContent=variant+' · '+variants[variant];
@@ -140,7 +174,7 @@ function updateState() {
 function status() {
   const count=visible.filter(i=>ready.has(i)).length;
   $('progress').textContent=count+' / '+visible.length+' sharp · '+active.size+' active';
-  const feedback=variant==='C'?(reduce.checked?'Motion off':'Dots after 350 ms'):'Static';
+  const feedback=variant==='C'?(reduce.checked?'Motion off':'Wave after 350 ms'):'Static';
   $('detail').textContent=feedback+' · Try Image or scroll';
 }
 function pump() {
@@ -149,11 +183,9 @@ function pump() {
     if (active.has(i)||ready.has(i)) continue;
     const job={};
     active.set(i,job);
-    if (slow&&variant==='C'&&!reduce.checked&&!scrolled&&!cells[i].firstChild)
-      job.cue=later(350,()=>cells[i].classList.add('wait'));
-    job.finish=later(slow?950+(i*137)%600:6+i%5,()=>{
-      cancel(job.cue); active.delete(i); ready.add(i);
-      cells[i].classList.remove('wait');
+    scheduleWave(i,job);
+    job.finish=later(slow?1500+(i*137)%600:6+i%5,()=>{
+      stopWave(i,job); active.delete(i); ready.add(i);
       cells[i].replaceChildren(sample(i,240,true));
       pump();
     });
@@ -169,7 +201,7 @@ function viewport() {
   });
   if (!visible.includes(selection)) selection=visible.find(whole)??selection;
   for (const [i,job] of active) if (!visible.includes(i)) {
-    cancel(job.finish); cancel(job.cue); active.delete(i); cells[i].classList.remove('wait');
+    cancel(job.finish); stopWave(i,job); active.delete(i);
   }
   for (const i of visible) {
     const cell=cells[i];
@@ -191,15 +223,20 @@ function showImage() {
   if (available) photo.prepend(sample(index,tiny?16:320,false));
   $('progress').textContent=available?(tiny?'16 px · Full frame':'Sharp · Full frame'):
     warm==='crop'?'Crop withheld':'No preview';
-  $('detail').textContent='Whole image · Click to return to gallery';
-  const timer=later(150,()=>{
-    $('cue').className=available?'corner':'';
+  const quiet=variant==='C'&&available;
+  const animate=variant==='C'&&!reduce.checked;
+  const feedback=quiet?'Preview only':animate?'Wave after 150 ms':'Label after 150 ms';
+  $('detail').textContent=feedback+' · Click to return to gallery';
+  const timer=quiet?null:later(150,()=>{
+    $('cue').className=animate?'center':available?'corner':'';
+    $('cue').replaceChildren(animate?wave():'Loading…');
     $('cue').hidden=false;
   });
   later(slow?2200:35,()=>{
-    cancel(timer); $('cue').hidden=true;
+    cancel(timer); clearCue();
     photo.querySelector('canvas')?.remove();
     photo.prepend(sample(index,0,false));
+    $('detail').textContent='Whole image · Click to return to gallery';
     $('progress').textContent='Final · '+original(index).naturalWidth+' × '+original(index).naturalHeight;
   });
 }
@@ -209,14 +246,14 @@ function replay(keepGallery=false) {
   updateState();
   if (imageView) showImage(); else viewport();
 }
-function openImage(i) { selection=i; imageView=true; replay(true) }
+function openImage(i,fromTile=false) { selection=i; imageView=true; replay(fromTile) }
 function cycle(step) {
   const keys=Object.keys(variants);
   variant=keys[(keys.indexOf(variant)+step+keys.length)%keys.length];
   const url=new URL(location.href); url.searchParams.set('variant',variant);
   url.hash='';
   try { history.replaceState(null,'',url) } catch { location.replace('#variant='+variant) }
-  imageView=false; replay();
+  replay();
 }
 async function start() {
   await Promise.all(originals.map(img=>img.decode()));
@@ -225,7 +262,7 @@ async function start() {
     cell.className='tile';
     if (whole(i)) {
       cell.setAttribute('aria-label','Open complete image '+(i+1));
-      cell.onclick=()=>openImage(i);
+      cell.onclick=()=>openImage(i,true);
     }
     cells.push(cell); grid.append(cell);
   }
@@ -248,13 +285,11 @@ async function start() {
   gallery.onscroll=()=>{
     if (imageView) return;
     scrolled=true;
-    for (const [i,job] of active) { cancel(job.cue); cells[i].classList.remove('wait') }
+    for (const [i,job] of active) stopWave(i,job);
     cancel(scrollTimer);
     scrollTimer=later(120,()=>{
       scrolled=false;
-      if (slow&&variant==='C'&&!reduce.checked)
-        for (const [i,job] of active) if (!cells[i].firstChild)
-          job.cue=later(350,()=>cells[i].classList.add('wait'));
+      for (const [i,job] of active) scheduleWave(i,job);
     });
     viewport();
   };

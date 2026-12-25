@@ -3,13 +3,13 @@
 [Issue #133](https://github.com/4ndrs/pureviewer/issues/133) · Research against
 `32f7a40b1682abe39b63ea39f7f49e211e734a2a` · No application changes
 
-**Try a solid neutral tile first.** The
-[owner's priority](https://github.com/4ndrs/pureviewer/issues/133#issuecomment-8033116041)
-is to make empty cells easier to see without spending more work on them.
-A lighter fill can separate cells from a dark background immediately. It
-doesn't advance the first recognizable pixels. Keep the existing sharp
-preview transfer, worker limits and memory cache. Ask whether motion helps
-enough on slow loads to warrant a timer before adding one.
+**The owner chose C, a delayed three-dot wave.** Start with a neutral
+tile and move the dots vertically from left to right only when there is
+still no usable image. The [original priority](https://github.com/4ndrs/pureviewer/issues/133#issuecomment-8033116041)
+was to distinguish empty cells from the dark background while preserving
+the visible work budget. This feedback does not advance recognizable
+pixels. Keep the existing sharp preview transfer, worker limits and
+memory cache. The motion and timings below are prototype choices.
 
 ## Visual comparison
 
@@ -23,10 +23,10 @@ arrows or ← and → to replay the same scene. A link can end in
 | --- | --- | --- |
 | A · Current dark | Solid `#161616` | Are the cell boundaries lost against black? |
 | B · Neutral still | Solid `#303030` | Is the grid clear without drawing attention from ready images? |
-| C · Delayed dots | B plus a quiet ellipsis on active empty cells after 350 ms | Does this explain a stall or make four cells compete for attention? |
+| C · Delayed wave (default) | On B’s fill, three dots rise and settle in sequence after 350 ms on active empty cells | Is the wave easy to see without distracting from nearby images? |
 
 1. Start on **Cold**, **Slow**. Switch variants before all the images
-   arrive. Four simulated workers finish in 950–1,549 ms each. Replay on
+   arrive. Four simulated workers finish in 1,500–2,099 ms each. Replay on
    **Fast** (6–10 ms per cell) and watch for flashes.
 2. On C, scroll rapidly or use **Jump ahead** several times. Motion stops
    while scrolling. The trial waits for 120 ms of quiet and a fresh delay
@@ -35,12 +35,16 @@ arrows or ← and → to replay the same scene. A link can end in
 3. Compare **Warm · Sharp** with **Warm · 16 px**. The second enlarges a
    small raster with ordinary interpolation for comparison. Look for lost
    text and false detail in the grid. These are hypothetical hits.
-4. To compare image view before a tiny preview is replaced, switch to
-   **Image** and choose each cache option there. **Replay** resets the
-   simulated cache. **Next image** cycles through complete sources, including
-   the app icon. **Crop only** leaves the canvas empty until the original
-   arrives. Select another image mid-load to check for stale swaps. The
-   simulated final takes 35 ms or 2.2 s, with a cue after 150 ms.
+4. Select **Image** on C with **Cold** or **Crop only**. After 150 ms the
+   same wave appears larger in the center. Try **Next image** mid-wave.
+   The old cue should disappear immediately and the new wait start fresh.
+   The simulated final takes 35 ms or 2.2 s. With reduced motion an empty
+   image view shows a static “Loading…” label instead.
+5. On C, **Warm · Sharp** and **Warm · 16 px** show the whole frame without
+   a cue. Switch to A or B to compare a static loading label. The toolbar
+   and **Replay** start from the selected cache mode. Opening a specific
+   ready gallery cell can still transfer its preview. Square crops never
+   stand in for the whole image.
 
 Every ninth cell represents an available original and can open. The rest
 are square extracts from the documentation gallery and stay in the grid.
@@ -82,15 +86,20 @@ and gallery reentry.
   resorting, stale completions, fast final/error and reduced motion. Leave
   order-change feedback to [#186](https://github.com/4ndrs/pureviewer/issues/186).
 
-For B change only the pending fill. Preserve the stroke, animation badge
+B changes only the pending fill. Preserve the stroke, animation badge
 and error cross. B adds no scheduled wakeups, pixel buffers, decodes,
-source reads or cache writes. For C use one window deadline for the next
-eligible job, only while visible, focused and still. Try two 1.6 s pulses
-at roughly 10 steps/s, then hold still. That implies about 32 animation
-ticks for one uninterrupted burst if coalesced, versus zero for B.
-Overlapping jobs can extend the burst. Stop on occlusion, motion reduction
-or scroll. Leave queued cells and retry delays static. Avoid an idle frame
-loop. Browser animation steps are a visual sketch, not a power measurement.
+source reads or cache writes. C adds a bounded cue. Each dot rises and
+settles with eased motion on a 900 ms cycle. The second and third dots
+start 110 and 220 ms later. The lift is 6 CSS pixels in a cell and 10
+in image view. Two cycles per dot end after 2.02 s at most, then the
+dots stay still. Completion or cancellation removes them immediately.
+No cue runs over a preview in C.
+
+In a native trial use a single window deadline for the next eligible
+job and share animation ticks while visible, focused and still. Stop
+on occlusion, motion reduction or scroll. Leave queued cells and retry
+delays static. Overlapping jobs can extend the burst. Check idle redraws
+and power separately from this browser animation.
 
 ## Local decode probes
 
@@ -238,7 +247,6 @@ application's files. Keep paths and content out of logs.
   repeat, fast scroll, scrollbar drag, hidden and idle windows. Check
   light and dark backgrounds, reduced motion, transparent and animated
   images, rotations, failures and pressure on the shared budget.
-- Ask the owner whether B makes pending cells clear enough, whether C
-  helps during real stalls, and whether a soft warm preview improves
-  recognition over waiting for the sharp one. Keep the no-added-blur
-  decision until that review.
+- Check C’s movement and timing during real stalls. Review whether a
+  soft warm preview improves recognition over waiting for the sharp one.
+  Keep the no-added-blur decision until that review.
