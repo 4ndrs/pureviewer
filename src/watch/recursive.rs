@@ -164,8 +164,24 @@ impl Inbox {
                     }
                 }
             } else if let Some(known) = routes.get(path) {
-                for route in known {
-                    self.signal(&route.scope);
+                if matches!(
+                    event.kind,
+                    EventKind::Create(_) | EventKind::Modify(ModifyKind::Metadata(_))
+                ) {
+                    // FSEvents can report a root's initial creation after the
+                    // stream starts. Verify it on a probe worker, even for
+                    // explicitly opened dot directories and filesystem roots.
+                    let mut queue = self.pending.lock().unwrap();
+                    if queue.paths.len() == LIMIT && !queue.paths.contains_key(path) {
+                        queue.missed = true;
+                    } else {
+                        queue.paths.insert(path.clone(), Check::new(Instant::now()));
+                    }
+                    self.ready.notify_all();
+                } else {
+                    for route in known {
+                        self.signal(&route.scope);
+                    }
                 }
             } else if let Some(parent) = path.parent()
                 && routes.contains_key(parent)
@@ -190,6 +206,22 @@ impl Inbox {
     }
 
     pub(super) fn deliver(&self, path: PathBuf, check: Check, cancelled: &AtomicBool) {
+        let known = self.routes.lock().unwrap().get(&path).cloned();
+        if let Some(known) = known {
+            let observed = path
+                .symlink_metadata()
+                .ok()
+                .filter(|m| m.is_dir())
+                .map(|m| (m.dev(), m.ino()));
+            for route in known {
+                if observed != Some(route.id)
+                    || directory_identity(&route.scope.root) != Some(route.scope.id)
+                {
+                    self.signal(&route.scope);
+                }
+            }
+            return;
+        }
         let Some(parent) = path.parent() else { return };
         let Some(routes) = self.routes.lock().unwrap().get(parent).cloned() else {
             return;

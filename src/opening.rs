@@ -947,6 +947,7 @@ mod tests {
             &ctx,
         );
         finish_discovery(&ctx, &mut opening, &mut session);
+        std::fs::write(root.join("snapshot-only.png"), []).unwrap();
         let image = album.join("photo.png");
         std::fs::copy("tests/images/red.png", &image).unwrap();
         let close = notify::EventKind::Access(notify::event::AccessKind::Close(
@@ -960,6 +961,11 @@ mod tests {
             .registration()
             .recursive
             .unwrap();
+        // FSEvents can deliver the initial directory creation after startup.
+        client.inject(
+            notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::Folder))
+                .add_path(album.canonicalize().unwrap()),
+        );
         client.inject(notify::Event::new(close).add_path(image.canonicalize().unwrap()));
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {

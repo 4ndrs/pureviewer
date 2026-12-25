@@ -31,6 +31,20 @@ struct Check {
     retries: u8,
 }
 
+impl Check {
+    fn new(now: Instant) -> Self {
+        Check {
+            replaced: false,
+            observed: now,
+            from: None,
+            to: None,
+            due: now,
+            deadline: now + Duration::from_secs(1),
+            retries: 0,
+        }
+    }
+}
+
 #[derive(Default)]
 struct Pending {
     paths: HashMap<PathBuf, Check>,
@@ -127,15 +141,10 @@ impl Pending {
                 if let Some((active, check)) = self.probing.remove_entry(&path) {
                     self.paths.entry(active).or_insert(check);
                 }
-                let check = self.paths.entry(path.clone()).or_insert(Check {
-                    replaced: false,
-                    observed: now,
-                    from: None,
-                    to: None,
-                    due: now,
-                    deadline: now + Duration::from_secs(1),
-                    retries: 0,
-                });
+                let check = self
+                    .paths
+                    .entry(path.clone())
+                    .or_insert_with(|| Check::new(now));
                 // A → B → C displaced the old B. Following B → C would
                 // redirect the old B occurrence to an unrelated image.
                 if pairable && index == 0 && !check.replaced {
