@@ -1,7 +1,7 @@
 use eframe::egui::{self, Align, Color32, Context, Key, Layout, Rect, Ui, vec2};
 use pureviewer::{
     discovery::Sort,
-    preferences::{MIB, Settings, Store, THUMBNAIL_SIZES, THUMBNAIL_SPACINGS},
+    preferences::{MIB, Settings, Store, THUMBNAIL_SIZES, THUMBNAIL_SPACINGS, TabDots},
 };
 
 pub fn shortcut(ctx: &Context) -> bool {
@@ -259,6 +259,7 @@ fn region(ui: &mut Ui, rect: Rect, layout: Layout) -> Ui {
 struct Draft {
     original: Settings,
     fit_window_to_image: bool,
+    tab_dots: TabDots,
     forward: String,
     backward: String,
     budget: String,
@@ -271,6 +272,7 @@ impl Draft {
     fn new(original: Settings) -> Self {
         Self {
             fit_window_to_image: original.fit_window_to_image,
+            tab_dots: original.tab_dots,
             forward: original.forward.to_string(),
             backward: original.backward.to_string(),
             budget: original.budget_mib.to_string(),
@@ -296,6 +298,7 @@ impl Draft {
             .ok_or("Enter a positive image budget in MiB.")?;
         Ok(Settings {
             fit_window_to_image: self.fit_window_to_image,
+            tab_dots: self.tab_dots,
             forward: count(&self.forward)?,
             backward: count(&self.backward)?,
             budget_mib,
@@ -324,6 +327,16 @@ impl Draft {
                 );
                 ui.weak("Applies to new windows only.");
                 ui.weak("Fit window to image waits up to 150 ms for the image dimensions. If the file is slow to open or the dimensions are unavailable, PureViewer opens at gallery size instead. The window keeps that size when the image appears. This applies only to this window. Your saved preference stays unchanged.");
+                ui.separator();
+                choice(ui, "Tab dots", &mut self.tab_dots, TabDots::ALL, |mode| {
+                    match mode {
+                        TabDots::GalleryAndEmpty => "Gallery and empty tabs",
+                        TabDots::Always => "Always",
+                        TabDots::AutoHide => "Auto-hide",
+                    }
+                    .into()
+                });
+                ui.weak("Applies here on Save. Other windows update when focused.");
             }
             Category::Loading => self.loading(ui),
             Category::Gallery => {

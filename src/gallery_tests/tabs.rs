@@ -883,11 +883,457 @@ fn shared_han_keeps_the_japanese_shape_regardless_of_tab_order() {
     }
 }
 
+fn dots(out: &crate::test_ui::TestOutput) -> Vec<&egui::epaint::CircleShape> {
+    out.shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Circle(c) if c.radius == 4.5 => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn pinned_strip_expands_in_place_and_keeps_plus_and_tab_targets_aligned() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "tab_dots = 'always'").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    shortcut(&ctx, &mut v, command(), Key::T);
+    let initial = draw_at(&ctx, &mut v, &[], egui::vec2(512., 300.));
+    let width = |out: &crate::test_ui::TestOutput| {
+        let dots = dots(out);
+        assert_eq!(dots.len(), 2);
+        assert_eq!(dots[0].center, egui::pos2(24., 106.));
+        assert_eq!(dots[1].center, egui::pos2(24., 150.));
+        assert!(
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::LineSegment {points, ..}
+            if points[0].lerp(points[1], 0.5) == egui::pos2(24., 194.)))
+        );
+        out.shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r)
+                    if r.rect.left() == 10.
+                        && r.rect.height() == 146.
+                        && r.fill.a() > 180
+                        && r.fill.a() < 255 =>
+                {
+                    Some(r.rect.width())
+                }
+                _ => None,
+            })
+            .expect("one continuous translucent strip")
+    };
+    assert_eq!(width(&initial), 28.);
+    let hover = Event::PointerMoved(egui::pos2(33., 106.));
+    assert_eq!(width(&panel_frame(&ctx, &mut v, 1., vec![hover])), 28.);
+    let opening = width(&panel_frame(&ctx, &mut v, 1.1, vec![]));
+    assert!(opening > 181. && opening < 334.);
+    assert_eq!(width(&panel_frame(&ctx, &mut v, 1.21, vec![])), 334.);
+    panel_frame(
+        &ctx,
+        &mut v,
+        2.,
+        vec![Event::PointerMoved(egui::pos2(24., 8.))],
+    );
+    let closing = width(&panel_frame(&ctx, &mut v, 2.34, vec![]));
+    assert!(closing > 28. && closing < 334.);
+    let back = panel_frame(
+        &ctx,
+        &mut v,
+        2.35,
+        vec![Event::PointerMoved(egui::pos2(24., 106.))],
+    );
+    assert!((width(&back) - closing).abs() < 45.);
+    assert_eq!(width(&panel_frame(&ctx, &mut v, 2.6, vec![])), 334.);
+    let selected = click_panel(&ctx, &mut v, egui::pos2(24., 106.));
+    assert!(label(&selected, "Open File").is_none());
+    let opened = click_panel(&ctx, &mut v, egui::pos2(24., 194.));
+    assert!(label(&opened, "Open File").is_some());
+}
+
+#[test]
+fn pressing_the_resting_plus_without_a_hover_frame_opens_a_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "tab_dots = 'always'").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    let out = draw_at(&ctx, &mut v, &[Key::G], egui::vec2(512., 300.));
+    let plus = dots(&out)[0].center + egui::vec2(0., 44.);
+    panel_frame(
+        &ctx,
+        &mut v,
+        1.,
+        vec![Event::PointerMoved(plus), mouse(plus, true)],
+    );
+    let opened = panel_frame(&ctx, &mut v, 1.02, vec![mouse(plus, false)]);
+    assert!(label(&opened, "Open File").is_some());
+}
+
+#[test]
+fn dots_default_to_gallery_and_empty_tabs_even_without_readable_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = pureviewer::preferences::Store::new(path.clone());
+    for contents in [None, Some("show_file_info = false"), Some("tab_dots = 42")] {
+        let prefs = contents.map(|contents| {
+            std::fs::write(&path, contents).unwrap();
+            store.clone()
+        });
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, prefs);
+        let size = egui::vec2(512., 300.);
+        assert!(dots(&draw_at(&ctx, &mut v, &[], size)).is_empty());
+        assert_eq!(dots(&draw_at(&ctx, &mut v, &[Key::G], size)).len(), 1);
+        shortcut(&ctx, &mut v, command(), Key::T);
+        assert_eq!(dots(&draw_at(&ctx, &mut v, &[], size)).len(), 2);
+    }
+}
+
+#[test]
+fn saved_dots_follow_focus_and_restart_and_expand_without_moving_the_gallery() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    std::fs::write(
+        dir.path().join("preferences.toml"),
+        "tab_dots = 'auto-hide'",
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let initial = draw_at(&ctx, &mut v, &[Key::G, Key::End], egui::vec2(512., 256.));
+    assert!(dots(&initial).is_empty());
+    let original = store.read().unwrap().settings();
+    let mut draft = original;
+    draft.tab_dots = pureviewer::preferences::TabDots::Always;
+    store.save_settings(original, draft).unwrap();
+    panel_frame(&ctx, &mut v, 1., vec![Event::WindowFocused(true)]);
+    let compact = panel_frame(&ctx, &mut v, 1.1, vec![]);
+    assert_eq!(outline(&compact), outline(&initial));
+    assert!(label(&compact, "New tab").is_none());
+    let dot = dots(&compact)[0];
+    assert_ne!(dot.fill, Color32::TRANSPARENT);
+    let shown = panel_frame(&ctx, &mut v, 2., vec![Event::PointerMoved(dot.center)]);
+    assert!(label(&shown, "Selection").is_some());
+    assert_eq!(dots(&shown)[0].fill, dot.fill);
+    assert_eq!(outline(&shown), outline(&initial));
+    panel_frame(
+        &ctx,
+        &mut v,
+        3.,
+        vec![Event::PointerMoved(egui::pos2(480., 40.))],
+    );
+    let hidden = panel_frame(&ctx, &mut v, 4., vec![]);
+    assert!(label(&hidden, "New tab").is_none());
+    assert_eq!(dots(&hidden)[0].center, dot.center);
+
+    let ctx = egui::Context::default();
+    let mut reopened = viewer(&ctx, Some(store));
+    assert_eq!(dots(&panel_frame(&ctx, &mut reopened, 1., vec![])).len(), 1);
+    shortcut(&ctx, &mut reopened, command(), Key::T);
+    let empty = panel_frame(&ctx, &mut reopened, 2., vec![]);
+    let pair = dots(&empty);
+    assert_eq!(pair.len(), 2);
+    assert_eq!(pair[0].fill, Color32::TRANSPARENT);
+    assert_eq!(pair[0].stroke.color, dot.fill);
+    assert_ne!(pair[1].fill, dot.fill);
+    assert_ne!(pair[1].fill, Color32::TRANSPARENT);
+}
+
+#[test]
+fn short_windows_keep_the_active_dot_visible_through_drag_and_reveal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "tab_dots = 'always'").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    for _ in 1..40 {
+        shortcut(&ctx, &mut v, command(), Key::T);
+    }
+    let out = draw_at(&ctx, &mut v, &[], egui::vec2(180., 96.));
+    let visible = dots(&out);
+    assert!(visible.len() < 40 && !visible.is_empty());
+    assert!(
+        visible
+            .iter()
+            .all(|c| ctx.content_rect().contains(c.center))
+    );
+    for name in ["Drop images or folders", "Open File"] {
+        let text = label(&out, name).unwrap();
+        assert!(
+            visible
+                .iter()
+                .all(|dot| !text.expand(7.).contains(dot.center))
+        );
+    }
+    let active = visible.last().unwrap();
+    assert_ne!(active.fill, Color32::TRANSPARENT);
+    let center = ctx.content_rect().center();
+    let hover = Event::PointerMoved(active.center);
+    panel_frame(&ctx, &mut v, 2., vec![mouse(center, true)]);
+    let drag = panel_frame(&ctx, &mut v, 2.3, vec![hover.clone()]);
+    assert!(label(&drag, "New tab").is_none());
+    assert_eq!(dots(&drag).last().unwrap().fill, active.fill);
+    panel_frame(
+        &ctx,
+        &mut v,
+        2.4,
+        vec![mouse(active.center, false), Event::PointerMoved(center)],
+    );
+    let entering = panel_frame(&ctx, &mut v, 3., vec![hover]);
+    assert!(dots(&entering).iter().any(|c| c.fill == active.fill));
+    let full = panel_frame(&ctx, &mut v, 3.3, vec![]);
+    assert!(label(&full, "New tab").is_some());
+    assert_eq!(dots(&full)[0].fill, active.fill);
+}
+
+#[test]
+fn file_info_does_not_move_the_pinned_strip_or_expanded_rows() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "tab_dots = 'always'").unwrap();
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    for _ in 1..20 {
+        shortcut(&ctx, &mut v, command(), Key::T);
+    }
+    v.session = Ok(Some(session::Session::single_file(
+        "tests/images/red.png".into(),
+    )));
+    wait_until(&ctx, &mut v, |v| v.loader.showing_image());
+    let size = egui::vec2(512., 480.);
+    let markers = |out: &crate::test_ui::TestOutput| {
+        let mut points = dots(out)
+            .into_iter()
+            .map(|dot| dot.center)
+            .collect::<Vec<_>>();
+        let plus = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::LineSegment { points, .. }
+                    if points[0].lerp(points[1], 0.5).x == 24. =>
+                {
+                    Some(points[0].lerp(points[1], 0.5))
+                }
+                _ => None,
+            })
+            .expect("plus");
+        points.push(plus);
+        points
+    };
+    let initial = markers(&draw_at(&ctx, &mut v, &[], size));
+    assert!(initial.len() >= 4);
+    assert_eq!(
+        initial[0].lerp(*initial.last().unwrap(), 0.5),
+        egui::pos2(24., 240.)
+    );
+    for keys in [&[Key::I][..], &[Key::G], &[Key::F6], &[Key::I]] {
+        draw_at(&ctx, &mut v, keys, size);
+        assert_eq!(markers(&draw_at(&ctx, &mut v, &[], size)), initial);
+    }
+}
+
+#[test]
+fn compact_dots_leave_room_for_file_info_in_image_and_gallery_views() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "tab_dots = 'always'\nshow_file_info = true").unwrap();
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    for _ in 1..20 {
+        shortcut(&ctx, &mut v, command(), Key::T);
+    }
+    v.session = Ok(Some(session::Session::single_file(
+        "tests/images/red.png".into(),
+    )));
+    wait_until(&ctx, &mut v, |v| v.loader.showing_image());
+    let size = egui::vec2(320., 216.);
+    for (keys, text) in [(vec![], "red.png"), (vec![Key::G], "1 of 1")] {
+        draw_at(&ctx, &mut v, &keys, size);
+        let frame = draw_at(&ctx, &mut v, &[], size);
+        let info = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text().contains(text) => {
+                    Some(t.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .expect(text);
+        let visible = dots(&frame);
+        assert!(visible.iter().any(|dot| dot.fill != Color32::TRANSPARENT));
+        for dot in visible {
+            assert!(!info.expand(7.).contains(dot.center), "dot covers {text}");
+        }
+    }
+}
+
+#[test]
+fn compact_dots_clear_search_during_open_and_close_without_file_info() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "tab_dots = 'always'").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    for _ in 1..12 {
+        shortcut(&ctx, &mut v, command(), Key::T);
+    }
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    let size = egui::vec2(320., 216.);
+    let before = draw_at(&ctx, &mut v, &[Key::G], size);
+    assert_eq!(dots(&before).len(), 1);
+    shortcut(&ctx, &mut v, command(), Key::F);
+    let start = ctx.input(|i| i.time);
+    for elapsed in [0.1, 0.25, 0.35] {
+        if elapsed == 0.35 {
+            draw_at(&ctx, &mut v, &[Key::Escape], size);
+        }
+        let out = panel_frame(&ctx, &mut v, start + elapsed, vec![]);
+        let search = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.corner_radius.nw == 16 && r.rect.width() > 280. => {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .expect("search bar");
+        let visible = dots(&out);
+        assert!(visible.iter().any(|dot| dot.fill != Color32::TRANSPARENT));
+        assert!(
+            visible
+                .iter()
+                .all(|dot| !search.expand(7.).contains(dot.center)),
+            "search at {elapsed}"
+        );
+    }
+    assert_eq!(
+        dots(&panel_frame(&ctx, &mut v, start + 0.5, vec![])).len(),
+        1
+    );
+}
+
+#[test]
+fn pinned_active_marker_stays_accessible_below_search_and_folder_status() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    for _ in 1..16 {
+        shortcut(&ctx, &mut v, command(), Key::T);
+    }
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    let mut roots: session::Roots = std::sync::Arc::new([(0, "input".into())].into());
+    std::sync::Arc::get_mut(&mut roots).unwrap().depth = Depth::Limited(1);
+    let _events = v.opening.silent_folders(roots, None);
+    v.show_file_info = true;
+    v.gallery.visible = true;
+    let size = egui::vec2(210., 280.);
+    draw_at(&ctx, &mut v, &[Key::Slash], size);
+    panel_frame(&ctx, &mut v, 1., vec![]);
+    let status = panel_frame(&ctx, &mut v, 1.1, vec![]);
+    let refresh = label(&status, "Refresh").unwrap();
+    let active = dots(&status)
+        .into_iter()
+        .find(|dot| dot.fill != Color32::TRANSPARENT)
+        .expect("active marker");
+    assert!(active.center.y > refresh.bottom());
+    let open = panel_frame(&ctx, &mut v, 1.2, vec![Event::PointerMoved(active.center)]);
+    assert!(label(&open, "New tab").is_some());
+}
+
+#[test]
+fn narrow_search_only_reveals_pinned_tabs_over_a_visible_marker_or_with_f6() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "tab_dots = 'always'").unwrap();
+    for height in [96., 64.] {
+        let size = egui::vec2(180., height);
+        let ctx = egui::Context::default();
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut v = viewer(
+            &ctx,
+            Some(pureviewer::preferences::Store::new(path.clone())),
+        );
+        draw_at(&ctx, &mut v, &[Key::G], size);
+        draw_at(&ctx, &mut v, &[Key::Slash], size);
+        panel_frame(&ctx, &mut v, 1., vec![]);
+        let over_search = panel_frame(
+            &ctx,
+            &mut v,
+            1.1,
+            vec![Event::PointerMoved(egui::pos2(24., 24.))],
+        );
+        assert!(label(&over_search, "New tab").is_none());
+        assert!(ctx.text_edit_focused());
+        if height == 96. {
+            let marker = dots(&over_search)[0].center;
+            let open = panel_frame(&ctx, &mut v, 1.2, vec![Event::PointerMoved(marker)]);
+            assert!(label(&open, "New tab").is_some());
+        } else {
+            assert!(dots(&over_search).is_empty());
+            let open = draw_at(&ctx, &mut v, &[Key::F6], size);
+            assert!(label(&open, "New tab").is_some());
+        }
+    }
+}
+
+#[test]
+fn compact_dots_leave_the_empty_prompt_and_recent_heading_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "tab_dots = 'always'\nremember_recent_images = true").unwrap();
+    let store = pureviewer::preferences::Store::new(path);
+    let photo = dir.path().join("example.png");
+    image::RgbImage::new(16, 16).save(&photo).unwrap();
+    store
+        .record_recent(store.history().unwrap().generation, &photo)
+        .unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store));
+    for _ in 1..16 {
+        shortcut(&ctx, &mut v, command(), Key::T);
+    }
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    for size in [egui::vec2(320., 216.), egui::vec2(180., 96.)] {
+        let out = loop {
+            let frame = draw_at(&ctx, &mut v, &[], size);
+            if label(&frame, "Recent images").is_some() {
+                break frame;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        let visible = dots(&out);
+        assert!(visible.iter().any(|dot| dot.fill != Color32::TRANSPARENT));
+        for name in ["Recent images", "Drop images or folders", "Open File"] {
+            let text = label(&out, name).unwrap();
+            assert!(
+                visible
+                    .iter()
+                    .all(|dot| !text.expand(7.).contains(dot.center)),
+                "{name} in {size:?}"
+            );
+        }
+    }
+}
+
 #[test]
 fn left_edge_reveals_tabs_without_moving_the_gallery() {
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.tab_dots = pureviewer::preferences::TabDots::AutoHide;
     let initial = draw_at(&ctx, &mut v, &[Key::G, Key::End], egui::vec2(512., 256.));
     assert!(label(&initial, "New tab").is_none());
     let shown = panel_frame(
@@ -919,6 +1365,7 @@ fn tab_panel_ignores_drags_and_slides_and_fades_only_with_motion_enabled() {
             ctx.global_style_mut(|s| s.animation_time = 0.);
         }
         let mut v = viewer(&ctx, None);
+        v.tab_dots = pureviewer::preferences::TabDots::AutoHide;
         draw(&ctx, &mut v, &[Key::G]);
         let edge = egui::pos2(7., 8.);
         let away = Event::PointerMoved(egui::pos2(375., 16.));
@@ -971,6 +1418,7 @@ fn tab_panel_owns_clicks_and_restores_the_scrolled_gallery_after_adding_an_empty
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.tab_dots = pureviewer::preferences::TabDots::AutoHide;
     let initial = draw_at(&ctx, &mut v, &[Key::G, Key::End], egui::vec2(512., 256.));
     let shown = panel_frame(
         &ctx,
@@ -1000,6 +1448,7 @@ fn keyboard_panel_keeps_the_plus_and_focused_row_visible_with_forty_tabs() {
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.tab_dots = pureviewer::preferences::TabDots::AutoHide;
     let size = egui::vec2(180., 96.);
     let start = draw_at(&ctx, &mut v, &[Key::G, Key::End], size);
     for _ in 1..40 {
@@ -1085,6 +1534,7 @@ fn closing_the_inactive_row_keeps_the_current_tab_and_closing_the_last_exits() {
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.tab_dots = pureviewer::preferences::TabDots::AutoHide;
     draw(&ctx, &mut v, &[Key::G]);
     shortcut(&ctx, &mut v, command(), Key::T);
     let mut frame = draw_at(&ctx, &mut v, &[Key::F6], egui::vec2(512., 256.));
@@ -1108,6 +1558,7 @@ fn narrow_panel_truncates_long_names_before_the_count_and_edit_control() {
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.tab_dots = pureviewer::preferences::TabDots::AutoHide;
     v.session = Ok(Some(session::Session::synthetic_paths(
         (0..1234).map(|i| format!("frame-{i}.png").into()),
     )));
@@ -1140,6 +1591,7 @@ fn the_tab_panel_does_not_activate_the_search_field_or_empty_buttons_beneath_it(
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.tab_dots = pureviewer::preferences::TabDots::AutoHide;
     let size = egui::vec2(435., 128.);
     draw_at(&ctx, &mut v, &[Key::G], size);
     draw_at(&ctx, &mut v, &[Key::Slash], size);
@@ -1168,6 +1620,7 @@ fn escape_hides_tabs_before_search_and_hidden_rows_do_not_intercept_a_thumbnail(
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.tab_dots = pureviewer::preferences::TabDots::AutoHide;
     draw(&ctx, &mut v, &[Key::G]);
     draw(&ctx, &mut v, &[Key::Slash]);
     type_text(&ctx, &mut v, "one");
@@ -1320,6 +1773,7 @@ fn filmstrip_survives_switch_without_the_file_or_gallery_texture() {
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.tab_dots = pureviewer::preferences::TabDots::AutoHide;
     v.session = Ok(Some(session::Session::single_file(path.clone())));
     v.gallery.visible = true;
     let original = wait_for_gallery_texture(&ctx, &mut v, 60);
@@ -1400,6 +1854,7 @@ fn forty_tabs_share_a_filmstrip_allowance_without_blocking_visible_tiles() {
         store: None,
     };
     let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+    v.tab_dots = pureviewer::preferences::TabDots::AutoHide;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("photo.bmp");
     image::RgbImage::new(47, 47).save(&path).unwrap();
@@ -1431,6 +1886,7 @@ fn revealing_an_inactive_filmstrip_leaves_uncached_files_unopened() {
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.tab_dots = pureviewer::preferences::TabDots::AutoHide;
     v.session = Ok(Some(session::Session::synthetic_paths(
         ["tests/images/corners-rotate.png".into(), slow.clone()].into_iter(),
     )));
@@ -1447,6 +1903,52 @@ fn revealing_an_inactive_filmstrip_leaves_uncached_files_unopened() {
         .open(slow)
         .unwrap();
     opened.recv_timeout(Duration::from_secs(2)).unwrap();
+}
+
+#[test]
+fn pinned_panel_uses_a_rounded_three_preview_strip_with_two_point_gaps() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "tab_dots = 'always'").unwrap();
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    let files = (0..3).map(|i| {
+        let photo = dir.path().join(format!("{i}.png"));
+        image::RgbImage::new(120, 60).save(&photo).unwrap();
+        photo
+    });
+    v.session = Ok(Some(session::Session::synthetic_paths(files)));
+    let size = egui::vec2(1024., 256.);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    let mut crops = 0;
+    let mut frame = draw_at(&ctx, &mut v, &[Key::G], size);
+    while crops < 3 {
+        crops += frame
+            .uploads()
+            .filter(|(_, delta)| delta.image.resolution() == [92, 92])
+            .count();
+        assert!(Instant::now() < deadline);
+        frame = draw_at(&ctx, &mut v, &[], size);
+    }
+    let frame = draw_at(&ctx, &mut v, &[Key::F6], size);
+    let strip: Vec<_> = frame
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.brush.is_some() && r.rect.size() == egui::vec2(30., 30.) => {
+                Some(r)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(strip.len(), 3);
+    assert_eq!(strip[0].corner_radius.nw, 5);
+    assert_eq!(strip[2].corner_radius.se, 5);
+    for pair in strip.windows(2) {
+        assert_eq!(pair[1].rect.left() - pair[0].rect.right(), 2.);
+    }
+    assert_eq!(strip[0].rect.center().y, dots(&frame)[0].center.y);
 }
 
 #[test]
@@ -1471,6 +1973,7 @@ fn filmstrip_center_crops_three_of_four_loaded_thumbnails() {
     ctx.set_pixels_per_point(2.);
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.tab_dots = pureviewer::preferences::TabDots::AutoHide;
     v.session = Ok(Some(session::Session::synthetic_paths(
         std::iter::repeat_n(path, 4),
     )));

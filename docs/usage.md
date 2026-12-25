@@ -204,6 +204,16 @@ active tab. Rings mark the others. Click a dot or name to switch, or
 tabs. The count includes images outside the current search. Narrow windows
 may hide counts and shorten names.
 
+By default a narrow strip of dots stays visible in the gallery and in
+empty tabs. Hover over the strip to expand it in place. Click a dot to
+switch or **+** to add a tab. In image view, move to the left edge to
+show the list. Move away to hide it again.
+
+The strip stays centered when File Info changes. Short windows show a
+subset of tabs. If controls cover the active dot, only that dot appears
+in the remaining space. Press F6 if there is no room for a dot.
+When the strip is enabled, F6 also works from gallery search.
+
 Each row can show up to three small previews from thumbnails the gallery
 has already loaded. Click a preview to switch tabs. Empty spaces are
 normal for images you have not browsed, during refresh or when memory
@@ -213,12 +223,12 @@ Click **…** or right-click a row to edit its name, choose a color or
 **Close tab**. Press Enter in the name field to save, or Escape to cancel.
 Closing an inactive tab keeps your current view.
 
-Move away to hide the list. For keyboard access, press F6, then use Up
+For keyboard access, press F6, then use Up
 or Down to move through the rows. Tab and Shift+Tab also work. Page Up
 and Page Down move by a screenful. Home goes to the first tab and End
 goes to **+ New tab**. Press Enter or Space to select, F2 to edit or
-Escape to dismiss the list. Leave the search field with Down or dismiss
-a dialog before using tab shortcuts.
+Escape to dismiss the list. For other tab shortcuts, leave the search
+field with Down or dismiss any open dialog first.
 
 | Action | macOS | Linux |
 | --- | --- | --- |
@@ -669,6 +679,10 @@ for Settings, enlarge it to continue editing or press Escape to cancel.
 - **Folders** sets the [sort order](#sort-a-collection) for the next single
   folder. Your current collection keeps its order. An explicit `--sort`
   still takes priority.
+- **Window → Tab dots** controls the [collection tab strip](#collection-tabs).
+  **Gallery and empty tabs** is the default. Choose **Always** to keep
+  the strip in image view too, or **Auto-hide** to hide it in all views
+  until you approach the left edge. The pinned strip uses smaller previews.
 - **Window → Open images at** applies to new windows after **Save**.
   **Gallery size** opens immediately at the same size as a new gallery.
   **Fit window to image** uses the first image’s dimensions, subject to
@@ -677,8 +691,8 @@ for Settings, enlarge it to continue editing or press Escape to cancel.
 
 **Fit window to image** waits up to 150 ms for the image dimensions. If the file is slow to open or the dimensions are unavailable, PureViewer opens at gallery size instead. The window keeps that size when the image appears. This applies only to this window. Your saved preference stays unchanged.
 
-Choose **Save** to apply nearby counts, thumbnail size and spacing to this
-window. Other windows pick them up on focus. **Cancel**, × or Escape
+Choose **Save** to apply nearby counts, thumbnail size and spacing, and tab
+dots to this window. Other windows pick them up on focus. **Cancel**, × or Escape
 discards unsaved edits. Escape closes an open choice list first. Clicking
 outside leaves unsaved edits open. If saving fails, the dialog keeps your
 edits so you can retry.
@@ -697,7 +711,10 @@ Create the parent directory if needed.
 memory_budget_mib = 512
 prefetch_backward = 0
 prefetch_forward = 0
+tab_dots = "gallery-and-empty"
 ```
+
+The other `tab_dots` choices are `"always"` and `"auto-hide"`.
 
 Set the memory budget to a positive integer in MiB. The default is
 512 MiB. The prefetch counts are independently configurable nonnegative

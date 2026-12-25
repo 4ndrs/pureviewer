@@ -44,6 +44,7 @@ impl FileInfo<'_> {
 
 #[derive(Default)]
 pub struct Hud {
+    pub top: Option<f32>,
     capture_primary: bool,
     dismissing_with_pointer: bool,
 }
@@ -211,6 +212,7 @@ impl Hud {
                 _ => true,
             });
         });
+        self.top = Some(area.response.rect.top());
         area.response.rect
     }
 }

@@ -1402,7 +1402,8 @@ fn gallery_budget_misses_settle_without_retrying_one_another() {
         let marks = out
             .shapes
             .iter()
-            .filter(|s| matches!(s.shape, egui::Shape::LineSegment { .. }))
+            // Only count the diagonal strokes of the failed thumbnails.
+            .filter(|s| matches!(s.shape, egui::Shape::LineSegment { points: [a,b], .. } if a.x != b.x && a.y != b.y))
             .count();
         if marks == 4 && !v.gallery.draining() {
             break;

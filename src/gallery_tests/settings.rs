@@ -746,7 +746,7 @@ fn gallery_spacing_changes_on_save_and_focus_without_moving_the_highlight() {
 }
 
 #[test]
-fn image_window_choice_is_staged_until_saved() {
+fn window_settings_are_staged_until_saved() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path().join("preferences.toml"));
     let ctx = egui::Context::default();
@@ -756,15 +756,29 @@ fn image_window_choice_is_staged_until_saved() {
         draw(shortcut());
         draw(vec![]);
         let mut out = draw(vec![]);
-        for item in ["Window", "Gallery size", "Fit window to image"] {
+        for item in [
+            "Window",
+            "Gallery size",
+            "Fit window to image",
+            "Gallery and empty tabs",
+            "Always",
+        ] {
             let pos = label(&out, item).center();
             out = draw(vec![Event::PointerMoved(pos)]);
             draw(click(label(&out, item).center()));
             draw(vec![]);
             out = draw(vec![]);
         }
+        assert_eq!(
+            store.read().unwrap().tab_dots,
+            pureviewer::preferences::TabDots::GalleryAndEmpty
+        );
         assert!(!store.read().unwrap().fit_window_to_image);
         draw(click(label(&out, action).center()));
+        assert_eq!(
+            store.read().unwrap().tab_dots == pureviewer::preferences::TabDots::Always,
+            action == "Save"
+        );
         assert_eq!(store.read().unwrap().fit_window_to_image, action == "Save");
         draw(vec![]);
     }

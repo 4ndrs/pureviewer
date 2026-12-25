@@ -437,7 +437,7 @@ impl ViewerConfig {
     fn viewer(&self, ctx: &egui::Context, viewport: egui::ViewportId) -> Viewer {
         ctx.plugin_or_default::<fonts::Fallback>();
         let mut prefetch = self.prefetch;
-        let (show_file_info, background, custom, gallery_size, directory_sort) = self
+        let (show_file_info, tab_dots, background, custom, gallery_size, directory_sort) = self
             .store
             .as_ref()
             .and_then(|store| store.read().ok())
@@ -445,6 +445,7 @@ impl ViewerConfig {
                 prefetch = [p.prefetch_backward, p.prefetch_forward];
                 (
                     p.show_file_info,
+                    p.tab_dots,
                     p.background,
                     p.background_color,
                     p.gallery_window_size,
@@ -480,6 +481,7 @@ impl ViewerConfig {
                 pureviewer::preferences::Store::try_set_directory_sort,
             ),
             show_file_info,
+            tab_dots,
             file_info_hud: Default::default(),
             picker: Default::default(),
             recent: recent::Recent::new(ctx, viewport, self.budget.clone(), self.store.clone()),
@@ -520,6 +522,7 @@ struct Viewer {
     sort_workers: session::SortWorkers,
     directory_sort: preference_writer::PreferenceWriter<Sort>,
     show_file_info: bool,
+    tab_dots: pureviewer::preferences::TabDots,
     file_info_hud: file_info::Hud,
     picker: empty::Picker,
     recent: recent::Recent,
@@ -581,11 +584,22 @@ impl Viewer {
         dimensions
     }
 
+    fn empty_prompt(&self) -> bool {
+        matches!(self.session, Ok(None))
+            && self.opening.started_at().is_none()
+            && self.stdin.is_none()
+    }
+
     fn apply_settings(
         &mut self,
+        ctx: &egui::Context,
         prefs: pureviewer::preferences::Settings,
         pending: settings::Pending,
     ) {
+        if self.tab_dots != prefs.tab_dots {
+            self.tab_dots = prefs.tab_dots;
+            ctx.request_repaint();
+        }
         self.prefetch = [prefs.backward, prefs.forward];
         self.gallery.spacing = prefs.thumbnail_spacing;
         if !pending.thumbnail {
@@ -623,7 +637,7 @@ impl Viewer {
             && let Ok(prefs) = store.read()
         {
             self.background.reload(&prefs);
-            self.apply_settings(prefs.settings(), pending);
+            self.apply_settings(ctx, prefs.settings(), pending);
         }
         pending
     }
@@ -657,6 +671,8 @@ impl Viewer {
         let live_resize = Some(macos::take_live_resize(ui.ctx()));
         #[cfg(not(target_os = "macos"))]
         let live_resize = None;
+        self.file_info_hud.top = None;
+        self.picker.prompt_bounds = None;
         self.draw_with_window(ui, frame, layout, live_resize);
         if self.show_file_info
             && let Some(status) = self.opening.folder_status()
@@ -670,6 +686,8 @@ impl Viewer {
         } else {
             self.gallery.hide_snapshot(ui.ctx());
         }
+        // The overlays and empty prompt have now measured their content.
+        self.paint_tab_dots(ui.ctx());
         // Let a path click supersede even an image result ready in this frame.
         self.copy.poll(
             ui.ctx(),
@@ -753,9 +771,7 @@ impl Viewer {
             self.replace_collection(ctx, paths);
         }
 
-        let empty = matches!(self.session, Ok(None))
-            && self.opening.started_at().is_none()
-            && self.stdin.is_none();
+        let empty = self.empty_prompt();
         self.recent.update(ctx, empty);
         let previous_prefetch = self.prefetch;
         let pending = self.sync_preferences(ctx);
@@ -772,7 +788,7 @@ impl Viewer {
                 self.restore_focus = dialog.previous_focus;
                 self.settings = None;
                 if let settings::Outcome::Saved(prefs) = outcome {
-                    self.apply_settings(prefs, pending);
+                    self.apply_settings(ctx, prefs, pending);
                 }
             }
             ctx.input_mut(|input| {
