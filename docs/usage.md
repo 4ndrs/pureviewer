@@ -373,7 +373,8 @@ The first gallery asks for most of the available screen space. Resize a
 floating gallery to set the size for future galleries on this computer.
 PureViewer remembers the width and height in logical points across windows
 and restarts. A smaller screen can limit the opening size without replacing
-your preference. New image windows also use this size by default. Resizing in
+your preference. New image windows also use this size by default. On Wayland, an
+empty window also opens at gallery size. Resizing an empty window or an
 image view leaves the gallery preference alone. See
 [window sizing](technical-notes.md#loading-and-window-sizing) for platform limits.
 
