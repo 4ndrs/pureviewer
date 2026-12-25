@@ -1297,3 +1297,59 @@ fn resort_waits_for_the_scrolled_match_beyond_the_first_search_batch() {
     click(&ctx, &mut v, 180.);
     assert_eq!(v.session.unwrap().unwrap().index(), 66_000);
 }
+
+#[test]
+fn gallery_search_text_contrasts_with_the_overlay_in_both_themes() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let ctx = egui::Context::default();
+        ctx.set_theme(theme);
+        let mut v = viewer(&ctx, None);
+        draw(&ctx, &mut v, &[Key::G]);
+        frame(&ctx, &mut v, vec![press(Key::Slash)]);
+        for _ in 0..15 {
+            frame(&ctx, &mut v, vec![]);
+        }
+        let hint = frame(&ctx, &mut v, vec![]);
+        frame(&ctx, &mut v, vec![Event::Text("one".into())]);
+        let query = frame(&ctx, &mut v, vec![]);
+        let narrow = draw_at(&ctx, &mut v, &[], egui::vec2(210., 300.));
+        for (out, field, case) in [
+            (&query, "one", "Match Case"),
+            (&narrow, "one", "Aa"),
+            (&hint, "Search filenames", "Match Case"),
+        ] {
+            let center = label_rect(out, field).center();
+            assert!(out.shapes.iter().any(|s| matches!(&s.shape,
+                egui::Shape::Rect(r) if r.rect.contains(center) && r.fill == Color32::from_black_alpha(204)
+            )));
+            let colors = [field, case].map(|label| {
+                let text = out
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == label => Some(t),
+                        _ => None,
+                    })
+                    .unwrap();
+                let color = text.galley.job.sections[0].format.color;
+                text.override_text_color
+                    .unwrap_or(if color == Color32::PLACEHOLDER {
+                        text.fallback_color
+                    } else {
+                        color
+                    })
+            });
+            for background in [Color32::WHITE, Color32::BLACK] {
+                let surface = background.blend(Color32::from_black_alpha(204));
+                let luminance = |color| egui::Rgba::from(color).intensity();
+                assert!(
+                    colors.iter().all(|&color| {
+                        (luminance(surface.blend(color)) + 0.05) / (luminance(surface) + 0.05)
+                            >= 4.5
+                    }),
+                    "{theme:?} {field} and {case}: {colors:?} on {surface:?}"
+                );
+            }
+        }
+    }
+}
