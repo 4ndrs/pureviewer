@@ -706,6 +706,19 @@ impl Viewer {
             self.first_window_origin = origin();
         }
         self.update_inactive(ctx);
+        // Holding Escape must not dismiss successive layers of the viewer.
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+                !matches!(
+                    event,
+                    egui::Event::Key {
+                        key: egui::Key::Escape,
+                        repeat: true,
+                        ..
+                    }
+                )
+            });
+        });
         if self.tab_input(ctx) {
             return;
         }
@@ -739,19 +752,6 @@ impl Viewer {
             && self.opening.started_at().is_none()
             && self.stdin.is_none();
         self.recent.update(ctx, empty);
-        // Holding Escape must not dismiss successive layers of the viewer.
-        ctx.input_mut(|input| {
-            input.events.retain(|event| {
-                !matches!(
-                    event,
-                    egui::Event::Key {
-                        key: egui::Key::Escape,
-                        repeat: true,
-                        ..
-                    }
-                )
-            });
-        });
         let previous_prefetch = self.prefetch;
         let pending = self.sync_preferences(ctx);
         self.background.interact(ctx);
