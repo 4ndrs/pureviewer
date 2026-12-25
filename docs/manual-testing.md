@@ -111,6 +111,17 @@ Wayland. Check both a floating window and a tiled window where available.
    Escape again to dismiss the list before leaving the underlying view.
    Close an inactive tab from **…** and check the active view stays put.
 
+9. With [CJK fonts installed](install.md#text-fonts) and File Info off,
+   launch a fresh process with a file named `étéやる気猫简體한.png`.
+   Press F6 and wait for any initial boxes to clear without further input.
+   Check the filename, then press F2, enter `City東京汉字한국` and save.
+   Check the editor, saved name and gallery search for readable text.
+   Repeat in a second window on macOS and check the menu symbols.
+   On Linux with CJK coverage, run
+   `PUREVIEWER_REQUIRE_CJK_FONT=1 cargo test --bin pureviewer gallery_tests::tabs`.
+   Without matching fonts, check that missing characters leave the
+   surrounding text and controls usable.
+
 ## Recent images
 
 1. Open a collection with several valid files and a broken file. View two

@@ -665,3 +665,15 @@ arriving during the final check cancels the request. Reopen the menu
 to check the current state before trying again.
 
 See [Keep a reference visible](usage.md#keep-a-reference-visible) for the controls.
+
+## Text rendering
+
+All windows share egui’s font selection. PureViewer tries the bundled
+fonts first, including the menu symbols. The first missing character
+starts a background lookup of [installed fonts](install.md#text-fonts).
+A box may appear briefly until the viewer redraws the text. Subsequent
+lookups use the same system font provider and egui caches the results.
+
+The system locale can affect which regional forms appear for shared
+characters. Coverage depends on installed fonts and the renderer. If
+no suitable glyph is available, a box remains in its place.

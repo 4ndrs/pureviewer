@@ -630,9 +630,8 @@ path, even for a missing file. Press `i` on the error placeholder to
 toggle the same saved preference.
 
 The panel is off by default. PureViewer saves its visibility as
-`show_file_info` in the preferences file. For Japanese and other CJK
-characters, PureViewer can use the installed system fallback described
-in [installation](install.md#path-fonts).
+`show_file_info` in the preferences file. Tabs, search, File Info and other
+text share the same [font fallback](technical-notes.md#text-rendering).
 
 ## Preferences
 

@@ -573,6 +573,81 @@ fn panel_frame(
     )
 }
 
+fn expect_glyphs(ctx: &egui::Context, v: &mut Viewer, text: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let frame = draw_at(ctx, v, &[], egui::vec2(512., 256.));
+        let galley = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == text => Some(&t.galley),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("expected visible {text}"));
+        let font = &galley.job.sections[0].format.font_id;
+        let missing: String =
+            ctx.fonts_mut(|f| text.chars().filter(|&c| !f.has_glyph(font, c)).collect());
+        if missing.is_empty() {
+            assert!(galley.rows[0].glyphs.iter().all(|g| g.uv_rect.size.y > 0.));
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "missing glyphs {missing}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn fresh_tab_renders_japanese_without_file_info() {
+    let mixed =
+        cfg!(target_os = "macos") || std::env::var_os("PUREVIEWER_REQUIRE_CJK_FONT").is_some();
+    if !mixed && std::env::var_os("PUREVIEWER_REQUIRE_JAPANESE_FONT").is_none() {
+        return;
+    }
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    assert!(!v.show_file_info);
+    let name = if mixed {
+        "étéやる気猫简體한.png"
+    } else {
+        "やる気猫.png"
+    };
+    v.session = OpenPaths::new(name.into(), vec![], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    draw(&ctx, &mut v, &[Key::F6]);
+    expect_glyphs(&ctx, &mut v, name);
+
+    draw(&ctx, &mut v, &[Key::Home, Key::F2]);
+    let edited = if mixed {
+        "City東京汉字한국"
+    } else {
+        "City東京"
+    };
+    type_text(&ctx, &mut v, edited);
+    expect_glyphs(&ctx, &mut v, edited);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    expect_glyphs(&ctx, &mut v, edited);
+}
+
+#[test]
+fn gallery_search_renders_mixed_text_without_opening_tabs_or_file_info() {
+    if cfg!(target_os = "linux") && std::env::var_os("PUREVIEWER_REQUIRE_CJK_FONT").is_none() {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    let query = "猫简體한abc";
+    type_text(&ctx, &mut v, query);
+    expect_glyphs(&ctx, &mut v, query);
+}
+
 #[test]
 fn left_edge_reveals_tabs_without_moving_the_gallery() {
     let ctx = egui::Context::default();

@@ -6,6 +6,7 @@ mod file_drag;
 mod file_info;
 #[cfg(target_os = "macos")]
 mod finder;
+mod fonts;
 mod gallery;
 #[cfg(target_os = "linux")]
 mod hyprland;
@@ -289,6 +290,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let options = eframe::NativeOptions {
         viewport,
+        // We attach the same provider after enumeration, off the first paint path.
+        system_font_fallback: false,
         // Query AppKit after the event loop starts, before creating the root window.
         #[cfg(target_os = "macos")]
         window_builder: Some(Box::new(move |viewport| {
@@ -432,6 +435,7 @@ struct ViewerConfig {
 
 impl ViewerConfig {
     fn viewer(&self, ctx: &egui::Context, viewport: egui::ViewportId) -> Viewer {
+        ctx.plugin_or_default::<fonts::Fallback>();
         let mut prefetch = self.prefetch;
         let (show_file_info, background, custom, gallery_size, directory_sort) = self
             .store
