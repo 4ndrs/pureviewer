@@ -7,7 +7,7 @@ use std::thread;
 pub(super) struct Pool {
     pub(super) busy: Arc<AtomicUsize>,
     #[cfg(target_os = "linux")]
-    pub(super) native: Arc<Mutex<inotify::Shared>>,
+    pub(super) native: Arc<inotify::Shared>,
     workers: Mutex<Option<Arc<Workers>>>,
 }
 
@@ -96,10 +96,10 @@ impl Workers {
         Some(Arc::new(workers))
     }
 
-    pub(super) fn ready(&self) -> Arc<Ready> {
+    pub(super) fn ready(&self, paused: bool) -> Arc<Ready> {
         Arc::new(Ready {
             threads: self.threads.clone(),
-            ..Default::default()
+            paused: AtomicBool::new(paused),
         })
     }
 

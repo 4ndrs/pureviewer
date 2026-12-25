@@ -135,7 +135,11 @@ impl Inbox {
         let Ok(event) = event else {
             return self.overflow();
         };
-        if event.need_rescan() || matches!(event.info(), Some("mount" | "root changed")) {
+        let root_changed = event.info() == Some("root changed");
+        if event.need_rescan()
+            || event.info() == Some("mount")
+            || root_changed && event.paths.is_empty()
+        {
             return self.overflow();
         }
         let mut routes = self.routes.lock().unwrap();
@@ -145,11 +149,12 @@ impl Inbox {
         }
         let mut aliases = HashMap::new();
         for path in &event.paths {
-            if routes.contains_key(path)
-                && matches!(
-                    event.kind,
-                    EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
-                )
+            if root_changed
+                || routes.contains_key(path)
+                    && matches!(
+                        event.kind,
+                        EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(_))
+                    )
             {
                 // notify can retire descendant marks when an ancestor moves,
                 // including marks shared with independently supplied roots.
@@ -291,7 +296,7 @@ impl Inbox {
 
 // Linux counts recursive subscriptions conservatively even when tabs
 // share a mark. macOS reserves one stream per explicit canonical root.
-struct NativePermit(Arc<AtomicUsize>);
+pub(super) struct NativePermit(Arc<AtomicUsize>);
 
 impl Drop for NativePermit {
     fn drop(&mut self) {
@@ -315,7 +320,7 @@ struct Native {
     permits: HashMap<PathBuf, (Identity, NativePermit)>,
     paths: HashMap<Identity, PathBuf>,
     #[cfg(target_os = "linux")]
-    shared: Arc<Mutex<inotify::Shared>>,
+    shared: Arc<inotify::Shared>,
     #[cfg(target_os = "linux")]
     watcher: Option<inotify::Subscription>,
     #[cfg(target_os = "macos")]
@@ -425,10 +430,14 @@ impl Native {
         let (id, permit) = self.permits.remove(path)?;
         self.paths.remove(&id);
         #[cfg(target_os = "linux")]
-        self.watcher.as_mut().unwrap().unwatch(path);
+        {
+            self.watcher.as_mut().unwrap().unwatch(path, Some(permit))
+        }
         #[cfg(target_os = "macos")]
-        self.streams.remove(path);
-        Some(permit)
+        {
+            self.streams.remove(path);
+            Some(permit)
+        }
     }
 }
 
@@ -702,21 +711,21 @@ impl Updates {
 impl WatchWorkers {
     pub fn recursive(&self, roots: crate::session::Roots, repaint: Repaint) -> Option<Watch> {
         let slot = self.slot()?;
-        let workers = self.0.workers()?;
+        let workers = self.pool.workers()?;
         let (mut watch, send) = Watch::channel();
         let (emit, arrivals) = mpsc::sync_channel(256);
         let pending = Arc::new(Mutex::new(Pending::default()));
-        let ready = workers.ready();
+        let ready = workers.ready(self.paused);
         let (status, received) = mpsc::channel();
         let signals = Arc::new(Signals::default());
         let registry = Arc::new(Registry {
             native: Mutex::new(Native {
                 #[cfg(target_os = "linux")]
-                shared: self.0.native.clone(),
+                shared: self.pool.native.clone(),
                 ..Default::default()
             }),
             trees: Mutex::default(),
-            budget: self.1.clone(),
+            budget: self.budget.clone(),
             inbox: Arc::new(Inbox {
                 pending: pending.clone(),
                 ready: ready.clone(),
@@ -861,20 +870,22 @@ mod tests {
             }
             assert!(matches!(pass.finish(Some(true)), Coverage::Watching(_)));
         }
-        client.inject(
-            Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::From)))
-                .add_path(child.canonicalize().unwrap()),
-        );
-        assert_eq!(
-            watch
-                .trees
-                .as_ref()
-                .unwrap()
-                .take_dirty()
-                .into_keys()
-                .collect::<std::collections::HashSet<_>>(),
-            std::collections::HashSet::from([root.to_owned(), nested])
-        );
+        for event in [
+            Event::new(EventKind::Other).set_info("root changed"),
+            Event::new(EventKind::Modify(ModifyKind::Name(RenameMode::From))),
+        ] {
+            client.inject(event.add_path(child.canonicalize().unwrap()));
+            assert_eq!(
+                watch
+                    .trees
+                    .as_ref()
+                    .unwrap()
+                    .take_dirty()
+                    .into_keys()
+                    .collect::<std::collections::HashSet<_>>(),
+                std::collections::HashSet::from([root.to_owned(), nested.clone()])
+            );
+        }
     }
 
     #[test]
@@ -885,9 +896,12 @@ mod tests {
         let window = |path: &Path| {
             let mut roots = crate::session::RootSet::from([(0, path.to_owned())]);
             roots.depth = Depth::Recursive;
-            WatchWorkers(Arc::default(), budget.clone())
-                .recursive(Arc::new(roots), Repaint::current(&Default::default()))
-                .unwrap()
+            WatchWorkers {
+                budget: budget.clone(),
+                ..Default::default()
+            }
+            .recursive(Arc::new(roots), Repaint::current(&Default::default()))
+            .unwrap()
         };
         let first = window(root.path());
         let second = window(other.path());

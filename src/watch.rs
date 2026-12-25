@@ -7,7 +7,7 @@ use notify::{
     Event, EventKind,
     event::{AccessKind, AccessMode, ModifyKind, RenameMode},
 };
-#[cfg(target_os = "linux")]
+#[cfg(any(test, target_os = "linux"))]
 mod inotify;
 use std::{
     collections::{BTreeSet, HashMap},
@@ -252,7 +252,11 @@ impl Pending {
 }
 
 #[derive(Clone, Default)]
-pub struct WatchWorkers(Arc<pool::Pool>, pub recursive::Budget);
+pub struct WatchWorkers {
+    pool: Arc<pool::Pool>,
+    pub budget: recursive::Budget,
+    paused: bool,
+}
 
 struct Slot(Arc<AtomicUsize>);
 
@@ -347,6 +351,30 @@ impl Drop for Watch {
 }
 
 impl Watch {
+    // Called after the new shallow stream starts and before the last
+    // drain of the old one. A completed check has either sent its reply
+    // or still holds its physical folder in busy, including both ends
+    // of an in-flight move.
+    pub fn unfinished_roots(&self) -> std::collections::HashSet<PathBuf> {
+        let Some(lease) = &self.lease else {
+            return Default::default();
+        };
+        let queue = lease.delivery.pending.lock().unwrap();
+        let mut roots: std::collections::HashSet<_> = queue
+            .paths
+            .keys()
+            .filter_map(|path| path.parent().map(Path::to_owned))
+            .collect();
+        if !queue.busy.is_empty() {
+            for (root, id) in queue.identities.iter() {
+                if queue.busy.contains(id) {
+                    roots.insert(root.clone());
+                }
+            }
+        }
+        roots
+    }
+
     pub fn pause(&self, paused: bool) {
         if let Some(lease) = &self.lease {
             lease.delivery.ready.pause(paused);
@@ -405,14 +433,23 @@ impl Watch {
 }
 
 impl WatchWorkers {
+    // Register before listing, but let the receiving tab activate its
+    // file checks. Discovery can finish after a switch or replacement.
+    pub fn for_discovery(&self) -> Self {
+        Self {
+            paused: true,
+            ..self.clone()
+        }
+    }
+
     fn slot(&self) -> Option<Arc<Slot>> {
-        self.0
+        self.pool
             .busy
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
                 (count < 2).then_some(count + 1)
             })
             .ok()?;
-        Some(Arc::new(Slot(self.0.busy.clone())))
+        Some(Arc::new(Slot(self.pool.busy.clone())))
     }
 
     // Register on the discovery thread before the first read_dir.
@@ -438,7 +475,7 @@ impl WatchWorkers {
                 }
                 #[cfg(target_os = "linux")]
                 {
-                    let mut subscription = inotify::Subscription::new(&self.0.native, events);
+                    let mut subscription = inotify::Subscription::new(&self.pool.native, events);
                     directories.retain(|directory| {
                         !cancelled.load(Ordering::Relaxed) && subscription.watch(directory).is_ok()
                     });
@@ -451,7 +488,7 @@ impl WatchWorkers {
     }
 
     #[cfg(test)]
-    fn start_with<W: Send + 'static>(
+    pub(crate) fn start_with<W: Send + 'static>(
         &self,
         root: &Path,
         repaint: Repaint,
@@ -516,7 +553,7 @@ impl WatchWorkers {
         let mut directories = aliases.keys().cloned().collect::<Vec<_>>();
 
         let identities = Arc::new(identities);
-        let workers = self.0.workers()?;
+        let workers = self.pool.workers()?;
         let (mut watch, send) = Watch::channel();
         let cancelled = watch.cancelled.clone();
         let pending = Arc::new(Mutex::new(Pending {
@@ -524,7 +561,7 @@ impl WatchWorkers {
             identities: identities.clone(),
             ..Default::default()
         }));
-        let ready = workers.ready();
+        let ready = workers.ready(self.paused);
         let wake = ready.clone();
         let events = pending.clone();
         let repaint = Arc::new(repaint);
@@ -761,6 +798,37 @@ mod tests {
     }
 
     #[test]
+    fn discovery_watches_wait_for_the_active_viewer_before_probing() {
+        let root = tempfile::tempdir().unwrap();
+        let (entered, calls) = mpsc::channel();
+        let watch = WatchWorkers::default()
+            .for_discovery()
+            .start_with(
+                root.path(),
+                Repaint::current(&Default::default()),
+                |directory, mut event| {
+                    let close = EventKind::Access(AccessKind::Close(AccessMode::Write));
+                    event(Ok(Event::new(close).add_path(directory.join("early.png"))));
+                    Some(())
+                },
+                move |path| {
+                    entered.send(path.to_owned()).unwrap();
+                    path.metadata()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            calls.recv_timeout(QUIET),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        watch.pause(false);
+        assert_eq!(
+            calls.recv_timeout(Duration::from_secs(2)).unwrap(),
+            root.path().join("early.png")
+        );
+    }
+
+    #[test]
     fn paused_backlog_yields_to_the_active_folder_and_rejects_late_replies() {
         let dir = tempfile::tempdir().unwrap();
         let workers = WatchWorkers::default();
@@ -906,7 +974,7 @@ mod tests {
     }
 
     #[test]
-    fn moving_a_watched_ancestor_while_paused_requests_recovery() {
+    fn moving_an_unsubscribed_parent_while_paused_requests_recovery() {
         let temp = tempfile::tempdir().unwrap();
         let parent = temp.path().join("parent");
         let root = parent.join("album");
@@ -914,7 +982,7 @@ mod tests {
         let workers = WatchWorkers::default();
         let _ancestor = workers
             .start(
-                &[temp.path().to_owned(), parent.clone()],
+                &[temp.path().to_owned()],
                 &HashMap::new(),
                 Repaint::current(&Default::default()),
                 &AtomicBool::new(false),

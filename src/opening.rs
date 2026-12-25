@@ -202,7 +202,7 @@ pub struct Opening {
 impl Opening {
     #[cfg(test)]
     pub fn set_watch_budget(&mut self, limit: usize) {
-        self.watch_workers.1 = crate::watch::recursive::Budget::new(limit);
+        self.watch_workers.budget = crate::watch::recursive::Budget::new(limit);
     }
 
     #[cfg(test)]
@@ -387,7 +387,7 @@ impl Opening {
         let first = paths.first.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
-        let watch_workers = self.watch_workers.clone();
+        let watch_workers = self.watch_workers.for_discovery();
         let watch_repaint = repaint.clone();
         let store = self.store.clone();
         #[cfg(test)]
@@ -634,6 +634,13 @@ impl Opening {
         let Some(arrivals) = &mut self.arrivals else {
             return false;
         };
+        if arrivals.recovery.replacement.is_some() {
+            let unfinished = arrivals.watch.unfinished_roots();
+            if !unfinished.is_empty() {
+                arrivals.interrupted.extend(unfinished);
+                self.refresh_requested.get_or_insert_with(Instant::now);
+            }
+        }
         // Drain events that predate a request before collecting its baseline.
         // Only later notifications can supersede a scan result.
         while arrivals.waiting.len() < CHANGE_LIMIT {
@@ -1818,6 +1825,67 @@ mod tests {
         assert!(opening.refresh_requested.is_some());
         finish_refresh(&ctx, &mut opening, &mut session);
         assert_eq!(session.unwrap().unwrap().current(), silent);
+    }
+
+    #[test]
+    fn partial_watch_recovery_keeps_a_healthy_siblings_unfinished_save() {
+        let ctx = egui::Context::default();
+        let healthy = tempfile::tempdir().unwrap();
+        let sibling = tempfile::tempdir().unwrap();
+        let quiet = tempfile::tempdir().unwrap();
+        let roots: Roots = Arc::new(
+            [
+                (0, healthy.path().into()),
+                (1, sibling.path().into()),
+                (2, quiet.path().into()),
+            ]
+            .into(),
+        );
+        let mut opening = Opening::default();
+        opening.silent_folders(roots, Some(Sort::Original));
+        let (entered, waiting) = mpsc::channel();
+        let (_release, stalled) = mpsc::channel::<()>();
+        let stalled = std::sync::Mutex::new(stalled);
+        let save = healthy.path().join("late.png");
+        std::fs::copy("tests/images/red.png", &save).unwrap();
+        std::fs::write(quiet.path().join("silent.png"), []).unwrap();
+        let arrivals = opening.arrivals.as_mut().unwrap();
+        arrivals.watch = opening
+            .watch_workers
+            .start_with(
+                healthy.path(),
+                crate::window::Repaint::current(&ctx),
+                |directory, mut event| {
+                    let close = notify::EventKind::Access(notify::event::AccessKind::Close(
+                        notify::event::AccessMode::Write,
+                    ));
+                    event(Ok(
+                        notify::Event::new(close).add_path(directory.join("late.png"))
+                    ));
+                    event(Ok(notify::Event::new(notify::EventKind::Any)
+                        .add_path(directory.join("pending.png"))));
+                    Some(())
+                },
+                move |path| {
+                    entered.send(()).unwrap();
+                    let _ = stalled.lock().unwrap().recv();
+                    path.metadata()
+                },
+            )
+            .unwrap();
+        waiting.recv_timeout(Duration::from_secs(2)).unwrap();
+        let pending = healthy.path().join("pending.png");
+        std::fs::copy("tests/images/red.png", &pending).unwrap();
+        // Recovery of the second folder installs a fresh shallow stream.
+        arrivals.recovery.replacement = Some(Watch::synthetic().0);
+        let mut session = Ok(None);
+        opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+        finish_refresh(&ctx, &mut opening, &mut session);
+        let session = session.unwrap().unwrap();
+        assert_eq!(session.len(), 2);
+        for path in [save, pending] {
+            assert!(session.image(0) == path || session.image(1) == path);
+        }
     }
 
     #[test]
