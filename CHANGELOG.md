@@ -16,11 +16,11 @@ See the [installation guide](docs/install.md) for setup and build instructions.
   being decoded and in image view while waiting for a preview. With
   **Reduce Motion** on macOS, image view shows **Loading…** instead.
 - Changing the sort keeps the visible gallery row in place when possible.
-  The gallery shows how many images are sorted while it catches up.
-- In **Settings → Window → Open images at**, choose **Gallery size** or
-  **Fit window to image** for new windows. If the image dimensions are
-  unavailable within 150 ms, the window opens at gallery size and keeps
-  that size when the image appears.
+  For date sorts, the counter shows how many timestamps PureViewer has checked.
+- New image windows open at **Gallery size** by default. Choose **Fit window
+  to image** under **Settings → Window → Open images at** to size the window
+  to the first image. If the dimensions are unavailable within 150 ms, the
+  window opens at gallery size and keeps that size when the image appears.
 
 ## [0.8.0]
 
