@@ -37,7 +37,17 @@ empty window for each selection.
    a nested folder. Compare with dropping that directory. Both should show
    the same direct images in the gallery using the saved sort preference.
    Repeat with empty and unreadable folders where the picker allows it.
-5. Try a slow mounted folder. Check that the viewer stays responsive.
+5. At normal and Retina scale, resize to a narrow or short window. Check
+   that both labels stay on one line and all three controls have matching
+   heights. The folder button and its downward chevron should share a
+   straight divider with rounded outer corners. Tab to the arrow and press
+   Enter. Use the arrow keys to reach each choice, scrolling if needed.
+   Try a tree with one image at each of five levels. Expect one, two and
+   three images for **This folder only**, **One level down** and **Two
+   levels down**. In **Custom depth…**, try typing 4 and adjusting it
+   with the step buttons. A depth of 4 should show four images. Check
+   that a blank value or 1 disables **Choose Folder…**.
+6. Try a slow mounted folder. Check that the viewer stays responsive.
    Where the desktop permits a file drop during selection, confirm a late
    picker result cannot replace the dropped image. Check that dropping a
    file still opens just that image and lowercase `q` quits an empty window.
@@ -59,8 +69,10 @@ empty window for each selection.
    selection belong to that window. Where possible, close the window with
    a pending picker and check that other viewers remain unchanged.
 5. Check that **Open Folder Recursively…** comes third under **Open**.
-   Cancel from a filtered gallery and verify the query, highlight and scroll.
-   Then choose a folder with nested images and compare with `pview -r FOLDER`
+   Cancel the depth menu, custom entry and native picker separately from a
+   filtered gallery. Verify the query, highlight and scroll. Repeat from
+   a zoomed image and verify the zoom. Choose **All subfolders**, then
+   select a folder with nested images and compare with `pview -r FOLDER`
    using the same saved sort order. Reopen with **Open Folder** and check
    that only direct images remain.
 6. Repeat the recursive choice with an empty tree, an unreadable folder
