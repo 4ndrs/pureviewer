@@ -185,6 +185,10 @@ impl Bar {
                 key: Key::Enter | Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight,
                 pressed: true, repeat: false, modifiers, ..
             } = event && modifiers.is_none() {
+                // Refocusing returns arrows to the field, but Enter still opens the clicked match.
+                if self.refocus_after_click && !is_press(event, Modifiers::NONE, Key::Enter) {
+                    return true;
+                }
                 self.after_click.push(event.clone());
                 return false;
             }

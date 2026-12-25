@@ -1255,6 +1255,7 @@ fn gallery_search_refocusing_after_a_click_keeps_the_next_click_in_the_grid() {
                 pressed: true,
                 repeat: false,
             },
+            press(Key::ArrowRight),
         ],
     );
     assert!(ctx.egui_wants_keyboard_input());
