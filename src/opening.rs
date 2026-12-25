@@ -113,7 +113,12 @@ impl Opening {
             .or(self.refresh_requested)
     }
 
-    #[cfg(test)]
+    pub fn snapshot(&self) -> bool {
+        self.arrivals
+            .as_ref()
+            .is_some_and(|a| a.roots.depth != pureviewer::discovery::Depth::Shallow)
+    }
+
     pub fn refreshing(&self) -> bool {
         self.refreshing_since().is_some()
     }

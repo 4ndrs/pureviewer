@@ -531,3 +531,39 @@ fn hard_refresh_shows_replaced_image_pixels_with_an_unchanged_file_version() {
     );
     assert_eq!(v.session.unwrap().unwrap().rotation(), Default::default());
 }
+
+#[test]
+fn recursive_snapshot_keeps_position_and_refresh_in_place_during_f5() {
+    let dir = tempfile::tempdir().unwrap();
+    image::RgbImage::new(37, 37)
+        .save(dir.path().join("photo.png"))
+        .unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(None);
+    v.show_file_info = true;
+    v.gallery.visible = true;
+    v.startup = Some(OpenPaths::new(
+        dir.path().to_owned(),
+        vec![],
+        Depth::Recursive,
+    ));
+    wait_for_gallery_texture(&ctx, &mut v, 37);
+    let size = egui::vec2(320., 200.);
+    let before = draw_at(&ctx, &mut v, &[], size);
+    let after = draw_at(&ctx, &mut v, &[Key::F5], size);
+    let location = |frame: &crate::test_ui::TestOutput, label: &str| {
+        frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {label}"))
+    };
+    for label in ["1 of 1", "Snapshot"] {
+        assert_eq!(location(&before, label), location(&after, label));
+    }
+    assert_eq!(location(&before, "Refresh"), location(&after, "Checking…"));
+}
