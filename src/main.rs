@@ -43,12 +43,16 @@ const PRODUCT_NAME: &str = "PureViewer";
 const LOADING_SIZE: [f32; 2] = [480., 280.];
 
 const USAGE: &str = "Usage: pureviewer [-g|--gallery] [-r|--recursive] [image-or-directory ...]
+       pureviewer [-g|--gallery] --max-depth N image-or-directory [...]
        pureviewer [-g|--gallery] [-0] -
        pureviewer -h | --help
 
 A single directory opens in the gallery, including with -r.
 Use -g or --gallery for thumbnails with other inputs. Combine with recursion as -rg.
 Use -r or --recursive to browse nested images in the supplied directories.
+Use --max-depth N once to limit recursion to N steps from each path. Implies -r.
+0 keeps explicit files only. 1 includes direct children. 2 adds one folder level.
+Give N as a separate decimal number from 0 to 4294967295.
 Use - to read paths from standard input, one per line. Use -0 with - for NUL separators.
 Use ./- for a file named -.
 
@@ -59,7 +63,12 @@ Original streams folders in filesystem order, which can vary between launches.
 Galleries show sorted batches as paths arrive for natural filename order (name)
 and modification time (newest or oldest). Items may move as more paths arrive.
 These orders wait for the full input or EOF when opening directly in image view.
-In all views, shuffle always waits for the full input or EOF.";
+In all views, shuffle always waits for the full input or EOF.
+
+Examples:
+  pureviewer --max-depth 0 favorite.jpg root/
+  pureviewer --max-depth 2 root/
+  pureviewer -g --sort name --max-depth 2 cats/ favorite.jpg dogs/";
 
 #[derive(Debug, PartialEq)]
 enum Launch {
@@ -69,7 +78,33 @@ enum Launch {
     Open(bool, Depth, PathBuf, Vec<PathBuf>, Option<Sort>),
 }
 
-fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, &'static str> {
+#[derive(Debug, PartialEq)]
+enum CliError {
+    Usage,
+    Reason(&'static str),
+}
+
+fn parse_max_depth(value: Option<std::ffi::OsString>) -> Result<u32, CliError> {
+    use CliError::Reason;
+    let value = value.ok_or(Reason("--max-depth requires a number"))?;
+    let bytes = value.as_encoded_bytes();
+    if let Some(rest) = bytes.strip_prefix(b"-") {
+        return Err(if rest.first().is_some_and(u8::is_ascii_digit) {
+            Reason("--max-depth cannot have a minus sign")
+        } else {
+            Reason("--max-depth requires a number")
+        });
+    }
+    if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_digit) {
+        return Err(Reason("--max-depth expects decimal digits"));
+    }
+    value
+        .to_string_lossy()
+        .parse()
+        .map_err(|_| Reason("--max-depth exceeds 4294967295"))
+}
+
+fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, CliError> {
     let mut args = args.into_iter();
     let Some(first) = args.next() else {
         return Ok(Launch::Empty);
@@ -78,7 +113,7 @@ fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, 
         return if args.next().is_none() {
             Ok(Launch::Help)
         } else {
-            Err(USAGE)
+            Err(CliError::Usage)
         };
     }
     let mut gallery = false;
@@ -86,44 +121,72 @@ fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, 
     let mut sort = None;
     let mut nul = false;
     let mut paths = Vec::new();
-    let mut args = std::iter::once(first).chain(args);
+    let mut args = std::iter::once(first).chain(args).peekable();
     while let Some(arg) = args.next() {
         match arg.as_encoded_bytes() {
-            b"-r" | b"--recursive" => depth = Depth::Recursive,
+            b"-r" | b"--recursive" | b"-rg" | b"-gr" => {
+                gallery |= arg == "-rg" || arg == "-gr";
+                if depth == Depth::Shallow {
+                    depth = Depth::Recursive;
+                }
+            }
             b"-g" | b"--gallery" => gallery = true,
-            b"-rg" | b"-gr" => {
-                gallery = true;
-                depth = Depth::Recursive;
+            b"--max-depth" => {
+                if matches!(depth, Depth::Limited(_)) {
+                    return Err(CliError::Reason("--max-depth can only be used once"));
+                }
+                depth = Depth::Limited(parse_max_depth(args.next())?);
+            }
+            bytes if bytes.starts_with(b"--max-depth=") => {
+                return Err(CliError::Reason("--max-depth requires a separate number"));
             }
             b"--sort" if sort.is_none() => {
+                let value = args.next().ok_or(CliError::Usage)?;
                 sort = Some(
-                    Sort::parse(args.next().ok_or(USAGE)?.to_str().ok_or(USAGE)?).ok_or(USAGE)?,
+                    value
+                        .to_str()
+                        .and_then(Sort::parse)
+                        .ok_or(CliError::Usage)?,
                 );
             }
             b"-0" if !nul => nul = true,
-            b"-" if paths.is_empty() && depth == Depth::Shallow && args.next().is_none() => {
+            b"-" => {
+                if matches!(depth, Depth::Limited(_))
+                    || args.peek().is_some_and(|arg| arg == "--max-depth")
+                {
+                    return Err(CliError::Reason("--max-depth cannot be used with stdin"));
+                }
+                if !paths.is_empty() || depth != Depth::Shallow || args.peek().is_some() {
+                    return Err(CliError::Usage);
+                }
                 return Ok(Launch::Stdin(
                     gallery,
                     if nul { 0 } else { b'\n' },
                     sort.unwrap_or_default(),
                 ));
             }
-            bytes if bytes.starts_with(b"-") => return Err(USAGE),
+            bytes if bytes.starts_with(b"-") => return Err(CliError::Usage),
             _ => paths.push(PathBuf::from(arg)),
         }
     }
     if nul {
-        return Err(USAGE);
+        return Err(CliError::Usage);
+    }
+    if paths.is_empty() && matches!(depth, Depth::Limited(_)) {
+        return Err(CliError::Reason("--max-depth requires a path"));
     }
     let mut paths = paths.into_iter();
-    let first = paths.next().ok_or(USAGE)?;
+    let first = paths.next().ok_or(CliError::Usage)?;
     Ok(Launch::Open(gallery, depth, first, paths.collect(), sort))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let requested_at = Instant::now();
-    let launch = launch(std::env::args_os().skip(1)).unwrap_or_else(|usage| {
-        eprintln!("{usage}");
+    let launch = launch(std::env::args_os().skip(1)).unwrap_or_else(|error| {
+        if let CliError::Reason(reason) = error {
+            eprintln!("{reason}");
+        }
+        eprintln!("{USAGE}");
         std::process::exit(1);
     });
     let (initial_selection, stdin, gallery) = match launch {
@@ -1469,6 +1532,49 @@ fn stdin_is_an_explicit_and_exclusive_path_source() {
     ] {
         assert!(launch(args.into_iter().map(Into::into)).is_err());
     }
+}
+
+#[test]
+fn max_depth_applies_to_the_entire_launch_with_or_without_recursion_flags() {
+    for flag in ["-r", "--recursive", "-rg", "-gr"] {
+        for args in [
+            [flag, "root", "--max-depth", "002", "file", "--sort", "name"],
+            ["--max-depth", "002", "--sort", "name", "root", "file", flag],
+        ] {
+            assert_eq!(
+                launch(args.map(Into::into)),
+                Ok(Launch::Open(
+                    flag.contains('g'),
+                    Depth::Limited(2),
+                    "root".into(),
+                    vec!["file".into()],
+                    Some(Sort::Name)
+                ))
+            );
+        }
+    }
+    for (number, depth) in [("0", 0), ("4294967295", u32::MAX)] {
+        assert_eq!(
+            launch(["--max-depth", number, "root"].map(Into::into)),
+            Ok(Launch::Open(
+                false,
+                Depth::Limited(depth),
+                "root".into(),
+                vec![],
+                None
+            ))
+        );
+    }
+    assert_eq!(
+        launch(["-r", "2"].map(Into::into)),
+        Ok(Launch::Open(
+            false,
+            Depth::Recursive,
+            "2".into(),
+            vec![],
+            None
+        ))
+    );
 }
 
 #[test]

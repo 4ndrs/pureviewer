@@ -8,6 +8,18 @@ use std::{
 pub enum Depth {
     Shallow,
     Recursive,
+    Limited(u32),
+}
+
+impl Depth {
+    /// Each supplied root is at level zero. Its entries are one step deeper.
+    pub fn lists_directory(self, level: usize) -> bool {
+        match self {
+            Self::Shallow => level == 0,
+            Self::Recursive => true,
+            Self::Limited(limit) => level < limit as usize,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -101,10 +113,26 @@ pub fn visit_directory_images(
     depth: Depth,
     cancelled: &AtomicBool,
     is_candidate: impl Fn(&Path) -> bool,
+    visit: impl FnMut(PathBuf),
+) -> io::Result<()> {
+    walk(root, depth, cancelled, is_candidate, visit, |path| {
+        fs::read_dir(path)
+    })
+}
+
+fn walk(
+    root: &Path,
+    depth: Depth,
+    cancelled: &AtomicBool,
+    is_candidate: impl Fn(&Path) -> bool,
     mut visit: impl FnMut(PathBuf),
+    mut read_dir: impl FnMut(&Path) -> io::Result<fs::ReadDir>,
 ) -> io::Result<()> {
     check_cancelled(cancelled)?;
-    let mut directories = vec![fs::read_dir(root)?];
+    if !depth.lists_directory(0) {
+        return Ok(());
+    }
+    let mut directories = vec![read_dir(root)?];
     while let Some(entries) = directories.last_mut() {
         check_cancelled(cancelled)?;
         let entry = match entries.next() {
@@ -123,9 +151,9 @@ pub fn visit_directory_images(
         let kind = entry.file_type().ok();
         if kind.is_some_and(|kind| kind.is_dir()) {
             // The directory may have been replaced by a symlink since enumeration.
-            if depth == Depth::Recursive
+            if depth.lists_directory(directories.len())
                 && fs::symlink_metadata(&path).is_ok_and(|metadata| metadata.is_dir())
-                && let Ok(children) = fs::read_dir(path)
+                && let Ok(children) = read_dir(&path)
             {
                 directories.push(children);
             }
@@ -152,6 +180,62 @@ mod tests {
         fs::read_dir(root)
             .unwrap()
             .map(|entry| entry.unwrap().path())
+    }
+
+    #[test]
+    fn max_depth_skips_directory_opens_even_when_the_next_listing_would_stall() {
+        use std::{sync::mpsc, time::Duration};
+        let root = tempfile::tempdir().unwrap();
+        let root = root.path();
+        let album = root.join("album");
+        let day = album.join("day");
+        fs::create_dir_all(&day).unwrap();
+        for folder in [root, &album, &day] {
+            fs::write(folder.join("photo.png"), []).unwrap();
+        }
+        for limit in 0..=3 {
+            let (opened, events) = mpsc::channel();
+            let (release, stalled) = mpsc::channel();
+            std::thread::scope(|scope| {
+                let day = day.as_path();
+                let worker = scope.spawn(move || {
+                    let mut images = Vec::new();
+                    walk(
+                        root,
+                        Depth::Limited(limit),
+                        &AtomicBool::new(false),
+                        |_| true,
+                        |image| images.push(image),
+                        |path| {
+                            opened.send(path.to_owned()).unwrap();
+                            if path == day {
+                                stalled.recv_timeout(Duration::from_secs(5)).unwrap();
+                            }
+                            fs::read_dir(path)
+                        },
+                    )
+                    .unwrap();
+                    images.sort();
+                    images
+                });
+                let expected = &[root, &album, day][..limit as usize];
+                for path in expected {
+                    assert_eq!(events.recv_timeout(Duration::from_secs(3)).unwrap(), *path);
+                }
+                if limit == 3 {
+                    assert!(!worker.is_finished());
+                    release.send(()).unwrap();
+                }
+                assert_eq!(
+                    events.recv_timeout(Duration::from_secs(3)),
+                    Err(mpsc::RecvTimeoutError::Disconnected)
+                );
+                let mut images: Vec<_> =
+                    expected.iter().map(|path| path.join("photo.png")).collect();
+                images.sort();
+                assert_eq!(worker.join().unwrap(), images);
+            });
+        }
     }
 
     #[test]

@@ -124,6 +124,29 @@ empty window for each selection.
    discovery is pending. Late discovery results should leave the replacement
    image alone.
 
+## Recursive depth limits
+
+1. Prepare distinct images at `favorite.jpg`, `root/10.jpg`,
+   `root/album/2.jpg` and `root/album/day/1.jpg`. Run
+   `pview --max-depth 0 favorite.jpg root/`. Only the favorite opens in
+   image view. With just `root/`, expect the empty-directory explanation.
+2. Run `pview --max-depth 1 root/`. The gallery shows only `10.jpg`.
+   Repeat with `-rg --sort name --max-depth 2` and expect `2.jpg` before
+   `10.jpg`. Plain `-r` includes all three. Run
+   `pview --max-depth 1 root/ root/album/ root/` and navigate in image
+   view through `10.jpg`, `2.jpg`, then the second `10.jpg`.
+3. On a synthetic share with directory-list logging, delay listing
+   `day/`. Limits 0, 1 and 2 should list respectively no folders, only
+   `root/`, and both `root/` and `album/`. Metadata lookups can still
+   occur. At 3, confirm the delayed listing starts. Use
+   `pview -g --sort name --max-depth 3 favorite.jpg favorite.jpg root/`.
+   Select the second favorite during the delay. Release the listing and
+   check final order and highlight. Return to Original and confirm the
+   second favorite stays selected without a new listing.
+4. Repeat the delay and drop a different file, then repeat and close the
+   window. After releasing the listing, check for no further traversal
+   or late changes to the replacement image.
+
 ## Progressive stdin selections
 
 1. Run `{ printf '%s\n' '/path/to/first.png'; sleep 10; printf '%s\n' '/path/to/second.png'; } | pview -` with two distinct test files. The first appears during the pause. Zoom or pan before the second arrives and verify the view stays put. Press Right after the second arrives and verify the second image appears.
