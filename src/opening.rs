@@ -893,6 +893,33 @@ mod tests {
     }
 
     #[test]
+    fn repeated_root_arrivals_stay_grouped_across_removal_and_reinsertion() {
+        let root = PathBuf::from("photos");
+        let roots: Roots =
+            Arc::new([(0, root.clone()), (1, root.clone()), (2, root.clone())].into());
+        let mut current =
+            Session::from_empty(root.join("first.png"), Sort::Original, roots).unwrap();
+        current.select(1);
+        let selected = current.current_occurrence();
+        for n in 0..1024 {
+            current.arrive_all(&root.join(format!("{n}.png")));
+        }
+        let removed = root.join("10.png");
+        while current.remove(&removed).is_some() {}
+        current.arrive_all(&removed);
+        assert_eq!(current.current_occurrence(), selected);
+        assert_eq!(current.len(), 3075);
+        for start in [0, 1025, 2050] {
+            assert_eq!(current.image(start), root.join("first.png"));
+            assert_eq!(current.image(start + 11), root.join("11.png"));
+            assert_eq!(current.image(start + 1024), removed);
+            for index in start..start + 1025 {
+                assert_eq!(current.position_of(current.occurrence(index)), Some(index));
+            }
+        }
+    }
+
+    #[test]
     fn refresh_routes_changes_to_repeated_overlapping_roots_and_keeps_fixed_files() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();

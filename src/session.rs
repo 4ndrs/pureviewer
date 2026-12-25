@@ -726,7 +726,10 @@ impl Session {
             let source = images.len();
             self.live.as_mut().unwrap().add(segment, path, source);
             if !self.segments.is_empty() {
-                self.segments.push(self.original.insert(segment, source));
+                self.segments.push(
+                    self.original
+                        .insert_arrival(segment, source, segments.len()),
+                );
             }
             if self.pending.is_none() {
                 self.order.append_shuffled(source);

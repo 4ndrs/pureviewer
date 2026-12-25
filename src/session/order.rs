@@ -176,6 +176,9 @@ struct Run {
     start: usize,
     first: usize,
     len: usize,
+    // Repeated roots append one source per argument for each arriving file.
+    // Within each group, adjacent entries are that many source slots apart.
+    stride: usize,
 }
 
 #[derive(Default)]
@@ -187,6 +190,15 @@ pub(super) struct Original {
 
 impl Original {
     pub fn insert(&mut self, segment: usize, source: usize) -> (usize, usize) {
+        self.insert_arrival(segment, source, 1)
+    }
+
+    pub fn insert_arrival(
+        &mut self,
+        segment: usize,
+        source: usize,
+        stride: usize,
+    ) -> (usize, usize) {
         let sequence = self.next;
         self.next += 1;
         let at = self.runs.partition_point(|run| run.segment <= segment);
@@ -206,8 +218,9 @@ impl Original {
         if at > 0
             && let Some(last) = self.runs.get_mut(at - 1)
             && last.segment == segment
-            && last.first + last.len == source
-            && last.sequence + last.len == sequence
+            && last.stride == stride
+            && last.first + last.len * stride == source
+            && last.sequence + last.len * stride == sequence
         {
             last.len += 1;
         } else {
@@ -219,6 +232,7 @@ impl Original {
                     start,
                     first: source,
                     len: 1,
+                    stride,
                 },
             );
         }
@@ -249,8 +263,8 @@ impl Original {
                 at,
                 Run {
                     start: raw,
-                    first: source + 1,
-                    sequence: key.1 + 1,
+                    first: source + run.stride,
+                    sequence: key.1 + run.stride,
                     len: run.len - left - 1,
                     ..run
                 },
@@ -265,7 +279,7 @@ impl Original {
     fn source(&self, raw: usize) -> usize {
         let end = self.runs.partition_point(|run| run.start <= raw);
         let run = &self.runs[end - 1];
-        run.first + (raw - run.start)
+        run.first + (raw - run.start) * run.stride
     }
 
     fn position(&self, key: (usize, usize)) -> usize {
@@ -273,7 +287,7 @@ impl Original {
             .runs
             .partition_point(|run| (run.segment, run.sequence) <= key);
         let run = &self.runs[end - 1];
-        run.start + (key.1 - run.sequence)
+        run.start + (key.1 - run.sequence) / run.stride
     }
 }
 
