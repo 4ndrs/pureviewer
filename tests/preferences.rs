@@ -315,3 +315,21 @@ fn image_windows_default_to_gallery_size_until_fit_is_saved() {
     assert!(reopened.settings().fit_window_to_image);
     assert_eq!(reopened.gallery_window_size, Some([812, 614]));
 }
+
+#[test]
+fn conflicting_tab_dot_choices_keep_the_first_saved_choice() {
+    use pureviewer::preferences::TabDots;
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let original = store.read().unwrap().settings();
+    assert_eq!(original.tab_dots, TabDots::GalleryAndEmpty);
+    let mut first = original;
+    first.tab_dots = TabDots::Always;
+    store.save_settings(original, first).unwrap();
+    let mut second = original;
+    second.tab_dots = TabDots::AutoHide;
+    assert!(store.save_settings(original, second).is_err());
+    assert_eq!(store.read().unwrap().tab_dots, TabDots::Always);
+    store.save_settings(first, second).unwrap();
+    assert_eq!(store.read().unwrap().tab_dots, TabDots::AutoHide);
+}

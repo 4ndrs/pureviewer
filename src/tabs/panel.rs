@@ -48,7 +48,10 @@ impl Layout {
 
     fn pinned(window: Rect, count: usize) -> Self {
         let padding = (window.height() - 36.).clamp(0., 14.);
+        // Reserve equal headroom for status and path text, even when hidden.
+        // Keep one tab and the add button in shorter windows.
         let usable = (window.height() - padding).max(2.);
+        let usable = (usable - 144.).max(usable.min(88.));
         let pitch = (usable * 0.5).min(44.);
         let rows = count.min((usable / pitch) as usize - 1);
         let size = vec2(
@@ -90,15 +93,15 @@ impl Panel {
 
     pub(super) fn show(&mut self, ctx: &Context, viewer: &Viewer) -> Option<Command> {
         let count = viewer.tabs.inactive.len() + 1;
-        let pinned = viewer.always_show_tab_dots;
+        let pinned = viewer.dots_pinned();
         let window = ctx.content_rect();
         let mut layout = if pinned {
-            Layout::pinned(viewer.tabs.pinned_window.unwrap_or(window), count)
+            Layout::pinned(window, count)
         } else {
             Layout::new(window, count)
         };
         let rows = layout.rows;
-        let previous = self.previous_bounds.take().or(self.resting.take());
+        let previous = self.previous_bounds.take().or(self.resting);
         let editing = self.editor.is_some();
         let progress = if editing {
             Some(1.)
@@ -299,7 +302,7 @@ impl Panel {
             self.focus = None;
         }
         if !down
-            && (!editing_text || viewer.always_show_tab_dots)
+            && (!editing_text || viewer.dots_pinned())
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F6))
         {
             ctx.memory_mut(|m| {
@@ -312,7 +315,7 @@ impl Panel {
             self.entered.get_or_insert(now);
         }
         let edge = pos.is_some_and(|p| {
-            if viewer.always_show_tab_dots {
+            if viewer.dots_pinned() {
                 // The expanded viewport can cover search even when no strip fits.
                 previous.is_some_and(|rect| rect.contains(p))
             } else {
@@ -337,9 +340,7 @@ impl Panel {
             };
             return None;
         }
-        if viewer.always_show_tab_dots
-            && self.entered.is_none()
-            && ctx.input(|i| i.pointer.any_pressed())
+        if viewer.dots_pinned() && self.entered.is_none() && ctx.input(|i| i.pointer.any_pressed())
         {
             // The press landed on the resting strip. Other presses returned above.
             self.entered = Some(now);
@@ -361,10 +362,13 @@ impl Panel {
             ctx.request_repaint();
             return None;
         }
-        let pinned = viewer.always_show_tab_dots;
+        let pinned = viewer.dots_pinned();
         let nearby = pos.is_some_and(|p| {
             if pinned {
-                return bounds.expand(12.).contains(p);
+                // Keep a displaced fallback marker hot until the pointer
+                // leaves it, even if it is outside the expanded list.
+                return bounds.expand(12.).contains(p)
+                    || self.resting.is_some_and(|strip| strip.contains(p));
             }
             p.x <= bounds.left() + 42.
                 || bounds.expand(16.).contains(p)
@@ -416,88 +420,99 @@ impl Panel {
 // Paint the resting strip after measuring the current overlays. On hover
 // the interactive area takes over with exactly the same row positions.
 impl Viewer {
+    fn dots_pinned(&self) -> bool {
+        use pureviewer::preferences::TabDots;
+        match self.tab_dots {
+            TabDots::GalleryAndEmpty => self.gallery.visible || self.empty_prompt(),
+            TabDots::Always => true,
+            TabDots::AutoHide => false,
+        }
+    }
+
     pub(crate) fn paint_tab_dots(&mut self, ctx: &Context) {
-        if !self.always_show_tab_dots {
-            self.tabs.pinned_window = None;
+        if self.tabs.panel.previous_bounds.is_some() {
             return;
         }
-        let mut window = ctx.content_rect();
-        let column = window
+        self.tabs.panel.resting = None;
+        if !self.dots_pinned() {
+            return;
+        }
+        let tabs = &mut self.tabs;
+        let window = ctx.content_rect();
+        let layout = Layout::pinned(window, tabs.inactive.len() + 1);
+        let mut column = window
             .with_min_x(window.left() + 10.)
             .with_max_x(window.left() + 38.);
-        window.min.y = window.top().max(self.gallery.overlay_bottom(column));
+        column.min.y = window.top().max(self.gallery.overlay_bottom(column));
         if let Some(top) = self.file_info_hud.top {
-            window.max.y = window.bottom().min(top);
+            column.max.y = window.bottom().min(top);
         }
         if let Some(prompt) = &self.picker.prompt_bounds {
-            window.max.y = if prompt.controls.intersects(column) {
+            column.max.y = if prompt.controls.intersects(column) {
                 prompt.controls.top()
             } else {
                 prompt.bottom
             };
         }
-        let tabs = &mut self.tabs;
-        let available = (window.height() >= 36.).then_some(window);
-        let changed = tabs.pinned_window != available;
-        tabs.pinned_window = available;
-        if tabs.panel.previous_bounds.is_some() {
-            if changed {
-                ctx.request_repaint();
-            }
+        if column.height() < 16. {
             return;
         }
-        if window.height() < 16. {
-            return;
-        }
-        let layout = Layout::pinned(window, tabs.inactive.len() + 1);
         let first = tabs
             .panel
             .first
             .min(layout.count - layout.rows)
             .clamp((tabs.active + 1).saturating_sub(layout.rows), tabs.active);
         tabs.panel.first = first;
-        let strip = layout.bounds.with_max_x(layout.bounds.left() + 28.);
+        let mut strip = column.intersect(layout.bounds);
+        let active = layout.marker(tabs.active - first);
+        let single = strip.height() < 36. || !strip.shrink(7.).contains(active);
+        if single {
+            // If controls cover the active slot, keep one accessible marker
+            // as close to its normal position as the remaining space permits.
+            let height = column.height().min(32.);
+            let center = if column.height() <= height {
+                column.center()
+            } else {
+                column.shrink2(vec2(0., height * 0.5)).clamp(active)
+            };
+            strip = Rect::from_center_size(center, vec2(28., height));
+        }
         tabs.panel.resting = Some(strip);
-        tab_area()
-            .order(egui::Order::Middle)
-            .fixed_pos(strip.min)
-            .movable(false)
-            .fade_in(false)
-            .constrain(false)
-            .show(ctx, |ui| {
-                if ui.is_sizing_pass() {
-                    ctx.request_discard("measure pinned tabs");
-                }
-                ui.set_min_size(strip.size());
-                backdrop(ui.painter(), strip, true);
-                if available.is_none() {
-                    // There is room only for the active dot. On reveal the
-                    // full list can use the viewport above the other controls.
-                    dot(ui.painter(), strip.center(), tabs.color(tabs.active), true);
-                    return;
-                }
-                for (slot, index) in (first..first + layout.rows)
-                    .chain([layout.count])
-                    .enumerate()
-                {
-                    ui.interact(
-                        layout.row(slot).intersect(strip),
-                        ui.scope_id().with(index),
-                        egui::Sense::CLICK,
-                    );
-                    let center = layout.marker(slot);
-                    if index == layout.count {
-                        plus(ui.painter(), center);
-                    } else {
-                        dot(
-                            ui.painter(),
-                            center,
-                            tabs.color(index),
-                            index == tabs.active,
-                        );
-                    }
-                }
-            });
+        // Resting rows have fixed bounds. Register them immediately without
+        // replaying an entire gallery frame for an Area sizing pass.
+        let layer = tab_area().order(egui::Order::Middle).layer();
+        let ui = egui::Ui::new(
+            ctx.clone(),
+            layer.id,
+            egui::UiBuilder::new().layer_id(layer).max_rect(strip),
+        );
+        let painter = ui.painter();
+        backdrop(painter, strip, true);
+        if single {
+            // There is room only for the active dot. On reveal the
+            // full list can use the viewport above the other controls.
+            dot(painter, strip.center(), tabs.color(tabs.active), true);
+            return;
+        }
+        for (slot, index) in (first..first + layout.rows)
+            .chain([layout.count])
+            .enumerate()
+        {
+            if !strip.shrink(7.).contains(layout.marker(slot)) {
+                continue;
+            }
+            ui.interact(
+                layout.row(slot).intersect(strip),
+                ui.scope_id().with(index),
+                egui::Sense::CLICK,
+            );
+            let center = layout.marker(slot);
+            if index == layout.count {
+                plus(painter, center);
+            } else {
+                dot(painter, center, tabs.color(index), index == tabs.active);
+            }
+        }
     }
 }
 

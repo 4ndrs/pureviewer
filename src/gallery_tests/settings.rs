@@ -760,7 +760,8 @@ fn window_settings_are_staged_until_saved() {
             "Window",
             "Gallery size",
             "Fit window to image",
-            "Always show tab dots",
+            "Gallery and empty tabs",
+            "Always",
         ] {
             let pos = label(&out, item).center();
             out = draw(vec![Event::PointerMoved(pos)]);
@@ -768,10 +769,16 @@ fn window_settings_are_staged_until_saved() {
             draw(vec![]);
             out = draw(vec![]);
         }
-        assert!(!store.read().unwrap().always_show_tab_dots);
+        assert_eq!(
+            store.read().unwrap().tab_dots,
+            pureviewer::preferences::TabDots::GalleryAndEmpty
+        );
         assert!(!store.read().unwrap().fit_window_to_image);
         draw(click(label(&out, action).center()));
-        assert_eq!(store.read().unwrap().always_show_tab_dots, action == "Save");
+        assert_eq!(
+            store.read().unwrap().tab_dots == pureviewer::preferences::TabDots::Always,
+            action == "Save"
+        );
         assert_eq!(store.read().unwrap().fit_window_to_image, action == "Save");
         draw(vec![]);
     }

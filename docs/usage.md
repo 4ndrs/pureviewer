@@ -204,15 +204,15 @@ active tab. Rings mark the others. Click a dot or name to switch, or
 tabs. The count includes images outside the current search. Narrow windows
 may hide counts and shorten names.
 
-By default the list disappears when you move away. To keep the colored
-dots visible, enable **Settings → Window → Always show tab dots** and
-choose **Save**. Hover over the narrow strip to expand it in place.
-Click a dot to switch or **+** to add a tab. With this setting on,
-the list uses smaller previews. In a short window the strip shows
-a subset of tabs that includes the active tab.
-Controls and File Info take priority if there is no room for even one dot.
-With this setting on, F6 opens the list even when the dots do not fit
-or the gallery search field has focus.
+By default a narrow strip of dots stays visible in the gallery and in
+empty tabs. Hover over the strip to expand it in place. Click a dot to
+switch or **+** to add a tab. In image view, move to the left edge to
+show the list. Move away to hide it again.
+
+The strip stays centered when File Info changes. Short windows show a
+subset of tabs. If controls cover the active dot, only that dot appears
+in the remaining space. Press F6 if there is no room for a dot.
+When the strip is enabled, F6 also works from gallery search.
 
 Each row can show up to three small previews from thumbnails the gallery
 has already loaded. Click a preview to switch tabs. Empty spaces are
@@ -679,8 +679,10 @@ for Settings, enlarge it to continue editing or press Escape to cancel.
 - **Folders** sets the [sort order](#sort-a-collection) for the next single
   folder. Your current collection keeps its order. An explicit `--sort`
   still takes priority.
-- **Window → Always show tab dots** keeps [collection tabs](#collection-tabs)
-  visible as dots along the left edge. It defaults to off.
+- **Window → Tab dots** controls the [collection tab strip](#collection-tabs).
+  **Gallery and empty tabs** is the default. Choose **Always** to keep
+  the strip in image view too, or **Auto-hide** to hide it in all views
+  until you approach the left edge. The pinned strip uses smaller previews.
 - **Window → Open images at** applies to new windows after **Save**.
   **Gallery size** opens immediately at the same size as a new gallery.
   **Fit window to image** uses the first image’s dimensions, subject to
@@ -709,8 +711,10 @@ Create the parent directory if needed.
 memory_budget_mib = 512
 prefetch_backward = 0
 prefetch_forward = 0
-always_show_tab_dots = false
+tab_dots = "gallery-and-empty"
 ```
+
+The other `tab_dots` choices are `"always"` and `"auto-hide"`.
 
 Set the memory budget to a positive integer in MiB. The default is
 512 MiB. The prefetch counts are independently configurable nonnegative

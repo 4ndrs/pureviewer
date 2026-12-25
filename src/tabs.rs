@@ -61,7 +61,6 @@ struct Tab {
 #[derive(Default)]
 pub struct Tabs {
     panel: panel::Panel,
-    pinned_window: Option<egui::Rect>,
     appearance: Appearance,
     inactive: Vec<Tab>,
     active: usize,

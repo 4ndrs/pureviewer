@@ -437,14 +437,7 @@ impl ViewerConfig {
     fn viewer(&self, ctx: &egui::Context, viewport: egui::ViewportId) -> Viewer {
         ctx.plugin_or_default::<fonts::Fallback>();
         let mut prefetch = self.prefetch;
-        let (
-            show_file_info,
-            always_show_tab_dots,
-            background,
-            custom,
-            gallery_size,
-            directory_sort,
-        ) = self
+        let (show_file_info, tab_dots, background, custom, gallery_size, directory_sort) = self
             .store
             .as_ref()
             .and_then(|store| store.read().ok())
@@ -452,7 +445,7 @@ impl ViewerConfig {
                 prefetch = [p.prefetch_backward, p.prefetch_forward];
                 (
                     p.show_file_info,
-                    p.always_show_tab_dots,
+                    p.tab_dots,
                     p.background,
                     p.background_color,
                     p.gallery_window_size,
@@ -488,7 +481,7 @@ impl ViewerConfig {
                 pureviewer::preferences::Store::try_set_directory_sort,
             ),
             show_file_info,
-            always_show_tab_dots,
+            tab_dots,
             file_info_hud: Default::default(),
             picker: Default::default(),
             recent: recent::Recent::new(ctx, viewport, self.budget.clone(), self.store.clone()),
@@ -529,7 +522,7 @@ struct Viewer {
     sort_workers: session::SortWorkers,
     directory_sort: preference_writer::PreferenceWriter<Sort>,
     show_file_info: bool,
-    always_show_tab_dots: bool,
+    tab_dots: pureviewer::preferences::TabDots,
     file_info_hud: file_info::Hud,
     picker: empty::Picker,
     recent: recent::Recent,
@@ -591,14 +584,20 @@ impl Viewer {
         dimensions
     }
 
+    fn empty_prompt(&self) -> bool {
+        matches!(self.session, Ok(None))
+            && self.opening.started_at().is_none()
+            && self.stdin.is_none()
+    }
+
     fn apply_settings(
         &mut self,
         ctx: &egui::Context,
         prefs: pureviewer::preferences::Settings,
         pending: settings::Pending,
     ) {
-        if self.always_show_tab_dots != prefs.always_show_tab_dots {
-            self.always_show_tab_dots = prefs.always_show_tab_dots;
+        if self.tab_dots != prefs.tab_dots {
+            self.tab_dots = prefs.tab_dots;
             ctx.request_repaint();
         }
         self.prefetch = [prefs.backward, prefs.forward];
@@ -772,9 +771,7 @@ impl Viewer {
             self.replace_collection(ctx, paths);
         }
 
-        let empty = matches!(self.session, Ok(None))
-            && self.opening.started_at().is_none()
-            && self.stdin.is_none();
+        let empty = self.empty_prompt();
         self.recent.update(ctx, empty);
         let previous_prefetch = self.prefetch;
         let pending = self.sync_preferences(ctx);

@@ -9,9 +9,29 @@ pub const THUMBNAIL_SIZES: [u32; 6] = [128, 192, 256, 320, 384, 512];
 pub const THUMBNAIL_SPACINGS: [(u32, &str); 3] =
     [(4, "Compact"), (8, "Comfortable"), (16, "Spacious")];
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TabDots {
+    #[default]
+    GalleryAndEmpty,
+    Always,
+    AutoHide,
+}
+
+impl TabDots {
+    pub const ALL: [Self; 3] = [Self::GalleryAndEmpty, Self::Always, Self::AutoHide];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::GalleryAndEmpty => "gallery-and-empty",
+            Self::Always => "always",
+            Self::AutoHide => "auto-hide",
+        }
+    }
+}
+
 pub struct Preferences {
     pub fit_window_to_image: bool,
-    pub always_show_tab_dots: bool,
+    pub tab_dots: TabDots,
     pub directory_sort: Sort,
     pub show_file_info: bool,
     pub background: Background,
@@ -34,7 +54,7 @@ pub struct Settings {
     pub thumbnail_size: u32,
     pub thumbnail_spacing: u32,
     pub fit_window_to_image: bool,
-    pub always_show_tab_dots: bool,
+    pub tab_dots: TabDots,
     pub directory_sort: Sort,
 }
 
@@ -47,7 +67,7 @@ impl Preferences {
             thumbnail_size: self.thumbnail_size,
             thumbnail_spacing: self.thumbnail_spacing,
             fit_window_to_image: self.fit_window_to_image,
-            always_show_tab_dots: self.always_show_tab_dots,
+            tab_dots: self.tab_dots,
             directory_sort: self.directory_sort,
         }
     }
@@ -132,14 +152,15 @@ impl Store {
                 .as_bool()
                 .ok_or_else(|| io::Error::other("expected boolean fit_window_to_image"))?,
         };
-        let always_show_tab_dots = match doc.get("always_show_tab_dots") {
-            None => false,
-            Some(item) => item
-                .as_bool()
-                .ok_or_else(|| io::Error::other("expected boolean always_show_tab_dots"))?,
+        let tab_dots = match doc.get("tab_dots") {
+            None => TabDots::default(),
+            Some(item) => TabDots::ALL
+                .into_iter()
+                .find(|mode| Some(mode.name()) == item.as_str())
+                .ok_or_else(|| io::Error::other("invalid tab_dots"))?,
         };
         Ok(Preferences {
-            always_show_tab_dots,
+            tab_dots,
             fit_window_to_image,
             directory_sort,
             show_file_info,
@@ -182,7 +203,8 @@ impl Store {
         fn conflicts<T: Eq>(before: T, now: T, edit: T) -> bool {
             before != edit && before != now && now != edit
         }
-        if conflicts(original.forward, current.forward, draft.forward)
+        if conflicts(original.tab_dots, current.tab_dots, draft.tab_dots)
+            || conflicts(original.forward, current.forward, draft.forward)
             || conflicts(original.backward, current.backward, draft.backward)
             || conflicts(original.budget_mib, current.budget_mib, draft.budget_mib)
             || conflicts(
@@ -229,8 +251,8 @@ impl Store {
         if draft.fit_window_to_image != original.fit_window_to_image {
             replace("fit_window_to_image", draft.fit_window_to_image.into());
         }
-        if draft.always_show_tab_dots != original.always_show_tab_dots {
-            replace("always_show_tab_dots", draft.always_show_tab_dots.into());
+        if draft.tab_dots != original.tab_dots {
+            replace("tab_dots", draft.tab_dots.name().into());
         }
         if draft.directory_sort != original.directory_sort {
             replace("directory_sort", draft.directory_sort.name().into());

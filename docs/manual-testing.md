@@ -111,8 +111,9 @@ Wayland. Check both a floating window and a tiled window where available.
    the last one. Try lowercase `q` with several tabs and confirm it closes
    that window. On macOS check Finder opens a separate window and
    Command+Q quits all windows. Relaunch and check tabs are gone.
-6. Approach the left edge from a corner in the gallery, image view and
-   empty window. Move diagonally into the list. Check the slide and fade,
+6. Check the default strip appears in the gallery and empty tabs and
+   hides in image view. Choose **Settings → Window → Tab dots → Auto-hide**
+   and save. Approach the left edge from a corner in all three views. Move diagonally into the list. Check the slide and fade,
    colored rings, filled active dot, names and image counts. No thumbnail
    should move. Leave the list and check it disappears completely. Repeat
    with Reduce Motion on macOS and check the transition is immediate.
@@ -141,11 +142,12 @@ Wayland. Check both a floating window and a tiled window where available.
     additional file activity on hover. Missing crops are expected.
     Change a pictured file and check that its old crop disappears after
     the viewer processes the change.
-11. In **Settings → Window**, enable **Always show tab dots** and cancel.
-    Check that the list still hides completely. Repeat with **Save**.
-    Check the dots appear here, in another window when focused and after
-    relaunch. Disable the option and verify the same windows hide the dots.
-12. With dots enabled, repeat steps 6–10. Hover over the dots to reveal
+11. In **Settings → Window → Tab dots**, choose **Always** and cancel.
+    Check the list still hides completely. Repeat with **Save**.
+    Check the dots appear in all views here, in another window when
+    focused and after relaunch. Restore **Gallery and empty tabs** and
+    check image view returns to auto-hide. Choose **Always** again.
+12. With dots enabled, repeat steps 7–10. Hover over the dots to reveal
     names and smaller, rounded previews. Check the strip expands in place
     and that the dots and **+** stay aligned with their click targets.
     Move away, then return midway through collapse. Check the filled
@@ -153,7 +155,8 @@ Wayland. Check both a floating window and a tiled window where available.
     light and dark images. Confirm the image and gallery keep their size
     and position. Pan and drag across the dots, then open Settings and the
     context menu. The list should stay collapsed throughout. With many
-    tabs, enable File Info and check the dots leave room for the gallery
+    tabs, toggle File Info. Check the dots and **+** stay centered both
+    at rest and when expanded. Check the strip leaves room for the gallery
     count, folder status and image path, including wrapped paths. Turn
     File Info off and open and dismiss search in a narrow gallery. Check
     the dots clear the moving search bar. Shrink the window until only the
