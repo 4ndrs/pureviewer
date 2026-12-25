@@ -409,17 +409,34 @@ process image budget and have their own discovery, loader, navigation
 and view state. Worker completions request a repaint of the originating
 window.
 
-Closing the first viewer releases its session. If other windows remain,
+Closing the first viewer releases all its tabs. If other windows remain,
 the root viewport stays hidden to keep the event loop running until
 the final window closes.
+
+### Collection tabs
+
+Each window draws one [active tab](usage.md#collection-tabs). Switching
+keeps the session and its gallery position in memory. The window cancels
+outstanding image and thumbnail requests, stops playback and releases
+textures after painting. Inactive tabs retain path indexes and search
+results outside the pixel budget. Large collections increase memory use
+even when their images are no longer displayed.
+
+The window continues draining an incoming pipe and any running discovery.
+Each tab receives only its own results. Inactive folders release native
+watches and unfinished refreshes. After 120 ms on a restored folder, the
+viewer uses the [existing refresh path](#folder-notifications) to compare
+the retained index and restore notifications. Explicit Refresh skips the
+delay. Live sort feeds release their workers on switching and rebuild
+from the saved order and available dates on return.
 
 ### Selection discovery
 
 Finder requests, CLI paths and drops resolve
-off the UI thread, with up to two discovery workers and one pending request
-per window.
+off the UI thread, with up to two discovery workers per window and one
+pending request per tab.
 A replacement can start while one older scan waits on the filesystem. If
-both workers are busy, the pending slot holds the newest request. A
+both workers are busy, each tab holds its newest request until active. A
 superseded scan stops at its next filesystem boundary and its result is
 discarded. Calls already blocked in the operating system may still delay a
 queued selection until a worker frees up.

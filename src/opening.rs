@@ -33,6 +33,36 @@ enum Message {
     Done(Result<Option<Box<Session>>, LoadError>),
 }
 
+struct Slot {
+    active: Arc<AtomicUsize>,
+    repaint: crate::window::Repaint,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, Ordering::Relaxed);
+        self.repaint.request();
+    }
+}
+
+impl Slot {
+    fn acquire(
+        active: &Arc<AtomicUsize>,
+        limit: usize,
+        repaint: crate::window::Repaint,
+    ) -> Option<Self> {
+        active
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                (count < limit).then_some(count + 1)
+            })
+            .ok()?;
+        Some(Self {
+            active: active.clone(),
+            repaint,
+        })
+    }
+}
+
 struct Discovery {
     first: PathBuf,
     cancelled: Arc<AtomicBool>,
@@ -140,6 +170,7 @@ pub struct Opening {
     refresh_failed: bool,
     store: Option<pureviewer::preferences::Store>,
     active: Vec<Discovery>,
+    discovery_slots: Arc<AtomicUsize>,
     arrivals: Option<Arrivals>,
     watch_workers: WatchWorkers,
     latest: Option<OpenPaths>,
@@ -165,6 +196,7 @@ impl Opening {
         Self {
             watch_workers: self.watch_workers.clone(),
             refresh_slots: self.refresh_slots.clone(),
+            discovery_slots: self.discovery_slots.clone(),
             ..Self::new(self.store.clone())
         }
     }
@@ -191,6 +223,10 @@ impl Opening {
         if self.arrivals.is_some() || self.started_at.is_some() {
             self.resume_at = Some(ctx.input(|i| i.time) + 0.12);
         }
+    }
+
+    pub fn settling(&self) -> bool {
+        self.resume_at.is_some() && self.started_at.is_none()
     }
 
     pub fn can_refresh(&self) -> bool {
@@ -310,9 +346,12 @@ impl Opening {
     }
 
     fn start_latest(&mut self, repaint: crate::window::Repaint) {
-        if self.active.len() == MAX_DISCOVERIES {
+        // A tab can close while its thread is in a blocked filesystem call.
+        // Count the worker until it returns, independent of its receiver.
+        let Some(slot) = Slot::acquire(&self.discovery_slots, MAX_DISCOVERIES, repaint.clone())
+        else {
             return;
-        }
+        };
         let Some(paths) = self.latest.take() else {
             return;
         };
@@ -328,6 +367,7 @@ impl Opening {
         let mut resume_after_folder = self.resume_after_folder.take();
         let buffered_images = self.buffered_images.clone();
         std::thread::spawn(move || {
+            let _slot = slot;
             let send = |message| {
                 if sender.send(message).is_ok() {
                     repaint.request();

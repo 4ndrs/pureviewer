@@ -1201,7 +1201,9 @@ impl Viewer {
             // Earlier folders can grow above the current viewport.
             self.gallery.order_extended(session, false);
         }
-        if let Some(update) = session.poll_order(ctx, receiving, &self.sort_workers, hold_order) {
+        if !self.opening.settling()
+            && let Some(update) = session.poll_order(ctx, receiving, &self.sort_workers, hold_order)
+        {
             match update {
                 session::SortUpdate::Changed => self.gallery.order_changed(session),
                 session::SortUpdate::Extended => self.gallery.order_extended(session, true),

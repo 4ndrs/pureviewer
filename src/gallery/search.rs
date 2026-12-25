@@ -18,6 +18,19 @@ fn field_id() -> egui::Id {
     egui::Id::unique("gallery filter")
 }
 
+// egui keeps selection and undo history under the widget id, separately
+// from the text. Move both with the tab and release them on replacement.
+pub(super) fn switch_editor(
+    ctx: &egui::Context,
+    next: Option<egui::text_edit::TextEditState>,
+) -> Option<egui::text_edit::TextEditState> {
+    let saved = ctx.data_mut(|data| data.remove_temp::<egui::text_edit::TextEditState>(field_id()));
+    if let Some(editor) = next {
+        editor.store(ctx, field_id());
+    }
+    saved
+}
+
 pub(super) struct Bar {
     started_at: f64,
     bounds: Rect,
@@ -270,6 +283,7 @@ impl Gallery {
     }
 
     pub fn reset_search(&mut self, ctx: &egui::Context) {
+        switch_editor(ctx, None);
         self.closing_search = None;
         if self.search.take().is_some() {
             ctx.memory_mut(|m| m.surrender_focus(field_id()));

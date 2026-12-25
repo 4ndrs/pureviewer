@@ -302,16 +302,7 @@ impl Menu {
             (Entry::Open(Submenu::Sort), "Sort by", "▶", false),
             (Entry::Open(Submenu::Options), "Options", "▶", false),
             (Entry::Run(Action::About), "About PureViewer", "", true),
-            (
-                Entry::Run(Action::Close),
-                "Close",
-                if cfg!(target_os = "macos") {
-                    "Q / ⌘W"
-                } else {
-                    "Q"
-                },
-                true,
-            ),
+            (Entry::Run(Action::Close), "Close", "Q", true),
         ];
         let items = match mode {
             Mode::Animated(..) => &items[..],
@@ -871,7 +862,8 @@ mod tests {
             assert_eq!(hints.iter().filter(|s| s.contains('▶')).count(), 4);
             if cfg!(target_os = "macos") {
                 assert!(hints.iter().any(|s| s.contains("⌘,")));
-                assert!(hints.iter().any(|s| s.contains("Q / ⌘W")));
+                assert!(!hints.iter().any(|s| s.contains("⌘W")));
+                assert!(hints.iter().any(|s| s.contains('Q')));
             } else {
                 assert!(hints.iter().any(|s| s.contains("Ctrl+,")));
                 assert!(hints.iter().any(|s| s.contains('Q')));
@@ -1012,7 +1004,7 @@ mod tests {
             .filter(|text| {
                 !matches!(
                     text.as_str(),
-                    "Shift+R" | "R" | "0" | "1" | "F" | "▶" | "Q" | "Q / ⌘W" | "⌘," | "Ctrl+,"
+                    "Shift+R" | "R" | "0" | "1" | "F" | "▶" | "Q" | "⌘," | "Ctrl+,"
                 )
             })
             .collect::<Vec<_>>();

@@ -132,6 +132,7 @@ impl Viewer {
         self.requested_size = true;
         if let Ok(Some(session)) = &mut self.session {
             session.view.cancel_pan();
+            session.suspend_sort();
         }
         self.opening.suspend();
         let current = Tab {

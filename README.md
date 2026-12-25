@@ -26,7 +26,8 @@ directory onto the window. A single directory opens in the
 [thumbnail gallery](docs/usage.md#thumbnail-gallery). Click a thumbnail or
 press Enter to open the highlighted image. In image view, press Right or
 Enter for the next image and Left for the previous one. Press `g` to toggle
-the gallery and `q` to quit.
+the gallery. Use [collection tabs](docs/usage.md#collection-tabs) to
+browse several collections in one window. Press `q` to close the window.
 
 PureViewer opens JPEG, PNG, GIF, WebP, BMP, TIFF and ICO files, plus
 HEIC/HEIF photos with an HEVC decoder. It plays

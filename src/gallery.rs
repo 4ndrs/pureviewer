@@ -99,6 +99,7 @@ struct CellPress {
 
 #[derive(Default)]
 pub struct Position {
+    editor: Option<egui::text_edit::TextEditState>,
     search: Option<search::Bar>,
     pub visible: bool,
     offset: f32,
@@ -383,6 +384,7 @@ impl Gallery {
 
     pub fn switch(&mut self, ctx: &egui::Context, next: Position) -> Position {
         let saved = Position {
+            editor: search::switch_editor(ctx, next.editor),
             search: self.search.take(),
             visible: self.visible,
             offset: self.offset,

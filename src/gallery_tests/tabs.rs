@@ -76,23 +76,35 @@ fn reverse_cycle_and_close_leave_the_window_until_the_last_tab() {
     assert!(closed(&shortcut(&ctx, &mut v, command(), Key::W)));
 }
 
+fn type_text(ctx: &egui::Context, v: &mut Viewer, text: &str) {
+    ctx.test_ui(
+        egui::RawInput {
+            events: vec![Event::Text(text.into())],
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+}
+
 #[test]
 fn editor_owns_tab_commands_and_the_filter_stays_with_its_gallery() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
     draw(&ctx, &mut v, &[Key::G]);
     draw(&ctx, &mut v, &[Key::Slash]);
-    ctx.test_ui(
-        egui::RawInput {
-            events: vec![Event::Text("one".into())],
-            ..Default::default()
-        },
-        |ui| v.draw(ui, None),
-    );
+    type_text(&ctx, &mut v, "one");
     assert!(ctx.text_edit_focused());
     shortcut(&ctx, &mut v, command(), Key::T);
     assert!(v.gallery.visible);
-    assert!(!closed(&shortcut(&ctx, &mut v, command(), Key::W)));
+    // egui gives Ctrl+W to the field to delete the previous word.
+    assert!(!closed(&shortcut(
+        &ctx,
+        &mut v,
+        Modifiers::CTRL | Modifiers::COMMAND,
+        Key::W
+    )));
+    assert_eq!(current(&v).matches().len(), 4);
+    type_text(&ctx, &mut v, "one");
     draw(&ctx, &mut v, &[Key::ArrowDown]);
     shortcut(&ctx, &mut v, command(), Key::T);
     assert!(!v.gallery.visible);
@@ -247,4 +259,124 @@ fn returning_to_a_snapshot_shows_retained_results_then_reconciles_at_the_origina
     draw(&ctx, &mut v, &[Key::F5]);
     wait_until(&ctx, &mut v, |v| !v.opening.refreshing());
     assert_eq!(current(&v).len(), 1);
+}
+
+fn drop_path(ctx: &egui::Context, v: &mut Viewer, path: &std::path::Path) {
+    ctx.test_ui(
+        egui::RawInput {
+            dropped_files: vec![session::dropped(path.into())],
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+}
+
+#[test]
+fn two_stalled_folder_walks_bound_new_drops_and_cannot_replace_the_active_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    std::fs::write(folder.join("from-folder.png"), []).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let mut releases = vec![];
+    for _ in 0..2 {
+        releases.push(v.opening.pause_after_folder());
+        drop_path(&ctx, &mut v, folder);
+        wait_until(&ctx, &mut v, |v| v.gallery.visible);
+        shortcut(&ctx, &mut v, command(), Key::T);
+    }
+    let file = folder.join("fixed.png");
+    drop_path(&ctx, &mut v, &file);
+    let until = Instant::now() + Duration::from_millis(100);
+    while Instant::now() < until {
+        draw(&ctx, &mut v, &[]);
+        assert!(
+            matches!(v.session, Ok(None)),
+            "a third walk acquired a worker"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    releases.pop().unwrap().send(()).unwrap();
+    wait_until(&ctx, &mut v, |v| v.opening.started_at().is_none());
+    assert_eq!(current(&v).current(), file);
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    shortcut(&ctx, &mut v, command(), Key::W);
+    releases.pop().unwrap().send(()).unwrap();
+    wait_until(&ctx, &mut v, |v| v.opening.started_at().is_none());
+    assert_eq!(current(&v).current(), folder.join("from-folder.png"));
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    assert_eq!(current(&v).current(), file);
+}
+
+#[test]
+fn inactive_live_orders_leave_room_to_sort_another_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    for n in 0..3 {
+        if n > 0 {
+            shortcut(&ctx, &mut v, command(), Key::T);
+        }
+        let folder = dir.path().join(n.to_string());
+        std::fs::create_dir(&folder).unwrap();
+        for name in ["10.png", "2.png"] {
+            std::fs::write(folder.join(name), []).unwrap();
+        }
+        v.replace_collection(
+            &ctx,
+            OpenPaths::new(folder.clone(), vec![], Depth::Shallow).sorted(Some(Sort::Name)),
+        );
+        wait_until(&ctx, &mut v, |v| {
+            v.opening.started_at().is_none() && !current(v).extending()
+        });
+        assert_eq!(current(&v).image(0), folder.join("2.png"));
+    }
+
+    std::fs::write(dir.path().join("0/1.png"), []).unwrap();
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    assert_eq!(current(&v).image(0), dir.path().join("0/2.png"));
+    wait_until(&ctx, &mut v, |v| current(v).len() == 3);
+    assert_eq!(current(&v).image(0), dir.path().join("0/1.png"));
+}
+
+#[test]
+fn editing_a_second_search_preserves_the_first_cursor_and_undo_history() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("two.png"), []).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    type_text(&ctx, &mut v, "ne");
+    draw(&ctx, &mut v, &[Key::Home]);
+    // Let egui record the stable edit as an undo point.
+    ctx.test_ui(
+        egui::RawInput {
+            time: Some(2.),
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    draw(&ctx, &mut v, &[Key::ArrowDown]);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    drop_path(&ctx, &mut v, dir.path());
+    wait_until(&ctx, &mut v, |v| v.opening.started_at().is_none());
+    draw(&ctx, &mut v, &[Key::Slash]);
+    type_text(&ctx, &mut v, "two");
+    draw(&ctx, &mut v, &[Key::ArrowDown]);
+
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    type_text(&ctx, &mut v, "o");
+    assert_eq!(
+        current(&v).matches().len(),
+        2,
+        "the cursor must still be before ne"
+    );
+    let undo = shortcut(&ctx, &mut v, command(), Key::Z);
+    assert!(
+        undo.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "ne"))
+    );
 }
