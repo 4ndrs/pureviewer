@@ -4,6 +4,16 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.12.0]
+
+- Select multiple files with **Open File** to browse just those images
+  in the active tab. With **Open Folder**, select multiple folders to
+  see their images in one gallery. If you include subfolders, the same
+  depth applies to each selected folder.
+- Zooming out on still images now reduces jagged edges and flicker in
+  fine patterns. The 1:1 view stays unchanged. If memory or graphics
+  support is limited, PureViewer falls back to linear filtering.
+
 ## [0.11.1]
 
 - On Wayland, opening PureViewer without a file now uses your saved
