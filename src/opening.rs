@@ -103,6 +103,7 @@ impl FolderStatus {
 }
 
 struct Arrivals {
+    interrupted: std::collections::HashSet<PathBuf>,
     dirty: std::collections::HashMap<PathBuf, Arc<crate::watch::recursive::Scope>>,
     manual: bool,
     hard_refresh: bool,
@@ -379,6 +380,7 @@ impl Opening {
                                 current.enable_roots(roots.clone());
                             }
                             self.arrivals = Some(Arrivals {
+                                interrupted: Default::default(),
                                 dirty: Default::default(),
                                 manual: false,
                                 hard_refresh: false,
@@ -480,6 +482,7 @@ impl Opening {
     ) -> mpsc::SyncSender<Change> {
         let (watch, send) = Watch::synthetic();
         self.arrivals = Some(Arrivals {
+            interrupted: Default::default(),
             dirty: Default::default(),
             manual: false,
             hard_refresh: false,
@@ -530,6 +533,13 @@ impl Opening {
             if let Some(run) = &mut self.refresh
                 && run.saturated_by(&change, scope.as_ref())
             {
+                // An interrupted pass may have detached a root before a
+                // blocked listing. Preserve that request alongside newer loss.
+                if let Some(requested) = run.requested.take() {
+                    arrivals.interrupted.extend(requested);
+                } else {
+                    arrivals.manual = true;
+                }
                 arrivals.hard_refresh |= run.hard_refresh;
                 self.refresh = None;
                 self.refresh_requested.get_or_insert_with(Instant::now);
@@ -558,6 +568,7 @@ impl Opening {
             arrivals.hard_refresh = false;
             arrivals.manual = false;
             arrivals.dirty.clear();
+            arrivals.interrupted.clear();
             self.refresh_failed = false;
         }
         if let Some(run) = &mut self.refresh
@@ -764,6 +775,53 @@ impl Opening {
 mod tests {
     use super::*;
     use std::time::Duration;
+    #[test]
+    fn saturated_manual_refresh_still_retries_a_snapshot_alongside_a_newer_dirty_root() {
+        use pureviewer::discovery::Depth;
+        let temp = tempfile::tempdir().unwrap();
+        let tree = temp.path().join("tree");
+        let active = temp.path().join("active");
+        std::fs::create_dir_all(tree.join("too/large")).unwrap();
+        std::fs::create_dir(&active).unwrap();
+        let file = active.join("photo.png");
+        std::fs::copy("tests/images/red.png", &file).unwrap();
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        opening.set_watch_budget(2);
+        let mut session = Ok(None);
+        opening.submit(
+            OpenPaths::new(tree.clone(), vec![active.clone()], Depth::Recursive),
+            &ctx,
+        );
+        finish_discovery(&ctx, &mut opening, &mut session);
+        assert_eq!(opening.folder_status().unwrap().affected, 1);
+        std::fs::remove_dir_all(tree.join("too")).unwrap();
+        let arrivals = opening.arrivals.as_ref().unwrap();
+        let client = arrivals.watch.registration().recursive.unwrap();
+        // Keep the request running behind occupied listing workers.
+        opening.refresh_slots.store(4, Ordering::Relaxed);
+        opening.request_refresh(&ctx);
+        opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+        opening.refresh.as_mut().unwrap().touch_limit = 1;
+        client.inject(
+            notify::Event::new(notify::EventKind::Any).add_path(active.canonicalize().unwrap()),
+        );
+        opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+        let close = notify::EventKind::Access(notify::event::AccessKind::Close(
+            notify::event::AccessMode::Write,
+        ));
+        client.inject(notify::Event::new(close).add_path(file.canonicalize().unwrap()));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while opening.refresh.is_some() {
+            opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        opening.refresh_slots.store(0, Ordering::Relaxed);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert!(opening.folder_status().is_none());
+    }
+
     #[test]
     fn setup_loss_cannot_readmit_a_root_after_it_falls_back_to_snapshot() {
         use pureviewer::discovery::Depth;

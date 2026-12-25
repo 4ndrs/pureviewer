@@ -506,7 +506,9 @@ routes to shared canonical directories. Depth zero installs no watches.
 
 On Linux, one inotify instance per session adds non-recursive marks.
 Separate instances can charge the same inode again, so a second
-process-wide ceiling bounds recursive marks at 4,096. On macOS, recursive
+process-wide ceiling bounds recursive marks at 4,096. If a bind mount
+presents a watched inode under another canonical path, the additional
+root stays a snapshot to preserve the original route. On macOS, recursive
 FSEvents streams cover up to 64 distinct canonical roots per collection.
 Each stream has a run loop, shared by aliases of its root. Additional
 roots open as snapshots. Events are matched against the

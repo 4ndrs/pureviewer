@@ -157,6 +157,7 @@ pub(super) struct Run {
     pub cached: Arc<Cached>,
     pub started: Instant,
     pub hard_refresh: bool,
+    pub requested: Option<Vec<PathBuf>>,
     todo: Vec<(PathBuf, bool)>,
     jobs: Vec<Job>,
     cancelled: Arc<AtomicBool>,
@@ -166,6 +167,7 @@ pub(super) struct Run {
     pub recovered: Option<PathBuf>,
     touched: HashMap<Option<Arc<Path>>, TouchedPaths>,
     touched_count: usize,
+    pub touch_limit: usize,
 }
 
 impl Drop for Run {
@@ -183,9 +185,17 @@ impl Run {
     ) -> Self {
         let roots = &arrivals.roots;
         let mut todo = roots.paths();
-        if !arrivals.manual && !arrivals.dirty.is_empty() {
-            todo.retain(|root| arrivals.dirty.get(root).is_some_and(|scope| scope.active()));
-        }
+        let requested = if !arrivals.manual
+            && (!arrivals.dirty.is_empty() || !arrivals.interrupted.is_empty())
+        {
+            todo.retain(|root| {
+                arrivals.interrupted.contains(root)
+                    || arrivals.dirty.get(root).is_some_and(|scope| scope.active())
+            });
+            Some(todo.clone())
+        } else {
+            None
+        };
         todo.reverse();
         let mut ready = VecDeque::new();
         if arrivals.hard_refresh {
@@ -217,6 +227,7 @@ impl Run {
             cached: Arc::new(cached),
             started,
             hard_refresh: arrivals.hard_refresh,
+            requested,
             // Registration can finish while other roots still await their
             // first listing. Only catch-up listings may reuse unchanged pixels.
             todo: todo
@@ -230,6 +241,7 @@ impl Run {
             recovered: None,
             touched: HashMap::new(),
             touched_count: 0,
+            touch_limit: MAX_TOUCHED,
         }
     }
 
@@ -443,7 +455,7 @@ impl Run {
             if touched.insert(path.clone(), scope.cloned()).is_none() {
                 self.touched_count += 1;
             }
-            if self.touched_count == MAX_TOUCHED {
+            if self.touched_count == self.touch_limit {
                 return true;
             }
         }

@@ -111,15 +111,13 @@ pub(super) struct Inbox {
 
 impl Inbox {
     fn signal(&self, scope: &Arc<Scope>) {
-        if scope.active()
-            && self
-                .signals
-                .dirty
-                .lock()
-                .unwrap()
+        let mut dirty = self.signals.dirty.lock().unwrap();
+        let wake = scope.active()
+            && dirty
                 .insert(scope.root.to_path_buf(), scope.clone())
-                .is_none()
-        {
+                .is_none();
+        drop(dirty);
+        if wake {
             self.repaint.request();
         }
     }
@@ -299,15 +297,19 @@ impl Drop for NativePermit {
     }
 }
 
+type RetiringPermit = Mutex<Option<NativePermit>>;
+
 #[derive(Default)]
 struct Retired {
     directories: Vec<Reservation>,
-    permits: Vec<NativePermit>,
+    permits: Vec<Arc<RetiringPermit>>,
 }
 
 #[derive(Default)]
 struct Native {
-    permits: HashMap<PathBuf, NativePermit>,
+    retiring: HashMap<PathBuf, Weak<RetiringPermit>>,
+    permits: HashMap<PathBuf, (Identity, NativePermit)>,
+    paths: HashMap<Identity, PathBuf>,
     #[cfg(target_os = "linux")]
     watcher: Option<notify::RecommendedWatcher>,
     #[cfg(target_os = "macos")]
@@ -336,10 +338,37 @@ impl Native {
     fn add(
         &mut self,
         path: &Path,
+        id: Identity,
         inbox: &Arc<Inbox>,
         retained: &mut Retired,
     ) -> Result<(), Coverage> {
-        let permit = match self.remove(path).or_else(|| retained.permits.pop()) {
+        // A bind mount can have a distinct canonical path to the same
+        // inode. inotify would reuse the descriptor and notify would
+        // replace its first route. Keep the existing registration intact.
+        if self.paths.get(&id).is_some_and(|existing| existing != path) {
+            return Err(UNSUPPORTED);
+        }
+        // The last alias to detach retains the permit, but either of two
+        // concurrent scans can reach the same directory first.
+        let available = self
+            .remove(path)
+            .or_else(|| {
+                self.retiring
+                    .remove(path)?
+                    .upgrade()?
+                    .lock()
+                    .unwrap()
+                    .take()
+            })
+            .or_else(|| {
+                while let Some(slot) = retained.permits.pop() {
+                    if let Some(permit) = slot.lock().unwrap().take() {
+                        return Some(permit);
+                    }
+                }
+                None
+            });
+        let permit = match available {
             Some(permit) => permit,
             None => self.reserve()?,
         };
@@ -370,12 +399,14 @@ impl Native {
                 .map_err(|_| UNSUPPORTED)?;
             self.streams.insert(path.to_owned(), stream);
         }
-        self.permits.insert(path.to_owned(), permit);
+        self.paths.insert(id, path.to_owned());
+        self.permits.insert(path.to_owned(), (id, permit));
         Ok(())
     }
 
     fn remove(&mut self, path: &Path) -> Option<NativePermit> {
-        let permit = self.permits.remove(path)?;
+        let (id, permit) = self.permits.remove(path)?;
+        self.paths.remove(&id);
         #[cfg(target_os = "linux")]
         let _ = self.watcher.as_mut().unwrap().unwatch(path);
         #[cfg(target_os = "macos")]
@@ -424,6 +455,7 @@ impl Registry {
         self.inbox.signals.dirty.lock().unwrap().remove(root);
         let mut native = self.native.lock().unwrap();
         drop(trees);
+        native.retiring.retain(|_, slot| slot.strong_count() > 0);
         let mut retained = Retired::default();
         for (path, reservation) in tree.directories {
             let mut routes = self.inbox.routes.lock().unwrap();
@@ -438,8 +470,10 @@ impl Registry {
                 Arc::make_mut(&mut self.inbox.pending.lock().unwrap().identities).remove(&path);
             }
             drop(routes);
-            if release {
-                retained.permits.extend(native.remove(&path));
+            if release && let Some(permit) = native.remove(&path) {
+                let slot = Arc::new(Mutex::new(Some(permit)));
+                native.retiring.insert(path, Arc::downgrade(&slot));
+                retained.permits.push(slot);
             }
             retained.directories.push(reservation);
         }
@@ -488,7 +522,7 @@ impl Registry {
         drop(routes);
         tree.directories.push((canonical.clone(), reservation));
         drop(trees);
-        if install && let Err(reason) = native.add(&canonical, &self.inbox, retained) {
+        if install && let Err(reason) = native.add(&canonical, id, &self.inbox, retained) {
             if let Some(links) = self.inbox.routes.lock().unwrap().get_mut(&canonical) {
                 for link in links
                     .iter_mut()
@@ -535,6 +569,7 @@ impl Client {
             .ok_or(UNSUPPORTED)
             .and_then(|registry| {
                 retained = registry.remove(root, None, cancelled);
+                drop(registry);
                 if cancelled.load(Ordering::Acquire) {
                     return Err(UNSUPPORTED);
                 }
@@ -553,6 +588,7 @@ impl Client {
                     id,
                     active: AtomicBool::new(true),
                 });
+                let registry = self.registry.upgrade().ok_or(UNSUPPORTED)?;
                 let mut trees = registry.trees.lock().unwrap();
                 if cancelled.load(Ordering::Acquire) || trees.contains_key(root) {
                     return Err(UNSUPPORTED);
@@ -597,17 +633,15 @@ impl Pass {
     }
 
     pub fn discovered(self, complete: Option<bool>) {
-        if let Some(registry) = self.client.registry.upgrade() {
-            let root = self.root.clone();
-            let status = self.finish(complete);
+        let registry = self.client.registry.clone();
+        let root = self.root.clone();
+        let status = self.finish(complete);
+        if let Some(registry) = registry.upgrade() {
             let _ = registry.status.send((root, status));
         }
     }
 
     pub fn finish(self, complete: Option<bool>) -> Coverage {
-        let Some(registry) = self.client.registry.upgrade() else {
-            return UNSUPPORTED;
-        };
         let status = match (complete, &self.registered) {
             (None, _) => Coverage::Unavailable,
             (Some(false), _) => INCOMPLETE,
@@ -621,6 +655,7 @@ impl Pass {
         };
         if !matches!(status, Coverage::Watching(_))
             && let Ok(scope) = &self.registered
+            && let Some(registry) = self.client.registry.upgrade()
         {
             registry.remove(&self.root, Some(scope), &AtomicBool::new(false));
         }
@@ -712,6 +747,68 @@ impl WatchWorkers {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_second_canonical_path_for_one_native_identity_cannot_displace_the_first() {
+        let first = tempfile::tempdir().unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let mut roots =
+            crate::session::RootSet::from([(0, first.path().into()), (1, other.path().into())]);
+        roots.depth = Depth::Recursive;
+        let watch = WatchWorkers::default()
+            .recursive(Arc::new(roots), Repaint::current(&Default::default()))
+            .unwrap();
+        let client = watch.registration().recursive.unwrap();
+        let cancelled = AtomicBool::new(false);
+        let mut initial = client.begin(first.path(), &cancelled);
+        initial.before(first.path(), None);
+        assert!(matches!(initial.finish(Some(true)), Coverage::Watching(_)));
+        // Simulate a bind mount without touching system mounts.
+        let mut alias = client.begin(other.path(), &cancelled);
+        alias.before(other.path(), directory_identity(first.path()));
+        assert!(matches!(alias.finish(Some(true)), Coverage::Snapshot(_)));
+        client.inject(Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan));
+        let dirty = watch.trees.as_ref().unwrap().take_dirty();
+        assert_eq!(dirty.len(), 1);
+        assert!(dirty.contains_key(first.path()));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn concurrent_alias_refresh_reuses_the_last_retiring_stream_slot() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let alias = root.join("alias");
+        std::os::unix::fs::symlink(root, &alias).unwrap();
+        let mut roots = crate::session::RootSet::from([(0, root.to_owned()), (1, alias.clone())]);
+        roots.depth = Depth::Recursive;
+        let watch = WatchWorkers::default()
+            .recursive(Arc::new(roots), Repaint::current(&Default::default()))
+            .unwrap();
+        let client = watch.registration().recursive.unwrap();
+        // Simulate 63 unrelated streams while both aliases compete for the last one.
+        client
+            .registry
+            .upgrade()
+            .unwrap()
+            .native
+            .lock()
+            .unwrap()
+            .count
+            .store(63, Ordering::Relaxed);
+        let cancelled = AtomicBool::new(false);
+        for path in [root, &alias] {
+            let mut initial = client.begin(path, &cancelled);
+            initial.before(path, None);
+            assert!(matches!(initial.finish(Some(true)), Coverage::Watching(_)));
+        }
+        let mut first = client.begin(root, &cancelled);
+        let mut second = client.begin(&alias, &cancelled);
+        first.before(root, None);
+        second.before(&alias, None);
+        assert!(matches!(first.finish(Some(true)), Coverage::Watching(_)));
+        assert!(matches!(second.finish(Some(true)), Coverage::Watching(_)));
+    }
+
     #[test]
     fn moving_a_watched_ancestor_rechecks_nested_inputs_but_ignores_unrelated_roots() {
         let temp = tempfile::tempdir().unwrap();
