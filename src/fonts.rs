@@ -3,25 +3,18 @@ use eframe::egui::{
     epaint::text::{FallbackRequest, FontProvider},
 };
 use egui_system_font_provider::SystemFontProvider;
-use std::sync::{Arc, OnceLock};
-use unicode_script::{Script, UnicodeScript};
-
-fn cjk(c: char) -> bool {
-    matches!(
-        c.script(),
-        Script::Han | Script::Hiragana | Script::Katakana | Script::Hangul
-    ) || matches!(c, '\u{3000}'..='\u{303f}' | '\u{ff01}'..='\u{ffef}')
-}
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
 
 // One per egui context. Provider callbacks hold the context lock, so only
 // record demand there and start the lookup outside layout.
 #[derive(Default)]
 pub struct Fallback {
-    first: Arc<OnceLock<char>>,
-    needs_cjk: Arc<OnceLock<()>>,
-    system: Arc<OnceLock<SystemFontProvider>>,
+    requested: Arc<AtomicBool>,
+    started: bool,
     waiting: Option<egui::ViewportIdSet>,
-    cjk_ready: bool,
 }
 
 impl egui::Plugin for Fallback {
@@ -30,14 +23,9 @@ impl egui::Plugin for Fallback {
     }
 
     fn setup(&mut self, ctx: &Context) {
-        let first = self.first.clone();
-        let needs_cjk = self.needs_cjk.clone();
-        ctx.add_font_provider(Arc::new(move |request: &FallbackRequest<'_>| {
-            let base = request.cluster.chars().next()?;
-            first.get_or_init(|| base);
-            if cjk(base) {
-                needs_cjk.get_or_init(|| ());
-            }
+        let requested = self.requested.clone();
+        ctx.add_font_provider(Arc::new(move |_: &FallbackRequest<'_>| {
+            requested.store(true, Ordering::Relaxed);
             None
         }));
     }
@@ -49,30 +37,21 @@ impl egui::Plugin for Fallback {
     }
 
     fn on_end_pass(&mut self, ui: &mut egui::Ui) {
-        if self.waiting.is_some() || self.cjk_ready {
+        if self.started || !self.requested.load(Ordering::Relaxed) {
             return;
         }
-        let Some(&first) = self.first.get() else {
-            return;
-        };
-        let japanese = self.needs_cjk.get().is_some();
-        if !japanese && self.system.get().is_some() {
-            return;
-        }
-        self.cjk_ready = japanese;
+        self.started = true;
         let ctx = ui.ctx().clone();
         self.waiting = Some([ctx.viewport_id()].into_iter().collect());
-        let system = self.system.clone();
         std::thread::spawn(move || {
-            // The first query waits for system enumeration. Seed Japanese
-            // before a Chinese or Korean face can claim shared Han glyphs.
-            let provider = system.get_or_init(|| SystemFontProvider::new().with_locale(Some("ja")));
-            let seed = if japanese { 'あ' } else { first };
-            let font = provider.font_for(&FallbackRequest {
-                cluster: &seed.to_string(),
+            // The first query waits for system enumeration. Any earlier
+            // fallback could also cover shared Han characters, so request
+            // a Japanese face before discovering any other system font.
+            let provider = SystemFontProvider::new().with_locale(Some("ja"));
+            if let Some(mut font) = provider.font_for(&FallbackRequest {
+                cluster: "あ",
                 family: &FontFamily::Proportional,
-            });
-            if japanese && let Some(mut font) = font {
+            }) {
                 font.families.push(egui::epaint::text::InsertFontFamily {
                     family: FontFamily::Monospace,
                     priority: egui::epaint::text::FontPriority::Lowest,
@@ -80,12 +59,7 @@ impl egui::Plugin for Fallback {
                 ctx.add_font(font);
             }
             // Adding a provider invalidates cached misses for the next pass.
-            ctx.add_font_provider(Arc::new(move |request: &FallbackRequest<'_>| {
-                if !japanese && cjk(request.cluster.chars().next()?) {
-                    return None;
-                }
-                system.get()?.font_for(request)
-            }));
+            ctx.add_font_provider(Arc::new(provider));
             // The root input can predate a deferred Finder window.
             let waiting = ctx.plugin::<Fallback>().lock().waiting.take().unwrap();
             for id in waiting {

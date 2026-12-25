@@ -689,7 +689,6 @@ fn shared_han_keeps_the_japanese_shape_regardless_of_tab_order() {
                     .region_by_pixels(uv.min.map(usize::from), size.map(usize::from))
             })
         };
-        // Ask the OS for a Japanese kana face in an independent context.
         let reference = egui::Context::default();
         reference.add_font_provider(std::sync::Arc::new(
             egui_system_font_provider::SystemFontProvider::new().with_locale(Some("ja")),
@@ -697,9 +696,34 @@ fn shared_han_keeps_the_japanese_shape_regardless_of_tab_order() {
         let font = tab.job.sections[0].format.font_id.clone();
         let expected = reference
             .fonts_mut(|fonts| fonts.layout_no_wrap("あ骨".into(), font, egui::Color32::WHITE));
+        #[cfg(target_os = "macos")]
+        reference.fonts_mut(|fonts| {
+            let faces = fonts.characters(&egui::FontFamily::Proportional);
+            assert!(
+                faces[&'骨']
+                    .first()
+                    .is_some_and(|face| face.contains("Hiragino Sans"))
+            );
+        });
         (pixels(&ctx, tab), pixels(&reference, &expected))
     }
-    for (first, second) in [("あ骨", "骨简體"), ("简汉骨", "骨あ")] {
+    for (first, second) in [
+        ("あ骨", "骨简體"),
+        ("简汉骨", "骨あ"),
+        ("ㄅ", "骨あ"),
+        ("한", "骨あ"),
+        ("。", "骨あ"),
+    ] {
+        if first == "ㄅ" {
+            // Some system providers cannot resolve Bopomofo.
+            let probe = egui::Context::default();
+            probe.add_font_provider(std::sync::Arc::new(
+                egui_system_font_provider::SystemFontProvider::new().with_locale(Some("ja")),
+            ));
+            if !probe.fonts_mut(|fonts| fonts.has_glyph(&egui::FontId::proportional(13.), 'ㄅ')) {
+                continue;
+            }
+        }
         let (actual, japanese) = rendered(first, second);
         assert!(actual == japanese, "wrong form of 骨 after {first}");
     }
