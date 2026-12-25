@@ -19,7 +19,8 @@ shows **Open File** and **Open Folder** as buttons.
   [folder notification limits](technical-notes.md#folder-notifications).
   This choice applies only to the folder you open.
 
-Choosing a path or dropping it replaces only the [active tab](#collection-tabs). Cancel to keep your current image, zoom, gallery position and
+Choosing a path or dropping it replaces only the [active tab](#collection-tabs).
+Cancel to keep your current image, zoom, gallery position and
 search. Leave the search field before using the shortcuts.
 
 An empty tab shows recent images below the prompt. Scroll the row for

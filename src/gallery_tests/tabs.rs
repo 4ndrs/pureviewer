@@ -188,16 +188,31 @@ fn switching_releases_pixels_and_restores_the_rotated_zoomed_and_panned_image() 
 #[test]
 fn inactive_pipe_drains_beyond_the_channel_capacity_and_keeps_its_order() {
     use std::{
-        io::{BufReader, Write},
+        io::{self, BufReader, Read, Write},
         os::unix::net::UnixStream,
+        sync::mpsc,
     };
+    // A successful write can finish in the socket buffer before the reader
+    // drains the bounded path channel. Observe EOF at the receiving end.
+    struct Reader(UnixStream, mpsc::Sender<()>);
+    impl Read for Reader {
+        fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+            let count = self.0.read(buf)?;
+            if count == 0 && !buf.is_empty() {
+                self.1.send(()).unwrap();
+            }
+            Ok(count)
+        }
+    }
+
     let (reader, mut writer) = UnixStream::pair().unwrap();
+    let (finished, eof) = mpsc::channel();
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
     v.session = Ok(None);
     v.gallery.visible = true;
     v.stdin = Some(path_stream::PathStream::start(&ctx, 0, move || {
-        BufReader::new(reader)
+        BufReader::new(Reader(reader, finished))
     }));
     shortcut(&ctx, &mut v, command(), Key::T);
     let send = std::thread::spawn(move || {
@@ -207,7 +222,7 @@ fn inactive_pipe_drains_beyond_the_channel_capacity_and_keeps_its_order() {
         let data = "continued.png\0".repeat(16384) + "last.png\0";
         writer.write_all(data.as_bytes())
     });
-    wait_until(&ctx, &mut v, |_| send.is_finished());
+    wait_until(&ctx, &mut v, |_| eof.try_recv().is_ok());
     send.join().unwrap().unwrap();
     draw(&ctx, &mut v, &[]);
     assert!(matches!(v.session, Ok(None)));
@@ -378,5 +393,159 @@ fn editing_a_second_search_preserves_the_first_cursor_and_undo_history() {
         undo.shapes
             .iter()
             .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "ne"))
+    );
+}
+
+#[test]
+fn picking_a_folder_in_a_new_tab_follows_the_first_sorted_arrival() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    store.set_directory_sort(Sort::Name).unwrap();
+    std::fs::write(dir.path().join("20.png"), []).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store));
+    shortcut(&ctx, &mut v, command(), Key::T);
+    let folder = dir.path().to_owned();
+    let mut wait = true;
+    v.picker.update(&ctx, Some(empty::Action::Folder), |_| {
+        std::future::poll_fn(move |_| {
+            if std::mem::take(&mut wait) {
+                std::task::Poll::Pending
+            } else {
+                std::task::Poll::Ready(Some(folder.clone()))
+            }
+        })
+    });
+    wait_until(&ctx, &mut v, |v| {
+        v.opening.started_at().is_none() && matches!(v.session, Ok(Some(_)))
+    });
+    assert_eq!(current(&v).current(), dir.path().join("20.png"));
+    std::fs::write(dir.path().join("10.png"), []).unwrap();
+    draw(&ctx, &mut v, &[Key::F5]);
+    wait_until(&ctx, &mut v, |v| current(v).len() == 2);
+    assert_eq!(current(&v).current(), dir.path().join("10.png"));
+}
+
+#[test]
+fn returning_after_a_shared_thumbnail_resize_reflows_around_the_highlight() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("photo.png"), []).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G, Key::End]);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    drop_path(&ctx, &mut v, dir.path());
+    wait_until(&ctx, &mut v, |v| v.opening.started_at().is_none());
+    draw(&ctx, &mut v, &[Key::Plus, Key::Plus]);
+    let restored = shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    assert_eq!(current(&v).index(), 3);
+    assert_eq!(outline(&restored).width(), 508.);
+    assert!(outline(&restored).contains(ctx.content_rect().center()));
+}
+
+#[test]
+fn switching_tabs_in_a_finder_window_leaves_the_root_editor_alone() {
+    let ctx = egui::Context::default();
+    let mut root = viewer(&ctx, None);
+    draw(&ctx, &mut root, &[Key::G]);
+    draw(&ctx, &mut root, &[Key::Slash]);
+    type_text(&ctx, &mut root, "ne");
+    draw(&ctx, &mut root, &[Key::Home]);
+    draw(&ctx, &mut root, &[Key::ArrowDown]);
+
+    let child_id = egui::ViewportId::from_hash_of("finder");
+    let mut child = viewer(&ctx, None);
+    let mut input = egui::RawInput {
+        viewport_id: child_id,
+        events: vec![Event::Key {
+            key: Key::T,
+            modifiers: command(),
+            pressed: true,
+            repeat: false,
+            physical_key: None,
+        }],
+        ..Default::default()
+    };
+    input.viewports.entry(child_id).or_default();
+    ctx.test_ui(input, |ui| child.draw(ui, None));
+    assert!(matches!(child.session, Ok(None)));
+
+    draw(&ctx, &mut root, &[Key::Slash]);
+    type_text(&ctx, &mut root, "o");
+    assert_eq!(current(&root).matches().len(), 2);
+}
+
+#[test]
+fn queued_tab_shortcuts_run_in_order_and_ignore_held_keys() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    let keys = [
+        (Key::T, command()),
+        (Key::T, command()),
+        (Key::Tab, Modifiers::CTRL),
+    ];
+    let events = keys
+        .into_iter()
+        .flat_map(|(key, modifiers)| {
+            [(true, false), (true, true), (false, false)].map(move |(pressed, repeat)| Event::Key {
+                key,
+                modifiers,
+                pressed,
+                repeat,
+                physical_key: None,
+            })
+        })
+        .collect();
+    ctx.test_ui(
+        egui::RawInput {
+            events,
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    assert!(v.gallery.visible);
+    assert!(!closed(&shortcut(&ctx, &mut v, command(), Key::W)));
+    assert!(!closed(&shortcut(&ctx, &mut v, command(), Key::W)));
+    assert!(closed(&shortcut(&ctx, &mut v, command(), Key::W)));
+}
+
+#[test]
+fn a_late_image_cannot_replace_the_same_path_in_another_tab() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let (loader, requests) = loader::controlled_neighbors();
+    v.loader = loader;
+    draw(&ctx, &mut v, &[]);
+    let (path, cancelled, late) = requests.try_recv().unwrap();
+    shortcut(&ctx, &mut v, command(), Key::T);
+    assert!(cancelled.load(std::sync::atomic::Ordering::Relaxed));
+    drop_path(&ctx, &mut v, &path);
+    wait_until(&ctx, &mut v, |v| v.opening.started_at().is_none());
+    assert!(
+        requests.try_recv().is_err(),
+        "the old decode still occupies its slot"
+    );
+
+    let pixels = |size| {
+        Ok((
+            egui::ColorImage::filled(size, Color32::RED),
+            memory::Budget::new(1024).reserve(1024).unwrap(),
+            loading::ImageMetadata::default(),
+        ))
+    };
+    late.send(pixels([8, 4])).unwrap();
+    let after = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert!(preview::displayed_mesh(&after).is_none());
+    let (replacement, _, fresh) = requests.try_recv().unwrap();
+    assert_eq!(replacement, path);
+    fresh.send(pixels([4, 8])).unwrap();
+    let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert_eq!(
+        preview::displayed_mesh(&frame)
+            .unwrap()
+            .calc_bounds()
+            .size(),
+        egui::vec2(128., 256.)
     );
 }

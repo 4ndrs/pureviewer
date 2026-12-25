@@ -36,6 +36,11 @@ An ordered collection made from multiple explicitly opened files or
 directories. Directories contribute eligible images in place and repeated
 paths remain separate occurrences.
 
+**Collection tab**:
+One place in a window for a collection or an empty prompt. Each tab
+keeps its own selection, order, gallery search, scroll position and
+image view. Only the active tab is visible. Tabs last until closed.
+
 **Gallery**:
 A grid of still thumbnails for the images already in a viewing session.
 Each occurrence has its own cell. Opening the highlighted cell shows the

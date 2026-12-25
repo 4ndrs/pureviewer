@@ -74,12 +74,10 @@ impl Viewer {
     }
 
     pub(super) fn tab_input(&mut self, ctx: &egui::Context) -> bool {
-        let Some(command) = ctx.input(|i| i.events.iter().find_map(command)) else {
-            return false;
-        };
-        if self.settings.is_some()
+        let commands = ctx.input(|i| i.events.iter().filter_map(command).collect::<Vec<_>>());
+        if commands.is_empty()
+            || self.settings.is_some()
             || self.menu.is_open()
-            || (self.background.editing() && command != Command::Close)
             || ctx.text_edit_focused()
             || ctx.memory(|m| m.top_modal_layer().is_some())
             || egui::Popup::is_any_open(ctx)
@@ -91,6 +89,18 @@ impl Viewer {
         {
             return false;
         }
+        for command in commands {
+            if self.background.editing() && command != Command::Close {
+                continue;
+            }
+            if self.apply_tab_command(ctx, command) {
+                return true;
+            }
+        }
+        false
+    }
+
+    fn apply_tab_command(&mut self, ctx: &egui::Context, command: Command) -> bool {
         let tabs = &mut self.tabs;
         let count = tabs.inactive.len() + 1;
         let index = match command {

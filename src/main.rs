@@ -990,16 +990,17 @@ impl Viewer {
         if ctx.input(|i| i.viewport().close_requested()) {
             self.picker.supersede(ctx);
         }
+        let pick_path = |action: empty::Action| {
+            let dialog = rfd::AsyncFileDialog::new();
+            // Finder viewports have no Frame. rfd uses AppKit's main window.
+            action.pick(match frame.as_deref() {
+                Some(frame) => dialog.set_parent(frame),
+                None => dialog,
+            })
+        };
         if !empty
             && (pick.is_some() || (shortcuts && !self.background.editing()))
-            && let Some((action, path)) = self.picker.update(ctx, pick, |action| {
-                let dialog = rfd::AsyncFileDialog::new();
-                // Finder viewports have no Frame. rfd uses AppKit's main window.
-                action.pick(match frame.as_deref() {
-                    Some(frame) => dialog.set_parent(frame),
-                    None => dialog,
-                })
-            })
+            && let Some((action, path)) = self.picker.update(ctx, pick, pick_path)
         {
             self.replace_collection(ctx, action.paths(path));
             ctx.request_repaint();
@@ -1154,15 +1155,7 @@ impl Viewer {
                         self.picker.supersede(ui.ctx());
                         (empty::Action::File, path)
                     })
-                    .or_else(|| {
-                        self.picker.show(ui, menu_active, tiled, |action| {
-                            let dialog = rfd::AsyncFileDialog::new();
-                            action.pick(match frame.as_deref() {
-                                Some(frame) => dialog.set_parent(frame),
-                                None => dialog,
-                            })
-                        })
-                    });
+                    .or_else(|| self.picker.show(ui, menu_active, tiled, pick_path));
                 if let Some((action, path)) = choice {
                     match action {
                         empty::Action::File => {
