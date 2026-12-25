@@ -299,7 +299,7 @@ impl Gallery {
         // The last cell can be removed with reads still in flight.
         // An empty watched folder draws a placeholder instead of the grid.
         if !self.visible || self.tiles.visible.is_empty() {
-            self.tiles.poll(ctx);
+            self.tiles.poll(ctx, None);
         }
     }
 
@@ -321,7 +321,7 @@ impl Gallery {
 
     pub fn open_current(&mut self, ctx: &egui::Context, session: &Session) {
         self.navigated(ctx, session);
-        self.tiles.poll(ctx);
+        self.tiles.poll(ctx, Some(session));
         let occurrence = session.current_occurrence();
         if self.tiles.order == Some(session.order_id)
             && matches!(self.tiles.loaded.get(&occurrence), Some(Tile::Image(tile)) if tile.original.is_some())
@@ -1600,19 +1600,22 @@ impl Tiles {
         }
     }
 
-    fn poll(&mut self, ctx: &egui::Context) {
+    fn poll(&mut self, ctx: &egui::Context, session: Option<&Session>) {
         self.active.retain(|job| {
             let result = match job.result.try_recv() {
                 Ok(result) => Some(result),
                 Err(mpsc::TryRecvError::Disconnected) => None,
                 Err(mpsc::TryRecvError::Empty) => return true,
             };
-            if job.cancelled.load(Ordering::Relaxed) {
-                self.releases += 1;
-            } else {
-                if !matches!(result, Some(Ok(_))) {
-                    self.filmstrips.remove(ctx, |id| id == job.occurrence);
-                }
+            // Without a visible collection we only drain obsolete workers.
+            if let Some(session) = session.filter(|s| s.session_id == job.occurrence.0)
+                && !job.cancelled.load(Ordering::Relaxed)
+            {
+                let version = result
+                    .as_ref()
+                    .and_then(|r| r.as_ref().ok())
+                    .and_then(|tile| tile.version);
+                self.filmstrips.check(ctx, session, &job.path, version);
                 let tile = match result {
                     Some(Ok(tile)) => {
                         self.filmstrips
@@ -1658,6 +1661,8 @@ impl Tiles {
                     self.releases += 1;
                 }
                 self.loaded.insert(job.occurrence, tile);
+            } else {
+                self.releases += 1;
             }
             false
         });
@@ -1680,7 +1685,7 @@ impl Tiles {
             self.edge = edge;
         }
         self.keep(ctx, Some(session), visible.clone());
-        self.poll(ctx);
+        self.poll(ctx, Some(session));
         if self.draining && !draining {
             self.releases += 1;
         }

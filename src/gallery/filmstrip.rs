@@ -74,14 +74,17 @@ impl Filmstrips {
         true
     }
 
-    fn check(
+    pub(super) fn check(
         &mut self,
         ctx: &egui::Context,
-        matches: impl Fn(Occurrence) -> bool,
+        session: &Session,
+        path: &std::path::Path,
         version: Option<crate::loading::SourceVersion>,
     ) {
         self.remove_if(ctx, |frame| {
-            matches(frame.occurrence) && (version.is_none() || version != frame.version)
+            frame.occurrence.0 == session.session_id
+                && (version.is_none() || version != frame.version)
+                && session.occurrence_path(frame.occurrence) == path
         });
     }
 
@@ -93,7 +96,6 @@ impl Filmstrips {
         thumbnail: &Thumbnail,
     ) {
         let source = &thumbnail.image;
-        self.check(ctx, |id| id == occurrence, thumbnail.version);
         let allowance = &budget.filmstrips().allowance;
         // Keep the smaller crop when even two full-size samples would exceed the quota.
         let side = if allowance.limit() < 2 * 8 * u64::from(SIDE).pow(2) {
@@ -151,12 +153,9 @@ impl Gallery {
         session: &Session,
         version: Option<crate::loading::SourceVersion>,
     ) {
-        let current = session.current();
-        self.tiles.filmstrips.check(
-            ctx,
-            |id| id.0 == session.session_id && session.occurrence_path(id) == current,
-            version,
-        );
+        self.tiles
+            .filmstrips
+            .check(ctx, session, session.current(), version);
     }
 
     // A folder reconciliation only verifies files already needed by the viewer.
@@ -221,7 +220,9 @@ fn a_cancelled_delivery_cannot_restore_an_invalidated_filmstrip() {
         animated: false,
     }))
     .unwrap();
-    let frame = ctx.test_pass(Default::default(), |ctx| gallery.begin_frame(ctx));
+    let frame = ctx.test_pass(Default::default(), |ctx| {
+        gallery.open_current(ctx, &session)
+    });
     assert!(gallery.filmstrip(&session).is_empty());
     assert!(
         !frame

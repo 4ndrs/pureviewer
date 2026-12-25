@@ -437,8 +437,9 @@ samples, the viewer uses 30 × 30 pixel crops at 7,200 bytes each.
 A visible thumbnail or image that runs short of memory can evict the
 samples across all windows before retrying. If animation playback needs
 that space, the loader keeps its decoded first frame until the textures
-retire. Returning to image view drops a stale crop when the foreground
-load reports a new file version or fails.
+retire. If a thumbnail or foreground image load reports a different file
+version or fails, the viewer drops stale crops for every occurrence of
+that path in the same tab, including offscreen cells.
 
 The window continues draining an incoming pipe and any running discovery.
 Each tab receives only its own results. Inactive folders release native

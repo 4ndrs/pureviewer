@@ -1198,6 +1198,15 @@ fn filmstrip_center_crops_three_of_four_loaded_thumbnails() {
 
 #[test]
 fn restored_image_invalidates_the_filmstrip_on_change_or_failure() {
+    check_restored_crops(false);
+}
+
+#[test]
+fn restored_gallery_invalidates_offscreen_copies_after_one_thumbnail_reload() {
+    check_restored_crops(true);
+}
+
+fn check_restored_crops(gallery: bool) {
     for (deleted, unrelated) in [(false, false), (true, false), (false, true), (true, true)] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("photo.bmp");
@@ -1221,9 +1230,14 @@ fn restored_image_invalidates_the_filmstrip_on_change_or_failure() {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(2));
         }
-        draw(&ctx, &mut v, &[Key::Enter]);
-        wait_until(&ctx, &mut v, |v| v.loader.showing_image());
-        assert_eq!(v.gallery.filmstrip(current(&v)).len(), 3);
+        if gallery {
+            gallery_page(&ctx, &mut v, 0.);
+        } else {
+            draw(&ctx, &mut v, &[Key::Enter]);
+            wait_until(&ctx, &mut v, |v| v.loader.showing_image());
+        }
+        let originals = v.gallery.filmstrip(current(&v));
+        assert_eq!(originals.len(), 3);
         shortcut(&ctx, &mut v, command(), Key::T);
         if deleted {
             std::fs::remove_file(&path).unwrap();
@@ -1231,12 +1245,26 @@ fn restored_image_invalidates_the_filmstrip_on_change_or_failure() {
             image::RgbImage::new(48, 48).save(&path).unwrap();
         }
         shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
-        wait_until(&ctx, &mut v, |v| {
-            v.loader.showing_image() || v.loader.showing_error()
-        });
+        if gallery {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while v.gallery.draining() {
+                gallery_page(&ctx, &mut v, 0.);
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        } else {
+            wait_until(&ctx, &mut v, |v| {
+                v.loader.showing_image() || v.loader.showing_error()
+            });
+        }
+        let restored = v.gallery.filmstrip(current(&v));
         assert_eq!(
-            v.gallery.filmstrip(current(&v)).len(),
+            restored.iter().filter(|id| originals.contains(id)).count(),
             usize::from(unrelated)
+        );
+        assert_eq!(
+            restored.len(),
+            usize::from(unrelated) + usize::from(gallery && !deleted)
         );
     }
 }
