@@ -37,7 +37,17 @@ empty window for each selection.
    a nested folder. Compare with dropping that directory. Both should show
    the same direct images in the gallery using the saved sort preference.
    Repeat with empty and unreadable folders where the picker allows it.
-5. Try a slow mounted folder. Check that the viewer stays responsive.
+5. At normal and Retina scale, resize to a narrow or short window. Check
+   that both labels stay on one line and all three controls have matching
+   heights. The folder button and its downward chevron should share a
+   straight divider with rounded outer corners. Tab to the arrow and press
+   Enter. Use the arrow keys to reach each choice, scrolling if needed.
+   Try a tree with one image at each of five levels. Expect one, two and
+   three images for **This folder only**, **One level down** and **Two
+   levels down**. In **Custom depth…**, try typing 4 and adjusting it
+   with the step buttons. A depth of 4 should show four images. Check
+   that a blank value or 1 disables **Choose Folder…**.
+6. Try a slow mounted folder. Check that the viewer stays responsive.
    Where the desktop permits a file drop during selection, confirm a late
    picker result cannot replace the dropped image. Check that dropping a
    file still opens just that image and lowercase `q` quits an empty window.
@@ -59,8 +69,10 @@ empty window for each selection.
    selection belong to that window. Where possible, close the window with
    a pending picker and check that other viewers remain unchanged.
 5. Check that **Open Folder Recursively…** comes third under **Open**.
-   Cancel from a filtered gallery and verify the query, highlight and scroll.
-   Then choose a folder with nested images and compare with `pview -r FOLDER`
+   Cancel the depth menu, custom entry and native picker separately from a
+   filtered gallery. Verify the query, highlight and scroll. Repeat from
+   a zoomed image and verify the zoom. Choose **All subfolders**, then
+   select a folder with nested images and compare with `pview -r FOLDER`
    using the same saved sort order. Reopen with **Open Folder** and check
    that only direct images remain.
 6. Repeat the recursive choice with an empty tree, an unreadable folder
@@ -115,6 +127,20 @@ Wayland. Check both a floating window and a tiled window where available.
    long name in a narrow window. Cancel an edit with Escape and press
    Escape again to dismiss the list before leaving the underlying view.
    Close an inactive tab from **…** and check the active view stays put.
+
+9. Browse landscape and portrait thumbnails, then open a fresh tab. Check
+   that the previous row keeps up to three centered square crops and the
+   empty row stays blank. On standard and high-density displays check
+   fine details and diagonal edges, and confirm the larger previews
+   leave room for names, counts and the edit button.
+   Click a crop to switch. Replace the collection
+   and check that its old crops disappear. Shrink the window until the
+   strip hides and confirm the name and edit button remain usable.
+10. Repeat with 40 tabs and a low image memory limit. Scroll and reopen
+    the list over a slow collection. Check for responsive input and no
+    additional file activity on hover. Missing crops are expected.
+    Change a pictured file and check that its old crop disappears after
+    the viewer processes the change.
 
 ## Recent images
 
@@ -819,6 +845,21 @@ no extension. See [search controls](usage.md#search-the-gallery).
 4. Switch between floating and tiled without reopening PureViewer. Try
    matching the floating and tiled dimensions. Ordinary drags should move
    the floating window immediately and stop moving it when tiled again.
+
+## Mixed-script text
+
+1. With [CJK fonts installed](install.md#text-fonts) and File Info off,
+   launch a fresh process with a file named `étéやる気猫简體한.png`.
+   Press F6 and wait for any initial boxes to clear without further input.
+   Check the filename, then press F2, enter `City東京汉字한국` and save.
+   Check the editor, saved name and gallery search for readable text.
+2. Open `简汉骨.png` before `骨あ.png` and repeat in reverse order after
+   restarting. Check that 骨 keeps its Japanese form alongside kana.
+   Repeat in a second window on macOS and check the menu symbols.
+3. On Linux with CJK coverage, run
+   `PUREVIEWER_REQUIRE_CJK_FONT=1 cargo test --bin pureviewer gallery_tests::tabs`.
+   Without matching fonts, check that missing characters leave the
+   surrounding text and controls usable.
 
 ## File information
 

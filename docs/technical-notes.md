@@ -418,9 +418,28 @@ the final window closes.
 Each window draws one [active tab](usage.md#collection-tabs). Switching
 keeps the session and its gallery position in memory. The window cancels
 outstanding image and thumbnail requests, stops playback and releases
-textures after painting. Inactive tabs retain path indexes and search
-results outside the pixel budget. Large collections increase memory use
-even when their images are no longer displayed.
+full image and gallery textures after painting. Inactive tabs retain path
+indexes and search results outside the pixel budget. Large collections
+increase memory use even when their images are no longer displayed.
+
+Each accepted gallery thumbnail can supply a filtered center crop for the
+tab list. The viewer displays 92 × 92 pixel crops in 48-point squares.
+The first three available samples stay with their occurrences.
+Showing the list never schedules reads or decodes. A folder refresh drops
+samples whose tiles are no longer cached, avoiding additional metadata
+lookups. Inactive previews can reflect the last visit until reconciliation.
+
+All tabs and windows sharing an image budget share a filmstrip allowance
+of 1/64 of that budget, capped at 8 MiB. Each sample reserves 67,712 bytes
+within both limits through its last paint. The default budget fits three
+samples for each of 40 tabs. When the allowance cannot fit two standard
+samples, the viewer uses 30 × 30 pixel crops at 7,200 bytes each.
+A visible thumbnail or image that runs short of memory can evict the
+samples across all windows before retrying. If animation playback needs
+that space, the loader keeps its decoded first frame until the textures
+retire. If a thumbnail or foreground image load reports a different file
+version or fails, the viewer drops stale crops for every occurrence of
+that path in the same tab, including offscreen cells.
 
 The window continues draining an incoming pipe and any running discovery.
 Each tab receives only its own results. Inactive tabs retain native
@@ -676,3 +695,17 @@ arriving during the final check cancels the request. Reopen the menu
 to check the current state before trying again.
 
 See [Keep a reference visible](usage.md#keep-a-reference-visible) for the controls.
+
+## Text rendering
+
+All windows share egui’s font selection. PureViewer tries the bundled
+fonts first, including the menu symbols. The first missing character
+starts a background lookup of [installed fonts](install.md#text-fonts).
+A box may appear briefly until the viewer redraws the text. Subsequent
+lookups use the same system font provider and egui caches the results.
+
+PureViewer requests a Japanese font before other system fonts so shared
+Han characters keep Japanese forms regardless of label order. The system
+may select a different face depending on its font configuration. Other
+faces can supply characters missing from the Japanese font. If no suitable
+glyph is available, a box remains in its place.

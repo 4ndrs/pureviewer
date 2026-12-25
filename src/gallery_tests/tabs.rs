@@ -560,7 +560,8 @@ fn picking_a_folder_in_a_new_tab_follows_the_first_sorted_arrival() {
     shortcut(&ctx, &mut v, command(), Key::T);
     let folder = dir.path().to_owned();
     let mut wait = true;
-    v.picker.update(&ctx, Some(empty::Action::Folder), |_| {
+    let folder_request = empty::Action::Folder(Depth::Shallow);
+    v.picker.update(&ctx, Some(folder_request), |_| {
         std::future::poll_fn(move |_| {
             if std::mem::take(&mut wait) {
                 std::task::Poll::Pending
@@ -724,6 +725,162 @@ fn panel_frame(
         },
         |ui| v.draw(ui, None),
     )
+}
+
+fn expect_glyphs(ctx: &egui::Context, v: &mut Viewer, text: &str) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    loop {
+        let frame = draw_at(ctx, v, &[], egui::vec2(512., 256.));
+        let galley = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == text => Some(&t.galley),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("expected visible {text}"));
+        let font = &galley.job.sections[0].format.font_id;
+        let missing: String =
+            ctx.fonts_mut(|f| text.chars().filter(|&c| !f.has_glyph(font, c)).collect());
+        if missing.is_empty() {
+            assert!(galley.rows[0].glyphs.iter().all(|g| g.uv_rect.size.y > 0.));
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "missing glyphs {missing}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn fresh_tab_renders_japanese_without_file_info() {
+    let mixed =
+        cfg!(target_os = "macos") || std::env::var_os("PUREVIEWER_REQUIRE_CJK_FONT").is_some();
+    if !mixed && std::env::var_os("PUREVIEWER_REQUIRE_JAPANESE_FONT").is_none() {
+        return;
+    }
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    assert!(!v.show_file_info);
+    let name = if mixed {
+        "étéやる気猫简體한.png"
+    } else {
+        "やる気猫.png"
+    };
+    v.session = OpenPaths::new(name.into(), vec![], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    draw(&ctx, &mut v, &[Key::F6]);
+    expect_glyphs(&ctx, &mut v, name);
+
+    draw(&ctx, &mut v, &[Key::Home, Key::F2]);
+    let edited = if mixed {
+        "City東京汉字한국"
+    } else {
+        "City東京"
+    };
+    type_text(&ctx, &mut v, edited);
+    expect_glyphs(&ctx, &mut v, edited);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    expect_glyphs(&ctx, &mut v, edited);
+}
+
+#[test]
+fn gallery_search_renders_mixed_text_without_opening_tabs_or_file_info() {
+    if cfg!(target_os = "linux") && std::env::var_os("PUREVIEWER_REQUIRE_CJK_FONT").is_none() {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    let query = "猫简體한abc";
+    type_text(&ctx, &mut v, query);
+    expect_glyphs(&ctx, &mut v, query);
+}
+
+#[test]
+fn shared_han_keeps_the_japanese_shape_regardless_of_tab_order() {
+    if cfg!(target_os = "linux") && std::env::var_os("PUREVIEWER_REQUIRE_CJK_FONT").is_none() {
+        return;
+    }
+    fn rendered(first: &str, second: &str) -> (egui::ColorImage, egui::ColorImage) {
+        let ctx = egui::Context::default();
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut v = viewer(&ctx, None);
+        v.session = OpenPaths::new(first.into(), vec![], Depth::Shallow)
+            .open(&Default::default())
+            .map(Some);
+        draw(&ctx, &mut v, &[Key::F6]);
+        expect_glyphs(&ctx, &mut v, first);
+        draw(&ctx, &mut v, &[Key::Home, Key::F2]);
+        type_text(&ctx, &mut v, second);
+        draw(&ctx, &mut v, &[Key::Enter]);
+        expect_glyphs(&ctx, &mut v, second);
+        let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+        let tab = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == second => Some(&t.galley),
+                _ => None,
+            })
+            .unwrap();
+        let pixels = |ctx: &egui::Context, galley: &egui::Galley| {
+            let uv = galley.rows[0]
+                .glyphs
+                .iter()
+                .find(|g| g.chr == '骨')
+                .unwrap()
+                .uv_rect;
+            let size = [uv.max[0] - uv.min[0], uv.max[1] - uv.min[1]];
+            ctx.fonts(|fonts| {
+                fonts
+                    .image()
+                    .region_by_pixels(uv.min.map(usize::from), size.map(usize::from))
+            })
+        };
+        let reference = egui::Context::default();
+        reference.add_font_provider(std::sync::Arc::new(
+            egui_system_font_provider::SystemFontProvider::new().with_locale(Some("ja")),
+        ));
+        let font = tab.job.sections[0].format.font_id.clone();
+        let expected = reference
+            .fonts_mut(|fonts| fonts.layout_no_wrap("あ骨".into(), font, egui::Color32::WHITE));
+        #[cfg(target_os = "macos")]
+        reference.fonts_mut(|fonts| {
+            let faces = fonts.characters(&egui::FontFamily::Proportional);
+            assert!(
+                faces[&'骨']
+                    .first()
+                    .is_some_and(|face| face.contains("Hiragino Sans"))
+            );
+        });
+        (pixels(&ctx, tab), pixels(&reference, &expected))
+    }
+    for (first, second) in [
+        ("あ骨", "骨简體"),
+        ("简汉骨", "骨あ"),
+        ("ㄅ", "骨あ"),
+        ("한", "骨あ"),
+        ("。", "骨あ"),
+    ] {
+        if first == "ㄅ" {
+            // Some system providers cannot resolve Bopomofo.
+            let probe = egui::Context::default();
+            probe.add_font_provider(std::sync::Arc::new(
+                egui_system_font_provider::SystemFontProvider::new().with_locale(Some("ja")),
+            ));
+            if !probe.fonts_mut(|fonts| fonts.has_glyph(&egui::FontId::proportional(13.), 'ㄅ')) {
+                continue;
+            }
+        }
+        let (actual, japanese) = rendered(first, second);
+        assert!(actual == japanese, "wrong form of 骨 after {first}");
+    }
 }
 
 #[test]
@@ -1140,4 +1297,311 @@ fn holding_escape_cancels_the_edit_without_dismissing_the_list() {
     assert!(label(&held, "Selection").is_some());
     assert!(label(&held, "Edit tab").is_none());
     assert!(v.gallery.visible);
+}
+
+fn filmstrip(frame: &crate::test_ui::TestOutput) -> Vec<(egui::TextureId, egui::Rect)> {
+    frame
+        .shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Mesh(mesh) if mesh.calc_bounds().size() == egui::vec2(48., 48.) => {
+                Some((mesh.texture_id, mesh.calc_bounds()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn filmstrip_survives_switch_without_the_file_or_gallery_texture() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.png");
+    image::RgbImage::new(120, 60).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::single_file(path.clone())));
+    v.gallery.visible = true;
+    let original = wait_for_gallery_texture(&ctx, &mut v, 60);
+    std::fs::remove_file(path).unwrap();
+    let switched = shortcut(&ctx, &mut v, command(), Key::T);
+    assert!(switched.textures_delta.free.contains(&original));
+    let size = egui::vec2(512., 256.);
+    let shown = draw_at(&ctx, &mut v, &[Key::F6], size);
+    let strip = filmstrip(&shown);
+    assert_eq!(strip.len(), 1);
+    assert_ne!(strip[0].0, original);
+    assert!(filmstrip(&draw_at(&ctx, &mut v, &[], egui::vec2(180., 135.))).is_empty());
+    let again = draw_at(&ctx, &mut v, &[], size);
+    assert_eq!(filmstrip(&again), strip);
+    assert!(
+        !again
+            .uploads()
+            .any(|(_, d)| d.image.resolution() == [92, 92])
+    );
+    click_panel(&ctx, &mut v, strip[0].1.center());
+    assert!(v.gallery.visible);
+}
+
+#[test]
+fn closing_the_tab_keeps_its_filmstrip_charged_until_after_paint() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.png");
+    image::RgbImage::new(120, 60).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    let budget = memory::Budget::new(8 << 20);
+    let mut v = ViewerConfig {
+        budget: budget.clone(),
+        prefetch: [0; 2],
+        alpha: false,
+        store: None,
+    }
+    .viewer(&ctx, egui::ViewportId::ROOT);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    v.session = Ok(Some(session::Session::single_file(path)));
+    v.gallery.visible = true;
+    wait_for_gallery_texture(&ctx, &mut v, 60);
+    let close = shortcut(&ctx, &mut v, command(), Key::W);
+    assert_eq!(close.textures_delta.free.len(), 2);
+    assert!(budget.reserve(budget.limit() - 120 * 60 * 8).is_none());
+    draw(&ctx, &mut v, &[]);
+    assert!(budget.reserve(budget.limit()).is_some());
+}
+
+#[test]
+fn filmstrip_updates_when_a_restored_thumbnail_has_changed() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.png");
+    image::RgbImage::new(120, 60).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::single_file(path.clone())));
+    v.gallery.visible = true;
+    wait_for_gallery_texture(&ctx, &mut v, 60);
+    let initial = v.gallery.filmstrip(current(&v));
+    shortcut(&ctx, &mut v, command(), Key::T);
+    image::RgbImage::new(60, 160).save(&path).unwrap();
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    wait_for_gallery_texture(&ctx, &mut v, 60);
+    let reloaded = v.gallery.filmstrip(current(&v));
+    assert_eq!(reloaded.len(), 1);
+    assert_ne!(initial, reloaded);
+}
+
+#[test]
+fn forty_tabs_share_a_filmstrip_allowance_without_blocking_visible_tiles() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let budget = memory::Budget::new(1 << 20);
+    let config = ViewerConfig {
+        budget: budget.clone(),
+        prefetch: [0; 2],
+        alpha: false,
+        store: None,
+    };
+    let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.bmp");
+    image::RgbImage::new(47, 47).save(&path).unwrap();
+    for _ in 0..39 {
+        v.session = Ok(Some(session::Session::single_file(path.clone())));
+        v.gallery.visible = true;
+        wait_for_gallery_texture(&ctx, &mut v, 47);
+        shortcut(&ctx, &mut v, command(), Key::T);
+    }
+    // A 16 KiB allowance fits two 7,200-byte previews, with no full tiles.
+    let frame = draw_at(&ctx, &mut v, &[Key::F6, Key::Home], egui::vec2(512., 300.));
+    assert_eq!(filmstrip(&frame).len(), 2);
+    assert!(budget.reserve(budget.limit() - 14400).is_some());
+    assert!(budget.reserve(budget.limit() - 14399).is_none());
+
+    // A second viewer sharing the same image budget cannot exceed the quota.
+    let other_ctx = egui::Context::default();
+    let mut other = config.viewer(&other_ctx, egui::ViewportId::ROOT);
+    other.session = Ok(Some(session::Session::single_file(path)));
+    other.gallery.visible = true;
+    wait_for_gallery_texture(&other_ctx, &mut other, 47);
+    assert!(other.gallery.filmstrip(current(&other)).is_empty());
+}
+
+#[test]
+fn revealing_an_inactive_filmstrip_leaves_uncached_files_unopened() {
+    let dir = tempfile::tempdir().unwrap();
+    let (slow, opened) = blocked_path(dir.path());
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        ["tests/images/corners-rotate.png".into(), slow.clone()].into_iter(),
+    )));
+    v.gallery.visible = true;
+    wait_for_gallery_texture(&ctx, &mut v, 2);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    let frame = draw_at(&ctx, &mut v, &[Key::F6], egui::vec2(512., 256.));
+    assert_eq!(filmstrip(&frame).len(), 1);
+    assert!(opened.recv_timeout(Duration::from_millis(100)).is_err());
+    // Release the waiting pipe writer.
+    let _reader = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(slow)
+        .unwrap();
+    opened.recv_timeout(Duration::from_secs(2)).unwrap();
+}
+
+#[test]
+fn filmstrip_center_crops_three_of_four_loaded_thumbnails() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wide.bmp");
+    // Alternating red and green columns must blend in a 2:1 reduction.
+    image::RgbImage::from_fn(368, 184, |x, _| {
+        if (92..276).contains(&x) {
+            if x % 2 == 0 {
+                image::Rgb([255, 0, 0])
+            } else {
+                image::Rgb([0, 255, 0])
+            }
+        } else {
+            image::Rgb([0, 0, 255])
+        }
+    })
+    .save(&path)
+    .unwrap();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(2.);
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        std::iter::repeat_n(path, 4),
+    )));
+    v.gallery.visible = true;
+    let size = egui::vec2(1024., 256.);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut loaded = 0;
+    let mut crops = 0;
+    while loaded < 4 {
+        let out = draw_at(&ctx, &mut v, &[], size);
+        for (_, delta) in out.uploads() {
+            match delta.image.resolution() {
+                [368, 184] => loaded += 1,
+                [92, 92] => {
+                    let egui::ImageData::Color(image) = &delta.image;
+                    assert!(
+                        image
+                            .pixels()
+                            .iter()
+                            .all(|&pixel| pixel == Color32::from_rgb(128, 128, 0))
+                    );
+                    crops += 1;
+                }
+                _ => {}
+            }
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(crops, 3);
+    let strip = filmstrip(&draw_at(&ctx, &mut v, &[Key::F6], size));
+    assert_eq!(strip.len(), 3);
+    assert_eq!(strip[2].1.right() - strip[0].1.left(), 148.);
+}
+
+#[test]
+fn restored_image_invalidates_the_filmstrip_on_change_or_failure() {
+    check_restored_crops(false);
+}
+
+#[test]
+fn restored_gallery_invalidates_offscreen_copies_after_one_thumbnail_reload() {
+    check_restored_crops(true);
+}
+
+fn check_restored_crops(gallery: bool) {
+    for (deleted, unrelated) in [(false, false), (true, false), (false, true), (true, true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.bmp");
+        image::RgbImage::new(47, 47).save(&path).unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        let third = if unrelated {
+            let other = dir.path().join("other.bmp");
+            image::RgbImage::new(51, 51).save(&other).unwrap();
+            other
+        } else {
+            path.clone()
+        };
+        v.session = Ok(Some(session::Session::synthetic_paths(
+            [path.clone(), path.clone(), third].into_iter(),
+        )));
+        v.gallery.visible = true;
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while v.gallery.filmstrip(current(&v)).len() < 3 {
+            draw_at(&ctx, &mut v, &[], egui::vec2(768., 256.));
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if gallery {
+            gallery_page(&ctx, &mut v, 0.);
+        } else {
+            draw(&ctx, &mut v, &[Key::Enter]);
+            wait_until(&ctx, &mut v, |v| v.loader.showing_image());
+        }
+        let originals = v.gallery.filmstrip(current(&v));
+        assert_eq!(originals.len(), 3);
+        shortcut(&ctx, &mut v, command(), Key::T);
+        if deleted {
+            std::fs::remove_file(&path).unwrap();
+        } else {
+            image::RgbImage::new(48, 48).save(&path).unwrap();
+        }
+        shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+        if gallery {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while v.gallery.draining() {
+                gallery_page(&ctx, &mut v, 0.);
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        } else {
+            wait_until(&ctx, &mut v, |v| {
+                v.loader.showing_image() || v.loader.showing_error()
+            });
+        }
+        let restored = v.gallery.filmstrip(current(&v));
+        assert_eq!(
+            restored.iter().filter(|id| originals.contains(id)).count(),
+            usize::from(unrelated)
+        );
+        assert_eq!(
+            restored.len(),
+            usize::from(unrelated) + usize::from(gallery && !deleted)
+        );
+    }
+}
+
+#[test]
+fn visible_gallery_can_reclaim_another_windows_inactive_filmstrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let small = dir.path().join("small.bmp");
+    let large = dir.path().join("large.bmp");
+    image::RgbImage::new(47, 47).save(&small).unwrap();
+    image::RgbaImage::new(256, 256).save(&large).unwrap();
+    let ctx = egui::Context::default();
+    let config = ViewerConfig {
+        budget: memory::Budget::new(1 << 20),
+        store: None,
+        alpha: false,
+        prefetch: [0; 2],
+    };
+    let mut a = config.viewer(&ctx, egui::ViewportId::ROOT);
+    a.session = Ok(Some(session::Session::single_file(small)));
+    a.gallery.visible = true;
+    wait_for_gallery_texture(&ctx, &mut a, 47);
+    shortcut(&ctx, &mut a, command(), Key::T);
+    draw(&ctx, &mut a, &[]);
+    assert!(config.budget.reserve(1 << 20).is_none());
+    let mut b = config.viewer(&ctx, egui::ViewportId::ROOT);
+    b.session = Ok(Some(session::Session::single_file(large)));
+    b.gallery.visible = true;
+    wait_for_gallery_texture(&ctx, &mut b, 256);
 }

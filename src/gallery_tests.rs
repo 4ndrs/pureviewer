@@ -299,6 +299,50 @@ fn gallery_sort(ctx: &egui::Context, v: &mut Viewer, row: usize) {
 }
 
 #[test]
+fn cancelling_custom_depth_preserves_the_gallery_highlight() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let before = draw_at(&ctx, &mut v, &[Key::G, Key::End], egui::vec2(512., 256.));
+    ctx.test_ui(
+        egui::RawInput {
+            events: vec![Event::PointerButton {
+                pos: egui::pos2(100., 100.),
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    for key in [
+        Key::ArrowRight,
+        Key::ArrowUp,
+        Key::Enter,
+        Key::ArrowUp,
+        Key::Enter,
+    ] {
+        draw(&ctx, &mut v, &[key]);
+    }
+    draw(&ctx, &mut v, &[]);
+    let options = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert!(
+        options
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Max depth"))
+    );
+    assert!(!v.picker.is_open());
+    assert!(v.menu.is_open());
+    draw(&ctx, &mut v, &[Key::Escape]);
+    assert!(!v.menu.is_open());
+    assert!(!v.picker.is_open());
+    let after = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert_eq!(outline(&after), outline(&before));
+    assert_eq!(v.session.unwrap().unwrap().index(), 3);
+}
+
+#[test]
 fn gallery_menu_preserves_duplicate_occurrences_across_shuffle_and_reshuffle() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);

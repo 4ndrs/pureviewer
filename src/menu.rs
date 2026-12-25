@@ -1,5 +1,6 @@
 use crate::animation::{Command, Direction};
 mod about;
+mod folder;
 use pureviewer::{discovery::Sort, preferences::Background};
 
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
@@ -38,11 +39,13 @@ pub struct Menu {
     submenu: Option<Submenu>,
     option_selected: usize,
     about: Option<about::About>,
+    folders: Option<folder::Options>,
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Action {
     Pick(crate::empty::Action),
+    FolderOptions,
     Animation(Command),
     Sort(Sort),
     Reshuffle,
@@ -133,7 +136,7 @@ pub fn open_shortcut(ctx: &Context) -> Option<crate::empty::Action> {
         Key::O,
         egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
     ) {
-        Some(crate::empty::Action::Folder)
+        Some(crate::empty::Action::Folder(crate::Depth::Shallow))
     } else {
         modified_shortcut(ctx, Key::O, egui::Modifiers::COMMAND)
             .then_some(crate::empty::Action::File)
@@ -225,7 +228,12 @@ impl Menu {
     }
 
     pub fn is_open(&self) -> bool {
-        self.position.is_some() || self.about.is_some()
+        self.position.is_some() || self.about.is_some() || self.folders.is_some()
+    }
+
+    pub fn folder_options(&mut self, ctx: &Context, include_direct: bool) {
+        self.folders = Some(folder::Options::new(include_direct));
+        ctx.request_repaint();
     }
 
     pub fn open_about(&mut self, ctx: &Context) {
@@ -253,6 +261,23 @@ impl Menu {
         mode: Mode,
         (current, custom): (Background, [u8; 3]),
     ) -> Option<Action> {
+        if let Some(options) = &mut self.folders {
+            let result = options.show(ctx);
+            ctx.input_mut(|i| {
+                i.events.retain(pointer_tracking);
+                i.smooth_scroll_delta = egui::Vec2::ZERO;
+            });
+            let choice = match result {
+                folder::Outcome::Open => return None,
+                folder::Outcome::Cancel => None,
+                folder::Outcome::Choose(depth) => {
+                    Some(Action::Pick(crate::empty::Action::Folder(depth)))
+                }
+            };
+            self.folders = None;
+            ctx.request_repaint();
+            return choice;
+        }
         if let Some(about) = &self.about {
             if !about.show(ctx) {
                 self.about = None;
@@ -400,15 +425,11 @@ impl Menu {
         let open = [
             (Action::Pick(crate::empty::Action::File), "Open File", None),
             (
-                Action::Pick(crate::empty::Action::Folder),
+                Action::Pick(crate::empty::Action::Folder(crate::Depth::Shallow)),
                 "Open Folder",
                 None,
             ),
-            (
-                Action::Pick(crate::empty::Action::RecursiveFolder),
-                "Open Folder Recursively…",
-                None,
-            ),
+            (Action::FolderOptions, "Open Folder Recursively…", None),
         ];
         let choices = |submenu| match submenu {
             Submenu::Open => &open[..],
@@ -707,13 +728,15 @@ fn choice_row(
     selected: bool,
     custom: [u8; 3],
 ) -> egui::Response {
-    if let Action::Pick(action) = choice {
-        let shortcut = match (action, cfg!(target_os = "macos")) {
-            (crate::empty::Action::RecursiveFolder, _) => "",
-            (crate::empty::Action::File, true) => "⌘O",
-            (crate::empty::Action::Folder, true) => "Shift+⌘O",
-            (crate::empty::Action::File, false) => "Ctrl+O",
-            (crate::empty::Action::Folder, false) => "Ctrl+Shift+O",
+    if kind == Submenu::Open {
+        let shortcut = match (choice, cfg!(target_os = "macos")) {
+            (Action::Pick(crate::empty::Action::File), true) => "⌘O",
+            (Action::Pick(crate::empty::Action::Folder(crate::Depth::Shallow)), true) => "Shift+⌘O",
+            (Action::Pick(crate::empty::Action::File), false) => "Ctrl+O",
+            (Action::Pick(crate::empty::Action::Folder(crate::Depth::Shallow)), false) => {
+                "Ctrl+Shift+O"
+            }
+            _ => "",
         };
         let button = if shortcut.is_empty() {
             egui::Button::new(label).wrap()
@@ -1231,10 +1254,9 @@ mod tests {
     fn open_submenu_requests_the_clicked_picker() {
         for (label, action) in [
             ("Open File", crate::empty::Action::File),
-            ("Open Folder", crate::empty::Action::Folder),
             (
-                "Open Folder Recursively…",
-                crate::empty::Action::RecursiveFolder,
+                "Open Folder",
+                crate::empty::Action::Folder(crate::Depth::Shallow),
             ),
         ] {
             assert_eq!(
@@ -1242,6 +1264,174 @@ mod tests {
                 Some(Action::Pick(action))
             );
         }
+    }
+
+    #[test]
+    fn recursive_menu_waits_for_a_depth_before_requesting_a_picker() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        for event in [
+            open(),
+            press(Key::ArrowRight),
+            press(Key::ArrowDown),
+            press(Key::ArrowDown),
+        ] {
+            assert_eq!(frame(&ctx, &mut menu, event), None);
+        }
+        assert_eq!(
+            frame(&ctx, &mut menu, press(Key::Enter)),
+            Some(Action::FolderOptions)
+        );
+        menu.folder_options(&ctx, false);
+        frame(&ctx, &mut menu, release_enter());
+        let output = ctx.test_pass(Default::default(), |ctx| {
+            menu.show(ctx, false);
+        });
+        for label in [
+            "All subfolders",
+            "One level down",
+            "Two levels down",
+            "Custom depth…",
+        ] {
+            assert!(
+                output
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label)),
+                "missing {label}"
+            );
+        }
+        assert_eq!(frame(&ctx, &mut menu, press(Key::ArrowDown)), None);
+        assert_eq!(
+            frame(&ctx, &mut menu, press(Key::Enter)),
+            Some(Action::Pick(crate::empty::Action::Folder(
+                crate::Depth::Limited(2)
+            )))
+        );
+        assert!(!menu.is_open());
+    }
+
+    fn release_enter() -> Event {
+        let mut event = press(Key::Enter);
+        if let Event::Key { pressed, .. } = &mut event {
+            *pressed = false;
+        }
+        event
+    }
+
+    #[test]
+    fn holding_enter_does_not_confirm_a_new_folder_menu() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        menu.folder_options(&ctx, false);
+        ctx.test_pass(
+            RawInput {
+                events: vec![press(Key::Enter)],
+                ..Default::default()
+            },
+            |_| {},
+        );
+        assert_eq!(frame(&ctx, &mut menu, press(Key::Enter)), None);
+        assert!(menu.is_open());
+    }
+
+    #[test]
+    fn tabbing_to_a_preset_activates_the_focused_choice() {
+        assert_eq!(
+            tabbed_choice(false),
+            Some(Action::Pick(crate::empty::Action::Folder(
+                crate::Depth::Limited(2)
+            )))
+        );
+        assert_eq!(
+            tabbed_choice(true),
+            Some(Action::Pick(crate::empty::Action::Folder(
+                crate::Depth::Recursive
+            )))
+        );
+    }
+
+    fn tabbed_choice(reverse: bool) -> Option<Action> {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        menu.folder_options(&ctx, false);
+        let mut draw = |event: Option<Event>| {
+            let mut action = None;
+            ctx.test_pass(
+                RawInput {
+                    events: event.into_iter().collect(),
+                    ..Default::default()
+                },
+                |ctx| action = menu.show(ctx, false),
+            );
+            action
+        };
+        draw(None);
+        draw(None);
+        draw(Some(press(Key::Tab)));
+        draw(Some(press(Key::Tab)));
+        if reverse {
+            let mut back = press(Key::Tab);
+            if let Event::Key { modifiers, .. } = &mut back {
+                *modifiers = Modifiers::SHIFT;
+            }
+            draw(Some(back));
+            draw(None);
+        }
+        draw(Some(press(Key::Enter)))
+    }
+
+    #[test]
+    fn custom_depth_can_be_changed_by_keyboard_before_choosing() {
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let mut menu = Menu::default();
+        menu.folder_options(&ctx, false);
+        for key in [Key::ArrowUp, Key::Enter] {
+            assert_eq!(frame(&ctx, &mut menu, press(key)), None);
+        }
+        let mut draw = |events| {
+            let mut action = None;
+            let output = ctx.test_pass(
+                RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(180., 240.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| action = menu.show(ctx, false),
+            );
+            (output, action)
+        };
+        draw(vec![release_enter()]);
+        let output = draw(vec![]).0;
+        assert!(
+            output
+                .platform_output
+                .accesskit_update
+                .as_ref()
+                .unwrap()
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Maximum depth"))
+        );
+        for label in [
+            "Max depth",
+            "The chosen folder is level 1",
+            "Choose Folder…",
+            "Cancel",
+        ] {
+            assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label && s.clip_rect.contains_rect(t.visual_bounding_rect()))), "missing {label}");
+        }
+        draw(vec![Event::Text("7".into())]);
+        assert_eq!(
+            draw(vec![press(Key::Enter)]).1,
+            Some(Action::Pick(crate::empty::Action::Folder(
+                crate::Depth::Limited(7)
+            )))
+        );
     }
 
     #[test]

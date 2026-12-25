@@ -389,7 +389,35 @@ fn gif_controls_start_only_after_the_still_preview_is_replaced() {
 fn gif_playback_waits_for_preview_memory_without_a_second_decode() {
     // The 4 × 4 first frame fits beside the thumbnail. Playback needs
     // the entire budget, including the thumbnail's 128 bytes.
-    let budget = memory::Budget::new((256 << 10) + 24 * 16);
+    check_gif_admission("tests/images/red.gif".into(), 4, (256 << 10) + 24 * 16);
+}
+
+#[test]
+fn gif_playback_reclaims_filmstrip_without_a_second_decode() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("large.gif");
+    {
+        let file = std::fs::File::create(&path).unwrap();
+        let mut encoder = gif::Encoder::new(file, 200, 200, &[255, 0, 0, 0, 255, 0]).unwrap();
+        encoder.set_repeat(gif::Repeat::Infinite).unwrap();
+        for i in [0, 1] {
+            encoder
+                .write_frame(&gif::Frame {
+                    width: 200,
+                    height: 200,
+                    buffer: vec![i; 40000].into(),
+                    delay: 10,
+                    ..Default::default()
+                })
+                .unwrap();
+        }
+    }
+    // Even after the tile retires, the strip leaves playback 64 bytes short.
+    check_gif_admission(path, 200, (256 << 10) + 24 * 40_000 + 7200 - 64);
+}
+
+fn check_gif_admission(path: PathBuf, side: usize, limit: u64) {
+    let budget = memory::Budget::new(limit);
     let ctx = egui::Context::default();
     let mut v = ViewerConfig {
         store: None,
@@ -400,10 +428,10 @@ fn gif_playback_waits_for_preview_memory_without_a_second_decode() {
     .viewer(&ctx, egui::ViewportId::ROOT);
     let (loader, requests) = loader::controlled();
     v.loader = loader;
-    let path = PathBuf::from("tests/images/red.gif");
+    v.gallery.apply_thumbnail_size(128);
     v.session = Ok(Some(session::Session::single_file(path.clone())));
     v.gallery.visible = true;
-    let id = wait_for_gallery_texture(&ctx, &mut v, 4);
+    let id = wait_for_gallery_texture(&ctx, &mut v, side.min(128));
     draw(&ctx, &mut v, &[Key::Enter]);
     let first = gallery_page(&ctx, &mut v, 0.);
     assert_eq!(displayed_mesh(&first).unwrap().texture_id, id);
@@ -412,7 +440,7 @@ fn gif_playback_waits_for_preview_memory_without_a_second_decode() {
         loading::load_foreground(&path, 4096, &budget, &Default::default()).unwrap();
     finish
         .send(Ok((
-            egui::ColorImage::from_rgba_unmultiplied([4, 4], &pixels),
+            egui::ColorImage::from_rgba_unmultiplied([side, side], &pixels),
             hold,
             metadata,
         )))

@@ -1,4 +1,4 @@
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 #[derive(Clone)]
 pub struct Budget(Arc<Pool>, u64);
@@ -6,6 +6,7 @@ pub struct Budget(Arc<Pool>, u64);
 struct Pool {
     limit: u64,
     used: Mutex<u64>,
+    filmstrips: OnceLock<crate::gallery::filmstrip::Pool>,
 }
 
 impl Budget {
@@ -14,9 +15,16 @@ impl Budget {
             Arc::new(Pool {
                 limit,
                 used: Mutex::new(0),
+                filmstrips: OnceLock::new(),
             }),
             0,
         )
+    }
+
+    pub fn filmstrips(&self) -> &crate::gallery::filmstrip::Pool {
+        self.0
+            .filmstrips
+            .get_or_init(|| crate::gallery::filmstrip::Pool::new(self.limit()))
     }
 
     pub fn with_headroom(&self, bytes: u64) -> Self {
