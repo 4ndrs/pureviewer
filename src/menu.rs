@@ -760,6 +760,62 @@ mod tests {
     }
 
     #[test]
+    fn menu_hints_have_visible_glyphs() {
+        use egui::epaint::text::ByteRangeExt;
+
+        // Wide menus right-align hints. Narrow ones wrap them into the label.
+        for width in [640., 140.] {
+            let ctx = Context::default();
+            let mut menu = Menu::default();
+            let mut draw = |events| {
+                ctx.test_pass(
+                    RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(width, 640.),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        menu.show(ctx, false);
+                    },
+                )
+            };
+            draw(vec![open()]);
+            draw(vec![]);
+            let output = draw(vec![]);
+            let mut hints = vec![];
+            for shape in &output.shapes {
+                if let egui::Shape::Text(text) = &shape.shape {
+                    let job = &text.galley.job;
+                    hints.push(job.text.as_str());
+                    assert!(
+                        shape.clip_rect.contains_rect(text.visual_bounding_rect()),
+                        "Clipped {:?}",
+                        job.text
+                    );
+                    for section in &job.sections {
+                        let hint = &job.text[section.byte_range.as_usize()];
+                        assert!(
+                            ctx.fonts_mut(|fonts| fonts.has_glyphs(&section.format.font_id, hint)),
+                            "Missing glyph in {hint:?}"
+                        );
+                    }
+                }
+            }
+            assert_eq!(hints.iter().filter(|s| s.contains('▶')).count(), 3);
+            if cfg!(target_os = "macos") {
+                assert!(hints.iter().any(|s| s.contains("⌘,")));
+                assert!(hints.iter().any(|s| s.contains("Q / ⌘W")));
+            } else {
+                assert!(hints.iter().any(|s| s.contains("Ctrl+,")));
+                assert!(hints.iter().any(|s| s.contains('Q')));
+            }
+        }
+    }
+
+    #[test]
     fn separators_only_appear_between_visible_command_groups() {
         let sort = Sort::Original;
         for (mode, refresh, expected) in [
