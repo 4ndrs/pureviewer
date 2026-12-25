@@ -4,6 +4,24 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.9.0]
+
+- Replace the current collection from **Open → Open File** or **Open Folder**
+  in the right-click menu. Press **Command+O** on macOS or **Ctrl+O** on
+  Linux to open a file. Add **Shift** to open a folder in the gallery.
+- While typing in gallery search, click a thumbnail to highlight it and
+  focus the grid. Click again or press **Enter** to open it. Your search
+  and scroll position stay in place when focus moves to the grid.
+- When loading takes longer, a brief wave of dots appears on thumbnails
+  being decoded and in image view while waiting for a preview. With
+  **Reduce Motion** on macOS, image view shows **Loading…** instead.
+- Changing the sort keeps the visible gallery row in place when possible.
+  The gallery shows how many images are sorted while it catches up.
+- In **Settings → Window → Open images at**, choose **Gallery size** or
+  **Fit window to image** for new windows. If the image dimensions are
+  unavailable within 150 ms, the window opens at gallery size and keeps
+  that size when the image appears.
+
 ## [0.8.0]
 
 - Open **Settings…** from the right-click menu or press **Command+,** on
