@@ -895,6 +895,12 @@ fn gallery_search_floats_over_the_scrolled_grid_and_leaves_the_sides_clickable()
             .into(),
         ..Default::default()
     };
+    let selected = ctx.test_ui(input.clone(), |ui| v.draw(ui, None));
+    assert!(v.gallery.visible);
+    assert!(!ctx.egui_wants_keyboard_input());
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 92);
+    assert!(outline(&selected).contains(egui::pos2(55., 24.)));
+    assert_eq!(scrollbar::thumb(&selected), scrollbar::thumb(&after));
     ctx.test_ui(input, |ui| v.draw(ui, None));
     assert!(!v.gallery.visible);
     assert_eq!(v.session.unwrap().unwrap().index(), 92);
@@ -1020,4 +1026,113 @@ fn gallery_search_protects_the_grid_only_while_the_fading_panel_covers_it() {
     timed_search(&ctx, &mut v, 1.46, vec![]);
     timed_search(&ctx, &mut v, 1.47, clicks(egui::PointerButton::Primary));
     assert!(!v.gallery.visible);
+}
+
+fn second_match(pressed: bool) -> Event {
+    Event::PointerButton {
+        pos: egui::pos2(350., 100.),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    }
+}
+
+#[test]
+fn gallery_search_click_selects_the_repeated_occurrence_and_refocusing_rearms_it() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text("one".into())]);
+    frame(&ctx, &mut v, vec![second_match(true)]);
+    frame(&ctx, &mut v, vec![]);
+    let selected = frame(&ctx, &mut v, vec![second_match(false)]);
+    assert!(v.gallery.visible);
+    assert!(!ctx.egui_wants_keyboard_input());
+    assert!(outline(&selected).contains(egui::pos2(350., 100.)));
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 3);
+    frame(&ctx, &mut v, vec![press(Key::ArrowLeft)]);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
+    click_control(&ctx, &mut v, "one");
+    assert!(ctx.egui_wants_keyboard_input());
+    frame(&ctx, &mut v, vec![second_match(true), second_match(false)]);
+    assert!(v.gallery.visible);
+    frame(&ctx, &mut v, vec![press(Key::Enter)]);
+    assert!(!v.gallery.visible);
+    let session = v.session.unwrap().unwrap();
+    assert_eq!(session.index(), 3);
+    assert_eq!(session.matches().len(), 2);
+}
+
+#[test]
+fn gallery_search_file_drag_does_not_consume_the_first_click() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text("t".into())]);
+    frame(&ctx, &mut v, vec![second_match(true)]);
+    frame(
+        &ctx,
+        &mut v,
+        vec![Event::PointerMoved(egui::pos2(300., 100.))],
+    );
+    assert_eq!(
+        v.gallery.drag.offered,
+        [std::path::absolute("three").unwrap()]
+    );
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
+    frame(
+        &ctx,
+        &mut v,
+        vec![second_match(false), second_match(true), second_match(false)],
+    );
+    assert!(v.gallery.visible);
+    frame(&ctx, &mut v, vec![press(Key::Escape)]);
+    assert_eq!(v.session.unwrap().unwrap().index(), 2);
+}
+
+#[test]
+fn gallery_search_does_not_highlight_a_removed_match_or_its_neighbor() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::first_arrival(
+        "root/first.jpg".into(),
+        Sort::Original,
+    )));
+    let send = v.opening.synthetic_arrivals();
+    send.send("root/second.jpg".into()).unwrap();
+    send.send("root/third.jpg".into()).unwrap();
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text(".jpg".into())]);
+    frame(&ctx, &mut v, vec![second_match(true)]);
+    send.send(crate::watch::Change::Remove("root/second.jpg".into()))
+        .unwrap();
+    frame(&ctx, &mut v, vec![second_match(false)]);
+    frame(&ctx, &mut v, vec![]);
+    assert!(v.gallery.visible);
+    let session = v.session.unwrap().unwrap();
+    assert_eq!(session.matches().len(), 2);
+    assert_eq!(session.current(), std::path::Path::new("root/first.jpg"));
+}
+
+#[test]
+fn gallery_search_cancelled_press_cannot_consume_the_next_click_in_the_batch() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(
+        &ctx,
+        &mut v,
+        vec![
+            second_match(true),
+            Event::PointerGone,
+            second_match(true),
+            second_match(false),
+        ],
+    );
+    assert!(v.gallery.visible);
+    assert_eq!(v.session.unwrap().unwrap().index(), 1);
 }

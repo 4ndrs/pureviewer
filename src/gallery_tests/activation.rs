@@ -157,3 +157,28 @@ fn activation_right_click_opens_the_menu_without_moving_the_highlight() {
     assert!(v.gallery.visible);
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
 }
+
+#[test]
+fn activating_with_search_focused_also_leaves_text_entry() {
+    for batched in [false, true] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        draw(&ctx, &mut v, &[Key::G]);
+        draw(&ctx, &mut v, &[Key::Slash]);
+        frame(&ctx, &mut v, true, vec![Event::Text("one".into())]);
+        frame(&ctx, &mut v, false, vec![Event::WindowFocused(false)]);
+        let mut events = vec![Event::WindowFocused(true), primary(true), primary(false)];
+        if batched {
+            events.extend([primary(true), primary(false)]);
+        }
+        frame(&ctx, &mut v, true, events);
+        if !batched {
+            assert!(v.gallery.visible);
+            assert!(!ctx.egui_wants_keyboard_input());
+            assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
+            frame(&ctx, &mut v, true, vec![primary(true), primary(false)]);
+        }
+        assert!(!v.gallery.visible);
+        assert_eq!(v.session.unwrap().unwrap().index(), 3);
+    }
+}

@@ -358,10 +358,16 @@ no extension. See [search controls](usage.md#search-the-gallery).
    **No matches** should keep the gallery open. Escape should slide the
    bar up, fade it out and restore the earlier position. In a wide
    window reopen search and click an exposed thumbnail beside the bar.
-   Check that the clicked image opens, then return to the gallery.
+   Check that the outline moves to that occurrence without scrolling
+   or opening it. Click another thumbnail to open it, then return to
+   the gallery.
 2. Find an image by part of its folder name using Path. Toggle Match Case.
    Clear the text, check two types and confirm both groups appear. Try
    Other. Escape should dismiss the Type menu before clearing search.
+   Refocus the field and type a query. Click a match and check that
+   the query and filters stay in place. Move with the arrows and open
+   with Enter. Repeat with the window inactive. The activation click
+   should leave the old outline in place and the next click should open.
 3. Refocus search with Command+F or Ctrl+F. Press Down, move the highlight
    and open a match. Browse across both ends of the results. Return to the
    grid, refocus search and edit the query. Clear search with Escape and

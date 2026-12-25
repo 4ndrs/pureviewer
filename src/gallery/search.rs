@@ -14,7 +14,7 @@ enum Place {
 const OPEN_TIME: f64 = 0.20;
 const CLOSE_TIME: f64 = 0.15;
 
-fn field_id() -> egui::Id {
+pub(super) fn field_id() -> egui::Id {
     egui::Id::unique("gallery filter")
 }
 

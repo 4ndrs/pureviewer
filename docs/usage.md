@@ -303,7 +303,8 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   the regular viewer, which may display a reduced image or an explanation.
 - A click that focuses an inactive gallery leaves the outline in place.
   Click again to open the cell. If moving the pointer already focused the
-  gallery, one click opens it. A very quick entry and click can count as
+  gallery, the usual [search focus rules](#search-the-gallery) apply.
+  A very quick entry and click can count as
   a single activation. You can still drag a file on the first press.
 - Home and End select the first and last available cells in the current
   order. During discovery, Home resumes following the top and End moves
@@ -365,8 +366,15 @@ session and picks up new matches as images arrive.
   includes `.tif`. **Other** includes missing and unrecognized extensions.
   The extension determines the group even if the image contents differ.
 
-Press Down to move focus to the grid. Press Enter to open the highlighted
-match. Left and Right then browse matches, wrapping at either end.
+While the field has focus, click a thumbnail to highlight it and move
+focus to the grid. The search and scroll position stay in place. Press
+Down instead to keep the current highlight. With the grid focused, use
+the arrows to move or click any thumbnail to open it. A click that
+activates an inactive gallery also leaves the field, keeping the old
+highlight.
+
+Press Enter from the field or grid to open the highlighted match.
+Left and Right then browse matches, wrapping at either end.
 Returning to the gallery keeps the search. If a tracked rename takes
 the current image out of the results, it stays open until you navigate.
 

@@ -80,10 +80,16 @@ impl Anchor {
     }
 }
 
+enum CellClick {
+    FocusWindow,
+    Highlight,
+    Open,
+}
+
 struct CellPress {
     file: Option<crate::file_drag::File>,
     moved: bool,
-    focus_only: bool,
+    click: CellClick,
     index: usize,
     origin: egui::Pos2,
     time: f64,
@@ -684,12 +690,16 @@ impl Gallery {
         reveal: bool,
         allow_click: bool,
         cell_at: impl Fn(egui::Pos2, f32) -> Option<(usize, Option<&'a std::path::Path>)>,
-    ) -> Option<usize> {
+    ) -> Option<(usize, CellClick)> {
         // A frame can contain several releases. Apply egui's click limits to
         // each gesture since primary_clicked() describes the whole frame.
         let limits = ctx.options(|o| o.input_options);
         let mut start_drag = false;
+        // The text editor may have surrendered focus while drawing this frame.
+        let mut editing =
+            self.search.is_some() && ctx.memory(|m| m.had_focus_last_frame(search::field_id()));
         let click = ctx.input(|input| {
+            let mut highlight = None;
             // A focus gain and the activating press can arrive together in
             // either order. Only the first primary press consumes that gain.
             let mut focused = input
@@ -766,7 +776,13 @@ impl Gallery {
                                             self.drag.press(path, pos, input.viewport())
                                         }),
                                     moved: cancelled,
-                                    focus_only,
+                                    click: if focus_only {
+                                        CellClick::FocusWindow
+                                    } else if editing {
+                                        CellClick::Highlight
+                                    } else {
+                                        CellClick::Open
+                                    },
                                     index,
                                     origin: pos,
                                     time: input.time,
@@ -802,7 +818,6 @@ impl Gallery {
                             continue;
                         }
                         if let Some(press) = self.pressed_cell.take()
-                            && !press.focus_only
                             && !press.moved
                             && self.held_cells.get(&press.index) != Some(&true)
                             && input.time - press.time <= limits.max_click_duration
@@ -810,7 +825,14 @@ impl Gallery {
                             && cell_at(pos, self.offset)
                                 .is_some_and(|(index, _)| index == press.index)
                         {
-                            return Some(press.index);
+                            editing = false;
+                            match press.click {
+                                CellClick::FocusWindow => {}
+                                CellClick::Open => return Some((press.index, press.click)),
+                                CellClick::Highlight => {
+                                    highlight = Some((press.index, press.click))
+                                }
+                            }
                         }
                     }
                     _ => {}
@@ -820,7 +842,7 @@ impl Gallery {
                 // Recompute even with a stationary pointer as new rows arrive.
                 self.offset = bar.offset(pos.y, grab);
             }
-            None
+            highlight
         });
         if start_drag {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
@@ -902,7 +924,7 @@ impl Gallery {
         let aligned_offset = self.offset;
         let bar = Scrollbar::new(ctx, &grid, session.matches().len());
         let hits = session.matches();
-        let selected = hits.position(session.index()).unwrap();
+        let mut selected = hits.position(session.index()).unwrap();
         grid.clamp_offset(selected, &mut self.offset, reveal, bar.max_offset);
         let before_pointer = self.offset;
         // A click queued before the first cells arrived has no target.
@@ -914,19 +936,28 @@ impl Gallery {
         }
         let search = self.search_bounds();
         let spacing = self.spacing;
-        if let Some(n) = self.pointer_input(ctx, &bar, tiled, reveal, allow_click, |pos, offset| {
-            if !window.contains(pos) || search.contains(pos) {
-                return None;
-            }
-            grid.rows(hits.len(), offset)
-                .find(|&n| thumbnail_rect(grid.cell(n, offset), spacing).contains(pos))
-                .map(|n| hits.session_index(n))
-                .map(|n| (n, session.drag_file(n)))
-        }) {
+        if let Some((n, click)) =
+            self.pointer_input(ctx, &bar, tiled, reveal, allow_click, |pos, offset| {
+                if !window.contains(pos) || search.contains(pos) {
+                    return None;
+                }
+                grid.rows(hits.len(), offset)
+                    .find(|&n| thumbnail_rect(grid.cell(n, offset), spacing).contains(pos))
+                    .map(|n| hits.session_index(n))
+                    .map(|n| (n, session.drag_file(n)))
+            })
+            && let Some(position) = hits.position(n)
+        {
             session.select(n);
-            self.activate_thumbnail(ctx, session);
-            return;
+            if matches!(click, CellClick::Open) {
+                self.activate_thumbnail(ctx, session);
+                return;
+            }
+            self.follow_top = false;
+            self.navigated(ctx, session);
+            selected = position;
         }
+        let hits = session.matches();
         // Try the file once. A rejected or unsupported drag still owns
         // the pressed cell until release, pointer loss or focus loss.
         if let Some(press) = &mut self.pressed_cell
