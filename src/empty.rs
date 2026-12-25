@@ -15,7 +15,10 @@ pub enum Action {
 
 impl Action {
     fn paths(self, paths: Vec<PathBuf>) -> Option<crate::OpenPaths> {
-        let mut paths = paths.into_iter();
+        // rfd can split blank Zenity output into one empty path.
+        let mut paths = paths
+            .into_iter()
+            .filter(|path| !path.as_os_str().is_empty());
         let depth = match self {
             Self::File => Depth::Shallow,
             Self::Folder(depth) => depth,
@@ -680,7 +683,9 @@ mod tests {
             (Depth::Recursive, 5),
         ] {
             let ctx = egui::Context::default();
-            let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::Folder(depth));
+            let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+            store.set_directory_sort(crate::Sort::Name).unwrap();
+            let (mut viewer, selection) = waiting_viewer(&ctx, Some(store), Action::Folder(depth));
             if count > 1 {
                 viewer.session = Ok(Some(crate::session::Session::single_file(
                     "original.png".into(),
@@ -690,6 +695,7 @@ mod tests {
             finish_opening(&ctx, &mut viewer);
             let session = opened_session(&viewer);
             assert!(viewer.gallery.visible);
+            assert_eq!(session.sort(), crate::Sort::Original);
             assert_eq!(session.len(), count * 2);
             for (i, root) in roots.iter().enumerate() {
                 assert!(
@@ -846,6 +852,7 @@ mod tests {
         ctx.test_ui(Default::default(), |ui| viewer.draw(ui, None));
         assert!(!viewer.picker.is_open());
         assert!(matches!(viewer.session, Ok(None)));
+        assert!(viewer.opening.started_at().is_none());
     }
 
     #[test]
@@ -943,13 +950,15 @@ mod tests {
 
     #[test]
     fn cancelled_or_empty_replies_keep_the_gallery_and_its_current_image() {
-        for (request, empty_reply) in [
-            (Action::File, false),
-            (Action::File, true),
-            (Action::Folder(Depth::Shallow), false),
-            (Action::Folder(Depth::Recursive), false),
-            (Action::Folder(Depth::Limited(3)), false),
-            (Action::Folder(Depth::Limited(4)), true),
+        for (request, reply) in [
+            (Action::File, None),
+            (Action::File, Some(vec![])),
+            (Action::File, Some(vec![PathBuf::new()])),
+            (Action::Folder(Depth::Shallow), None),
+            (Action::Folder(Depth::Recursive), None),
+            (Action::Folder(Depth::Limited(3)), None),
+            (Action::Folder(Depth::Limited(4)), Some(vec![])),
+            (Action::Folder(Depth::Shallow), Some(vec![PathBuf::new()])),
         ] {
             let ctx = egui::Context::default();
             let (mut viewer, selection) = waiting_viewer(&ctx, None, request);
@@ -959,8 +968,8 @@ mod tests {
             viewer.gallery.visible = true;
             let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, None));
             assert!(viewer.gallery.visible);
-            if empty_reply {
-                selection.send(vec![]).unwrap();
+            if let Some(paths) = reply {
+                selection.send(paths).unwrap();
             }
             drop(selection);
             let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, None));
