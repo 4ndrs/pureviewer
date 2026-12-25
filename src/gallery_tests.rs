@@ -1417,14 +1417,46 @@ fn gallery_budget_misses_settle_without_retrying_one_another() {
 
 #[test]
 fn failed_gallery_entry_shows_only_its_requested_path() {
+    // Inline, wrapped onto two rows, and shortened to the filename.
+    check_gallery_file_info("", 640., false);
+    check_gallery_file_info(&"album/".repeat(40), 1024., false);
+    check_gallery_file_info(&"album/".repeat(40), 512., true);
+}
+
+fn check_gallery_file_info(subfolder: &str, width: f32, abbreviated: bool) {
     let dir = tempfile::tempdir().unwrap();
     let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
     store.set_show_file_info(true).unwrap();
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, Some(store.clone()));
-    let good = PathBuf::from("tests/images/corners-rotate.png");
-    let bad = PathBuf::from("tests/images/corrupt.png");
-    let missing = dir.path().join("été 猫.png");
+    // Allow room for the host's temporary directory in full-path cases.
+    let mut size = egui::vec2(width, 256.);
+    if !abbreviated {
+        ctx.test_ui(Default::default(), |ui| {
+            size.x += ui
+                .painter()
+                .layout_no_wrap(
+                    dir.path().display().to_string(),
+                    egui::FontId::proportional(11.),
+                    egui::Color32::WHITE,
+                )
+                .size()
+                .x;
+        });
+    }
+    let folder = dir.path().join(subfolder);
+    std::fs::create_dir_all(&folder).unwrap();
+    let good = folder.join("corners-rotate.png");
+    let bad = folder.join("corrupt.png");
+    // Return from a one-row error path to a taller panel for the wrapped image.
+    let missing = if abbreviated {
+        folder.as_path()
+    } else {
+        dir.path()
+    }
+    .join("été 猫.png");
+    std::fs::copy("tests/images/corners-rotate.png", &good).unwrap();
+    std::fs::copy("tests/images/corrupt.png", &bad).unwrap();
     v.session = OpenPaths::new(
         good.clone(),
         vec![bad.clone(), missing.clone()],
@@ -1432,11 +1464,17 @@ fn failed_gallery_entry_shows_only_its_requested_path() {
     )
     .open(&Default::default())
     .map(Some);
+    let draw = |v: &mut Viewer, keys: &[Key]| draw_at(&ctx, v, keys, size);
     let check = |v: &mut Viewer, path: &std::path::Path, valid: bool| {
-        let expected = std::path::absolute(path).unwrap();
+        let expected = if abbreviated {
+            format!("…/{}", path.file_name().unwrap().to_string_lossy())
+        } else {
+            std::path::absolute(path).unwrap().display().to_string()
+        };
         let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        let mut saw_path = false;
         loop {
-            let out = ctx.test_ui(Default::default(), |ui| v.draw(ui, None));
+            let out = draw(v, &[]);
             let labels: Vec<_> = out
                 .shapes
                 .iter()
@@ -1445,26 +1483,44 @@ fn failed_gallery_entry_shows_only_its_requested_path() {
                     _ => None,
                 })
                 .collect();
-            if labels.contains(&expected.to_str().unwrap()) {
-                assert_eq!(labels.iter().any(|s| s.contains('×')), valid);
+            // The bottom-anchored panel uses its previous height on the first
+            // frame, which can put the new details row below the viewport.
+            if saw_path {
+                assert!(labels.contains(&expected.as_str()), "{labels:?}");
+                if valid {
+                    assert!(labels.iter().any(|s| s.starts_with("2 × 3")), "{labels:?}");
+                } else {
+                    assert!(
+                        !labels
+                            .iter()
+                            .any(|&s| s != expected && (s.contains('×') || s.contains(" · "))),
+                        "{labels:?}"
+                    );
+                }
                 return;
             }
-            assert!(Instant::now() < deadline, "{labels:?}");
-            std::thread::sleep(std::time::Duration::from_millis(5));
+            saw_path = labels.contains(&expected.as_str());
+            assert!(
+                Instant::now() < deadline,
+                "expected {expected:?}, saw {labels:?}"
+            );
+            if !saw_path {
+                std::thread::sleep(std::time::Duration::from_millis(5));
+            }
         }
     };
     check(&mut v, &good, true);
-    draw(&ctx, &mut v, &[Key::G]);
-    draw(&ctx, &mut v, &[Key::ArrowRight, Key::Enter]);
+    draw(&mut v, &[Key::G]);
+    draw(&mut v, &[Key::ArrowRight, Key::Enter]);
     check(&mut v, &bad, false);
-    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    draw(&mut v, &[Key::ArrowRight]);
     check(&mut v, &missing, false);
-    draw(&ctx, &mut v, &[Key::I]);
+    draw(&mut v, &[Key::I]);
     assert!(!store.read().unwrap().show_file_info);
-    draw(&ctx, &mut v, &[Key::I]);
+    draw(&mut v, &[Key::I]);
     assert!(store.read().unwrap().show_file_info);
-    draw(&ctx, &mut v, &[Key::ArrowLeft]);
-    draw(&ctx, &mut v, &[Key::ArrowLeft]);
+    draw(&mut v, &[Key::ArrowLeft]);
+    draw(&mut v, &[Key::ArrowLeft]);
     check(&mut v, &good, true);
 }
 
