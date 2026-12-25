@@ -194,6 +194,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         rotated: output.rotated,
     });
     #[cfg(target_os = "linux")]
+    let startup_scale = output.as_ref().map(|output| output.scale);
+    #[cfg(target_os = "linux")]
     let (viewport, requested_size) = match &initial_selection {
         _ if gallery || stdin.is_some() => (
             wayland_gallery_viewport(viewport, startup_monitor, gallery_size),
@@ -202,7 +204,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Some(paths) => wayland_path_viewport(
             viewport,
             paths,
-            startup_monitor.zip(output.map(|output| output.scale)),
+            startup_monitor.zip(startup_scale),
             gallery_size,
             budget.clone(),
             fit_window,
@@ -256,15 +258,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // eframe keeps the root hidden until it presents the first frame.
             let dimensions =
                 viewer.first_selection(&cc.egui_ctx, requested_at, config.budget.clone());
-            if let StartupSize::Image(image) = dimensions
-                && let Some(monitor) = window.current_monitor()
-            {
-                let mut size = monitor.size();
-                let [width, height] =
-                    view::initial_size(image, 1., [size.width as f32, size.height as f32]);
-                size.width = width.round().max(1.) as u32;
-                size.height = height.round().max(1.) as u32;
-                let _ = window.request_inner_size(size);
+            if let StartupSize::Image(image) = dimensions {
+                #[cfg(target_os = "linux")]
+                if let Some((monitor, scale)) = startup_monitor.zip(startup_scale) {
+                    // Before the first Wayland commit current_monitor can still be unknown.
+                    let [w, h] = view::initial_size(image, scale, monitor.size.into());
+                    let _ = window.request_inner_size(winit::dpi::LogicalSize::new(w, h));
+                }
+                #[cfg(target_os = "macos")]
+                {
+                    let placement = macos::opening_viewport(
+                        Default::default(),
+                        StartupSize::Image(image),
+                        gallery_size,
+                    );
+                    let scale = window.scale_factor() as f32;
+                    if let Some(size) = placement.inner_size {
+                        let mut physical = window.inner_size();
+                        physical.width = (size.x * scale).round().max(1.) as u32;
+                        physical.height = (size.y * scale).round().max(1.) as u32;
+                        let _ = window.request_inner_size(physical);
+                    }
+                    if let (Some(pos), Ok(mut physical)) =
+                        (placement.position, window.outer_position())
+                    {
+                        physical.x = (pos.x * scale).round() as i32;
+                        physical.y = (pos.y * scale).round() as i32;
+                        window.set_outer_position(physical);
+                    }
+                }
             }
         }
         #[cfg(target_os = "linux")]

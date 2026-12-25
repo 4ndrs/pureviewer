@@ -430,6 +430,46 @@ fn gif_playback_waits_for_preview_memory_without_a_second_decode() {
 }
 
 #[test]
+fn delayed_pipe_keeps_the_same_viewer_and_geometry_after_the_deadline() {
+    use std::{
+        io::{BufReader, Write},
+        os::unix::net::UnixStream,
+        time::{Duration, Instant},
+    };
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(None);
+    let (reader, mut producer) = UnixStream::pair().unwrap();
+    v.stdin = Some(path_stream::PathStream::start(&ctx, b'\n', move || {
+        BufReader::new(reader)
+    }));
+    let start = Instant::now();
+    let choice = v.first_selection(&ctx, start, memory::Budget::new(loading::BUDGET));
+    assert!(matches!(choice, StartupSize::Gallery));
+    assert!(start.elapsed() >= Duration::from_millis(150));
+    writeln!(producer, "tests/images/corners-rotate.png").unwrap();
+    drop(producer);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let frame = draw_at(&ctx, &mut v, &[], egui::vec2(740., 510.));
+        assert!(
+            !frame.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd, ViewportCommand::InnerSize(_)))
+        );
+        if displayed_mesh(&frame).is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+    }
+    assert_eq!(
+        v.session.unwrap().unwrap().current(),
+        std::path::Path::new("tests/images/corners-rotate.png")
+    );
+}
+
+#[test]
 fn decoded_image_fits_the_existing_window_without_resizing_it() {
     for size in [egui::vec2(480., 280.), egui::vec2(160., 80.)] {
         let dir = tempfile::tempdir().unwrap();
