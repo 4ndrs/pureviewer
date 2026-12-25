@@ -2283,6 +2283,68 @@ mod sort_tests {
     }
 
     #[test]
+    fn max_depth_restarts_for_hidden_repeated_overlapping_and_aliased_roots() {
+        use std::fs;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join(".root");
+        let album = root.join("album");
+        let alias = root.join("alias");
+        fs::create_dir_all(&album).unwrap();
+        std::os::unix::fs::symlink(&album, &alias).unwrap();
+        std::os::unix::fs::symlink(&root, album.join("loop")).unwrap();
+        let direct = root.join("10.png");
+        let nested = album.join("2.png");
+        let explicit = root.join(".explicit.png");
+        let missing = root.join("missing.png");
+        for file in [&direct, &nested, &explicit] {
+            fs::copy("tests/images/red.png", file).unwrap();
+        }
+        let open = |limit| {
+            OpenPaths::new(
+                root.clone(),
+                vec![
+                    explicit.clone(),
+                    album.clone(),
+                    root.clone(),
+                    alias.clone(),
+                    missing.clone(),
+                    explicit.clone(),
+                ],
+                Depth::Limited(limit),
+            )
+            .open(&Default::default())
+            .unwrap()
+        };
+        let zero = open(0);
+        assert_eq!(zero.len(), 3);
+        assert_eq!(zero.image(0), explicit);
+        assert_eq!(zero.image(1), missing);
+        assert_eq!(zero.image(2), explicit);
+        let mut one = open(1);
+        let aliased = alias.join("2.png");
+        let expected = [
+            &direct, &explicit, &nested, &direct, &aliased, &missing, &explicit,
+        ];
+        assert_eq!(one.len(), expected.len());
+        for (index, image) in expected.iter().enumerate() {
+            assert_eq!(one.image(index), *image);
+        }
+        one.select(3);
+        let selected = one.current_occurrence();
+        fs::remove_file(&direct).unwrap();
+        settle(&mut one, Sort::Name);
+        assert_eq!(one.current_occurrence(), selected);
+        settle(&mut one, Sort::Original);
+        assert_eq!(one.index(), 3);
+        assert_eq!(one.current(), direct);
+        let empty = OpenPaths::new(root, vec![], Depth::Limited(0)).open(&Default::default());
+        assert_eq!(
+            empty.err().unwrap().reason,
+            "No supported images in directory"
+        );
+    }
+
+    #[test]
     fn shuffle_keeps_current_duplicate_and_navigation_uses_one_permutation() {
         let paths = ["z", "b", "a", "z", "c"].map(PathBuf::from);
         let mut session = OpenPaths::new(paths[0].clone(), paths[1..].to_vec(), Depth::Shallow)

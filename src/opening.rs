@@ -1440,11 +1440,14 @@ mod tests {
         }
         let last = root.path().join("c.png");
         std::fs::write(&last, []).unwrap();
-        for sort in [Sort::Original, Sort::Name, Sort::Newest, Sort::Oldest] {
+        for (sort, depth) in [Sort::Original, Sort::Name, Sort::Newest, Sort::Oldest]
+            .into_iter()
+            .flat_map(|sort| [Depth::Recursive, Depth::Limited(2)].map(|depth| (sort, depth)))
+        {
             let ctx = egui::Context::default();
             let mut opening = Opening::default();
             opening.submit(
-                OpenPaths::new(root.path().to_owned(), vec![], Depth::Recursive).sorted(Some(sort)),
+                OpenPaths::new(root.path().to_owned(), vec![], depth).sorted(Some(sort)),
                 &ctx,
             );
             let mut session = Ok(None);

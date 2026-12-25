@@ -121,6 +121,26 @@ the two trees. In Original order, the first eligible image is available as soon 
 PureViewer finds it. New images follow in the order the filesystem returns
 them. This sequence can differ between launches.
 
+Use `--max-depth N` to limit recursive browsing. Each supplied path starts
+at depth 0, and each step counts, including the filename. A limit of 0
+keeps only explicit files, without listing any directory. With directories
+alone, the viewer reports that there are no supported images. A limit of 1
+includes direct children. A limit of 2 also includes files in immediate
+subdirectories. Each repeated or overlapping root starts a new count and
+keeps its own occurrences.
+
+```sh
+pview --max-depth 0 favorite.jpg root/
+pview --max-depth 2 root/
+pview -g --sort name --max-depth 2 cats/ favorite.jpg dogs/
+```
+
+Supply the option once with a separate unsigned decimal number from 0 to
+4294967295. Leading zeros are allowed. The limit applies to all paths
+and implies `-r`. Combining it with `-r`, `--recursive`, `-rg` or `-gr` in
+either order keeps the limit. Plain `-r` remains unlimited. Like other
+recursive launches, limited walks currently use a snapshot, even at 1.
+
 While viewing an image in a directory or selection, press unmodified
 Right or Enter to advance and Left to go back. Navigation wraps at either end. Space and Backspace leave the
 current image in place. Moving to a different image clears pan and
@@ -219,7 +239,7 @@ leaves this preference alone.
 Use `-` as the sole path source to open paths from standard input. Each
 newline separates a path. Use `-0 -` with a NUL-delimited producer when a
 filename may contain a newline. Neither form accepts positional paths or
-the recursive flags `-r` and `--recursive`.
+the recursive flags `-r`, `--recursive` or `--max-depth`.
 
 ```sh
 find ~/Pictures -type f -iname '*.jpg' | pview -

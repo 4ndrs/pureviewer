@@ -9,6 +9,21 @@ fn single_folder_defaults_to_gallery_but_file_and_selection_still_open_directly(
     for (first, rest, depth, explicit, gallery) in [
         (folder.clone(), vec![], Depth::Shallow, false, true),
         (folder.clone(), vec![], Depth::Recursive, false, true),
+        (folder.clone(), vec![], Depth::Limited(1), false, true),
+        (
+            folder.clone(),
+            vec![file.clone()],
+            Depth::Limited(0),
+            false,
+            false,
+        ),
+        (
+            folder.clone(),
+            vec![file.clone()],
+            Depth::Limited(2),
+            true,
+            true,
+        ),
         (file.clone(), vec![], Depth::Shallow, false, false),
         (file.clone(), vec![], Depth::Shallow, true, true),
         (folder, vec![file.clone()], Depth::Shallow, false, false),
