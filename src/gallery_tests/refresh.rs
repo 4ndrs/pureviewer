@@ -874,6 +874,33 @@ fn short_gallery_keeps_refresh_reachable_below_search() {
     let panel = panel_rect(&before);
     assert!(ctx.content_rect().contains_rect(panel), "{panel:?}");
     assert!(shows(&before, "Refresh"));
+    v.opening.set_coverage(0, opening::Coverage::Unavailable);
+    assert_eq!(panel_rect(&draw_at(&ctx, &mut v, &[], size)), panel);
+    let wide = egui::vec2(260., 124.);
+    let unavailable = draw_at(&ctx, &mut v, &[], wide);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Notifications unavailable"));
+    assert_eq!(
+        panel_rect(&draw_at(&ctx, &mut v, &[], wide)),
+        panel_rect(&unavailable)
+    );
+    let tiny = egui::vec2(180., 85.);
+    draw_at(&ctx, &mut v, &[], tiny);
+    let mut hidden = || {
+        ctx.test_ui(egui::RawInput::default(), |ui| {
+            v.gallery.panel_input(ui.ctx(), false);
+            v.gallery.begin_frame(ui.ctx());
+            v.gallery
+                .snapshot_panel(ui, v.opening.folder_status().unwrap(), false);
+        })
+    };
+    for _ in 0..4 {
+        hidden();
+    }
+    assert_eq!(
+        hidden().viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        Duration::MAX
+    );
 }
 
 #[test]

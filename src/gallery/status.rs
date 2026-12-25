@@ -149,16 +149,7 @@ impl Gallery {
         let frame = crate::file_info::overlay_frame().inner_margin(egui::Margin::symmetric(8, 5));
         let window = ui.ctx().content_rect();
         let available = window.shrink(8.) - frame.total_margin();
-        let now = ui.input(|i| i.time);
-        let reduced = crate::placeholder::reduced_motion(ui.ctx());
-        let elapsed = now - *self.motion.entered.get_or_insert(now);
-        let entrance = if reduced {
-            1.
-        } else {
-            ease(ui.ctx(), elapsed, 0.2)
-        };
         let mut painter = ui.painter().clone();
-        painter.multiply_opacity(entrance);
         let width = available.width().max(1.);
         let layout = |text: &str, color, limit| {
             painter.layout(text.into(), egui::FontId::proportional(14.), color, limit)
@@ -220,7 +211,28 @@ impl Gallery {
         if self.visible && search.expand(8.).intersects(rect + frame.total_margin()) {
             rect = rect.translate(Vec2::new(0., search.bottom() - window.top()));
         }
-        rect = rect.translate(egui::vec2(0., -4. * (1. - entrance)));
+        // Decide fit at rest. A hidden panel must not restart its
+        // entrance on every frame, or it will never stop repainting.
+        let remaining = available.bottom() - rect.top();
+        if remaining < action_size.y {
+            return false;
+        }
+        let tallest = if status.inputs.len() == 1 {
+            let error = layout(
+                "Folder unavailable",
+                Color32::WHITE,
+                (column + 15.).min(width),
+            );
+            row.y + (error.size().y - label_size.y.max(20.)).max(0.)
+        } else {
+            row.y
+        };
+        let slot = if rect.bottom() > available.bottom() {
+            rect.set_height(row.y);
+            Vec2::ZERO
+        } else {
+            slot
+        };
         // When a slow sort starts after Refresh there may be no progress
         // row. Show its cue in the disabled action without widening it.
         let busy = if checking
@@ -242,6 +254,16 @@ impl Gallery {
         } else {
             busy
         };
+        let now = ui.input(|i| i.time);
+        let reduced = crate::placeholder::reduced_motion(ui.ctx());
+        let elapsed = now - *self.motion.entered.get_or_insert(now);
+        let entrance = if reduced {
+            1.
+        } else {
+            ease(ui.ctx(), elapsed, 0.2)
+        };
+        painter.multiply_opacity(entrance);
+        rect = rect.translate(egui::vec2(0., -4. * (1. - entrance)));
         let refresh_button = |ui: &mut egui::Ui, rect: Rect| {
             let clicked = button(ui, refresh_id(), rect, "Refresh", !checking);
             painter.galley(
@@ -253,22 +275,12 @@ impl Gallery {
         };
         // A two-line search bar can leave only one row for status.
         // Keep Refresh reachable even when the summary has to collapse.
-        let remaining = available.bottom() - rect.top();
-        if remaining < row.y {
-            if remaining < action_size.y {
-                return false;
-            }
+        if remaining < tallest {
             let compact = Rect::from_min_size(rect.min, action_size);
             self.panel_bounds = compact + frame.total_margin();
             painter.add(frame.paint(compact));
             return refresh_button(ui, compact);
         }
-        let slot = if rect.bottom() > available.bottom() {
-            rect.set_height(row.y);
-            Vec2::ZERO
-        } else {
-            slot
-        };
         let background = painter.add(egui::Shape::Noop);
         if let Some(p) = progress
             && p.size().y <= slot.y
