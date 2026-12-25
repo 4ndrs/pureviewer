@@ -4,8 +4,19 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.8.0]
+
+- Open **Settings…** from the right-click menu or press **Command+,** on
+  macOS or **Ctrl+,** on Linux. Adjust image preloading, memory use,
+  thumbnail size and the default folder sort order.
 - Choose 4, 8 or 16 points between thumbnails in **Settings → Gallery**.
   Changing the spacing keeps the same columns and your place in the grid.
+- Press **Shift+T** or use **Options** in the right-click menu to toggle
+  pinning for the current window. On macOS, **Always on Top** keeps it
+  above ordinary windows in the same Space until you enter fullscreen.
+  On Hyprland 0.57.2, **Pin Across Workspaces** keeps a floating window
+  visible across workspaces on its monitor. Other Wayland compositors
+  don’t offer this control in PureViewer.
 - Fixed missing submenu arrows and macOS Command symbols (⌘) in the
   right-click menu’s shortcut hints.
 
