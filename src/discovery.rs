@@ -124,13 +124,14 @@ pub fn visit_directory_images(
         cancelled,
         |path| Ok(is_candidate(path)),
         visit,
-        |path| fs::read_dir(path),
+        |path, _| fs::read_dir(path),
         None,
     )
 }
 
 #[derive(Default)]
 struct Coverage {
+    verify: bool,
     visited: Vec<(PathBuf, u64, u64)>,
     incomplete: HashSet<PathBuf>,
 }
@@ -145,14 +146,45 @@ pub fn revisit_directory_images(
     is_candidate: impl Fn(&Path) -> io::Result<bool>,
     visit: impl FnMut(PathBuf),
 ) -> io::Result<HashSet<PathBuf>> {
-    let mut coverage = Coverage::default();
+    visit_listings(root, depth, cancelled, is_candidate, visit, |_, _| {}, true)
+}
+
+/// Register a directory before enumerating its entries. Descendant identities
+/// come from the traversal's symlink check. Explicit roots can be symlinks
+/// and must be verified by the caller. Refresh rechecks identities before
+/// interpreting absent names as removals.
+pub fn visit_listings(
+    root: &Path,
+    depth: Depth,
+    cancelled: &AtomicBool,
+    is_candidate: impl Fn(&Path) -> io::Result<bool>,
+    visit: impl FnMut(PathBuf),
+    mut before: impl FnMut(&Path, Option<(u64, u64)>),
+    verify: bool,
+) -> io::Result<HashSet<PathBuf>> {
+    let mut coverage = Coverage {
+        verify,
+        ..Coverage::default()
+    };
     walk(
         root,
         depth,
         cancelled,
         is_candidate,
         visit,
-        |path| fs::read_dir(path),
+        |path, identity| {
+            before(path, identity);
+            check_cancelled(cancelled)?;
+            // Native registration can block while a directory is replaced.
+            // Revalidate the leaf before following it into a new listing.
+            if let Some((device, inode)) = identity {
+                let current = fs::symlink_metadata(path)?;
+                if !current.is_dir() || current.dev() != device || current.ino() != inode {
+                    return Err(io::Error::other("Directory changed during registration"));
+                }
+            }
+            fs::read_dir(path)
+        },
         Some(&mut coverage),
     )?;
     for (path, device, inode) in coverage.visited {
@@ -172,14 +204,14 @@ fn walk(
     cancelled: &AtomicBool,
     is_candidate: impl Fn(&Path) -> io::Result<bool>,
     mut visit: impl FnMut(PathBuf),
-    mut read_dir: impl FnMut(&Path) -> io::Result<fs::ReadDir>,
+    mut read_dir: impl FnMut(&Path, Option<(u64, u64)>) -> io::Result<fs::ReadDir>,
     mut coverage: Option<&mut Coverage>,
 ) -> io::Result<()> {
     check_cancelled(cancelled)?;
     if !depth.lists_directory(0) {
         return Ok(());
     }
-    let mut directories = vec![(root.to_owned(), read_dir(root)?)];
+    let mut directories = vec![(root.to_owned(), read_dir(root, None)?)];
     while let Some((directory, entries)) = directories.last_mut() {
         check_cancelled(cancelled)?;
         let entry = match entries.next() {
@@ -218,9 +250,11 @@ fn walk(
             }
             if let Ok(metadata) = fs::symlink_metadata(&path)
                 && metadata.is_dir()
-                && let Ok(children) = read_dir(&path)
+                && let Ok(children) = read_dir(&path, Some((metadata.dev(), metadata.ino())))
             {
-                if let Some(report) = coverage.as_deref_mut() {
+                if let Some(report) = coverage.as_deref_mut()
+                    && report.verify
+                {
                     report
                         .visited
                         .push((path.clone(), metadata.dev(), metadata.ino()));
@@ -269,11 +303,72 @@ fn walk(
 mod tests {
     use super::*;
     use std::{fs, os::unix::fs::symlink};
+    #[test]
+    fn registration_cannot_open_a_descendant_replaced_by_a_directory_symlink() {
+        let root = tempfile::tempdir().unwrap();
+        let outside = tempfile::tempdir().unwrap();
+        let child = root.path().join("child");
+        fs::create_dir(&child).unwrap();
+        fs::write(outside.path().join("outside.png"), []).unwrap();
+        let mut images = Vec::new();
+        let incomplete = visit_listings(
+            root.path(),
+            Depth::Recursive,
+            &AtomicBool::new(false),
+            |_| Ok(true),
+            |path| images.push(path),
+            |directory, _| {
+                if directory == child {
+                    fs::remove_dir(&child).unwrap();
+                    symlink(outside.path(), &child).unwrap();
+                }
+            },
+            false,
+        )
+        .unwrap();
+        assert!(images.is_empty());
+        assert_eq!(incomplete, HashSet::from([child]));
+    }
 
     fn children(root: &Path) -> impl Iterator<Item = PathBuf> {
         fs::read_dir(root)
             .unwrap()
             .map(|entry| entry.unwrap().path())
+    }
+
+    #[test]
+    fn registration_precedes_each_eligible_listing_including_empty_folders() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let album = root.join("album");
+        fs::create_dir_all(album.join("day")).unwrap();
+        fs::create_dir(root.join(".hidden")).unwrap();
+        symlink(&album, root.join("link")).unwrap();
+        let mut opened = Vec::new();
+        let mut images = Vec::new();
+        let incomplete = visit_listings(
+            root,
+            Depth::Limited(2),
+            &AtomicBool::new(false),
+            |_| Ok(true),
+            |path| images.push(path),
+            |directory, _| {
+                opened.push(directory.to_owned());
+                fs::write(directory.join("during-setup.png"), []).unwrap();
+            },
+            false,
+        )
+        .unwrap();
+        assert!(incomplete.is_empty());
+        assert_eq!(opened, [root, &album]);
+        images.sort();
+        assert_eq!(
+            images,
+            [
+                album.join("during-setup.png"),
+                root.join("during-setup.png")
+            ]
+        );
     }
 
     #[test]
@@ -300,7 +395,7 @@ mod tests {
                         &AtomicBool::new(false),
                         |_| Ok(true),
                         |image| images.push(image),
-                        |path| {
+                        |path, _| {
                             opened.send(path.to_owned()).unwrap();
                             if path == day {
                                 stalled.recv_timeout(Duration::from_secs(5)).unwrap();

@@ -84,8 +84,18 @@ with ties in source order. Shuffle appends new images and keeps the
 relative order of existing ones. Explicit file entries keep their
 places in the source order through folder changes, even when a file
 also appears in a directory’s group. Passing a file on its own adds
-only that file to the session. Recursive and standard-input browsing
-use snapshots of the directories they expand.
+only that file to the session. Standard-input browsing takes a snapshot
+of each directory it expands.
+
+With `-r` or a positive `--max-depth`, PureViewer watches for changes
+within the chosen depth as it discovers images. Windows in one process
+share a limit of 4,096 distinct directories, including roots and empty
+folders. On macOS, each collection can watch up to 64 distinct
+recursive roots. Subdirectories within a root do not use additional
+streams. A root that exceeds a limit or loses coverage stays browsable
+as a **Snapshot**. You still get every readable image within the depth
+limit. Other covered folders keep updating. Shallow browsing uses
+separate watches.
 
 Press **F5** or choose **Refresh** from the right-click menu in the
 gallery or image view to check explicitly opened folders for missed
@@ -93,16 +103,16 @@ changes. This includes empty folders and folders that become
 unavailable after opening. A path already missing when opened is
 handled as an unavailable input.
 
-In recursive collections, **Snapshot** means changes between scans can
-go unnoticed. The status panel follows [Show File Info](#file-information)
+**Snapshot** means changes between scans can go unnoticed. The status panel follows [Show File Info](#file-information)
 in both views. Press `i` to show or hide it, even in an empty recursive
 folder after discovery. With the panel hidden, F5 and the right-click
 menu still work. Loading, sorting and refresh progress remain visible.
 
 Click **Refresh** in the status panel to check all folders.
 The button shows **Checking…** while the scan runs. A sort can use this
-space for its progress cue. A successful scan updates the
-snapshot. It does not turn on automatic updates.
+space for its progress cue. Refresh retries automatic updates and
+clears the warning when coverage returns. If the limit is still exceeded,
+open a smaller tree or use a lower depth limit.
 
 Open the status with a click, or use Tab and Enter. For multiple folders,
 the details identify each input by its position in the original list,
@@ -122,16 +132,15 @@ usable grid. A surviving occurrence stays highlighted unless the
 Ordinary Refresh reuses cached images when their file metadata looks
 unchanged. If a replacement still looks stale, use **Hard Refresh** with
 **Ctrl+F5** on Linux or **Command+Shift+R** on macOS. It checks the same
-folders, retries available shallow watches and reloads the current image
+folders, retries folder watches and reloads the current image
 even when the name and metadata match. It discards this window’s cached
 previews and prefetched images and rebuilds thumbnails as they come into
 view. It cannot force a mounted filesystem to return fresh bytes.
 
 If **Folder unavailable. Refresh to retry.** appears, restore access and
 try Refresh again. Unreadable subfolders keep their previous entries.
-Refresh still checks accessible siblings. For shallow folders, PureViewer
-can also recover automatically when it
-detects lost notifications. Some filesystems (including network shares)
+Refresh still checks accessible siblings. PureViewer also checks
+affected folders automatically when it detects lost notifications. Some filesystems (including network shares)
 can miss changes silently. Use Refresh when an expected update is absent.
 See [folder notification limits](technical-notes.md#folder-notifications).
 
@@ -162,8 +171,7 @@ pview -g --sort name --max-depth 2 cats/ favorite.jpg dogs/
 Supply the option once with a separate unsigned decimal number from 0 to
 4294967295. Leading zeros are allowed. The limit applies to all paths
 and implies `-r`. Combining it with `-r`, `--recursive`, `-rg` or `-gr` in
-either order keeps the limit. Plain `-r` remains unlimited. Like other
-recursive launches, limited walks currently use a snapshot, even at 1.
+either order keeps the limit. Plain `-r` remains unlimited.
 
 While viewing an image in a directory or selection, press unmodified
 Right or Enter to advance and Left to go back. Navigation wraps at either end. Space and Backspace leave the

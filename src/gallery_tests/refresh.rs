@@ -541,6 +541,7 @@ fn recursive_snapshot_keeps_position_and_refresh_in_place_during_f5() {
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.opening.set_watch_budget(0);
     v.session = Ok(None);
     v.show_file_info = true;
     v.gallery.visible = true;
@@ -733,6 +734,7 @@ fn keyboard_retry_in_image_view_returns_to_snapshot_after_a_folder_reconnects() 
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.opening.set_watch_budget(0);
     v.show_file_info = true;
     v.session = Ok(None);
     v.startup = Some(OpenPaths::new(root.clone(), vec![], Depth::Limited(2)));
@@ -1195,6 +1197,7 @@ fn empty_recursive_folder_can_toggle_snapshot_before_and_after_removing_the_last
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.opening.set_watch_budget(0);
     v.session = Ok(None);
     v.startup = Some(OpenPaths::new(
         dir.path().to_owned(),

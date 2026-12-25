@@ -61,7 +61,11 @@ impl Drop for Slot {
 
 enum Output {
     Changes(Vec<Change>),
-    Done { uncovered: bool, partial: bool },
+    Done {
+        uncovered: bool,
+        partial: bool,
+        coverage: Coverage,
+    },
 }
 
 #[derive(Default)]
@@ -146,11 +150,14 @@ impl Job {
     }
 }
 
+type TouchedPaths = HashMap<PathBuf, Option<Arc<crate::watch::recursive::Scope>>>;
+
 pub(super) struct Run {
     registration: Registration,
     pub cached: Arc<Cached>,
     pub started: Instant,
     pub hard_refresh: bool,
+    pub requested: Option<Vec<PathBuf>>,
     todo: Vec<(PathBuf, bool)>,
     jobs: Vec<Job>,
     cancelled: Arc<AtomicBool>,
@@ -158,7 +165,9 @@ pub(super) struct Run {
     ready_root: Option<Arc<Path>>,
     ready: VecDeque<Change>,
     pub recovered: Option<PathBuf>,
-    touched: HashSet<PathBuf>,
+    touched: HashMap<Option<Arc<Path>>, TouchedPaths>,
+    touched_count: usize,
+    pub touch_limit: usize,
 }
 
 impl Drop for Run {
@@ -175,7 +184,19 @@ impl Run {
         cached: Cached,
     ) -> Self {
         let roots = &arrivals.roots;
-        let todo = roots.paths();
+        let mut todo = roots.paths();
+        let requested = if !arrivals.manual
+            && (!arrivals.dirty.is_empty() || !arrivals.interrupted.is_empty())
+        {
+            todo.retain(|root| {
+                arrivals.interrupted.contains(root)
+                    || arrivals.dirty.get(root).is_some_and(|scope| scope.active())
+            });
+            Some(todo.clone())
+        } else {
+            None
+        };
+        todo.reverse();
         let mut ready = VecDeque::new();
         if arrivals.hard_refresh {
             // Invalidate folder images only after a successful listing. Explicit
@@ -206,6 +227,7 @@ impl Run {
             cached: Arc::new(cached),
             started,
             hard_refresh: arrivals.hard_refresh,
+            requested,
             // Registration can finish while other roots still await their
             // first listing. Only catch-up listings may reuse unchanged pixels.
             todo: todo
@@ -217,7 +239,9 @@ impl Run {
             ready_root: None,
             ready,
             recovered: None,
-            touched: HashSet::new(),
+            touched: HashMap::new(),
+            touched_count: 0,
+            touch_limit: MAX_TOUCHED,
         }
     }
 
@@ -234,6 +258,7 @@ impl Run {
                 Ok(Some(watch)) => {
                     self.registration.pending = None;
                     self.registration.installed = true;
+                    self.registration.previous = watch.registration();
                     recovery.replacement = Some(watch);
                     // Cover saves between the first listing and installation.
                     self.todo.extend(
@@ -291,24 +316,35 @@ impl Run {
             let _ = std::thread::Builder::new().spawn(move || {
                 // Close the channel before the slot wakes the UI on failure.
                 let (output, slot) = &(output, slot);
-                let Some(before) = directory_identity(&root) else {
+                let mut pass = previous
+                    .recursive
+                    .as_ref()
+                    .map(|client| client.begin(&root, &cancelled));
+                let Some(before) =
+                    directory_identity(&root).filter(|id| device.is_none_or(|old| old == id.0))
+                else {
+                    if let Some(pass) = pass {
+                        pass.finish(None);
+                    }
                     return;
                 };
-                if device.is_some_and(|old| old != before.0) {
-                    return;
-                }
                 let uncovered = depth == pureviewer::discovery::Depth::Shallow
                     && !installed
                     && (force || !previous.covers(std::slice::from_ref(&root)));
-                let Some(scan) = reconcile(
+                let scan = reconcile(
                     &root,
                     &cancelled,
                     input,
                     slot,
                     &cached,
-                    (before, depth),
+                    (before, depth, pass.as_mut()),
                     force,
-                ) else {
+                );
+                let coverage = pass
+                    .map_or(Coverage::Snapshot("Notifications unavailable"), |pass| {
+                        pass.finish(scan.as_ref().map(|scan| scan.incomplete.is_empty()))
+                    });
+                let Some(scan) = scan else {
                     return;
                 };
                 let partial = !scan.incomplete.is_empty();
@@ -323,7 +359,11 @@ impl Run {
                     }
                     slot.repaint.request();
                 }
-                let _ = output.send(Output::Done { uncovered, partial });
+                let _ = output.send(Output::Done {
+                    uncovered,
+                    partial,
+                    coverage,
+                });
             });
         }
         self.jobs.retain_mut(|job| {
@@ -338,14 +378,24 @@ impl Run {
                     ctx.request_repaint();
                     true
                 }
-                Ok(Output::Done { uncovered, partial }) => {
+                Ok(Output::Done {
+                    uncovered,
+                    partial,
+                    coverage,
+                }) => {
                     recovery.status.scanned(
                         &self.registration.roots,
                         &job.root,
                         if partial {
                             Coverage::Snapshot("Some items could not be checked")
+                        } else if self.registration.roots.depth
+                            == pureviewer::discovery::Depth::Shallow
+                            && (!uncovered || self.registration.installed)
+                            && self.registration.previous.registered(&job.root)
+                        {
+                            Coverage::Watching(self.registration.roots.depth)
                         } else {
-                            Coverage::Snapshot("Notifications unavailable")
+                            coverage
                         },
                     );
                     *failed |= partial;
@@ -388,14 +438,24 @@ impl Run {
     }
 
     // A stalled folder must not retain an unbounded history of live paths.
-    pub fn saturated_by(&mut self, change: &Change) -> bool {
+    pub fn saturated_by(
+        &mut self,
+        change: &Change,
+        scope: Option<&Arc<crate::watch::recursive::Scope>>,
+    ) -> bool {
+        let touched = self
+            .touched
+            .entry(scope.map(|scope| scope.root.clone()))
+            .or_default();
         let paths = match change {
             Change::Upsert(path) | Change::Remove(path) => [Some(path), None],
             Change::Rename { from, to } => [Some(from), Some(to)],
         };
         for path in paths.into_iter().flatten() {
-            self.touched.insert(path.clone());
-            if self.touched.len() == MAX_TOUCHED {
+            if touched.insert(path.clone(), scope.cloned()).is_none() {
+                self.touched_count += 1;
+            }
+            if self.touched_count == self.touch_limit {
                 return true;
             }
         }
@@ -411,9 +471,17 @@ impl Run {
     }
 
     pub fn next(&mut self) -> Option<(Change, Option<Arc<Path>>)> {
+        let key = if self.registration.roots.depth == pureviewer::discovery::Depth::Shallow {
+            None
+        } else {
+            self.ready_root.clone()
+        };
+        let touched = self.touched.get(&key);
         std::iter::from_fn(|| self.ready.pop_front())
             .find(|change| match change {
-                Change::Upsert(path) | Change::Remove(path) => !self.touched.contains(path),
+                Change::Upsert(path) | Change::Remove(path) => !touched
+                    .and_then(|names| names.get(path))
+                    .is_some_and(|scope| scope.as_ref().is_none_or(|scope| scope.active())),
                 Change::Rename { .. } => unreachable!(),
             })
             .map(|change| (change, self.ready_root.clone()))
@@ -458,7 +526,11 @@ fn reconcile(
     input: mpsc::Receiver<Vec<KnownImage>>,
     slot: &Slot,
     cached: &Cached,
-    (before, depth): ((u64, u64), pureviewer::discovery::Depth),
+    (before, depth, mut pass): (
+        (u64, u64),
+        pureviewer::discovery::Depth,
+        Option<&mut crate::watch::recursive::Pass>,
+    ),
     force: bool,
 ) -> Option<Scan> {
     let mut previous = HashMap::new();
@@ -490,7 +562,7 @@ fn reconcile(
         }
     }
     let mut upserts = Vec::new();
-    let incomplete = pureviewer::discovery::revisit_directory_images(
+    let incomplete = pureviewer::discovery::visit_listings(
         root,
         depth,
         cancelled,
@@ -506,6 +578,12 @@ fn reconcile(
                 upserts.push(path);
             }
         },
+        |path, id| {
+            if let Some(pass) = &mut pass {
+                pass.before(path, id);
+            }
+        },
+        true,
     )
     .ok()?;
     if directory_identity(root)? != before || cancelled.load(Ordering::Relaxed) {

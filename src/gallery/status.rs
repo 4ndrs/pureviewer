@@ -53,7 +53,10 @@ fn details(ui: &mut egui::Ui, status: &FolderStatus) {
     };
     for (&input, coverage) in &status.inputs {
         let description = match coverage {
-            Coverage::Watching(Depth::Shallow) => "Watching direct images".into(),
+            Coverage::Checking => "Checking folders…".into(),
+            Coverage::Watching(Depth::Shallow | Depth::Limited(1)) => {
+                "Watching direct images".into()
+            }
             Coverage::Watching(_) => "Watching subfolders".into(),
             Coverage::Unavailable if !multi => "Restore access and retry".into(),
             Coverage::Unavailable => "Folder unavailable".into(),

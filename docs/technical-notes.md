@@ -497,14 +497,43 @@ change. An unavailable registration leaves discovery usable, and a
 detached or replaced root retains its previous entries while reachable
 roots can continue receiving changes.
 
-A watch uses one file-check worker for one distinct directory and two
-for multiple distinct directories. When one check stalls, the other
+Recursive and positive-depth sessions register each eligible directory
+before listing it. Discovery and Refresh use the same traversal, so there
+is no preliminary counting walk. The process shares a trial budget of
+4,096 device and inode pairs across windows. Empty directories count.
+Repeated arguments replay one walk. Overlapping inputs keep independent
+routes to shared canonical directories. Depth zero installs no watches.
+
+On Linux, one inotify instance per session adds non-recursive marks.
+Separate instances can charge the same inode again, so a second
+process-wide ceiling bounds recursive marks at 4,096. If a bind mount
+presents a watched inode under another canonical path, the additional
+root stays a snapshot to preserve the original route. On macOS, recursive
+FSEvents streams cover up to 64 distinct canonical roots per collection.
+Each stream has a run loop, shared by aliases of its root. Additional
+roots open as snapshots. Events are matched against the
+directories reached by the walk, excluding hidden descendants, directory
+symlinks and folders outside the requested depth.
+
+A failed subscription, incomplete walk or exhausted budget retires the
+affected root’s registrations and leaves its images available. Shared
+registrations stay active. Native teardown runs off the UI thread and
+holds reservations until release. A new scan can reuse the previous
+root’s reservations. Both Refresh actions retry coverage before listing.
+The status panel reports coverage by input when file information is shown.
+
+A shallow watch uses one file-check worker for one distinct directory
+and two for multiple distinct directories. Recursive sessions use two. When one check stalls, the other
 worker can still handle an independent directory. If both workers
 stall, updates can wait. Initial discovery can also wait for directory
 metadata.
 
-A paired move can preserve the occurrence if the source is gone and the
-destination qualifies. Separate notifications, including the usual
+A paired shallow move can preserve the occurrence if the source is gone
+and the destination qualifies. Recursive sessions check individual file
+names incrementally. A change to a watched directory or an incoming
+subtree triggers reconciliation of the affected roots. A native loss
+signal or an overflowing queue can require checking all covered roots.
+There is no polling or focus scan. Remote changes can go unreported. Separate notifications, including the usual
 macOS rename events, cannot establish identity. The worker checks those
 names independently. On case-insensitive macOS volumes, when both
 spellings are reported, it checks the stored name to retire an obsolete
@@ -544,8 +573,7 @@ viewer detects that a root has returned. Overlapping refresh requests
 are combined, newer events are retained, and replacing the session
 discards its outstanding refresh work.
 
-Manual Refresh works without a watch. Recursive and depth-limited
-sessions stay snapshots between requests. Each distinct argument path
+Manual Refresh works without a watch. Each distinct argument path
 gets one walk at the original depth. The viewer applies changes by
 argument position and relative path, so overlapping roots, repeated
 arguments and identical filenames retain independent occurrences.
@@ -560,8 +588,8 @@ The worker rechecks directory identities after the walk and discards
 changes below failed or replaced directories. A walk is not atomic.
 Use Refresh again for changes made during a scan.
 
-Hard Refresh cancels pending image reads. In shallow sessions it requests
-a replacement watch even when registration appears healthy. Each root’s
+Hard Refresh cancels pending image reads and requests new coverage
+even when registration appears healthy. Each root’s
 first successful listing invalidates cached images regardless of file
 version. A follow-up listing covers changes during registration and
 uses ordinary version checks. Explicit files outside the traversal depth
