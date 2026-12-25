@@ -33,9 +33,15 @@ impl Action {
 
 type Dialog = Pin<Box<dyn Future<Output = Option<PathBuf>> + Send>>;
 
+pub struct PromptBounds {
+    pub bottom: f32,
+    pub controls: egui::Rect,
+}
+
 #[derive(Default)]
 pub struct Picker {
     pending: Option<Dialog>,
+    pub prompt_bounds: Option<PromptBounds>,
     action: Option<Action>,
     superseded_frame: Option<u64>,
 }
@@ -61,7 +67,7 @@ impl Picker {
     where
         F: Future<Output = Option<PathBuf>> + Send + 'static,
     {
-        let request = prompt(ui, menu_active, tiled);
+        let request = prompt(ui, menu_active, tiled, &mut self.prompt_bounds);
         self.update(ui.ctx(), request, pick)
     }
 
@@ -96,7 +102,12 @@ impl Picker {
     }
 }
 
-fn prompt(ui: &mut egui::Ui, menu_active: bool, tiled: bool) -> Option<Action> {
+fn prompt(
+    ui: &mut egui::Ui,
+    menu_active: bool,
+    tiled: bool,
+    layout: &mut Option<PromptBounds>,
+) -> Option<Action> {
     let mut open = None;
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
@@ -136,7 +147,7 @@ fn prompt(ui: &mut egui::Ui, menu_active: bool, tiled: bool) -> Option<Action> {
                     stroke,
                 );
             }
-            painter.text(
+            let mut controls = painter.text(
                 center + egui::vec2(0., 4.) * scale,
                 egui::Align2::CENTER_CENTER,
                 "Drop images or folders",
@@ -153,11 +164,16 @@ fn prompt(ui: &mut egui::Ui, menu_active: bool, tiled: bool) -> Option<Action> {
                     center + egui::vec2(x, 38.) * scale,
                     egui::vec2(102., 30.) * scale,
                 );
+                controls = controls.union(rect);
                 let button = egui::Button::new(egui::RichText::new(label).size(15. * scale));
                 if ui.put(rect, button).clicked() && !menu_active {
                     open = Some(action);
                 }
             }
+            *layout = Some(PromptBounds {
+                bottom: bounds.bottom(),
+                controls,
+            });
         });
     open
 }

@@ -803,6 +803,14 @@ fn short_windows_keep_the_active_dot_visible_through_drag_and_reveal() {
             .iter()
             .all(|c| ctx.content_rect().contains(c.center))
     );
+    for name in ["Drop images or folders", "Open File"] {
+        let text = label(&out, name).unwrap();
+        assert!(
+            visible
+                .iter()
+                .all(|dot| !text.expand(7.).contains(dot.center))
+        );
+    }
     let active = visible.last().unwrap();
     assert_ne!(active.fill, Color32::TRANSPARENT);
     let center = ctx.content_rect().center();
@@ -857,6 +865,96 @@ fn compact_dots_leave_room_for_file_info_in_image_and_gallery_views() {
         assert!(visible.iter().any(|dot| dot.fill != Color32::TRANSPARENT));
         for dot in visible {
             assert!(!info.expand(7.).contains(dot.center), "dot covers {text}");
+        }
+    }
+}
+
+#[test]
+fn compact_dots_clear_search_during_open_and_close_without_file_info() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "always_show_tab_dots = true").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    for _ in 1..12 {
+        shortcut(&ctx, &mut v, command(), Key::T);
+    }
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    let size = egui::vec2(320., 216.);
+    let before = draw_at(&ctx, &mut v, &[Key::G], size);
+    assert_eq!(dots(&before).len(), 12);
+    shortcut(&ctx, &mut v, command(), Key::F);
+    let start = ctx.input(|i| i.time);
+    for elapsed in [0.1, 0.25, 0.35] {
+        if elapsed == 0.35 {
+            draw_at(&ctx, &mut v, &[Key::Escape], size);
+        }
+        let out = panel_frame(&ctx, &mut v, start + elapsed, vec![]);
+        let search = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.corner_radius.nw == 16 && r.rect.width() > 280. => {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .expect("search bar");
+        let visible = dots(&out);
+        assert!(visible.iter().any(|dot| dot.fill != Color32::TRANSPARENT));
+        assert!(
+            visible
+                .iter()
+                .all(|dot| !search.expand(7.).contains(dot.center)),
+            "search at {elapsed}"
+        );
+    }
+    assert_eq!(
+        dots(&panel_frame(&ctx, &mut v, start + 0.5, vec![])).len(),
+        12
+    );
+}
+
+#[test]
+fn compact_dots_leave_the_empty_prompt_and_recent_heading_readable() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(
+        &path,
+        "always_show_tab_dots = true\nremember_recent_images = true",
+    )
+    .unwrap();
+    let store = pureviewer::preferences::Store::new(path);
+    let photo = dir.path().join("example.png");
+    image::RgbImage::new(16, 16).save(&photo).unwrap();
+    store
+        .record_recent(store.history().unwrap().generation, &photo)
+        .unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store));
+    for _ in 1..16 {
+        shortcut(&ctx, &mut v, command(), Key::T);
+    }
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    for size in [egui::vec2(320., 216.), egui::vec2(180., 96.)] {
+        let out = loop {
+            let frame = draw_at(&ctx, &mut v, &[], size);
+            if label(&frame, "Recent images").is_some() {
+                break frame;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        let visible = dots(&out);
+        assert!(visible.iter().any(|dot| dot.fill != Color32::TRANSPARENT));
+        for name in ["Recent images", "Drop images or folders", "Open File"] {
+            let text = label(&out, name).unwrap();
+            assert!(
+                visible
+                    .iter()
+                    .all(|dot| !text.expand(7.).contains(dot.center)),
+                "{name} in {size:?}"
+            );
         }
     }
 }

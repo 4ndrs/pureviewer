@@ -392,8 +392,14 @@ impl Gallery {
         self.overlay(ctx, format!("{cue} {} {noun}", grouped_count(count)));
     }
 
-    pub fn status_bottom(&self) -> f32 {
-        self.panel_bounds.bottom().max(self.overlay_bounds.bottom())
+    pub fn overlay_bottom(&self, column: Rect) -> f32 {
+        let search = self.search_bounds();
+        let bottom = self.panel_bounds.bottom().max(self.overlay_bounds.bottom());
+        if self.visible && search.intersects(column) {
+            bottom.max(search.bottom())
+        } else {
+            bottom
+        }
     }
 
     pub fn overlay(&mut self, ctx: &egui::Context, text: String) {

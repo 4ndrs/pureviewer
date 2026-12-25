@@ -352,9 +352,20 @@ impl Viewer {
             return;
         }
         let mut window = ctx.content_rect();
-        window.min.y = window.top().max(self.gallery.status_bottom());
+        let x = window.left() + 16_f32.min(window.width() * 0.5);
+        let radius = 7.;
+        let column = window.with_min_x(x - radius).with_max_x(x + radius);
+        window.min.y = window.top().max(self.gallery.overlay_bottom(column));
         if let Some(top) = self.file_info_hud.top {
             window.max.y = window.bottom().min(top);
+        }
+        if let Some(prompt) = &self.picker.prompt_bounds {
+            // The empty prompt ends above the Recent images strip.
+            window.max.y = if prompt.controls.intersects(column) {
+                prompt.controls.top()
+            } else {
+                prompt.bottom
+            };
         }
         let pitch = 18.;
         let count = tabs.inactive.len() + 1;
@@ -365,12 +376,11 @@ impl Viewer {
             egui::Id::unique("compact tab dots"),
         ));
         painter.multiply_opacity(opacity);
-        let x = window.left() + 16_f32.min(window.width() * 0.5);
         let top = window.center().y - pitch * (visible as f32 - 1.) * 0.5;
         for slot in 0..visible {
             let index = first + slot;
             let center = egui::pos2(x, top + slot as f32 * pitch);
-            painter.circle_filled(center, 7., Color32::from_black_alpha(170));
+            painter.circle_filled(center, radius, Color32::from_black_alpha(170));
             dot(&painter, center, tabs.color(index), index == tabs.active);
         }
     }

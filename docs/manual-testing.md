@@ -135,7 +135,10 @@ Wayland. Check both a floating window and a tiled window where available.
     and position. Pan and drag across the dots, then open Settings and the
     context menu. The list should stay collapsed throughout. With many
     tabs, enable File Info and check the dots leave room for the gallery
-    count, folder status and image path, including wrapped paths.
+    count, folder status and image path, including wrapped paths. Turn
+    File Info off and open and dismiss search in a narrow gallery. Check
+    the dots clear the moving search bar. In an empty tab check the drop
+    hint, Open File button and Recent images heading remain readable.
 
 ## Recent images
 
