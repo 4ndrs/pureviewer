@@ -1264,3 +1264,36 @@ fn gallery_search_refocusing_after_a_click_keeps_the_next_click_in_the_grid() {
     assert!(v.gallery.visible);
     assert!(!ctx.egui_wants_keyboard_input());
 }
+
+#[test]
+fn resort_waits_for_the_scrolled_match_beyond_the_first_search_batch() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        (0..67_000).map(|_| PathBuf::from("a.jpg")),
+    )));
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text(".jpg".into())]);
+    let deadline = Instant::now() + std::time::Duration::from_secs(8);
+    let settle = |v: &mut Viewer| loop {
+        draw_at(&ctx, v, &[], egui::Vec2::splat(256.));
+        let session = v.session.as_ref().unwrap().as_ref().unwrap();
+        if session.pending_since().is_none() && !session.searching() {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+    };
+    settle(&mut v);
+    draw_at(&ctx, &mut v, &[Key::ArrowDown], egui::Vec2::splat(256.));
+    gallery_page(&ctx, &mut v, -66_000.25);
+    v.session
+        .as_mut()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .request_sort(Sort::Name);
+    settle(&mut v);
+    click(&ctx, &mut v, 180.);
+    assert_eq!(v.session.unwrap().unwrap().index(), 66_000);
+}
