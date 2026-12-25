@@ -869,3 +869,61 @@ fn short_gallery_keeps_refresh_reachable_below_search() {
     assert!(ctx.content_rect().contains_rect(panel), "{panel:?}");
     assert!(shows(&before, "Refresh"));
 }
+
+#[test]
+fn expanded_status_keeps_height_when_one_input_becomes_unavailable_mid_check() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    let roots: session::Roots =
+        std::sync::Arc::new([(0, "input".into()), (1, "backup".into())].into());
+    v.opening.silent_folders(roots, None);
+    for input in 0..2 {
+        v.opening.set_coverage(
+            input,
+            opening::Coverage::Snapshot("Notifications unavailable"),
+        );
+    }
+    let size = egui::vec2(260., 480.);
+    draw_at(&ctx, &mut v, &[], size);
+    draw_at(&ctx, &mut v, &[Key::Tab], size);
+    let before = draw_at(&ctx, &mut v, &[Key::Enter], size);
+    assert!(shows(
+        &before,
+        "Input 1 · Snapshot · Notifications unavailable"
+    ));
+    v.opening.set_coverage(0, opening::Coverage::Unavailable);
+    let after = ctx.test_ui(egui::RawInput::default(), |ui| {
+        v.gallery.begin_frame(ui.ctx());
+        v.gallery
+            .snapshot_panel(ui, v.opening.folder_status().unwrap(), true);
+    });
+    assert!(shows(&after, "Input 1 · Folder unavailable"));
+    assert_eq!(panel_rect(&before), panel_rect(&after));
+}
+
+#[test]
+fn sort_beginning_during_a_check_uses_the_action_slot_without_shifting_the_panel() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.gallery.snapshot = true;
+    let roots: session::Roots = std::sync::Arc::new([(0, "input".into())].into());
+    v.opening.silent_folders(roots, None);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Notifications unavailable"));
+    let mut frame = |checking| {
+        ctx.test_ui(egui::RawInput::default(), |ui| {
+            v.gallery.begin_frame(ui.ctx());
+            if checking {
+                v.gallery.overlay(ui.ctx(), "Sorting… 1 / 20".into());
+            }
+            v.gallery
+                .snapshot_panel(ui, v.opening.folder_status().unwrap(), checking);
+        })
+    };
+    let before = frame(false);
+    let after = frame(true);
+    assert!(shows(&after, "Sorting…"));
+    assert_eq!(panel_rect(&before), panel_rect(&after));
+}

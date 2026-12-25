@@ -79,6 +79,7 @@ impl Gallery {
     pub fn panel_input(&mut self, ctx: &egui::Context, checking: bool) -> bool {
         if !self.panel_bounds.is_positive() {
             self.details = false;
+            self.details_height = None;
             self.progress_slot = None;
             return false;
         }
@@ -176,6 +177,27 @@ impl Gallery {
         if self.visible && search.expand(8.).intersects(rect + frame.total_margin()) {
             rect = rect.translate(Vec2::new(0., search.bottom() - window.top()));
         }
+        // When a slow sort starts after Refresh there may be no progress
+        // row. Show its cue in the disabled action without widening it.
+        let busy = if checking
+            && slot.y == 0.
+            && let Some(p) = &progress
+            && let Some((cue, _)) = p.text().split_once('…')
+        {
+            let cue = if cue == "Reading dates" {
+                "Sorting"
+            } else {
+                cue
+            };
+            let short = layout(&format!("{cue}…"), Color32::WHITE, width);
+            if short.size().x <= action_size.x && short.size().y <= action_size.y {
+                short
+            } else {
+                busy
+            }
+        } else {
+            busy
+        };
         let refresh_button = |ui: &mut egui::Ui, rect: Rect| {
             let clicked = button(ui, refresh_id(), rect, "Refresh", !checking);
             painter.galley(
@@ -247,11 +269,21 @@ impl Gallery {
                     .max_rect(space)
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
+            // Input descriptions can wrap differently as individual roots
+            // finish. Scroll within the pre-check height until all are done.
+            let fixed = self
+                .details_height
+                .filter(|_| checking)
+                .map(|h| h.min(space.height()));
             egui::ScrollArea::vertical()
-                .max_height(space.height())
+                .max_height(fixed.unwrap_or(space.height()))
                 .min_scrolled_height(0.)
                 .show(&mut child, |ui| details(ui, status));
-            rect.max.y = child.min_rect().bottom();
+            let height = fixed.unwrap_or(child.min_rect().height());
+            rect.max.y = space.top() + height;
+            self.details_height = Some(height);
+        } else {
+            self.details_height = None;
         }
         self.panel_bounds = rect + frame.total_margin();
         painter.set(background, frame.paint(rect));

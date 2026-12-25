@@ -95,7 +95,8 @@ handled as an unavailable input.
 
 In recursive collections, **Snapshot** means changes between scans can
 go unnoticed. Click **Refresh** in the status panel to check all folders.
-**Checking…** appears while the scan runs. A successful scan updates the
+The button shows **Checking…** while the scan runs. A sort can use this
+space for its progress cue. A successful scan updates the
 snapshot. It does not turn on automatic updates.
 
 Open the status with a click, or use Tab and Enter. For multiple folders,
