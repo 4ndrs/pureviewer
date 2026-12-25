@@ -181,7 +181,13 @@ impl Run {
             // files outside those roots have no listing to wait for.
             let parents: HashSet<_> = todo.iter().map(|root| roots.file_key(root)).collect();
             for path in cached.versions.keys() {
-                if !path.parent().is_some_and(|p| parents.contains(p)) {
+                if !path
+                    .ancestors()
+                    .skip(1)
+                    .enumerate()
+                    .take_while(|(level, _)| roots.depth.lists_directory(*level))
+                    .any(|(_, p)| parents.contains(p))
+                {
                     ready.push_back(Change::Upsert(path.clone()));
                 }
             }
@@ -419,10 +425,13 @@ fn reconcile(
         // without ever adding an occurrence to the folder.
         let parent = cached.roots.file_key(root);
         for path in cached.versions.keys() {
-            if path.parent() == Some(&parent)
-                && let Some(name) = path.file_name()
+            if let Ok(relative) = path.strip_prefix(&parent)
+                && let Some(directory) = relative.parent()
+                && depth.lists_directory(directory.components().count())
             {
-                previous.entry(name.to_owned()).or_insert(None);
+                previous
+                    .entry(relative.as_os_str().to_owned())
+                    .or_insert(None);
             }
         }
     }

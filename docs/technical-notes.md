@@ -544,18 +544,27 @@ viewer detects that a root has returned. Overlapping refresh requests
 are combined, newer events are retained, and replacing the session
 discards its outstanding refresh work.
 
-Manual Refresh also works when native watches are unavailable. It
-compares the explicit shallow roots with the session off-thread and
-applies changes using the live ordering and identity rules. When
-sorting by date, Refresh may also compare modification times across
-the directory in the background. If a root cannot be read, it keeps
-its last usable entries and the viewer offers a retry.
+Manual Refresh works without a watch. Recursive and depth-limited
+sessions stay snapshots between requests. Each distinct argument path
+gets one walk at the original depth. The viewer applies changes by
+argument position and relative path, so overlapping roots, repeated
+arguments and identical filenames retain independent occurrences.
+A move found by scanning counts as a removal and an addition.
 
-Hard Refresh cancels pending image reads and asks for a replacement
-watch even when the previous registration appears healthy. Each root’s
+Two workers per window can compare roots concurrently. Cancelled jobs
+still count toward the four-worker ceiling until their file calls return.
+Workers receive the previous index in pages of 2,048 and send changes
+in batches of 256. Temporary storage scales with the files and directories
+in those roots. Date sorts can require metadata checks across the tree.
+The worker rechecks directory identities after the walk and discards
+changes below failed or replaced directories. A walk is not atomic.
+Use Refresh again for changes made during a scan.
+
+Hard Refresh cancels pending image reads. In shallow sessions it requests
+a replacement watch even when registration appears healthy. Each root’s
 first successful listing invalidates cached images regardless of file
 version. A follow-up listing covers changes during registration and
-uses ordinary version checks. Explicit files outside the shallow roots
+uses ordinary version checks. Explicit files outside the traversal depth
 reload without listing their parent directories.
 
 If a folder path now resolves to a different device, Refresh treats it

@@ -628,6 +628,19 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    fn finish_discovery(
+        ctx: &egui::Context,
+        opening: &mut Opening,
+        session: &mut Result<Option<Session>, LoadError>,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while opening.started_at().is_some() {
+            opening.update(ctx, session);
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    }
+
     fn finish_refresh(
         ctx: &egui::Context,
         opening: &mut Opening,
@@ -638,6 +651,97 @@ mod tests {
             opening.receive_arrivals(ctx, session, false, |_, _, _| {});
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn refresh_preserves_relative_and_absolute_routes_from_an_empty_gallery() {
+        use pureviewer::discovery::Depth;
+        for depth in [Depth::Shallow, Depth::Recursive, Depth::Limited(2)] {
+            let dir = tempfile::tempdir_in(".").unwrap();
+            let cwd = std::env::current_dir().unwrap();
+            let relative = std::path::Path::new(".").join(dir.path().strip_prefix(&cwd).unwrap());
+            let inner = dir.path().join("child");
+            std::fs::create_dir(&inner).unwrap();
+            let absolute = if depth == Depth::Shallow {
+                dir.path().to_owned()
+            } else {
+                inner
+            };
+            let ctx = egui::Context::default();
+            let mut opening = Opening::default();
+            let mut session = Ok(None);
+            opening.submit(
+                OpenPaths::new(relative.clone(), vec![absolute.clone()], depth),
+                &ctx,
+            );
+            finish_discovery(&ctx, &mut opening, &mut session);
+            let file = absolute.join("photo.png");
+            std::fs::write(&file, []).unwrap();
+            opening.request_refresh(&ctx);
+            finish_refresh(&ctx, &mut opening, &mut session);
+            let current = session.as_ref().unwrap().as_ref().unwrap();
+            assert_eq!(current.len(), 2);
+            assert_eq!(
+                current.image(0),
+                relative.join(file.strip_prefix(dir.path()).unwrap())
+            );
+            assert_eq!(current.image(1), file);
+            std::fs::remove_file(file).unwrap();
+            opening.request_refresh(&ctx);
+            finish_refresh(&ctx, &mut opening, &mut session);
+            assert!(session.is_err());
+        }
+    }
+
+    #[test]
+    fn hard_refresh_waits_for_nested_listings_before_invalidating_shared_pixels() {
+        let parent = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir_in(parent.path()).unwrap();
+        let folder = dir.path().join("sub");
+        let photo = folder.join("same.png");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&photo, []).unwrap();
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        let mut session = Ok(None);
+        opening.submit(
+            OpenPaths::new(
+                photo.clone(),
+                vec![dir.path().to_owned()],
+                pureviewer::discovery::Depth::Recursive,
+            ),
+            &ctx,
+        );
+        finish_discovery(&ctx, &mut opening, &mut session);
+        let gallery = crate::gallery::Gallery::new(None, crate::memory::Budget::new(1 << 20));
+        let (mut loader, _reads) = crate::loader::controlled();
+        loader.request_window(&ctx, 1, photo.clone(), vec![], Instant::now());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let offline = dir.path().with_extension("offline");
+        for online in [false, true] {
+            if online {
+                std::fs::rename(&offline, dir.path()).unwrap();
+            } else {
+                std::fs::rename(dir.path(), &offline).unwrap();
+            }
+            opening.request_hard_refresh(&ctx);
+            opening.prepare_refresh(session.as_ref().unwrap().as_ref(), &gallery, &loader);
+            let mut updates = Vec::new();
+            while opening.refreshing() {
+                opening.receive_arrivals(&ctx, &mut session, false, |update, _, _| {
+                    if let FileUpdate::Present(id) = update {
+                        updates.push(id.1);
+                    }
+                });
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if online {
+                assert_eq!(updates, [0, 1]);
+            } else {
+                assert!(updates.is_empty());
+            }
         }
     }
 
@@ -661,12 +765,7 @@ mod tests {
             ),
             &ctx,
         );
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while opening.started_at().is_some() {
-            opening.update(&ctx, &mut session);
-            assert!(Instant::now() < deadline);
-            std::thread::yield_now();
-        }
+        finish_discovery(&ctx, &mut opening, &mut session);
         let selected = session
             .as_ref()
             .unwrap()
@@ -676,7 +775,7 @@ mod tests {
         fs::write(&sibling, []).unwrap();
         fs::remove_file(&photo).unwrap();
         let permissions = fs::metadata(&blocked).unwrap().permissions();
-        fs::set_permissions(&blocked, fs::Permissions::from_mode(0)).unwrap();
+        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
         let unreadable = fs::read_dir(&blocked).is_err();
         opening.request_refresh(&ctx);
         finish_refresh(&ctx, &mut opening, &mut session);
@@ -714,12 +813,7 @@ mod tests {
             ),
             &ctx,
         );
-        let deadline = Instant::now() + Duration::from_secs(5);
-        while opening.started_at().is_some() {
-            opening.update(&ctx, &mut session);
-            assert!(Instant::now() < deadline);
-            std::thread::yield_now();
-        }
+        finish_discovery(&ctx, &mut opening, &mut session);
         let selected = session
             .as_ref()
             .unwrap()
@@ -763,12 +857,7 @@ mod tests {
             let mut opening = Opening::default();
             let mut session = Ok(None);
             opening.submit(OpenPaths::new(root.into(), vec![], depth), &ctx);
-            let deadline = Instant::now() + Duration::from_secs(5);
-            while opening.started_at().is_some() {
-                opening.update(&ctx, &mut session);
-                assert!(Instant::now() < deadline);
-                std::thread::yield_now();
-            }
+            finish_discovery(&ctx, &mut opening, &mut session);
             let current = session.as_mut().unwrap().as_mut().unwrap();
             current.select(usize::from(current.current() != b));
             let selected = current.current_occurrence();
