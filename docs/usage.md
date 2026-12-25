@@ -340,6 +340,12 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   pixels. The grid fits whole columns across the window, adjusting cell
   size without changing your preference. As images arrive, they fill
   empty slots without resizing earlier cells.
+- Choose **Settings → Gallery → Spacing** to change the gap between
+  thumbnails. **Compact** (4 pt) is the default. **Comfortable** (8 pt)
+  and **Spacious** (16 pt) give you more room to drag the window.
+  The thumbnails shrink inside their cells, keeping the same rows,
+  columns and scroll position. PureViewer saves the gap in logical
+  points as `thumbnail_spacing`.
 
 ### Search the gallery
 
@@ -523,12 +529,12 @@ for Settings, enlarge it to continue editing or press Escape to cancel.
 - **Loading → Image memory (MiB)** sets the budget for the next process
   launch. Windows in the same process share it. Separate launches have
   independent budgets. Quit and reopen PureViewer to apply a change.
-- **Gallery** sets the preferred [thumbnail size](#thumbnail-gallery).
+- **Gallery** sets the preferred [thumbnail size and spacing](#thumbnail-gallery).
 - **Folders** sets the [sort order](#sort-a-collection) for the next single
   folder. Your current collection keeps its order. An explicit `--sort`
   still takes priority.
 
-Choose **Save** to apply the nearby counts and thumbnail size to this
+Choose **Save** to apply nearby counts, thumbnail size and spacing to this
 window. Other windows pick them up on focus. **Cancel**, × or Escape
 discards unsaved edits. Escape closes an open choice list first. Clicking
 outside leaves unsaved edits open. If saving fails, the dialog keeps your

@@ -1,7 +1,7 @@
 use eframe::egui::{self, Align, Color32, Context, Key, Layout, Rect, Ui, vec2};
 use pureviewer::{
     discovery::Sort,
-    preferences::{MIB, Settings, Store, THUMBNAIL_SIZES},
+    preferences::{MIB, Settings, Store, THUMBNAIL_SIZES, THUMBNAIL_SPACINGS},
 };
 
 pub fn shortcut(ctx: &Context) -> bool {
@@ -255,6 +255,7 @@ struct Draft {
     backward: String,
     budget: String,
     thumbnail_size: u32,
+    thumbnail_spacing: u32,
     directory_sort: Sort,
 }
 
@@ -265,6 +266,7 @@ impl Draft {
             backward: original.backward.to_string(),
             budget: original.budget_mib.to_string(),
             thumbnail_size: original.thumbnail_size,
+            thumbnail_spacing: original.thumbnail_spacing,
             directory_sort: original.directory_sort,
             original,
         }
@@ -288,6 +290,7 @@ impl Draft {
             backward: count(&self.backward)?,
             budget_mib,
             thumbnail_size: self.thumbnail_size,
+            thumbnail_spacing: self.thumbnail_spacing,
             directory_sort: self.directory_sort,
         })
     }
@@ -302,6 +305,16 @@ impl Draft {
                     &mut self.thumbnail_size,
                     THUMBNAIL_SIZES,
                     |n| format!("{n} pt"),
+                );
+                choice(
+                    ui,
+                    "Spacing",
+                    &mut self.thumbnail_spacing,
+                    THUMBNAIL_SPACINGS.map(|(points, _)| points),
+                    |n| match THUMBNAIL_SPACINGS.iter().find(|(points, _)| *points == n) {
+                        Some((_, name)) => format!("{name} ({n} pt)"),
+                        None => format!("{n} pt"),
+                    },
                 );
                 ui.weak("Applies to this gallery on Save. Other windows update when focused.");
             }
@@ -381,6 +394,8 @@ fn choice<T: Copy + PartialEq, const N: usize>(
             .selected_text(label(*selected))
             .width(148.)
             .show_ui(ui, |ui| {
+                // Keep a reopened dropdown above the Settings modal.
+                ui.ctx().move_to_top(ui.layer_id());
                 for value in choices {
                     ui.selectable_value(selected, value, label(value));
                 }

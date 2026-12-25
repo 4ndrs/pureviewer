@@ -276,3 +276,25 @@ fn settings_conflicts_or_invalid_edits_leave_every_field_intact() {
     assert!(store.save_settings(original, original).is_err());
     assert_eq!(std::fs::read_to_string(path).unwrap(), "broken = [");
 }
+
+#[test]
+fn gallery_spacing_defaults_to_compact_and_merges_only_unchanged_fields() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "thumbnail_size = 192").unwrap();
+    let store = Store::new(path.clone());
+    let original = store.read().unwrap().settings();
+    assert_eq!(original.thumbnail_spacing, 4);
+    let mut draft = original;
+    draft.thumbnail_spacing = 8;
+    store.save_settings(original, draft).unwrap();
+    draft.thumbnail_spacing = 16;
+    assert!(store.save_settings(original, draft).is_err());
+    let reopened = Store::new(path).read().unwrap().settings();
+    assert_eq!(reopened.thumbnail_spacing, 8);
+    store.save_settings(reopened, draft).unwrap();
+    assert_eq!(store.read().unwrap().thumbnail_spacing, 16);
+    let saved = draft;
+    draft.thumbnail_spacing = 5;
+    assert!(store.save_settings(saved, draft).is_err());
+}

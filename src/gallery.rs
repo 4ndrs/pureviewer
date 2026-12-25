@@ -99,6 +99,7 @@ pub struct Gallery {
     preview: Option<(Occurrence, Preview)>,
     writer: PreferenceWriter<u32>,
     size: u32,
+    pub spacing: u32,
     wheel: f32,
     offset: f32,
     follow_top: bool,
@@ -113,10 +114,10 @@ pub struct Gallery {
 
 impl Gallery {
     pub fn new(store: Option<Store>, budget: Budget) -> Self {
-        let size = store
+        let (size, spacing) = store
             .as_ref()
             .and_then(|s| s.read().ok())
-            .map_or(256, |p| p.thumbnail_size);
+            .map_or((256, 4), |p| (p.thumbnail_size, p.thumbnail_spacing));
         Self {
             search: None,
             closing_search: None,
@@ -138,6 +139,7 @@ impl Gallery {
             },
             writer: PreferenceWriter::new(store, size, Store::try_set_thumbnail_size),
             size,
+            spacing,
             wheel: 0.,
             offset: 0.,
             follow_top: true,
@@ -846,7 +848,7 @@ impl Gallery {
             .tiles
             .visible
             .clone()
-            .find(|&n| thumbnail_rect(grid.cell(n, self.offset)).contains(pos))?;
+            .find(|&n| thumbnail_rect(grid.cell(n, self.offset), self.spacing).contains(pos))?;
         let index = session.matches().session_index(index);
         match self.tiles.loaded.get(&session.occurrence(index))? {
             Tile::Image(preview) if !preview.animated => Some((index, preview.version?)),
@@ -911,12 +913,13 @@ impl Gallery {
             self.scrollbar.grab = None;
         }
         let search = self.search_bounds();
+        let spacing = self.spacing;
         if let Some(n) = self.pointer_input(ctx, &bar, tiled, reveal, allow_click, |pos, offset| {
             if !window.contains(pos) || search.contains(pos) {
                 return None;
             }
             grid.rows(hits.len(), offset)
-                .find(|&n| thumbnail_rect(grid.cell(n, offset)).contains(pos))
+                .find(|&n| thumbnail_rect(grid.cell(n, offset), spacing).contains(pos))
                 .map(|n| hits.session_index(n))
                 .map(|n| (n, session.drag_file(n)))
         }) {
@@ -960,7 +963,8 @@ impl Gallery {
         }
         // Round the painted edge up so small resizes can reuse sharp textures
         // instead of cancelling every visible decode on each pixel of movement.
-        let edge = thumbnail_rect(grid.cell(0, 0.)).width();
+        // Size the cache for Compact so spacing changes reuse the same textures.
+        let edge = thumbnail_rect(grid.cell(0, 0.), 4).width();
         let pixels =
             ((edge * ctx.pixels_per_point()).ceil().clamp(1., 1024.) as u32).next_multiple_of(32);
 
@@ -975,7 +979,7 @@ impl Gallery {
         for n in visible {
             self.tiles.paint(
                 &painter,
-                grid.cell(n, self.offset),
+                thumbnail_rect(grid.cell(n, self.offset), spacing),
                 session.occurrence(hits.session_index(n)),
                 selected == n,
             );
@@ -1228,8 +1232,10 @@ impl Grid {
         Rect::from_min_size(pos, Vec2::splat(edge))
     }
 }
-fn thumbnail_rect(cell: Rect) -> Rect {
-    cell.shrink(2.)
+fn thumbnail_rect(cell: Rect, spacing: u32) -> Rect {
+    // Leave room for the selection stroke even in a tiny window.
+    let gap = (spacing as f32).min((cell.width() - 4.).max(0.));
+    cell.shrink(gap * 0.5)
 }
 
 impl Tiles {
@@ -1246,8 +1252,7 @@ impl Tiles {
             .then_some(&tile.pixels)
     }
 
-    fn paint(&self, painter: &egui::Painter, cell: Rect, occurrence: Occurrence, selected: bool) {
-        let rect = thumbnail_rect(cell);
+    fn paint(&self, painter: &egui::Painter, rect: Rect, occurrence: Occurrence, selected: bool) {
         match self.loaded.get(&occurrence) {
             Some(Tile::Image(preview)) => {
                 let texture = &preview.texture;
@@ -1262,6 +1267,7 @@ impl Tiles {
                 }
             }
             Some(Tile::Failed) => {
+                let painter = painter.with_clip_rect(rect);
                 let r = Rect::from_center_size(rect.center(), Vec2::splat(18.));
                 painter.line_segment([r.left_top(), r.right_bottom()], (2., Color32::GRAY));
                 painter.line_segment([r.left_bottom(), r.right_top()], (2., Color32::GRAY));
@@ -1272,9 +1278,9 @@ impl Tiles {
         }
         if selected {
             painter.rect_stroke(
-                cell.shrink(1.),
+                rect,
                 0.,
-                (2., Color32::LIGHT_GRAY),
+                (2.0_f32.min(rect.width() * 0.5), Color32::LIGHT_GRAY),
                 egui::StrokeKind::Inside,
             );
         }

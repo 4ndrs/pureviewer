@@ -6,6 +6,9 @@ pub const MIB: u64 = 1024 * 1024;
 
 pub const THUMBNAIL_SIZES: [u32; 6] = [128, 192, 256, 320, 384, 512];
 
+pub const THUMBNAIL_SPACINGS: [(u32, &str); 3] =
+    [(4, "Compact"), (8, "Comfortable"), (16, "Spacious")];
+
 pub struct Preferences {
     pub directory_sort: Sort,
     pub show_file_info: bool,
@@ -13,6 +16,7 @@ pub struct Preferences {
     pub background_color: [u8; 3],
     pub remember_recent_images: bool,
     pub thumbnail_size: u32,
+    pub thumbnail_spacing: u32,
     pub gallery_window_size: Option<[u32; 2]>,
     pub memory_budget_mib: u64,
     pub prefetch_backward: usize,
@@ -26,6 +30,7 @@ pub struct Settings {
     pub backward: usize,
     pub budget_mib: u64,
     pub thumbnail_size: u32,
+    pub thumbnail_spacing: u32,
     pub directory_sort: Sort,
 }
 
@@ -36,6 +41,7 @@ impl Preferences {
             backward: self.prefetch_backward,
             budget_mib: self.memory_budget_mib,
             thumbnail_size: self.thumbnail_size,
+            thumbnail_spacing: self.thumbnail_spacing,
             directory_sort: self.directory_sort,
         }
     }
@@ -72,14 +78,20 @@ impl Store {
                 .as_bool()
                 .ok_or_else(|| io::Error::other("expected boolean remember_recent_images"))?,
         };
-        let thumbnail_size = match doc.get("thumbnail_size") {
-            None => 256,
+        let choice = |key: &str, default, choices: &[u32]| match doc.get(key) {
+            None => Ok(default),
             Some(item) => item
                 .as_integer()
                 .and_then(|n| u32::try_from(n).ok())
-                .filter(|n| THUMBNAIL_SIZES.contains(n))
-                .ok_or_else(|| io::Error::other("unsupported thumbnail_size"))?,
+                .filter(|n| choices.contains(n))
+                .ok_or_else(|| io::Error::other(format!("unsupported {key}"))),
         };
+        let thumbnail_size = choice("thumbnail_size", 256, &THUMBNAIL_SIZES)?;
+        let thumbnail_spacing = choice(
+            "thumbnail_spacing",
+            4,
+            &THUMBNAIL_SPACINGS.map(|(points, _)| points),
+        )?;
         let memory_budget_mib = match doc.get("memory_budget_mib") {
             None => DEFAULT_MEMORY_BUDGET_MIB,
             Some(item) => item
@@ -115,6 +127,7 @@ impl Store {
             background_color,
             remember_recent_images,
             thumbnail_size,
+            thumbnail_spacing,
             gallery_window_size: doc.get("gallery_window_size").and_then(|item| {
                 let size = item.as_array()?;
                 let dimension = |i| {
@@ -158,6 +171,11 @@ impl Store {
                 draft.thumbnail_size,
             )
             || conflicts(
+                original.thumbnail_spacing,
+                current.thumbnail_spacing,
+                draft.thumbnail_spacing,
+            )
+            || conflicts(
                 original.directory_sort,
                 current.directory_sort,
                 draft.directory_sort,
@@ -181,6 +199,12 @@ impl Store {
         }
         if draft.thumbnail_size != original.thumbnail_size {
             replace("thumbnail_size", i64::from(draft.thumbnail_size).into());
+        }
+        if draft.thumbnail_spacing != original.thumbnail_spacing {
+            replace(
+                "thumbnail_spacing",
+                i64::from(draft.thumbnail_spacing).into(),
+            );
         }
         if draft.directory_sort != original.directory_sort {
             replace("directory_sort", draft.directory_sort.name().into());

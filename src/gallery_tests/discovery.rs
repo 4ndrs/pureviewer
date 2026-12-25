@@ -362,7 +362,7 @@ fn discovery_preserves_the_full_selected_cell_and_keeps_progress_below_the_menu(
     producer.write_all(b"one.png\0two.png\0").unwrap();
     wait_for_label(&ctx, &mut v, "Loading… 2 images");
     let before = outline(&gallery_frame(&ctx, &mut v));
-    assert_eq!(before, ctx.content_rect().shrink(1.));
+    assert_eq!(before, ctx.content_rect().shrink(2.));
     let _ = ctx.test_ui(
         egui::RawInput {
             events: vec![Event::PointerButton {

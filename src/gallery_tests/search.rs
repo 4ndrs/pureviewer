@@ -52,7 +52,7 @@ fn gallery_search_focus_filters_the_grid_and_down_leaves_the_outline_in_place() 
     let result = frame(&ctx, &mut v, vec![Event::Text("T".into())]);
     assert!(ctx.egui_wants_keyboard_input());
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
-    assert_eq!(outline(&result).left(), 1.);
+    assert_eq!(outline(&result).left(), 2.);
     draw(&ctx, &mut v, &[Key::ArrowDown]);
     assert!(!ctx.egui_wants_keyboard_input());
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
@@ -510,7 +510,7 @@ fn gallery_search_keeps_a_renamed_image_open_and_clears_on_replacement() {
         std::path::Path::new("tests/images/red.png")
     );
     assert_eq!(session.matches().len(), 1);
-    assert_eq!(outline(&out).top(), 1.);
+    assert_eq!(outline(&out).top(), 2.);
 }
 
 #[test]

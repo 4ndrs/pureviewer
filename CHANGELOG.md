@@ -4,6 +4,9 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+- Choose 4, 8 or 16 points between thumbnails in **Settings → Gallery**.
+  Changing the spacing keeps the same columns and your place in the grid.
+
 ## [0.7.0]
 
 - Search the current gallery with `/`, **Command+F** on macOS or **Ctrl+F**

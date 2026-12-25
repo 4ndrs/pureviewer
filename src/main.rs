@@ -437,6 +437,7 @@ impl Viewer {
         pending: settings::Pending,
     ) {
         self.prefetch = [prefs.backward, prefs.forward];
+        self.gallery.spacing = prefs.thumbnail_spacing;
         if !pending.thumbnail {
             self.gallery.apply_thumbnail_size(prefs.thumbnail_size);
         }
