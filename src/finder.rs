@@ -4,7 +4,7 @@ use objc2_foundation::NSAppleEventDescriptor as Descriptor;
 use std::cell::{OnceCell, RefCell};
 
 thread_local! {
-    static PENDING: RefCell<Vec<OpenPaths>> = const { RefCell::new(Vec::new()) };
+    static PENDING: RefCell<Vec<(std::time::Instant,OpenPaths)>> = const { RefCell::new(Vec::new()) };
     static ROOT: OnceCell<egui::Context> = const { OnceCell::new() };
 }
 
@@ -36,7 +36,7 @@ fn selection(list: &Descriptor) -> Option<OpenPaths> {
     ))
 }
 
-pub fn take_requests() -> Vec<OpenPaths> {
+pub fn take_requests() -> Vec<(std::time::Instant, OpenPaths)> {
     PENDING.take()
 }
 
@@ -51,7 +51,7 @@ extern "C" fn pureviewer_open_documents(list: &Descriptor) -> bool {
 }
 
 pub(super) fn enqueue(paths: OpenPaths) {
-    PENDING.with_borrow_mut(|pending| pending.push(paths));
+    PENDING.with_borrow_mut(|pending| pending.push((std::time::Instant::now(), paths)));
     ROOT.with(|root| {
         if let Some(ctx) = root.get() {
             ctx.request_repaint_of(egui::ViewportId::ROOT);
@@ -77,13 +77,13 @@ mod tests {
         send("/tmp/B");
         let batches = take_requests();
         assert_eq!(batches.len(), 2);
-        assert_eq!(batches[0].first, PathBuf::from("/tmp/A"));
-        assert_eq!(batches[1].first, PathBuf::from("/tmp/B"));
+        assert_eq!(batches[0].1.first, PathBuf::from("/tmp/A"));
+        assert_eq!(batches[1].1.first, PathBuf::from("/tmp/B"));
 
         send("/tmp/C");
         let running = take_requests();
         assert_eq!(running.len(), 1);
-        assert_eq!(running[0].first, PathBuf::from("/tmp/C"));
+        assert_eq!(running[0].1.first, PathBuf::from("/tmp/C"));
         assert!(take_requests().is_empty());
     }
 

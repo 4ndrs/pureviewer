@@ -241,6 +241,10 @@ pub fn drag_modifier(modifiers: eframe::egui::Modifiers) -> bool {
 pub struct Repaint(Context, eframe::egui::ViewportId);
 
 impl Repaint {
+    pub fn for_viewport(ctx: &Context, id: eframe::egui::ViewportId) -> Self {
+        Self(ctx.clone(), id)
+    }
+
     pub fn current(ctx: &Context) -> Self {
         Self(ctx.clone(), ctx.viewport_id())
     }

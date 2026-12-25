@@ -120,7 +120,6 @@ impl Source {
         Ok((source, reservation))
     }
 
-    #[cfg(any(test, target_os = "linux"))]
     pub(super) fn dimensions(&self) -> [f32; 2] {
         let (w, h) = (self.info.width as f32, self.info.height as f32);
         if self.orientation.to_exif() >= 5 {

@@ -430,8 +430,8 @@ fn gif_playback_waits_for_preview_memory_without_a_second_decode() {
 }
 
 #[test]
-fn first_image_does_not_enlarge_to_fill_the_temporary_loading_window() {
-    for accepted in [true, false] {
+fn decoded_image_fits_the_existing_window_without_resizing_it() {
+    for size in [egui::vec2(480., 280.), egui::vec2(160., 80.)] {
         let dir = tempfile::tempdir().unwrap();
         let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
         store.try_set_gallery_window_size([1100, 700]).unwrap();
@@ -453,26 +453,16 @@ fn first_image_does_not_enlarge_to_fill_the_temporary_loading_window() {
             root.native_pixels_per_point = Some(2.);
             ctx.test_ui(input, |ui| v.draw(ui, None))
         };
-        let loading = egui::Vec2::from(LOADING_SIZE);
-        let actual = egui::vec2(160., 80.);
-        let first = frame(loading);
+        let first = frame(size);
         assert!(
-            first.viewport_output[&egui::ViewportId::ROOT]
+            !first.viewport_output[&egui::ViewportId::ROOT]
                 .commands
-                .contains(&ViewportCommand::InnerSize(actual))
+                .iter()
+                .any(|cmd| matches!(cmd, ViewportCommand::InnerSize(_)))
         );
         assert_eq!(
-            displayed_mesh(&first).unwrap().calc_bounds(),
-            egui::Rect::from_center_size((loading * 0.5).to_pos2(), actual)
-        );
-        let next = frame(if accepted { actual } else { loading });
-        assert_eq!(
-            displayed_mesh(&next).unwrap().calc_bounds().size(),
-            if accepted {
-                actual
-            } else {
-                egui::vec2(480., 240.)
-            }
+            displayed_mesh(&first).unwrap().calc_bounds().size(),
+            egui::vec2(size.x, size.x / 2.)
         );
         let enlarged = frame(egui::vec2(800., 500.));
         assert_eq!(

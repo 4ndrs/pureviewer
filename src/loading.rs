@@ -417,7 +417,6 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
     })
 }
 
-#[cfg(any(test, target_os = "linux"))]
 pub fn display_dimensions(path: &Path, budget: &Budget) -> Option<[f32; 2]> {
     use image::metadata::Orientation::*;
     if !path.is_file() {

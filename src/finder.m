@@ -92,6 +92,7 @@ bool pureviewer_screen_geometry(bool hasCenter, double x, double y, float *geome
     geometry[3] = NSHeight(visible);
     geometry[4] = screen.frame.size.width;
     geometry[5] = screen.frame.size.height;
+    geometry[6] = screen.backingScaleFactor;
     return true;
 }
 

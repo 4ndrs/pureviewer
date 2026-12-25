@@ -338,7 +338,6 @@ impl OpenPaths {
         }
     }
 
-    #[cfg(any(test, target_os = "linux"))]
     pub fn single_path(&self) -> Option<(&Path, Depth)> {
         self.remaining
             .is_empty()
