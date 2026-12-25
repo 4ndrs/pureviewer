@@ -1,5 +1,6 @@
 use crate::{
     animation::{self, Playback},
+    downscale::{Mipmaps, Sampling},
     file_info::FileInfo,
     loading::{self, ImageMetadata, LoadError},
     memory::{Budget, Reservation},
@@ -107,6 +108,7 @@ impl Pixels {
 }
 
 struct Displayed {
+    mipmaps: Option<Mipmaps>,
     metadata: ImageMetadata,
     dimensions: [usize; 2],
     upload_frame: u64,
@@ -316,6 +318,23 @@ impl Loader {
         sources
     }
 
+    pub fn still_sampling(&mut self, scale: f32) -> Option<Sampling> {
+        let displayed = self.displayed.as_mut()?;
+        if !matches!(self.content, Content::Image(_))
+            || displayed.metadata.animation.is_some()
+            || displayed.metadata.reduced_from.is_some()
+        {
+            return None;
+        }
+        Sampling::new(
+            scale,
+            displayed.dimensions,
+            displayed.reservation.budget(),
+            displayed.decode_bytes,
+            &mut displayed.mipmaps,
+        )
+    }
+
     pub fn file_info(&self) -> Option<FileInfo<'_>> {
         let displayed = self.displayed.as_ref()?;
         Some(FileInfo {
@@ -383,6 +402,13 @@ impl Loader {
             self.prefetch.reset();
             false
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn close_window(&mut self, ctx: &egui::Context) -> impl Iterator<Item = Reservation> {
+        self.release_retired(ctx);
+        self.clear(ctx);
+        self.retired.drain(..).map(|(_, hold)| hold)
     }
 
     pub fn clear(&mut self, ctx: &egui::Context) {
@@ -459,6 +485,9 @@ impl Loader {
         };
         // The backend applies this frame's texture frees after texture sets and painting.
         self.retired.push((frame, texture));
+        if let Some(mipmaps) = previous.mipmaps {
+            self.retired.push((frame, mipmaps.hold));
+        }
         ctx.request_repaint();
     }
 
@@ -613,6 +642,7 @@ impl Loader {
             && pixels.metadata.reduced_from.is_none()
             && !self.prefetch.neighbors.is_empty();
         self.displayed = Some(Displayed {
+            mipmaps: None,
             metadata: pixels.metadata,
             dimensions: pixels.image.resolution(),
             upload_frame: ctx.cumulative_frame_nr(),
@@ -1028,6 +1058,40 @@ mod tests {
             assert!(matches!(loader.poll(ctx, now), Content::Error(error) if error.filename == "next.png"));
             assert!(jobs.try_recv().is_err());
         });
+    }
+
+    #[test]
+    fn a_narrow_still_can_use_freed_budget_without_reloading() {
+        let ctx = egui::Context::default();
+        let now = Instant::now();
+        // 7 × 3 → 3 × 1 → 1 × 1. Only the last four texels are extra.
+        let decode = 7 * 3 * 16;
+        let display = 7 * 3 * 8;
+        let budget = Budget::new(decode + display + 16);
+        let competing = budget.reserve(1).unwrap();
+        let (mut loader, jobs) = controlled();
+        loader.request(&ctx, "narrow.png".into(), now);
+        jobs.try_recv()
+            .unwrap()
+            .1
+            .send(Ok((
+                egui::ColorImage::filled([7, 3], egui::Color32::BLUE),
+                budget.reserve(decode).unwrap(),
+                ImageMetadata::default(),
+            )))
+            .unwrap();
+        assert!(matches!(loader.poll(&ctx, now), Content::Image(_)));
+        assert!(loader.still_sampling(0.25).is_none());
+        drop(competing);
+        assert!(loader.still_sampling(0.5).is_some());
+        assert!(budget.reserve(decode + 16).is_some());
+        assert!(loader.still_sampling(0.25).is_some());
+        assert!(budget.reserve(decode).is_some());
+        assert!(budget.reserve(decode + 1).is_none());
+        // This smaller pass was discarded before rendering.
+        assert!(loader.still_sampling(1.).is_none());
+        assert!(budget.reserve(decode + 16).is_some());
+        assert!(jobs.try_recv().is_err());
     }
 
     #[test]

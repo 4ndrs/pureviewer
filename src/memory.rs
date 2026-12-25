@@ -60,6 +60,10 @@ pub struct Reservation {
 }
 
 impl Reservation {
+    pub fn budget(&self) -> &Budget {
+        &self.budget
+    }
+
     pub fn limit(&self) -> u64 {
         self.budget.limit()
     }

@@ -809,6 +809,24 @@ no extension. See [search controls](usage.md#search-the-gallery).
    [window movement and menu dismissal](#thumbnail-gallery) after
    cancellation and after a successful drop.
 
+## Still image downscaling
+
+1. On macOS and Wayland, open a large photograph and a transparent PNG
+   with fine diagonal lines or stripes. Resize the window in fit mode to
+   about half and quarter size. Check for broken lines, false patterns,
+   halos or color shifts against black and checkerboard backgrounds.
+2. Zoom slowly through half size and toward actual size. Look for an
+   abrupt change in sharpness. Rotate, pan and press `1`. Verify crisp
+   individual pixels, correct edges and no jump in the point under the
+   cursor. Repeat on a high-DPI display.
+3. Switch rapidly between the patterned image and a solid one, then
+   return to the first. Check for stale frames or pauses. Compare time to
+   first display, navigation and peak memory with prefetch on and off.
+   Repeat with a tight budget. The image should still display when the
+   full image fits but [mipmaps](technical-notes.md#still-image-downscaling)
+   do not. Check that thumbnails, previews, animations and reduced
+   fallback images still look as before.
+
 ## Window, zoom, and context menu
 
 1. Open a bright, opaque image against a dark desktop. Compare initial

@@ -167,6 +167,28 @@ An image that fits the budget on its own can show “Image memory budget in use�
 if other reservations leave insufficient space. You can navigate away or
 close the window.
 
+### Still image downscaling
+
+In image view, a fully decoded still below 80% of actual size uses four
+samples from the current texture per output pixel. The scale comes from
+the entire image in physical display pixels, even when panned. The
+sample offsets taper to zero between 70% and 80% for a smooth return to
+linear filtering. Thumbnails, loading previews, reduced images and
+animations keep their usual rendering.
+
+Below half size, the renderer generates mipmaps once on the same texture.
+Each level halves both dimensions, rounding down to at least one pixel.
+The shared budget reserves four bytes per pixel across all additional
+levels through 1 × 1. Even for a single file, it leaves room for another
+decode like the current one because other windows share the budget. The
+charge lasts until texture retirement, even after zooming in.
+
+If the budget or graphics driver cannot support filtering, the viewer
+uses linear sampling. For example, a 24-megapixel RGB still fits in the
+default 512 MiB budget but uses linear sampling below half size. Its
+display reservation and decode headroom alone total 24 bytes per pixel.
+Changing the zoom requires no new source reads.
+
 ### Reduced image fallback
 
 Foreground opens try full resolution first. A hard texture or memory limit can

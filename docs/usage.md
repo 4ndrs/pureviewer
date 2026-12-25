@@ -569,6 +569,11 @@ pinch, and keyboard zoom change only the current view. With actual size
 or manual zoom, magnification stays fixed as the window changes size.
 The image recenters when it fits.
 
+When a full-resolution still image shrinks substantially, PureViewer
+automatically smooths fine patterns to reduce jagged edges and flicker.
+Press `1` to inspect the original pixels. See [still image
+downscaling](technical-notes.md#still-image-downscaling) for limits.
+
 Transparent areas appear black by default. Recognized photo orientation is
 applied before sizing and fitting.
 
