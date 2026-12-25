@@ -442,12 +442,13 @@ version or fails, the viewer drops stale crops for every occurrence of
 that path in the same tab, including offscreen cells.
 
 The window continues draining an incoming pipe and any running discovery.
-Each tab receives only its own results. Inactive folders release native
-watches and unfinished refreshes. After 120 ms on a restored folder, the
-viewer uses the [existing refresh path](#folder-notifications) to compare
-the retained index and restore notifications. Explicit Refresh skips the
-delay. Live sort feeds release their workers on switching and rebuild
-from the saved order and available dates on return.
+Each tab receives only its own results. Inactive tabs retain native
+subscriptions and coalesce changed names. File checks resume on return.
+A quiet, covered tab needs no scan. Lost notifications and interrupted
+refreshes use the [refresh path](#folder-notifications). Uncovered inputs
+retry after 120 ms on the tab. Explicit Refresh skips the delay and
+checks every input. Live sort feeds release their workers on switching
+and rebuild from the saved order and available dates on return.
 
 ### Selection discovery
 
@@ -520,8 +521,8 @@ keeps the most recent navigation key until adjacent matches are known.
 ### Folder notifications
 
 For a shallow directory or selection, the discovery worker registers
-non-recursive native `notify` watches before enumerating the directories.
-The roots in a session share a native watcher and its delivery workers.
+native notifications before enumerating the directories. Events apply
+only to direct children of the subscribed folders.
 Repeated roots and aliases with the same canonical directory share a
 registration. Folder changes apply to the occurrences contributed by
 that folder. Explicit file arguments have their own occurrences.
@@ -540,14 +541,20 @@ is no preliminary counting walk. The process shares a trial budget of
 Repeated arguments replay one walk. Overlapping inputs keep independent
 routes to shared canonical directories. Depth zero installs no watches.
 
-On Linux, one inotify instance per session adds non-recursive marks.
-Separate instances can charge the same inode again, so a second
-process-wide ceiling bounds recursive marks at 4,096. If a bind mount
+On Linux, tabs in one window share a `notify` inotify instance and
+non-recursive marks. Removing one subscription leaves the others in place.
+The inotify event loop also handles registration. A stalled registration can
+delay notifications throughout that window. Other collections wait up to
+25 ms for registration access, then keep browsing as snapshots. Further
+inputs skip that wait while registration stays busy. Refresh retries it.
+A second process-wide ceiling conservatively counts up to 4,096 recursive
+mark reservations, including those shared across tabs. If a bind mount
 presents a watched inode under another canonical path, the additional
 root stays a snapshot to preserve the original route. On macOS, recursive
 FSEvents streams cover up to 64 distinct canonical roots per collection.
-Each stream has a run loop, shared by aliases of its root. Additional
-roots open as snapshots. Events are matched against the
+A shallow selection uses one stream for all its roots. Streams share a
+serial dispatch queue, so adding a tab leaves existing streams running.
+Additional roots beyond capacity open as snapshots. Events are matched against the
 directories reached by the walk, excluding hidden descendants, directory
 symlinks and folders outside the requested depth.
 
@@ -558,17 +565,21 @@ holds reservations until release. A new scan can reuse the previous
 root’s reservations. Both Refresh actions retry coverage before listing.
 The status panel reports coverage by input when file information is shown.
 
-A shallow watch uses one file-check worker for one distinct directory
-and two for multiple distinct directories. Recursive sessions use two. When one check stalls, the other
-worker can still handle an independent directory. If both workers
-stall, updates can wait. Initial discovery can also wait for directory
-metadata.
+A window shares two file-check workers and one teardown worker across
+its tabs. Discovery registers folders before listing but holds path checks
+until the active viewer accepts the subscription. Pending names in an
+inactive tab wait until the tab resumes. A check already in progress can
+finish. When one check stalls, the other
+worker can still handle an independent directory. If both workers stall,
+updates can wait. Initial discovery can also wait for directory metadata.
 
 A paired shallow move can preserve the occurrence if the source is gone
 and the destination qualifies. Recursive sessions check individual file
 names incrementally. A change to a watched directory or an incoming
-subtree triggers reconciliation of the affected roots. A native loss
-signal or an overflowing queue can require checking all covered roots.
+subtree triggers reconciliation of the affected roots. When a shallow
+subscription is replaced, the viewer drains completed checks and rechecks
+folders with unfinished work. A loss signal without a location or an
+overflowing queue can require checking all covered roots.
 There is no polling or focus scan. Remote changes can go unreported. Separate notifications, including the usual
 macOS rename events, cannot establish identity. The worker checks those
 names independently. On case-insensitive macOS volumes, when both
@@ -593,13 +604,13 @@ Offscreen images still wait for a visible cell before thumbnail decoding.
 
 Closing a window or replacing its session drops the receiver and
 releases native registrations in the background, independently of any
-blocked file read. Each window has two watch slots shared by active and
-retiring sessions. Each watched session uses one slot across its roots.
-A slot stays occupied until both native teardown and outstanding file
-checks finish. If both slots are busy, a newly opened collection
-can still browse and use Refresh to retry registration.
+blocked file read. A window defers new registrations while two or more
+setups or retirements are outstanding. Retirement includes native
+teardown and outstanding file checks. Healthy subscriptions have no
+tab-count limit. A new collection without coverage can still browse and
+use Refresh to retry registration.
 
-The watcher can queue 1,024 paths for checking and 256 ready changes for
+Each subscription can queue 1,024 paths for checking and 256 ready changes for
 delivery across its roots. The viewer can hold another 256 changes
 during input or while a sort catches up. At capacity, fresh names take
 priority over retries. Detected

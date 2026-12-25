@@ -1,15 +1,20 @@
+#[cfg(target_os = "macos")]
+mod fsevents;
+mod pool;
 pub mod recursive;
 use crate::window::Repaint;
 use notify::{
-    Event, EventKind, RecursiveMode, Watcher,
+    Event, EventKind,
     event::{AccessKind, AccessMode, ModifyKind, RenameMode},
 };
+#[cfg(any(test, target_os = "linux"))]
+mod inotify;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
@@ -56,6 +61,7 @@ struct Pending {
     // Reclaim a retry slot without scanning a full queue in the callback.
     retrying: BTreeSet<PathBuf>,
     missed: bool,
+    changed_roots: HashSet<PathBuf>,
 }
 
 impl Pending {
@@ -72,7 +78,14 @@ impl Pending {
         self.missed |= event.need_rescan();
         // Native self-removal / move and FSEvents mount notifications may
         // invalidate the stream even if an inode is reused on reconnection.
-        if matches!(event.info(), Some("mount" | "root changed")) {
+        if event.info() == Some("root changed") && !event.paths.is_empty() {
+            self.invalid.store(true, Ordering::Release);
+            for (directory, roots) in aliases {
+                if event.paths.iter().any(|path| directory.starts_with(path)) {
+                    self.changed_roots.extend(roots.iter().cloned());
+                }
+            }
+        } else if matches!(event.info(), Some("mount" | "root changed")) {
             self.invalid.store(true, Ordering::Release);
             self.missed = true;
         }
@@ -103,10 +116,14 @@ impl Pending {
                 for root in roots {
                     if removed {
                         self.invalid.store(true, Ordering::Release);
-                        self.missed |= self.detached.insert(root.clone(), None) != Some(None);
+                        if self.detached.insert(root.clone(), None) != Some(None) {
+                            self.changed_roots.insert(root.clone());
+                        }
                     } else if created {
                         // FSEvents can report the initial creation too.
-                        self.missed |= self.detached.remove(root).is_some();
+                        if self.detached.remove(root).is_some() {
+                            self.changed_roots.insert(root.clone());
+                        }
                     }
                 }
             }
@@ -247,7 +264,11 @@ impl Pending {
 }
 
 #[derive(Clone, Default)]
-pub struct WatchWorkers(Arc<AtomicUsize>, pub recursive::Budget);
+pub struct WatchWorkers {
+    pool: Arc<pool::Pool>,
+    pub budget: recursive::Budget,
+    paused: bool,
+}
 
 struct Slot(Arc<AtomicUsize>);
 
@@ -278,11 +299,27 @@ impl From<&str> for Change {
 }
 
 #[derive(Default)]
-struct Rescan(AtomicBool);
+pub enum Loss {
+    #[default]
+    None,
+    Roots(HashSet<PathBuf>),
+    All,
+}
+
+#[derive(Default)]
+struct Rescan(Mutex<Loss>);
 
 impl Rescan {
-    fn request(&self, repaint: &Repaint) {
-        if !self.0.swap(true, Ordering::Release) {
+    fn request(&self, repaint: &Repaint, loss: Loss) {
+        let mut pending = self.0.lock().unwrap();
+        let wake = matches!(*pending, Loss::None);
+        match (&mut *pending, loss) {
+            (Loss::All, _) => return,
+            (Loss::Roots(current), Loss::Roots(more)) => current.extend(more),
+            (current, loss) => *current = loss,
+        }
+        drop(pending);
+        if wake {
             repaint.request();
         }
     }
@@ -327,12 +364,10 @@ impl Registration {
 }
 
 pub struct Watch {
+    lease: Option<pool::Lease>,
     pub trees: Option<recursive::Updates>,
     registration: Registration,
     rescan: Arc<Rescan>,
-    // Disconnecting this channel releases the native watcher independently
-    // of blocked file reads. The UI never joins either worker.
-    _registration: mpsc::Sender<()>,
     arrivals: mpsc::Receiver<Change>,
     cancelled: Arc<AtomicBool>,
 }
@@ -344,14 +379,44 @@ impl Drop for Watch {
 }
 
 impl Watch {
-    fn channel(registration: mpsc::Sender<()>) -> (Self, mpsc::SyncSender<Change>) {
+    // Called after the new shallow stream starts and before the last
+    // drain of the old one. A completed check has either sent its reply
+    // or still holds its physical folder in busy, including both ends
+    // of an in-flight move.
+    pub fn unfinished_roots(&self) -> HashSet<PathBuf> {
+        let Some(lease) = &self.lease else {
+            return Default::default();
+        };
+        let queue = lease.delivery.pending.lock().unwrap();
+        let mut roots: HashSet<_> = queue
+            .paths
+            .keys()
+            .filter_map(|path| path.parent().map(Path::to_owned))
+            .collect();
+        if !queue.busy.is_empty() {
+            for (root, id) in queue.identities.iter() {
+                if queue.busy.contains(id) {
+                    roots.insert(root.clone());
+                }
+            }
+        }
+        roots
+    }
+
+    pub fn pause(&self, paused: bool) {
+        if let Some(lease) = &self.lease {
+            lease.delivery.ready.pause(paused);
+        }
+    }
+
+    fn channel() -> (Self, mpsc::SyncSender<Change>) {
         let (send, arrivals) = mpsc::sync_channel(256);
         (
             Self {
                 registration: Registration::default(),
+                lease: None,
                 trees: None,
                 rescan: Arc::default(),
-                _registration: registration,
                 arrivals,
                 cancelled: Arc::default(),
             },
@@ -364,23 +429,28 @@ impl Watch {
     }
 
     pub fn inactive() -> Self {
-        Self::channel(mpsc::channel().0).0
+        Self::channel().0
     }
 
     #[cfg(test)]
     pub fn synthetic() -> (Self, mpsc::SyncSender<Change>) {
-        let (mut watch, send) = Self::channel(mpsc::channel().0);
+        let (mut watch, send) = Self::channel();
         watch.registration.synthetic = true;
         (watch, send)
     }
 
     #[cfg(test)]
     pub fn request_rescan(&self) {
-        self.rescan.0.store(true, Ordering::Relaxed);
+        *self.rescan.0.lock().unwrap() = Loss::All;
     }
 
-    pub fn take_rescan(&mut self) -> bool {
-        self.rescan.0.swap(false, Ordering::Acquire)
+    #[cfg(test)]
+    fn take_rescan(&mut self) -> bool {
+        !matches!(self.take_loss(), Loss::None)
+    }
+
+    pub fn take_loss(&mut self) -> Loss {
+        std::mem::take(&mut *self.rescan.0.lock().unwrap())
     }
 
     pub fn try_recv(&mut self) -> Option<(Change, Option<Arc<recursive::Scope>>)> {
@@ -396,13 +466,23 @@ impl Watch {
 }
 
 impl WatchWorkers {
+    // Register before listing, but let the receiving tab activate its
+    // file checks. Discovery can finish after a switch or replacement.
+    pub fn for_discovery(&self) -> Self {
+        Self {
+            paused: true,
+            ..self.clone()
+        }
+    }
+
     fn slot(&self) -> Option<Arc<Slot>> {
-        self.0
+        self.pool
+            .busy
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
                 (count < 2).then_some(count + 1)
             })
             .ok()?;
-        Some(Arc::new(Slot(self.0.clone())))
+        Some(Arc::new(Slot(self.pool.busy.clone())))
     }
 
     // Register on the discovery thread before the first read_dir.
@@ -419,25 +499,29 @@ impl WatchWorkers {
             repaint,
             cancelled,
             |directories, events| {
-                let mut watcher = notify::recommended_watcher(events).ok()?;
-                // Batch additions so FSEvents only starts its stream once.
-                let mut paths = watcher.paths_mut();
-                directories.retain(|directory| {
-                    !cancelled.load(Ordering::Relaxed)
-                        && paths.add(directory, RecursiveMode::NonRecursive).is_ok()
-                });
-                if directories.is_empty() || cancelled.load(Ordering::Relaxed) {
-                    return None;
+                #[cfg(target_os = "macos")]
+                {
+                    if cancelled.load(Ordering::Relaxed) {
+                        return None;
+                    }
+                    fsevents::watch(directories, events)
                 }
-                paths.commit().ok()?;
-                Some(watcher)
+                #[cfg(target_os = "linux")]
+                {
+                    let mut subscription = inotify::Subscription::new(&self.pool.native, events);
+                    directories.retain(|directory| {
+                        !cancelled.load(Ordering::Relaxed) && subscription.watch(directory).is_ok()
+                    });
+                    (!directories.is_empty() && !cancelled.load(Ordering::Relaxed))
+                        .then_some(subscription)
+                }
             },
             Path::metadata,
         )
     }
 
     #[cfg(test)]
-    fn start_with<W: Send + 'static>(
+    pub(crate) fn start_with<W: Send + 'static>(
         &self,
         root: &Path,
         repaint: Repaint,
@@ -454,7 +538,7 @@ impl WatchWorkers {
         )
     }
 
-    fn start_many_with<W: Send + 'static>(
+    pub(crate) fn start_many_with<W: Send + 'static>(
         &self,
         roots: &[PathBuf],
         devices: &HashMap<PathBuf, u64>,
@@ -502,15 +586,15 @@ impl WatchWorkers {
         let mut directories = aliases.keys().cloned().collect::<Vec<_>>();
 
         let identities = Arc::new(identities);
-        let (registration, stop) = mpsc::channel();
-        let (mut watch, send) = Watch::channel(registration);
+        let workers = self.pool.workers()?;
+        let (mut watch, send) = Watch::channel();
         let cancelled = watch.cancelled.clone();
         let pending = Arc::new(Mutex::new(Pending {
             invalid: watch.registration.invalid.clone(),
             identities: identities.clone(),
             ..Default::default()
         }));
-        let ready = Arc::new(Condvar::new());
+        let ready = workers.ready(self.paused);
         let wake = ready.clone();
         let events = pending.clone();
         let repaint = Arc::new(repaint);
@@ -529,9 +613,12 @@ impl WatchWorkers {
                     }
                 };
                 let missed = queue.take_missed();
+                let changed = std::mem::take(&mut queue.changed_roots);
                 drop(queue);
                 if missed {
-                    rescan.request(&notify_loss);
+                    rescan.request(&notify_loss, Loss::All);
+                } else if !changed.is_empty() {
+                    rescan.request(&notify_loss, Loss::Roots(changed));
                 }
                 if scheduled {
                     wake.notify_all();
@@ -550,22 +637,8 @@ impl WatchWorkers {
                     .collect(),
             )
         };
-        let teardown = slot.clone();
-        let wake = ready.clone();
-        let stopping = pending.clone();
-        std::thread::Builder::new()
-            .spawn(move || {
-                let _ = stop.recv();
-                // Synchronize with the wait predicate off the UI thread.
-                drop(stopping.lock().unwrap());
-                wake.notify_all();
-                drop(watcher);
-                drop(teardown);
-            })
-            .ok()?;
-        // Reserve a second probe only for multi-folder selections. A blocked
-        // read holds its slot until every worker and the registration finish.
-        let delivery = Arc::new(Delivery {
+        let delivery = Delivery {
+            slot,
             recursive: None,
             rescan: watch.rescan.clone(),
             pending,
@@ -573,19 +646,10 @@ impl WatchWorkers {
             cancelled,
             send,
             repaint,
-            metadata,
+            metadata: Box::new(metadata),
             identities,
-        });
-        for _ in 0..directories.len().min(2) {
-            let delivery = delivery.clone();
-            let slot = slot.clone();
-            std::thread::Builder::new()
-                .spawn(move || {
-                    delivery.run();
-                    drop(slot);
-                })
-                .ok()?;
-        }
+        };
+        watch.lease = Some(workers.install(watcher, delivery));
         Some(watch)
     }
 }
@@ -613,59 +677,22 @@ fn obsolete_spelling(path: &Path, file: &std::fs::Metadata) -> bool {
         })
 }
 
-struct Delivery<M> {
+type Metadata = dyn Fn(&Path) -> std::io::Result<std::fs::Metadata> + Send + Sync;
+
+struct Delivery {
+    slot: Arc<Slot>,
     recursive: Option<Arc<recursive::Inbox>>,
     rescan: Arc<Rescan>,
     pending: Arc<Mutex<Pending>>,
-    ready: Arc<Condvar>,
+    ready: Arc<pool::Ready>,
     cancelled: Arc<AtomicBool>,
     send: mpsc::SyncSender<Change>,
     repaint: Arc<Repaint>,
-    metadata: M,
+    metadata: Box<Metadata>,
     identities: Arc<HashMap<PathBuf, (u64, u64)>>,
 }
 
-impl<M: Fn(&Path) -> std::io::Result<std::fs::Metadata>> Delivery<M> {
-    fn run(&self) {
-        let mut queue = self.pending.lock().unwrap();
-        while !self.cancelled.load(Ordering::Relaxed) {
-            if queue.take_missed() {
-                drop(queue);
-                if let Some(inbox) = &self.recursive {
-                    inbox.overflow();
-                } else {
-                    self.rescan.request(&self.repaint);
-                }
-                queue = self.pending.lock().unwrap();
-                continue;
-            }
-            let Some((path, check)) = queue.take_due(Instant::now()) else {
-                queue = if let Some((_, due)) = queue.next() {
-                    self.ready
-                        .wait_timeout(queue, due.saturating_duration_since(Instant::now()))
-                        .unwrap()
-                        .0
-                } else {
-                    self.ready.wait(queue).unwrap()
-                };
-                continue;
-            };
-            let folders = queue.folders(&path, &check);
-            queue.busy.extend(folders.into_iter().flatten());
-            if check.replaced {
-                queue.probing.insert(path.clone(), check.clone());
-            }
-            drop(queue);
-            self.deliver(path.clone(), check);
-            queue = self.pending.lock().unwrap();
-            queue.probing.remove(&path);
-            for folder in folders.into_iter().flatten() {
-                queue.busy.remove(&folder);
-            }
-            self.ready.notify_all();
-        }
-    }
-
+impl Delivery {
     fn attached(&self, path: &Path) -> bool {
         let Some(root) = path.parent() else {
             return false;
@@ -686,7 +713,8 @@ impl<M: Fn(&Path) -> std::io::Result<std::fs::Metadata>> Delivery<M> {
         };
         drop(queue);
         if changed {
-            self.rescan.request(&self.repaint);
+            self.rescan
+                .request(&self.repaint, Loss::Roots(HashSet::from([root.to_owned()])));
         }
         attached
     }
@@ -758,8 +786,10 @@ impl<M: Fn(&Path) -> std::io::Result<std::fs::Metadata>> Delivery<M> {
         };
         queue.probing.remove(&path);
         drop(queue);
-        if send.send(change).is_ok() {
-            repaint.request();
+        match send.try_send(change) {
+            Ok(()) => repaint.request(),
+            Err(mpsc::TrySendError::Full(_)) => self.rescan.request(repaint, Loss::All),
+            Err(mpsc::TrySendError::Disconnected(_)) => {}
         }
     }
 }
@@ -802,6 +832,89 @@ mod tests {
         );
         event(Ok(loss()));
         assert!(watch.take_rescan());
+    }
+
+    #[test]
+    fn discovery_watches_wait_for_the_active_viewer_before_probing() {
+        let root = tempfile::tempdir().unwrap();
+        let (entered, calls) = mpsc::channel();
+        let watch = WatchWorkers::default()
+            .for_discovery()
+            .start_with(
+                root.path(),
+                Repaint::current(&Default::default()),
+                |directory, mut event| {
+                    let close = EventKind::Access(AccessKind::Close(AccessMode::Write));
+                    event(Ok(Event::new(close).add_path(directory.join("early.png"))));
+                    Some(())
+                },
+                move |path| {
+                    entered.send(path.to_owned()).unwrap();
+                    path.metadata()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            calls.recv_timeout(QUIET),
+            Err(mpsc::RecvTimeoutError::Timeout)
+        );
+        watch.pause(false);
+        assert_eq!(
+            calls.recv_timeout(Duration::from_secs(2)).unwrap(),
+            root.path().join("early.png")
+        );
+    }
+
+    #[test]
+    fn paused_backlog_yields_to_the_active_folder_and_rejects_late_replies() {
+        let dir = tempfile::tempdir().unwrap();
+        let workers = WatchWorkers::default();
+        let mut events = Vec::new();
+        let mut start = || {
+            workers
+                .start_with(
+                    dir.path(),
+                    Repaint::current(&Default::default()),
+                    |path, event| {
+                        events.push((path.to_owned(), event));
+                        Some(())
+                    },
+                    Path::metadata,
+                )
+                .unwrap()
+        };
+        let mut paused = start();
+        paused.pause(true);
+        let active = start();
+        let close = EventKind::Access(AccessKind::Close(AccessMode::Write));
+        let mut send = |index: usize, name: &str| {
+            let (root, event) = &mut events[index];
+            event(Ok(Event::new(close).add_path(root.join(name))));
+        };
+        for i in 0..=LIMIT {
+            send(0, &format!("{i}.png"));
+        }
+        assert!(paused.take_rescan());
+        assert!(!paused.take_rescan());
+        send(1, "now.png");
+        assert_eq!(
+            active
+                .arrivals
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap(),
+            Change::Remove(dir.path().join("now.png"))
+        );
+        assert!(paused.try_recv().is_none());
+        drop(paused);
+        send(0, "late.png");
+        send(1, "next.png");
+        assert_eq!(
+            active
+                .arrivals
+                .recv_timeout(Duration::from_secs(2))
+                .unwrap(),
+            Change::Remove(dir.path().join("next.png"))
+        );
     }
 
     #[test]
@@ -895,6 +1008,41 @@ mod tests {
             Path::metadata,
         );
         assert!(watch.is_some());
+    }
+
+    #[test]
+    fn moving_an_unsubscribed_parent_while_paused_requests_recovery() {
+        let temp = tempfile::tempdir().unwrap();
+        let parent = temp.path().join("parent");
+        let root = parent.join("album");
+        fs::create_dir_all(&root).unwrap();
+        let workers = WatchWorkers::default();
+        let _ancestor = workers
+            .start(
+                &[temp.path().to_owned()],
+                &HashMap::new(),
+                Repaint::current(&Default::default()),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+        let mut watch = workers
+            .start(
+                &[root],
+                &HashMap::new(),
+                Repaint::current(&Default::default()),
+                &AtomicBool::new(false),
+            )
+            .unwrap();
+        watch.pause(true);
+        fs::rename(parent, temp.path().join("moved")).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !watch.take_rescan() {
+            assert!(
+                Instant::now() < deadline,
+                "watched path disappeared silently"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
     }
 
     #[test]

@@ -11,6 +11,11 @@ fn main() {
     let mut build = cc::Build::new();
     let source = match std::env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
         "macos" => {
+            println!("cargo:rerun-if-changed=src/watch/fsevents.c");
+            cc::Build::new()
+                .file("src/watch/fsevents.c")
+                .compile("folder_events");
+            println!("cargo:rustc-link-lib=framework=CoreServices");
             println!("cargo:rerun-if-changed=src/finder.m");
             println!("cargo:rerun-if-changed=src/clipboard.m");
             cc::Build::new()
