@@ -6,6 +6,8 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 - Choose 4, 8 or 16 points between thumbnails in **Settings → Gallery**.
   Changing the spacing keeps the same columns and your place in the grid.
+- Fixed missing submenu arrows and macOS Command symbols (⌘) in the
+  right-click menu’s shortcut hints.
 
 ## [0.7.0]
 

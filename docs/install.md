@@ -183,3 +183,8 @@ the fallback uses the `fc-match` command to find an installed Japanese
 outline font. If those characters appear as missing glyphs, verify that
 Fontconfig can find such a font. Its coverage determines which characters
 the panel can display.
+
+## Menu symbols
+
+PureViewer bundles the fonts for submenu arrows and the macOS Command
+symbol (⌘). You don’t need to install any system fonts for these symbols.
