@@ -129,37 +129,47 @@ fn unavailable_folder_keeps_the_gallery_and_a_refresh_retry_clears_the_warning()
         .save(root.join("photo.png"))
         .unwrap();
     let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = silent_gallery(&ctx, &root);
     v.show_file_info = true;
     wait_for_gallery_texture(&ctx, &mut v, 37);
     std::fs::rename(&root, &detached).unwrap();
-    draw(&ctx, &mut v, &[Key::F5]);
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(128., 240.));
-    let wait = |v: &mut Viewer, expected: &str| {
+    let refresh = |v: &mut Viewer, count: &str, unavailable: bool| {
+        // The combined retry message can come and go during the F5 frame.
+        draw_at(&ctx, v, &[Key::F5], window.size());
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
             let frame = draw_at(&ctx, v, &[], window.size());
-            if frame.shapes.iter().any(|s| {
-                matches!(&s.shape, egui::Shape::Text(t)
-                if t.galley.text()==expected && t.pos.x < 24. && t.pos.y < 24. &&
-                    window.contains_rect(t.visual_bounding_rect()))
-            }) {
+            let visible = |label: &str| {
+                frame.shapes.iter().any(|s| {
+                    matches!(&s.shape, egui::Shape::Text(t)
+                        if t.galley.text() == label
+                            && (label != count || (t.pos.x < 24. && t.pos.y < 24.))
+                            && window.contains_rect(t.visual_bounding_rect()))
+                })
+            };
+            let warning_matches = if unavailable {
+                visible("Folder unavailable") && visible("Refresh")
+            } else {
+                !shows(&frame, "Folder unavailable")
+            };
+            if visible(count) && warning_matches {
                 break;
             }
             assert!(
                 Instant::now() < deadline,
-                "missing visible status {expected}"
+                "expected visible {count} with folder unavailable = {unavailable}"
             );
             std::thread::sleep(Duration::from_millis(2));
         }
     };
-    wait(&mut v, "1 of 1\nFolder unavailable. Refresh to retry.");
+    refresh(&mut v, "1 of 1", true);
     std::fs::rename(&detached, &root).unwrap();
     image::RgbImage::new(79, 79)
         .save(root.join("new.png"))
         .unwrap();
-    draw(&ctx, &mut v, &[Key::F5]);
-    wait(&mut v, "1 of 2");
+    refresh(&mut v, "1 of 2", false);
 }
 
 #[test]

@@ -431,6 +431,10 @@ Wayland. Check both a floating window and a tiled window where available.
    folder should open at the same size as `-g` without staying one column
    wide on a large display. Try a tiled layout and verify the compositor
    retains control without repeated resizing.
+   On Wayland, also run `pview` without arguments before and after saving
+   a gallery size. Compare the first floating frame with a folder launch.
+   Resize the empty window and reopen a folder. The gallery preference
+   should be unchanged. Repeat the empty launch tiled and on a smaller display.
 4. Resize the focused floating gallery, release and pause. Relaunch with
    each command from step 1. Check that the chosen width and height return.
    Try a width close to the usable screen width. Open a file directly,
