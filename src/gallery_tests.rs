@@ -185,19 +185,26 @@ fn gallery_saves_size_within_bounds() {
     let dir = tempfile::tempdir().unwrap();
     let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
     let ctx = egui::Context::default();
+    let close_after_save = |mut v: Viewer| {
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while v.gallery.poll_thumbnail_size().pending {
+            assert!(Instant::now() < deadline, "thumbnail size save timed out");
+            std::thread::yield_now();
+        }
+    };
     let mut v = viewer(&ctx, Some(store.clone()));
     draw(&ctx, &mut v, &[Key::G, Key::Plus]);
-    drop(v);
+    close_after_save(v);
     assert_eq!(store.read().unwrap().thumbnail_size, 320);
     let mut v = viewer(&ctx, Some(store.clone()));
     draw(&ctx, &mut v, &[Key::G, Key::Minus]);
-    drop(v);
+    close_after_save(v);
     assert_eq!(store.read().unwrap().thumbnail_size, 256);
     for (key, size) in [(Key::Minus, 128), (Key::Plus, 512)] {
         let mut v = viewer(&ctx, Some(store.clone()));
         draw(&ctx, &mut v, &[Key::G]);
         draw(&ctx, &mut v, &[key; 8]);
-        drop(v);
+        close_after_save(v);
         assert_eq!(store.read().unwrap().thumbnail_size, size);
     }
 }
