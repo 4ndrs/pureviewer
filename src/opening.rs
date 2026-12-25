@@ -159,6 +159,7 @@ impl Arrivals {
 
 #[derive(Default)]
 pub struct Opening {
+    pub name: Option<String>,
     inactive: Arc<AtomicBool>,
     resume_at: Option<f64>,
     #[cfg(test)]
@@ -341,6 +342,12 @@ impl Opening {
         self.active = None;
         // Each request owns its count so cancelled walks cannot affect a replacement.
         self.buffered_images = Arc::default();
+        self.name = paths.single_path().map(|(path, _)| {
+            path.file_name()
+                .unwrap_or(path.as_os_str())
+                .to_string_lossy()
+                .into_owned()
+        });
         self.latest = Some(paths);
         self.start_latest(repaint);
     }

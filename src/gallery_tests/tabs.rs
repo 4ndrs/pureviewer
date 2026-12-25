@@ -549,3 +549,185 @@ fn a_late_image_cannot_replace_the_same_path_in_another_tab() {
         egui::vec2(128., 256.)
     );
 }
+
+fn label(out: &crate::test_ui::TestOutput, name: &str) -> Option<egui::Rect> {
+    out.shapes.iter().find_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == name => Some(t.visual_bounding_rect()),
+        _ => None,
+    })
+}
+
+fn panel_frame(
+    ctx: &egui::Context,
+    v: &mut Viewer,
+    time: f64,
+    events: Vec<Event>,
+) -> crate::test_ui::TestOutput {
+    ctx.test_ui(
+        egui::RawInput {
+            time: Some(time),
+            events,
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    )
+}
+
+#[test]
+fn left_edge_reveals_tabs_without_moving_the_gallery() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    let initial = draw_at(&ctx, &mut v, &[Key::G, Key::End], egui::vec2(512., 256.));
+    assert!(label(&initial, "New tab").is_none());
+    let shown = panel_frame(
+        &ctx,
+        &mut v,
+        1.,
+        vec![Event::PointerMoved(egui::pos2(5., 10.))],
+    );
+    assert!(label(&shown, "New tab").is_some());
+    assert!(label(&shown, "Selection").is_some());
+    assert!(label(&shown, "4").is_some());
+    assert_eq!(outline(&shown), outline(&initial));
+}
+
+fn mouse(pos: egui::Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    }
+}
+
+#[test]
+fn tab_panel_ignores_drags_and_slides_and_fades_only_with_motion_enabled() {
+    for reduced in [false, true] {
+        let ctx = egui::Context::default();
+        if reduced {
+            ctx.global_style_mut(|s| s.animation_time = 0.);
+        }
+        let mut v = viewer(&ctx, None);
+        draw(&ctx, &mut v, &[Key::G]);
+        let edge = egui::pos2(7., 8.);
+        let away = Event::PointerMoved(egui::pos2(375., 16.));
+        let near = Event::PointerMoved(edge);
+        let mut frame = |time, events| panel_frame(&ctx, &mut v, time, events);
+        frame(1., vec![mouse(egui::pos2(318., 80.), true)]);
+        let drag = frame(1.3, vec![near.clone()]);
+        assert!(label(&drag, "New tab").is_none());
+        frame(1.4, vec![mouse(edge, false), away.clone()]);
+        frame(2., vec![near.clone()]);
+        let position = |out: &crate::test_ui::TestOutput| {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Circle(c) if c.radius == 4.5 => Some((c.center.x, c.fill.a())),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let (x, alpha) = position(&frame(2.07, vec![]));
+        let settled = frame(2.4, vec![Event::PointerMoved(egui::pos2(80., 110.))]);
+        let (end, opaque) = position(&settled);
+        assert_eq!(x < end && alpha < opaque, !reduced);
+        frame(3., vec![away.clone()]);
+        assert!(label(&frame(3.2, vec![]), "New tab").is_some());
+        assert!(label(&frame(3.6, vec![]), "New tab").is_none());
+        frame(4., vec![near]);
+        frame(4.4, vec![]);
+        draw(&ctx, &mut v, &[Key::Escape]);
+        let dismissed = panel_frame(&ctx, &mut v, 5., vec![]);
+        assert!(label(&dismissed, "New tab").is_none());
+        assert!(v.gallery.visible);
+    }
+}
+
+fn click_panel(ctx: &egui::Context, v: &mut Viewer, pos: egui::Pos2) -> crate::test_ui::TestOutput {
+    let now = ctx.input(|i| i.time);
+    panel_frame(ctx, v, now + 0.01, vec![Event::PointerMoved(pos)]);
+    let press = panel_frame(ctx, v, now + 0.02, vec![mouse(pos, true)]);
+    assert!(
+        !press.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::StartDrag)
+    );
+    panel_frame(ctx, v, now + 0.03, vec![mouse(pos, false)])
+}
+
+#[test]
+fn tab_panel_owns_clicks_and_restores_the_scrolled_gallery_after_adding_an_empty_tab() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    let initial = draw_at(&ctx, &mut v, &[Key::G, Key::End], egui::vec2(512., 256.));
+    let shown = panel_frame(
+        &ctx,
+        &mut v,
+        1.,
+        vec![Event::PointerMoved(egui::pos2(5., 10.))],
+    );
+    let same = click_panel(&ctx, &mut v, label(&shown, "Selection").unwrap().center());
+    assert_eq!(outline(&same), outline(&initial));
+    let open = click_panel(&ctx, &mut v, label(&same, "New tab").unwrap().center());
+    assert!(label(&open, "Open File").is_some());
+    let updated = panel_frame(&ctx, &mut v, 1.3, vec![]);
+    assert!(label(&updated, "Empty").is_some());
+    let restored = click_panel(&ctx, &mut v, label(&updated, "Selection").unwrap().center());
+    assert_eq!(outline(&restored), outline(&initial));
+    assert_eq!(current(&v).index(), 3);
+    assert!(
+        !restored.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .iter()
+            .any(|c| matches!(c, ViewportCommand::InnerSize(_)))
+    );
+}
+
+#[test]
+fn keyboard_panel_keeps_the_plus_and_focused_row_visible_with_forty_tabs() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    let size = egui::vec2(180., 96.);
+    let start = draw_at(&ctx, &mut v, &[Key::G, Key::End], size);
+    for _ in 1..40 {
+        shortcut(&ctx, &mut v, command(), Key::T);
+    }
+    let shown = draw_at(&ctx, &mut v, &[Key::F6], size);
+    assert!(
+        ctx.content_rect()
+            .contains_rect(label(&shown, "Empty").unwrap())
+    );
+    assert!(label(&shown, "Selection").is_none());
+    let first = draw_at(&ctx, &mut v, &[Key::Home], size);
+    let row = label(&first, "Selection").unwrap();
+    let plus = label(&first, "New tab").unwrap();
+    assert!(ctx.content_rect().contains_rect(row.union(plus)));
+    assert!(row.bottom() < plus.top());
+    let idle = panel_frame(&ctx, &mut v, 3., vec![]);
+    assert_eq!(label(&idle, "Selection"), Some(row));
+    let selected = draw_at(&ctx, &mut v, &[Key::Enter], size);
+    assert_eq!(outline(&selected), outline(&start));
+    assert_eq!(current(&v).index(), 3);
+    let wheel = panel_frame(
+        &ctx,
+        &mut v,
+        4.,
+        vec![
+            Event::PointerMoved(row.center()),
+            Event::MouseWheel {
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                unit: egui::MouseWheelUnit::Line,
+                delta: egui::vec2(0., -3.),
+                modifiers: Modifiers::NONE,
+            },
+        ],
+    );
+    assert!(label(&wheel, "Selection").is_none());
+    assert_eq!(outline(&wheel), outline(&start));
+    let opened = click_panel(&ctx, &mut v, plus.center());
+    assert!(label(&opened, "Open Folder").is_some());
+}

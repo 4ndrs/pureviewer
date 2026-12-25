@@ -47,7 +47,7 @@ pub fn switch_requested(ctx: &egui::Context, visible: bool) -> bool {
     })
 }
 
-fn grouped_count(count: usize) -> String {
+pub fn grouped_count(count: usize) -> String {
     let mut digits = count.to_string();
     let mut end = digits.len();
     while end > 3 {

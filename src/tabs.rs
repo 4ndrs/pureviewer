@@ -1,9 +1,11 @@
+mod panel;
 use crate::{Viewer, gallery, loading::LoadError, session::Session};
 use eframe::egui::{self, Event, Key, Modifiers};
 
 #[derive(Debug, PartialEq)]
 pub enum Command {
     New,
+    Select(usize),
     Next,
     Previous,
     Close,
@@ -48,6 +50,7 @@ struct Tab {
 // The active collection lives on Viewer. Its position is the gap in this list.
 #[derive(Default)]
 pub struct Tabs {
+    panel: panel::Panel,
     inactive: Vec<Tab>,
     active: usize,
 }
@@ -74,6 +77,12 @@ impl Viewer {
     }
 
     pub(super) fn tab_input(&mut self, ctx: &egui::Context) -> bool {
+        let mut panel = std::mem::take(&mut self.tabs.panel);
+        let action = panel.show(ctx, self);
+        self.tabs.panel = panel;
+        if let Some(action) = action {
+            return self.apply_tab_command(ctx, action);
+        }
         let commands = ctx.input(|i| i.events.iter().filter_map(command).collect::<Vec<_>>());
         if commands.is_empty()
             || self.settings.is_some()
@@ -105,6 +114,7 @@ impl Viewer {
         let count = tabs.inactive.len() + 1;
         let index = match command {
             Command::New => count,
+            Command::Select(index) => index,
             Command::Previous => (tabs.active + count - 1) % count,
             Command::Next => (tabs.active + 1) % count,
             Command::Close if count == 1 => {
@@ -158,6 +168,8 @@ impl Viewer {
         }
         self.opening.resume(ctx);
         tabs.active = index;
+        tabs.panel.selected(index);
+        ctx.request_repaint();
         false
     }
 }
