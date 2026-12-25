@@ -4,13 +4,24 @@ use eframe::egui::{
 };
 use egui_system_font_provider::SystemFontProvider;
 use std::sync::{Arc, OnceLock};
+use unicode_script::{Script, UnicodeScript};
 
-// Shared by every viewport. An egui provider runs under the context lock, so
-// record the first miss there and start the lookup outside layout.
+fn cjk(c: char) -> bool {
+    matches!(
+        c.script(),
+        Script::Han | Script::Hiragana | Script::Katakana | Script::Hangul
+    ) || matches!(c, '\u{3000}'..='\u{303f}' | '\u{ff01}'..='\u{ffef}')
+}
+
+// One per egui context. Provider callbacks hold the context lock, so only
+// record demand there and start the lookup outside layout.
 #[derive(Default)]
 pub struct Fallback {
-    first: Arc<OnceLock<(char, FontFamily)>>,
-    started: bool,
+    first: Arc<OnceLock<char>>,
+    needs_cjk: Arc<OnceLock<()>>,
+    system: Arc<OnceLock<SystemFontProvider>>,
+    waiting: Option<egui::ViewportIdSet>,
+    cjk_ready: bool,
 }
 
 impl egui::Plugin for Fallback {
@@ -20,43 +31,64 @@ impl egui::Plugin for Fallback {
 
     fn setup(&mut self, ctx: &Context) {
         let first = self.first.clone();
+        let needs_cjk = self.needs_cjk.clone();
         ctx.add_font_provider(Arc::new(move |request: &FallbackRequest<'_>| {
             let base = request.cluster.chars().next()?;
-            first.get_or_init(|| (base, request.family.clone()));
+            first.get_or_init(|| base);
+            if cjk(base) {
+                needs_cjk.get_or_init(|| ());
+            }
             None
         }));
     }
 
+    fn on_begin_pass(&mut self, ui: &mut egui::Ui) {
+        if let Some(waiting) = &mut self.waiting {
+            waiting.insert(ui.ctx().viewport_id());
+        }
+    }
+
     fn on_end_pass(&mut self, ui: &mut egui::Ui) {
-        if self.started {
+        if self.waiting.is_some() || self.cjk_ready {
             return;
         }
-        let Some((base, family)) = self.first.get().cloned() else {
+        let Some(&first) = self.first.get() else {
             return;
         };
-        self.started = true;
+        let japanese = self.needs_cjk.get().is_some();
+        if !japanese && self.system.get().is_some() {
+            return;
+        }
+        self.cjk_ready = japanese;
         let ctx = ui.ctx().clone();
-        // After a deferred window finishes drawing, ctx.input() may refer
-        // to an older root frame that has never seen this window.
-        let mut views = ctx.input(|i| {
-            i.raw
-                .viewports
-                .keys()
-                .copied()
-                .collect::<egui::ViewportIdSet>()
-        });
-        views.insert(ctx.viewport_id());
+        self.waiting = Some([ctx.viewport_id()].into_iter().collect());
+        let system = self.system.clone();
         std::thread::spawn(move || {
-            // The first query waits for system enumeration. Adding the warmed
-            // provider invalidates cached missing glyphs for the next pass.
-            let provider = Arc::new(SystemFontProvider::new());
-            provider.font_for(&FallbackRequest {
-                cluster: &base.to_string(),
-                family: &family,
+            // The first query waits for system enumeration. Seed Japanese
+            // before a Chinese or Korean face can claim shared Han glyphs.
+            let provider = system.get_or_init(|| SystemFontProvider::new().with_locale(Some("ja")));
+            let seed = if japanese { 'あ' } else { first };
+            let font = provider.font_for(&FallbackRequest {
+                cluster: &seed.to_string(),
+                family: &FontFamily::Proportional,
             });
-            ctx.add_font_provider(provider);
-            ctx.input(|i| views.extend(i.raw.viewports.keys().copied()));
-            for id in views {
+            if japanese && let Some(mut font) = font {
+                font.families.push(egui::epaint::text::InsertFontFamily {
+                    family: FontFamily::Monospace,
+                    priority: egui::epaint::text::FontPriority::Lowest,
+                });
+                ctx.add_font(font);
+            }
+            // Adding a provider invalidates cached misses for the next pass.
+            ctx.add_font_provider(Arc::new(move |request: &FallbackRequest<'_>| {
+                if !japanese && cjk(request.cluster.chars().next()?) {
+                    return None;
+                }
+                system.get()?.font_for(request)
+            }));
+            // The root input can predate a deferred Finder window.
+            let waiting = ctx.plugin::<Fallback>().lock().waiting.take().unwrap();
+            for id in waiting {
                 ctx.request_repaint_of(id);
             }
         });
@@ -120,7 +152,7 @@ mod tests {
     #[test]
     fn japanese_glyphs_align_with_the_latin_body_in_a_mixed_path() {
         let ctx = Context::default();
-        ctx.add_font_provider(Arc::new(SystemFontProvider::new()));
+        ctx.add_font_provider(Arc::new(SystemFontProvider::new().with_locale(Some("ja"))));
         for pixels_per_point in [1., 2.] {
             ctx.set_pixels_per_point(pixels_per_point);
             let _ = ctx.test_pass(Default::default(), |ctx| {

@@ -674,6 +674,8 @@ starts a background lookup of [installed fonts](install.md#text-fonts).
 A box may appear briefly until the viewer redraws the text. Subsequent
 lookups use the same system font provider and egui caches the results.
 
-The system locale can affect which regional forms appear for shared
-characters. Coverage depends on installed fonts and the renderer. If
-no suitable glyph is available, a box remains in its place.
+For shared Han characters, PureViewer prefers Japanese forms even if
+a Chinese or Korean label appeared first. Other installed faces can
+supply characters missing from the Japanese font. Coverage depends
+on installed fonts and the renderer. If no suitable glyph is available,
+a box remains in its place.

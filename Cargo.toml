@@ -10,6 +10,7 @@ eframe = { version = "0.38.1", default-features = false, features = ["clipboard"
 # eframe's default fonts alone lack the menu's ▶ and ⌘ symbols.
 egui = { version = "0.38.1", default-features = false, features = ["monochrome_emoji_fonts"] }
 egui_system_font_provider = "0.38.1"
+unicode-script = "0.5"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "bmp", "tiff", "ico", "gif"] }
 gif = "0.14"
 notify = "8.2"

@@ -649,6 +649,63 @@ fn gallery_search_renders_mixed_text_without_opening_tabs_or_file_info() {
 }
 
 #[test]
+fn shared_han_keeps_the_japanese_shape_regardless_of_tab_order() {
+    if cfg!(target_os = "linux") && std::env::var_os("PUREVIEWER_REQUIRE_CJK_FONT").is_none() {
+        return;
+    }
+    fn rendered(first: &str, second: &str) -> (egui::ColorImage, egui::ColorImage) {
+        let ctx = egui::Context::default();
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut v = viewer(&ctx, None);
+        v.session = OpenPaths::new(first.into(), vec![], Depth::Shallow)
+            .open(&Default::default())
+            .map(Some);
+        draw(&ctx, &mut v, &[Key::F6]);
+        expect_glyphs(&ctx, &mut v, first);
+        draw(&ctx, &mut v, &[Key::Home, Key::F2]);
+        type_text(&ctx, &mut v, second);
+        draw(&ctx, &mut v, &[Key::Enter]);
+        expect_glyphs(&ctx, &mut v, second);
+        let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+        let tab = frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == second => Some(&t.galley),
+                _ => None,
+            })
+            .unwrap();
+        let pixels = |ctx: &egui::Context, galley: &egui::Galley| {
+            let uv = galley.rows[0]
+                .glyphs
+                .iter()
+                .find(|g| g.chr == '骨')
+                .unwrap()
+                .uv_rect;
+            let size = [uv.max[0] - uv.min[0], uv.max[1] - uv.min[1]];
+            ctx.fonts(|fonts| {
+                fonts
+                    .image()
+                    .region_by_pixels(uv.min.map(usize::from), size.map(usize::from))
+            })
+        };
+        // Ask the OS for a Japanese kana face in an independent context.
+        let reference = egui::Context::default();
+        reference.add_font_provider(std::sync::Arc::new(
+            egui_system_font_provider::SystemFontProvider::new().with_locale(Some("ja")),
+        ));
+        let font = tab.job.sections[0].format.font_id.clone();
+        let expected = reference
+            .fonts_mut(|fonts| fonts.layout_no_wrap("あ骨".into(), font, egui::Color32::WHITE));
+        (pixels(&ctx, tab), pixels(&reference, &expected))
+    }
+    for (first, second) in [("あ骨", "骨简體"), ("简汉骨", "骨あ")] {
+        let (actual, japanese) = rendered(first, second);
+        assert!(actual == japanese, "wrong form of 骨 after {first}");
+    }
+}
+
+#[test]
 fn left_edge_reveals_tabs_without_moving_the_gallery() {
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
