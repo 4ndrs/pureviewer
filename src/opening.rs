@@ -189,7 +189,6 @@ pub struct Opening {
     refresh_slots: Arc<AtomicUsize>,
     cached: refresh::Cached,
     refresh_requested: Option<Instant>,
-    refresh_failed: bool,
     store: Option<pureviewer::preferences::Store>,
     active: Option<Discovery>,
     discovery_slots: Arc<AtomicUsize>,
@@ -303,7 +302,9 @@ impl Opening {
     }
 
     pub fn refresh_failed(&self) -> bool {
-        self.refresh_failed
+        self.arrivals
+            .as_ref()
+            .is_some_and(|a| a.recovery.retry_needed(self.refresh.as_ref()))
     }
 
     pub fn prepare_refresh(
@@ -356,7 +357,6 @@ impl Opening {
         self.cached = Default::default();
         self.refresh = None;
         self.refresh_requested = None;
-        self.refresh_failed = false;
         self.started_at = Some(Instant::now());
         self.arrivals = None;
         self.folder_since = None;
@@ -697,14 +697,12 @@ impl Opening {
             arrivals.all_roots = false;
             arrivals.dirty.clear();
             arrivals.interrupted.clear();
-            self.refresh_failed = false;
         }
         if let Some(run) = &mut self.refresh
             && run.poll(
                 ctx,
                 session.as_ref().ok().and_then(Option::as_ref),
                 &self.refresh_slots,
-                &mut self.refresh_failed,
                 &mut arrivals.recovery,
             )
         {
@@ -927,7 +925,9 @@ mod tests {
         let arrivals = opening.arrivals.as_ref().unwrap();
         let client = arrivals.watch.registration().recursive.unwrap();
         // Keep the request running behind occupied listing workers.
-        opening.refresh_slots.store(4, Ordering::Relaxed);
+        opening
+            .refresh_slots
+            .store(refresh::MAX_WORKERS, Ordering::Relaxed);
         opening.request_refresh(&ctx);
         opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
         opening.refresh.as_mut().unwrap().touch_limit = 1;
@@ -1463,7 +1463,19 @@ mod tests {
         fs::write(&sibling, []).unwrap();
         fs::remove_file(&photo).unwrap();
         with_unreadable_path(&blocked, || {
+            // Queue loss on the old watch before the listing retires it.
+            let arrivals = opening.arrivals.as_ref().unwrap();
+            let client = arrivals.watch.registration().recursive.unwrap();
+            opening
+                .refresh_slots
+                .store(refresh::MAX_WORKERS, Ordering::Relaxed);
             opening.request_refresh(&ctx);
+            opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+            client.inject(
+                notify::Event::new(notify::EventKind::Other).set_flag(notify::event::Flag::Rescan),
+            );
+            opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+            opening.refresh_slots.store(0, Ordering::Relaxed);
             finish_refresh(&ctx, &mut opening, &mut session);
         });
         {
@@ -1482,6 +1494,45 @@ mod tests {
         let current = session.unwrap().unwrap();
         assert_eq!(current.len(), 1);
         assert_eq!(current.current(), sibling);
+    }
+
+    #[test]
+    fn rescanning_a_healthy_root_keeps_the_retry_warning_for_a_missing_root() {
+        use pureviewer::discovery::Depth;
+        use std::fs;
+        let dir = tempfile::tempdir().unwrap();
+        let healthy = dir.path().join("healthy");
+        let missing = dir.path().join("missing");
+        fs::create_dir(&healthy).unwrap();
+        fs::create_dir(&missing).unwrap();
+        let photo = missing.join("photo.png");
+        fs::write(&photo, []).unwrap();
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        let mut session = Ok(None);
+        opening.submit(
+            OpenPaths::new(missing.clone(), vec![healthy.clone()], Depth::Recursive),
+            &ctx,
+        );
+        finish_discovery(&ctx, &mut opening, &mut session);
+        fs::rename(&missing, dir.path().join("detached")).unwrap();
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert!(opening.refresh_failed());
+
+        let added = healthy.join("added.png");
+        fs::write(&added, []).unwrap();
+        let arrivals = opening.arrivals.as_ref().unwrap();
+        let client = arrivals.watch.registration().recursive.unwrap();
+        client.inject(
+            notify::Event::new(notify::EventKind::Other).set_flag(notify::event::Flag::Rescan),
+        );
+        opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+        finish_refresh(&ctx, &mut opening, &mut session);
+        let current = session.unwrap().unwrap();
+        assert_eq!(current.current(), photo);
+        assert_eq!(current.image(1), added);
+        assert!(opening.refresh_failed());
     }
 
     #[test]
