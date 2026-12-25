@@ -1737,6 +1737,16 @@ fn narrow_image_sort_stays_inside_status_and_scrolling_details_keeps_zoom() {
         .request_sort(Sort::Newest);
     draw_at(&ctx, &mut v, &[Key::Tab], size);
     draw_at(&ctx, &mut v, &[Key::Enter], size);
+    // Sorting is delayed by wall time, while egui advances its test clock
+    // per frame. Finish both entrance animations even on a slow runner.
+    let settled = ctx.input(|i| i.time) + 0.25;
+    ctx.test_ui(
+        egui::RawInput {
+            time: Some(settled),
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
     let frame = loop {
         let out = draw_at(&ctx, &mut v, &[], size);
         if shows_position(&out, "Sorting…") {
@@ -1745,6 +1755,10 @@ fn narrow_image_sort_stays_inside_status_and_scrolling_details_keeps_zoom() {
         assert!(Instant::now() < deadline);
         std::thread::sleep(std::time::Duration::from_millis(5));
     };
+    assert!(shows_position(
+        &frame,
+        "Input 1 · Snapshot · Folder limit reached"
+    ));
     let panel = super::refresh::panel_rect(&frame);
     assert!(frame.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Sorting…" && panel.contains_rect(t.visual_bounding_rect()))));
     let after = ctx.test_ui(
