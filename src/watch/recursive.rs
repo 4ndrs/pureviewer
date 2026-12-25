@@ -101,7 +101,7 @@ struct Signals {
 
 pub(super) struct Inbox {
     pending: Arc<Mutex<Pending>>,
-    ready: Arc<Condvar>,
+    ready: Arc<pool::Ready>,
     send: mpsc::SyncSender<(Change, Arc<Scope>)>,
     depth: Depth,
     signals: Arc<Signals>,
@@ -280,8 +280,10 @@ impl Inbox {
             } else {
                 Change::Remove(logical)
             };
-            if self.send.send((change, scope)).is_ok() {
-                self.repaint.request();
+            match self.send.try_send((change, scope)) {
+                Ok(()) => self.repaint.request(),
+                Err(mpsc::TrySendError::Full((_, scope))) => self.signal(&scope),
+                Err(mpsc::TrySendError::Disconnected(_)) => return,
             }
         }
     }
@@ -697,11 +699,11 @@ impl Updates {
 impl WatchWorkers {
     pub fn recursive(&self, roots: crate::session::Roots, repaint: Repaint) -> Option<Watch> {
         let slot = self.slot()?;
-        let (stop, closed) = mpsc::channel();
-        let (mut watch, send) = Watch::channel(stop);
+        let workers = self.0.workers()?;
+        let (mut watch, send) = Watch::channel();
         let (emit, arrivals) = mpsc::sync_channel(256);
         let pending = Arc::new(Mutex::new(Pending::default()));
-        let ready = Arc::new(Condvar::new());
+        let ready = workers.ready();
         let (status, received) = mpsc::channel();
         let signals = Arc::new(Signals::default());
         let registry = Arc::new(Registry {
@@ -730,7 +732,8 @@ impl WatchWorkers {
             signals,
             status: received,
         });
-        let delivery = Arc::new(Delivery {
+        let delivery = Delivery {
+            slot,
             recursive: Some(registry.inbox.clone()),
             rescan: watch.rescan.clone(),
             pending: pending.clone(),
@@ -738,27 +741,10 @@ impl WatchWorkers {
             cancelled: watch.cancelled.clone(),
             send,
             repaint: Arc::new(repaint),
-            metadata: Path::metadata,
+            metadata: Box::new(Path::metadata),
             identities: Arc::default(),
-        });
-        std::thread::Builder::new()
-            .spawn(move || {
-                let _ = closed.recv();
-                drop(pending.lock().unwrap());
-                ready.notify_all();
-                drop(registry);
-            })
-            .ok()?;
-        for _ in 0..2 {
-            let delivery = delivery.clone();
-            let slot = slot.clone();
-            std::thread::Builder::new()
-                .spawn(move || {
-                    delivery.run();
-                    drop(slot);
-                })
-                .ok()?;
-        }
+        };
+        watch.lease = Some(workers.install(registry, delivery));
         Some(watch)
     }
 }

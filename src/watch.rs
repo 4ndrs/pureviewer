@@ -1,3 +1,4 @@
+mod pool;
 pub mod recursive;
 use crate::window::Repaint;
 use notify::{
@@ -9,7 +10,7 @@ use std::{
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
-        Arc, Condvar, Mutex,
+        Arc, Mutex,
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
@@ -247,7 +248,7 @@ impl Pending {
 }
 
 #[derive(Clone, Default)]
-pub struct WatchWorkers(Arc<AtomicUsize>, pub recursive::Budget);
+pub struct WatchWorkers(Arc<pool::Pool>, pub recursive::Budget);
 
 struct Slot(Arc<AtomicUsize>);
 
@@ -327,12 +328,10 @@ impl Registration {
 }
 
 pub struct Watch {
+    lease: Option<pool::Lease>,
     pub trees: Option<recursive::Updates>,
     registration: Registration,
     rescan: Arc<Rescan>,
-    // Disconnecting this channel releases the native watcher independently
-    // of blocked file reads. The UI never joins either worker.
-    _registration: mpsc::Sender<()>,
     arrivals: mpsc::Receiver<Change>,
     cancelled: Arc<AtomicBool>,
 }
@@ -344,14 +343,20 @@ impl Drop for Watch {
 }
 
 impl Watch {
-    fn channel(registration: mpsc::Sender<()>) -> (Self, mpsc::SyncSender<Change>) {
+    pub fn pause(&self, paused: bool) {
+        if let Some(lease) = &self.lease {
+            lease.delivery.ready.pause(paused);
+        }
+    }
+
+    fn channel() -> (Self, mpsc::SyncSender<Change>) {
         let (send, arrivals) = mpsc::sync_channel(256);
         (
             Self {
                 registration: Registration::default(),
+                lease: None,
                 trees: None,
                 rescan: Arc::default(),
-                _registration: registration,
                 arrivals,
                 cancelled: Arc::default(),
             },
@@ -364,12 +369,12 @@ impl Watch {
     }
 
     pub fn inactive() -> Self {
-        Self::channel(mpsc::channel().0).0
+        Self::channel().0
     }
 
     #[cfg(test)]
     pub fn synthetic() -> (Self, mpsc::SyncSender<Change>) {
-        let (mut watch, send) = Self::channel(mpsc::channel().0);
+        let (mut watch, send) = Self::channel();
         watch.registration.synthetic = true;
         (watch, send)
     }
@@ -398,11 +403,12 @@ impl Watch {
 impl WatchWorkers {
     fn slot(&self) -> Option<Arc<Slot>> {
         self.0
+            .busy
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
                 (count < 2).then_some(count + 1)
             })
             .ok()?;
-        Some(Arc::new(Slot(self.0.clone())))
+        Some(Arc::new(Slot(self.0.busy.clone())))
     }
 
     // Register on the discovery thread before the first read_dir.
@@ -502,15 +508,15 @@ impl WatchWorkers {
         let mut directories = aliases.keys().cloned().collect::<Vec<_>>();
 
         let identities = Arc::new(identities);
-        let (registration, stop) = mpsc::channel();
-        let (mut watch, send) = Watch::channel(registration);
+        let workers = self.0.workers()?;
+        let (mut watch, send) = Watch::channel();
         let cancelled = watch.cancelled.clone();
         let pending = Arc::new(Mutex::new(Pending {
             invalid: watch.registration.invalid.clone(),
             identities: identities.clone(),
             ..Default::default()
         }));
-        let ready = Arc::new(Condvar::new());
+        let ready = workers.ready();
         let wake = ready.clone();
         let events = pending.clone();
         let repaint = Arc::new(repaint);
@@ -550,22 +556,8 @@ impl WatchWorkers {
                     .collect(),
             )
         };
-        let teardown = slot.clone();
-        let wake = ready.clone();
-        let stopping = pending.clone();
-        std::thread::Builder::new()
-            .spawn(move || {
-                let _ = stop.recv();
-                // Synchronize with the wait predicate off the UI thread.
-                drop(stopping.lock().unwrap());
-                wake.notify_all();
-                drop(watcher);
-                drop(teardown);
-            })
-            .ok()?;
-        // Reserve a second probe only for multi-folder selections. A blocked
-        // read holds its slot until every worker and the registration finish.
-        let delivery = Arc::new(Delivery {
+        let delivery = Delivery {
+            slot,
             recursive: None,
             rescan: watch.rescan.clone(),
             pending,
@@ -573,19 +565,10 @@ impl WatchWorkers {
             cancelled,
             send,
             repaint,
-            metadata,
+            metadata: Box::new(metadata),
             identities,
-        });
-        for _ in 0..directories.len().min(2) {
-            let delivery = delivery.clone();
-            let slot = slot.clone();
-            std::thread::Builder::new()
-                .spawn(move || {
-                    delivery.run();
-                    drop(slot);
-                })
-                .ok()?;
-        }
+        };
+        watch.lease = Some(workers.install(watcher, delivery));
         Some(watch)
     }
 }
@@ -613,59 +596,22 @@ fn obsolete_spelling(path: &Path, file: &std::fs::Metadata) -> bool {
         })
 }
 
-struct Delivery<M> {
+type Metadata = dyn Fn(&Path) -> std::io::Result<std::fs::Metadata> + Send + Sync;
+
+struct Delivery {
+    slot: Arc<Slot>,
     recursive: Option<Arc<recursive::Inbox>>,
     rescan: Arc<Rescan>,
     pending: Arc<Mutex<Pending>>,
-    ready: Arc<Condvar>,
+    ready: Arc<pool::Ready>,
     cancelled: Arc<AtomicBool>,
     send: mpsc::SyncSender<Change>,
     repaint: Arc<Repaint>,
-    metadata: M,
+    metadata: Box<Metadata>,
     identities: Arc<HashMap<PathBuf, (u64, u64)>>,
 }
 
-impl<M: Fn(&Path) -> std::io::Result<std::fs::Metadata>> Delivery<M> {
-    fn run(&self) {
-        let mut queue = self.pending.lock().unwrap();
-        while !self.cancelled.load(Ordering::Relaxed) {
-            if queue.take_missed() {
-                drop(queue);
-                if let Some(inbox) = &self.recursive {
-                    inbox.overflow();
-                } else {
-                    self.rescan.request(&self.repaint);
-                }
-                queue = self.pending.lock().unwrap();
-                continue;
-            }
-            let Some((path, check)) = queue.take_due(Instant::now()) else {
-                queue = if let Some((_, due)) = queue.next() {
-                    self.ready
-                        .wait_timeout(queue, due.saturating_duration_since(Instant::now()))
-                        .unwrap()
-                        .0
-                } else {
-                    self.ready.wait(queue).unwrap()
-                };
-                continue;
-            };
-            let folders = queue.folders(&path, &check);
-            queue.busy.extend(folders.into_iter().flatten());
-            if check.replaced {
-                queue.probing.insert(path.clone(), check.clone());
-            }
-            drop(queue);
-            self.deliver(path.clone(), check);
-            queue = self.pending.lock().unwrap();
-            queue.probing.remove(&path);
-            for folder in folders.into_iter().flatten() {
-                queue.busy.remove(&folder);
-            }
-            self.ready.notify_all();
-        }
-    }
-
+impl Delivery {
     fn attached(&self, path: &Path) -> bool {
         let Some(root) = path.parent() else {
             return false;
@@ -758,8 +704,10 @@ impl<M: Fn(&Path) -> std::io::Result<std::fs::Metadata>> Delivery<M> {
         };
         queue.probing.remove(&path);
         drop(queue);
-        if send.send(change).is_ok() {
-            repaint.request();
+        match send.try_send(change) {
+            Ok(()) => repaint.request(),
+            Err(mpsc::TrySendError::Full(_)) => self.rescan.request(repaint),
+            Err(mpsc::TrySendError::Disconnected(_)) => {}
         }
     }
 }

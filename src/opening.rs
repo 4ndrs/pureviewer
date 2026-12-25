@@ -204,24 +204,26 @@ impl Opening {
 
     pub fn suspend(&mut self) {
         self.inactive.store(true, Ordering::Release);
-        self.resume_at = None;
-        self.refresh_requested = None;
-        self.refresh = None;
-        self.cached = Default::default();
-        if let Some(arrivals) = &mut self.arrivals {
-            arrivals.watch = Watch::inactive();
-            arrivals.recovery.replacement = None;
-            arrivals.waiting.clear();
-            arrivals.dirty.clear();
-            arrivals.interrupted.clear();
+        if let Some(arrivals) = &self.arrivals {
+            arrivals.watch.pause(true);
         }
+        // A cancelled refresh may already have retired a root. Reconcile
+        // on return, but keep the other subscriptions and pending changes.
+        if self.refresh.take().is_some() {
+            self.refresh_requested.get_or_insert_with(Instant::now);
+            if let Some(arrivals) = &mut self.arrivals {
+                arrivals.manual = true;
+            }
+        }
+        self.cached = Default::default();
     }
 
     pub fn resume(&mut self, ctx: &egui::Context) {
         self.inactive.store(false, Ordering::Release);
-        // Keep the first frame free of filesystem work. Only the tab where
-        // cycling settles needs a new registration and a reconciliation.
-        if self.arrivals.is_some() || self.started_at.is_some() {
+        if let Some(arrivals) = &self.arrivals {
+            arrivals.watch.pause(false);
+        }
+        if self.folder_status().is_some() || self.refresh_failed {
             self.resume_at = Some(ctx.input(|i| i.time) + 0.12);
         }
     }
@@ -367,7 +369,6 @@ impl Opening {
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let watch_workers = self.watch_workers.clone();
-        let inactive = self.inactive.clone();
         let watch_repaint = repaint.clone();
         let store = self.store.clone();
         #[cfg(test)]
@@ -398,9 +399,7 @@ impl Opening {
                         }
                         DiscoveryProgress::Watch(roots) => {
                             let paths = roots.paths();
-                            let watch = if inactive.load(Ordering::Acquire) {
-                                Watch::inactive()
-                            } else if roots.depth == pureviewer::discovery::Depth::Shallow {
+                            let watch = if roots.depth == pureviewer::discovery::Depth::Shallow {
                                 watch_workers
                                     .start(
                                         &paths,
@@ -463,11 +462,7 @@ impl Opening {
                         if let Ok(Some(current)) = session {
                             current.enable_roots(roots.clone());
                         }
-                        let watch = if self.inactive.load(Ordering::Acquire) {
-                            Watch::inactive()
-                        } else {
-                            watch
-                        };
+                        watch.pause(self.inactive.load(Ordering::Acquire));
                         self.arrivals = Some(Arrivals {
                             interrupted: Default::default(),
                             dirty: Default::default(),

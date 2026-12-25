@@ -238,6 +238,86 @@ fn current(v: &Viewer) -> &session::Session {
 }
 
 #[test]
+fn returning_to_a_quiet_watched_folder_skips_reconciliation() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    for n in 0..8 {
+        if n != 0 {
+            shortcut(&ctx, &mut v, command(), Key::T);
+        }
+        let folder = dir.path().join(n.to_string());
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("photo.png"), []).unwrap();
+        v.replace_collection(&ctx, OpenPaths::new(folder, vec![], Depth::Shallow));
+        wait_until(&ctx, &mut v, |v| v.opening.started_at().is_none());
+        assert!(v.opening.folder_status().is_none());
+    }
+    for n in 0..8 {
+        shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+        assert_eq!(
+            current(&v).current(),
+            dir.path().join(format!("{}/photo.png", n % 8))
+        );
+        for _ in 0..12 {
+            draw(&ctx, &mut v, &[]);
+            assert!(!v.opening.refreshing());
+        }
+    }
+    draw(&ctx, &mut v, &[Key::F5]);
+    assert!(v.opening.refreshing());
+}
+
+#[test]
+#[ignore = "measure process threads in isolation with --ignored --nocapture"]
+fn many_tabs_share_watch_workers() {
+    fn threads() -> usize {
+        #[cfg(target_os = "linux")]
+        return std::fs::read_dir("/proc/self/task").unwrap().count();
+        #[cfg(target_os = "macos")]
+        {
+            let ps = std::process::Command::new("ps")
+                .args(["-M", "-p", &std::process::id().to_string()])
+                .output()
+                .unwrap();
+            assert!(ps.status.success());
+            String::from_utf8(ps.stdout).unwrap().lines().count() - 1
+        }
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let mut warm = 0;
+    for n in 0..40 {
+        if n != 0 {
+            shortcut(&ctx, &mut v, command(), Key::T);
+        }
+        let folder = dir.path().join(n.to_string());
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(folder.join("photo.png"), []).unwrap();
+        let depth = if n % 2 == 0 {
+            Depth::Shallow
+        } else {
+            Depth::Limited(2)
+        };
+        v.replace_collection(&ctx, OpenPaths::new(folder, vec![], depth));
+        wait_until(&ctx, &mut v, |v| v.opening.started_at().is_none());
+        assert!(v.opening.folder_status().is_none());
+        if n == 3 || n == 39 {
+            std::thread::sleep(Duration::from_millis(250));
+            let count = threads();
+            eprintln!("{} watched tabs, {count} process threads", n + 1);
+            if n == 3 {
+                warm = count;
+            } else {
+                assert!(count <= warm + 4);
+            }
+        }
+    }
+}
+
+#[test]
 fn returning_to_a_snapshot_shows_retained_results_then_reconciles_at_the_original_depth() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
