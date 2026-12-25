@@ -437,7 +437,14 @@ impl ViewerConfig {
     fn viewer(&self, ctx: &egui::Context, viewport: egui::ViewportId) -> Viewer {
         ctx.plugin_or_default::<fonts::Fallback>();
         let mut prefetch = self.prefetch;
-        let (show_file_info, background, custom, gallery_size, directory_sort) = self
+        let (
+            show_file_info,
+            always_show_tab_dots,
+            background,
+            custom,
+            gallery_size,
+            directory_sort,
+        ) = self
             .store
             .as_ref()
             .and_then(|store| store.read().ok())
@@ -445,6 +452,7 @@ impl ViewerConfig {
                 prefetch = [p.prefetch_backward, p.prefetch_forward];
                 (
                     p.show_file_info,
+                    p.always_show_tab_dots,
                     p.background,
                     p.background_color,
                     p.gallery_window_size,
@@ -480,6 +488,7 @@ impl ViewerConfig {
                 pureviewer::preferences::Store::try_set_directory_sort,
             ),
             show_file_info,
+            always_show_tab_dots,
             file_info_hud: Default::default(),
             picker: Default::default(),
             recent: recent::Recent::new(ctx, viewport, self.budget.clone(), self.store.clone()),
@@ -520,6 +529,7 @@ struct Viewer {
     sort_workers: session::SortWorkers,
     directory_sort: preference_writer::PreferenceWriter<Sort>,
     show_file_info: bool,
+    always_show_tab_dots: bool,
     file_info_hud: file_info::Hud,
     picker: empty::Picker,
     recent: recent::Recent,
@@ -583,9 +593,14 @@ impl Viewer {
 
     fn apply_settings(
         &mut self,
+        ctx: &egui::Context,
         prefs: pureviewer::preferences::Settings,
         pending: settings::Pending,
     ) {
+        if self.always_show_tab_dots != prefs.always_show_tab_dots {
+            self.always_show_tab_dots = prefs.always_show_tab_dots;
+            ctx.request_repaint();
+        }
         self.prefetch = [prefs.backward, prefs.forward];
         self.gallery.spacing = prefs.thumbnail_spacing;
         if !pending.thumbnail {
@@ -623,7 +638,7 @@ impl Viewer {
             && let Ok(prefs) = store.read()
         {
             self.background.reload(&prefs);
-            self.apply_settings(prefs.settings(), pending);
+            self.apply_settings(ctx, prefs.settings(), pending);
         }
         pending
     }
@@ -772,7 +787,7 @@ impl Viewer {
                 self.restore_focus = dialog.previous_focus;
                 self.settings = None;
                 if let settings::Outcome::Saved(prefs) = outcome {
-                    self.apply_settings(prefs, pending);
+                    self.apply_settings(ctx, prefs, pending);
                 }
             }
             ctx.input_mut(|input| {

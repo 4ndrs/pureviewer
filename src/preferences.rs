@@ -11,6 +11,7 @@ pub const THUMBNAIL_SPACINGS: [(u32, &str); 3] =
 
 pub struct Preferences {
     pub fit_window_to_image: bool,
+    pub always_show_tab_dots: bool,
     pub directory_sort: Sort,
     pub show_file_info: bool,
     pub background: Background,
@@ -33,6 +34,7 @@ pub struct Settings {
     pub thumbnail_size: u32,
     pub thumbnail_spacing: u32,
     pub fit_window_to_image: bool,
+    pub always_show_tab_dots: bool,
     pub directory_sort: Sort,
 }
 
@@ -45,6 +47,7 @@ impl Preferences {
             thumbnail_size: self.thumbnail_size,
             thumbnail_spacing: self.thumbnail_spacing,
             fit_window_to_image: self.fit_window_to_image,
+            always_show_tab_dots: self.always_show_tab_dots,
             directory_sort: self.directory_sort,
         }
     }
@@ -129,7 +132,14 @@ impl Store {
                 .as_bool()
                 .ok_or_else(|| io::Error::other("expected boolean fit_window_to_image"))?,
         };
+        let always_show_tab_dots = match doc.get("always_show_tab_dots") {
+            None => false,
+            Some(item) => item
+                .as_bool()
+                .ok_or_else(|| io::Error::other("expected boolean always_show_tab_dots"))?,
+        };
         Ok(Preferences {
+            always_show_tab_dots,
             fit_window_to_image,
             directory_sort,
             show_file_info,
@@ -218,6 +228,9 @@ impl Store {
         }
         if draft.fit_window_to_image != original.fit_window_to_image {
             replace("fit_window_to_image", draft.fit_window_to_image.into());
+        }
+        if draft.always_show_tab_dots != original.always_show_tab_dots {
+            replace("always_show_tab_dots", draft.always_show_tab_dots.into());
         }
         if draft.directory_sort != original.directory_sort {
             replace("directory_sort", draft.directory_sort.name().into());

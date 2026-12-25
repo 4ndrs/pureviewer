@@ -67,6 +67,15 @@ pub struct Tabs {
 }
 
 impl Tabs {
+    fn color(&self, index: usize) -> egui::Color32 {
+        let appearance = if index == self.active {
+            &self.appearance
+        } else {
+            &self.inactive[self.inactive_slot(index)].appearance
+        };
+        appearance.color.unwrap_or(editor::COLORS[0].1)
+    }
+
     // The active tab is the gap in the inactive list.
     fn inactive_slot(&self, index: usize) -> usize {
         debug_assert_ne!(index, self.active);
@@ -117,7 +126,7 @@ impl Viewer {
                 .unwrap_or_default(),
             name,
             count,
-            color: appearance.color.unwrap_or(editor::COLORS[0].1),
+            color: self.tabs.color(index),
             active,
         }
     }

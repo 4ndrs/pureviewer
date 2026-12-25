@@ -124,6 +124,16 @@ Wayland. Check both a floating window and a tiled window where available.
     additional file activity on hover. Missing crops are expected.
     Change a pictured file and check that its old crop disappears after
     the viewer processes the change.
+11. In **Settings → Window**, enable **Always show tab dots** and cancel.
+    Check that the list still hides completely. Repeat with **Save**.
+    Check the dots appear here, in another window when focused and after
+    relaunch. Disable the option and verify the same windows hide the dots.
+12. With dots enabled, repeat steps 6–10. Hover over the dots to reveal
+    names and previews. Move away to return to the dots. Check the filled
+    dot stays visible in a short window and the colors remain legible on
+    light and dark images. Confirm the image and gallery keep their size
+    and position. Pan and drag across the dots, then open Settings and the
+    context menu. The list should stay collapsed throughout.
 
 ## Recent images
 

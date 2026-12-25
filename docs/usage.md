@@ -195,6 +195,11 @@ active tab. Rings mark the others. Click a dot or name to switch, or
 tabs. The count includes images outside the current search. Narrow windows
 may hide counts and shorten names.
 
+By default the list disappears when you move away. To keep the colored
+dots visible, enable **Settings → Window → Always show tab dots** and
+choose **Save**. Hover over the dots to see the list again. In a short
+window the dots show a subset of tabs that includes the active tab.
+
 Each row can show up to three small previews from thumbnails the gallery
 has already loaded. Click a preview to switch tabs. Empty spaces are
 normal for images you have not browsed, during refresh or when memory
@@ -204,7 +209,7 @@ Click **…** or right-click a row to edit its name, choose a color or
 **Close tab**. Press Enter in the name field to save, or Escape to cancel.
 Closing an inactive tab keeps your current view.
 
-Move away to hide the list. For keyboard access, press F6, then use Up
+For keyboard access, press F6, then use Up
 or Down to move through the rows. Tab and Shift+Tab also work. Page Up
 and Page Down move by a screenful. Home goes to the first tab and End
 goes to **+ New tab**. Press Enter or Space to select, F2 to edit or
@@ -657,6 +662,8 @@ for Settings, enlarge it to continue editing or press Escape to cancel.
 - **Folders** sets the [sort order](#sort-a-collection) for the next single
   folder. Your current collection keeps its order. An explicit `--sort`
   still takes priority.
+- **Window → Always show tab dots** keeps [collection tabs](#collection-tabs)
+  visible as dots along the left edge. It defaults to off.
 - **Window → Open images at** applies to new windows after **Save**.
   **Gallery size** opens immediately at the same size as a new gallery.
   **Fit window to image** uses the first image’s dimensions, subject to
@@ -665,8 +672,8 @@ for Settings, enlarge it to continue editing or press Escape to cancel.
 
 **Fit window to image** waits up to 150 ms for the image dimensions. If the file is slow to open or the dimensions are unavailable, PureViewer opens at gallery size instead. The window keeps that size when the image appears. This applies only to this window. Your saved preference stays unchanged.
 
-Choose **Save** to apply nearby counts, thumbnail size and spacing to this
-window. Other windows pick them up on focus. **Cancel**, × or Escape
+Choose **Save** to apply nearby counts, thumbnail size and spacing, and tab
+dots to this window. Other windows pick them up on focus. **Cancel**, × or Escape
 discards unsaved edits. Escape closes an open choice list first. Clicking
 outside leaves unsaved edits open. If saving fails, the dialog keeps your
 edits so you can retry.
@@ -685,6 +692,7 @@ Create the parent directory if needed.
 memory_budget_mib = 512
 prefetch_backward = 0
 prefetch_forward = 0
+always_show_tab_dots = false
 ```
 
 Set the memory budget to a positive integer in MiB. The default is

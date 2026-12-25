@@ -729,6 +729,101 @@ fn shared_han_keeps_the_japanese_shape_regardless_of_tab_order() {
     }
 }
 
+fn dots(out: &crate::test_ui::TestOutput) -> Vec<&egui::epaint::CircleShape> {
+    out.shapes
+        .iter()
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Circle(c) if c.radius == 4.5 => Some(c),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn saved_dots_follow_focus_and_restart_and_expand_without_moving_the_gallery() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let initial = draw_at(&ctx, &mut v, &[Key::G, Key::End], egui::vec2(512., 256.));
+    assert!(dots(&initial).is_empty());
+    let original = store.read().unwrap().settings();
+    let mut draft = original;
+    draft.always_show_tab_dots = true;
+    store.save_settings(original, draft).unwrap();
+    panel_frame(&ctx, &mut v, 1., vec![Event::WindowFocused(true)]);
+    let compact = panel_frame(&ctx, &mut v, 1.1, vec![]);
+    assert_eq!(outline(&compact), outline(&initial));
+    assert!(label(&compact, "New tab").is_none());
+    let dot = dots(&compact)[0];
+    assert_ne!(dot.fill, Color32::TRANSPARENT);
+    let shown = panel_frame(&ctx, &mut v, 2., vec![Event::PointerMoved(dot.center)]);
+    assert!(label(&shown, "Selection").is_some());
+    assert_eq!(dots(&shown)[0].fill, dot.fill);
+    assert_eq!(outline(&shown), outline(&initial));
+    panel_frame(
+        &ctx,
+        &mut v,
+        3.,
+        vec![Event::PointerMoved(egui::pos2(480., 40.))],
+    );
+    let hidden = panel_frame(&ctx, &mut v, 4., vec![]);
+    assert!(label(&hidden, "New tab").is_none());
+    assert_eq!(dots(&hidden)[0].center, dot.center);
+
+    let ctx = egui::Context::default();
+    let mut reopened = viewer(&ctx, Some(store));
+    assert_eq!(dots(&panel_frame(&ctx, &mut reopened, 1., vec![])).len(), 1);
+    shortcut(&ctx, &mut reopened, command(), Key::T);
+    let empty = panel_frame(&ctx, &mut reopened, 2., vec![]);
+    let pair = dots(&empty);
+    assert_eq!(pair.len(), 2);
+    assert_eq!(pair[0].fill, Color32::TRANSPARENT);
+    assert_eq!(pair[0].stroke.color, dot.fill);
+    assert_ne!(pair[1].fill, dot.fill);
+    assert_ne!(pair[1].fill, Color32::TRANSPARENT);
+}
+
+#[test]
+fn short_windows_keep_the_active_dot_visible_through_drag_and_reveal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "always_show_tab_dots = true").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    for _ in 1..40 {
+        shortcut(&ctx, &mut v, command(), Key::T);
+    }
+    let out = draw_at(&ctx, &mut v, &[], egui::vec2(180., 96.));
+    let visible = dots(&out);
+    assert!(visible.len() < 40 && visible.len() > 1);
+    assert!(
+        visible
+            .iter()
+            .all(|c| ctx.content_rect().contains(c.center))
+    );
+    let active = visible.last().unwrap();
+    assert_ne!(active.fill, Color32::TRANSPARENT);
+    let center = ctx.content_rect().center();
+    let hover = Event::PointerMoved(active.center);
+    panel_frame(&ctx, &mut v, 2., vec![mouse(center, true)]);
+    let drag = panel_frame(&ctx, &mut v, 2.3, vec![hover.clone()]);
+    assert!(label(&drag, "New tab").is_none());
+    assert_eq!(dots(&drag).last().unwrap().fill, active.fill);
+    panel_frame(
+        &ctx,
+        &mut v,
+        2.4,
+        vec![mouse(active.center, false), Event::PointerMoved(center)],
+    );
+    let entering = panel_frame(&ctx, &mut v, 3., vec![hover]);
+    assert!(dots(&entering).iter().any(|c| c.fill == active.fill));
+    let full = panel_frame(&ctx, &mut v, 3.3, vec![]);
+    assert!(label(&full, "New tab").is_some());
+    assert_eq!(dots(&full)[0].fill, active.fill);
+}
+
 #[test]
 fn left_edge_reveals_tabs_without_moving_the_gallery() {
     let ctx = egui::Context::default();

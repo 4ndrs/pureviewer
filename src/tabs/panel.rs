@@ -72,10 +72,14 @@ impl Panel {
         let previous = self.previous_bounds.take();
         let editing = self.editor.is_some();
         let progress = if editing {
-            1.
+            Some(1.)
         } else {
-            self.motion(ctx, viewer, layout.bounds, previous)?
+            self.motion(ctx, viewer, layout.bounds, previous)
         };
+        if viewer.always_show_tab_dots && progress != Some(1.) {
+            compact_dots(ctx, &viewer.tabs, 1. - progress.unwrap_or_default());
+        }
+        let progress = progress?;
         layout.bounds = layout.bounds.translate(vec2(-12. * (1. - progress), 0.));
         self.previous_bounds = Some(layout.bounds);
         self.first = self.first.min(count - rows);
@@ -339,6 +343,38 @@ impl Panel {
     }
 }
 
+// Paint only. The existing left-edge gesture still owns reveal and the
+// underlying view keeps any pan or drag that started outside the panel.
+fn compact_dots(ctx: &Context, tabs: &Tabs, opacity: f32) {
+    let window = ctx.content_rect();
+    let pitch = 18.;
+    let count = tabs.inactive.len() + 1;
+    let visible = count.min((window.height() / pitch) as usize);
+    let first = tabs.active.saturating_sub(visible / 2).min(count - visible);
+    let mut painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Middle,
+        egui::Id::unique("compact tab dots"),
+    ));
+    painter.multiply_opacity(opacity);
+    let x = window.left() + 16_f32.min(window.width() * 0.5);
+    let top = window.center().y - pitch * (visible as f32 - 1.) * 0.5;
+    for slot in 0..visible {
+        let index = first + slot;
+        let center = egui::pos2(x, top + slot as f32 * pitch);
+        painter.circle_filled(center, 7., Color32::from_black_alpha(170));
+        dot(&painter, center, tabs.color(index), index == tabs.active);
+    }
+}
+
+fn dot(painter: &egui::Painter, center: egui::Pos2, color: Color32, active: bool) {
+    painter.circle(
+        center,
+        4.5,
+        if active { color } else { Color32::TRANSPARENT },
+        (1.5, color),
+    );
+}
+
 fn row_button(
     ui: &egui::Ui,
     row: Rect,
@@ -414,16 +450,7 @@ fn row_button(
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text("Edit or close tab");
         }
-        painter.circle(
-            center,
-            4.5,
-            if active {
-                tab.color
-            } else {
-                Color32::TRANSPARENT
-            },
-            (1.5, tab.color),
-        );
+        dot(painter, center, tab.color, active);
         if row.width() >= 320. {
             right -= 148.;
             for (slot, &texture) in tab.previews.iter().enumerate() {

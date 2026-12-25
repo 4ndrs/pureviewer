@@ -259,6 +259,7 @@ fn region(ui: &mut Ui, rect: Rect, layout: Layout) -> Ui {
 struct Draft {
     original: Settings,
     fit_window_to_image: bool,
+    always_show_tab_dots: bool,
     forward: String,
     backward: String,
     budget: String,
@@ -271,6 +272,7 @@ impl Draft {
     fn new(original: Settings) -> Self {
         Self {
             fit_window_to_image: original.fit_window_to_image,
+            always_show_tab_dots: original.always_show_tab_dots,
             forward: original.forward.to_string(),
             backward: original.backward.to_string(),
             budget: original.budget_mib.to_string(),
@@ -296,6 +298,7 @@ impl Draft {
             .ok_or("Enter a positive image budget in MiB.")?;
         Ok(Settings {
             fit_window_to_image: self.fit_window_to_image,
+            always_show_tab_dots: self.always_show_tab_dots,
             forward: count(&self.forward)?,
             backward: count(&self.backward)?,
             budget_mib,
@@ -324,6 +327,9 @@ impl Draft {
                 );
                 ui.weak("Applies to new windows only.");
                 ui.weak("Fit window to image waits up to 150 ms for the image dimensions. If the file is slow to open or the dimensions are unavailable, PureViewer opens at gallery size instead. The window keeps that size when the image appears. This applies only to this window. Your saved preference stays unchanged.");
+                ui.separator();
+                ui.checkbox(&mut self.always_show_tab_dots, "Always show tab dots");
+                ui.weak("Applies here on Save. Other windows update when focused.");
             }
             Category::Loading => self.loading(ui),
             Category::Gallery => {
