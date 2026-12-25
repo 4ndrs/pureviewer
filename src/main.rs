@@ -1,6 +1,7 @@
 mod animation;
 mod background;
 mod clipboard;
+mod downscale;
 mod empty;
 mod file_drag;
 mod file_info;
@@ -308,6 +309,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             alpha: cc.gl.as_deref().is_some_and(background::has_alpha),
         };
         let mut viewer = config.viewer(&cc.egui_ctx, egui::ViewportId::ROOT);
+        viewer.filter = cc.gl.as_deref().and_then(downscale::Filter::new);
         viewer.gallery.visible = gallery;
         viewer.requested_size = requested_size;
         viewer.startup = initial_selection;
@@ -449,6 +451,7 @@ impl ViewerConfig {
             })
             .unwrap_or_default();
         Viewer {
+            filter: None,
             #[cfg(target_os = "linux")]
             drops: None,
             #[cfg(target_os = "linux")]
@@ -493,6 +496,7 @@ impl ViewerConfig {
 }
 
 struct Viewer {
+    filter: Option<downscale::Filter>,
     tabs: tabs::Tabs,
     copy: clipboard::CopyImage,
     startup: Option<OpenPaths>,
@@ -539,7 +543,10 @@ impl eframe::App for Viewer {
         }
     }
 
-    fn on_exit(&mut self, _: Option<&eframe::glow::Context>) {
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let (Some(filter), Some(gl)) = (self.filter.take(), gl) {
+            filter.destroy(gl);
+        }
         self.recent.flush_on_exit();
     }
 
@@ -1426,8 +1433,17 @@ impl Viewer {
         if session.view.take_window_drag(tiled) {
             ctx.send_viewport_cmd(ViewportCommand::StartDrag);
         }
-        ctx.layer_painter(egui::LayerId::background())
-            .add(rotation.mesh(texture_id, target));
+        let mesh = rotation.mesh(texture_id, target);
+        let reduction = target.size().max_elem() * scale / image.max_elem();
+        if target.is_positive()
+            && window.intersects(target)
+            && let Some(filter) = self.filter
+            && let Some(sampling) = self.loader.still_sampling(reduction)
+        {
+            painter.add(filter.paint(ctx, mesh, sampling));
+        } else {
+            painter.add(mesh);
+        }
         if target.is_positive()
             && window.intersects(target)
             && let Some(info) = self.loader.file_info()

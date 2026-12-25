@@ -83,6 +83,9 @@ struct Child {
 }
 
 pub struct Windows {
+    retired_root: Vec<(u64, crate::memory::Reservation)>,
+    retired_children: Arc<Mutex<Vec<crate::memory::Reservation>>>,
+    filter: Option<crate::downscale::Filter>,
     root: Option<Viewer>,
     children: Vec<Child>,
     config: ViewerConfig,
@@ -98,6 +101,9 @@ impl Windows {
                 && matches!(root.session, Ok(None))
                 && root.startup.is_none()
                 && root.stdin.is_none(),
+            retired_root: Vec::new(),
+            retired_children: Default::default(),
+            filter: root.filter,
             root: Some(root),
             children: Vec::new(),
             config,
@@ -115,12 +121,15 @@ fn ready_to_close(ctx: &egui::Context, viewer: Option<&Viewer>) -> bool {
 
 impl eframe::App for Windows {
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        if let (Some(filter), Some(gl)) = (self.filter.take(), gl) {
+            filter.destroy(gl);
+        }
         if let Some(root) = &mut self.root {
-            root.on_exit(gl);
+            root.on_exit(None);
         }
         for child in &self.children {
             if let Some(viewer) = child.viewer.lock().unwrap().as_mut() {
-                viewer.on_exit(gl);
+                viewer.on_exit(None);
             }
         }
     }
@@ -130,6 +139,14 @@ impl eframe::App for Windows {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // A deferred child closes in its own paint. By the next root
+        // update its texture frees have run. Root logic can also run
+        // without painting, so wait for an actual frame to finish.
+        let frame_nr = ctx.cumulative_frame_nr();
+        self.retired_children.lock().unwrap().clear();
+        self.retired_root
+            .retain(|(through, _)| *through >= frame_nr);
+        let root_hidden = ctx.input(|i| i.viewport().visible() == Some(false));
         let hidden = ctx.input(|i| i.raw.viewports.values().all(|v| v.visible() == Some(false)));
         let requests = finder::take_requests();
         // When all windows are hidden, only logic runs. Creating a Finder
@@ -222,6 +239,7 @@ impl eframe::App for Windows {
             self.next_id += 1;
             let id = ViewportId::from_hash_of(self.next_id);
             let mut viewer = self.config.viewer(ctx, id);
+            viewer.filter = self.filter;
             let mut probe = None;
             let registered = Arc::default();
             if fit && paths.single_path().is_none() {
@@ -262,6 +280,13 @@ impl eframe::App for Windows {
         if ready_to_close(ctx, self.root.as_ref()) {
             if let Some(root) = &mut self.root {
                 root.always_on_top.set(ctx, false);
+                // A visible child can keep the hidden root's UI ticking
+                // without Glow painting it. In that case the frees are
+                // queued until the next forced paint.
+                let through = frame_nr + u64::from(root_hidden);
+                let retired = root.loader.close_window(ctx);
+                self.retired_root
+                    .extend(retired.map(|hold| (through, hold)));
             }
             self.root = None;
             if !self.children.is_empty() {
@@ -276,6 +301,12 @@ impl eframe::App for Windows {
         } else if self.children.is_empty() {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
+        if !self.retired_root.is_empty() && !self.children.is_empty() {
+            if root_hidden {
+                ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
+            }
+            ctx.request_repaint();
+        }
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
@@ -288,13 +319,17 @@ impl eframe::App for Windows {
             }
             // Viewer owns an egui context. Capturing it strongly here would form a cycle.
             let state = Arc::downgrade(&child.viewer);
+            let closing = self.retired_children.clone();
             ui.ctx()
                 .show_viewport_deferred(child.id, child.viewport.clone(), move |ui, _| {
                     let ctx = ui.ctx();
                     let Some(state) = state.upgrade() else { return };
                     let mut state = state.lock().unwrap();
                     if ready_to_close(ctx, state.as_ref()) {
-                        *state = None;
+                        if let Some(mut viewer) = state.take() {
+                            let retired = viewer.loader.close_window(ctx);
+                            closing.lock().unwrap().extend(retired);
+                        }
                         ctx.request_repaint_of(ViewportId::ROOT);
                     } else if let Some(viewer) = state.as_mut() {
                         viewer.draw(ui, None);
@@ -620,6 +655,58 @@ mod tests {
         );
         let opened = ctx.test_ui(input, |ui| run(&mut app, ui));
         assert_eq!(opened.viewport_output.len(), 2);
+    }
+
+    #[test]
+    fn closing_either_window_keeps_the_texture_charged_through_its_free() {
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx, Some(Session::single_file("root.png".into())), None);
+        let budget = memory::Budget::new(1024);
+        let loaded = || {
+            crate::loader::immediate(Ok((
+                egui::ColorImage::filled([4, 4], egui::Color32::RED),
+                budget.reserve(256).unwrap(),
+                Default::default(),
+            )))
+        };
+        app.root.as_mut().unwrap().loader = loaded();
+        open("child.png");
+        let initial = draw(&ctx, &mut app, false);
+        let child = app.children[0].id;
+        {
+            let mut state = app.children[0].viewer.lock().unwrap();
+            let viewer = state.as_mut().unwrap();
+            viewer.startup = None;
+            viewer.session = Ok(Some(Session::single_file("child.png".into())));
+            viewer.loader = loaded();
+        }
+        draw_child(&ctx, &initial, child, false);
+        let used = || budget.try_reserve(budget.limit()).err().unwrap_or_default();
+        assert_eq!(used(), 256);
+        // A visible child keeps a minimized root's UI ticking, but Glow
+        // queues its texture deltas until a window actually paints.
+        let mut input = egui::RawInput::default();
+        input.viewports.entry(child).or_default().minimized = Some(false);
+        let root = input.viewports.get_mut(&ViewportId::ROOT).unwrap();
+        root.minimized = Some(true);
+        root.events.push(egui::ViewportEvent::Close);
+        let closed = ctx.test_ui(input, |ui| run(&mut app, ui));
+        assert!(!closed.textures_delta.free.is_empty());
+        assert!(
+            closed.viewport_output[&ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::RequestPaintWhileHidden)
+        );
+        assert_eq!(used(), 256);
+        draw(&ctx, &mut app, false);
+        assert_eq!(used(), 256);
+        let next = draw(&ctx, &mut app, false);
+        assert_eq!(used(), 128);
+        let closed = draw_child(&ctx, &next, child, true);
+        assert!(!closed.textures_delta.free.is_empty());
+        assert_eq!(used(), 128);
+        draw(&ctx, &mut app, false);
+        assert_eq!(used(), 0);
     }
 
     #[test]
