@@ -58,6 +58,8 @@ fn grouped_count(count: usize) -> String {
 }
 
 mod search;
+mod status;
+pub use status::status_focused;
 
 type Occurrence = (u64, usize);
 
@@ -96,6 +98,13 @@ struct CellPress {
 }
 
 pub struct Gallery {
+    pub snapshot: bool,
+    progress_label: Option<String>,
+    progress_slot: Option<(Vec2, Vec2)>,
+    panel_bounds: Rect,
+    motion: status::Motion,
+    details: bool,
+    details_height: Option<f32>,
     search: Option<search::Bar>,
     closing_search: Option<Box<search::Bar>>,
     pub visible: bool,
@@ -125,6 +134,13 @@ impl Gallery {
             .and_then(|s| s.read().ok())
             .map_or((256, 4), |p| (p.thumbnail_size, p.thumbnail_spacing));
         Self {
+            snapshot: false,
+            progress_label: None,
+            progress_slot: None,
+            panel_bounds: Rect::NOTHING,
+            motion: Default::default(),
+            details: false,
+            details_height: None,
             search: None,
             closing_search: None,
             visible: false,
@@ -201,6 +217,28 @@ impl Gallery {
     }
 
     pub fn begin_frame(&mut self, ctx: &egui::Context) {
+        self.progress_label = None;
+        let bounds = std::mem::replace(&mut self.panel_bounds, Rect::NOTHING);
+        if bounds.is_positive()
+            && !egui::Popup::is_any_open(ctx)
+            && ctx.memory(|m| m.top_modal_layer().is_none())
+        {
+            ctx.input_mut(|input| {
+                // Keep egui's smooth delta for the details scroll area. Only
+                // the viewer and grid consume the raw wheel events.
+                let over_panel = input
+                    .pointer
+                    .latest_pos()
+                    .is_some_and(|p| bounds.contains(p));
+                input.events.retain(|event| match event {
+                    Event::PointerButton {
+                        pos, pressed: true, ..
+                    } => !bounds.contains(*pos),
+                    Event::MouseWheel { .. } | Event::Zoom(_) => !over_panel,
+                    _ => true,
+                })
+            });
+        }
         // Copy and the context menu inspect secondary presses before the
         // search controls run. Only the grid can supply a file target.
         if self.visible && (self.search.is_some() || self.closing_search.is_some()) {
@@ -302,12 +340,16 @@ impl Gallery {
         self.progress(ctx, count, "Loading…");
     }
 
-    fn progress(&self, ctx: &egui::Context, count: usize, cue: &str) {
+    fn progress(&mut self, ctx: &egui::Context, count: usize, cue: &str) {
         let noun = if count == 1 { "image" } else { "images" };
         self.overlay(ctx, format!("{cue} {} {noun}", grouped_count(count)));
     }
 
-    pub fn overlay(&self, ctx: &egui::Context, text: String) {
+    pub fn overlay(&mut self, ctx: &egui::Context, text: String) {
+        if self.snapshot {
+            self.progress_label = Some(text);
+            return;
+        }
         let window = ctx.content_rect();
         let painter = ctx
             .layer_painter(egui::LayerId::background())
@@ -1053,7 +1095,7 @@ impl Gallery {
         self.show_progress(ctx, session, receiving);
     }
 
-    fn show_progress(&self, ctx: &egui::Context, session: &Session, receiving: bool) {
+    fn show_progress(&mut self, ctx: &egui::Context, session: &Session, receiving: bool) {
         let now = ctx.input(|i| i.time);
         if receiving {
             let cue = session
@@ -1078,7 +1120,7 @@ impl Gallery {
     }
 
     pub fn status(
-        &self,
+        &mut self,
         ctx: &egui::Context,
         session: &mut Session,
         show_position: bool,
@@ -1102,7 +1144,13 @@ impl Gallery {
         }
     }
 
-    pub fn position(&self, ctx: &egui::Context, index: usize, total: usize, warning: Option<&str>) {
+    pub fn position(
+        &mut self,
+        ctx: &egui::Context,
+        index: usize,
+        total: usize,
+        warning: Option<&str>,
+    ) {
         let mut label = format!("{} of {}", grouped_count(index + 1), grouped_count(total));
         if let Some(warning) = warning {
             label.push('\n');

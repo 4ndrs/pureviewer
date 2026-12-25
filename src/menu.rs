@@ -172,7 +172,7 @@ pub fn hard_refresh(ctx: &Context) -> bool {
 }
 
 fn shortcuts_allowed(ctx: &Context) -> bool {
-    !ctx.egui_wants_keyboard_input()
+    (!ctx.egui_wants_keyboard_input() || crate::gallery::status_focused(ctx))
         && !egui::Popup::is_any_open(ctx)
         && ctx.memory(|m| m.top_modal_layer().is_none())
 }

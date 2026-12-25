@@ -1035,7 +1035,7 @@ fn shows_position(frame: &egui::FullOutput, expected: &str) -> bool {
 fn gallery_position_groups_both_counts_and_fits_a_narrow_window() {
     let ctx = egui::Context::default();
     let window = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(96., 160.));
-    let gallery = viewer(&ctx, None).gallery;
+    let mut gallery = viewer(&ctx, None).gallery;
     for (index, total, expected) in [
         (998, 999, "999 of 999"),
         (999, 1_000, "1,000 of 1,000"),
@@ -1706,4 +1706,78 @@ fn home_follows_fresh_dates_and_pixels_when_returning_to_the_displayed_order() {
         }
         std::thread::yield_now();
     }
+}
+
+#[test]
+fn narrow_image_sort_stays_inside_status_and_scrolling_details_keeps_zoom() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        ["tests/images/red.png", "slow.png"]
+            .map(PathBuf::from)
+            .into_iter(),
+    )));
+    let roots: session::Roots =
+        std::sync::Arc::new(std::array::from_fn::<_, 20, _>(|i| (i, "input".into())).into());
+    v.opening.silent_folders(roots, None);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Folder limit reached"));
+    let size = egui::vec2(210., 220.);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while !v.loader.showing_image() {
+        draw_at(&ctx, &mut v, &[], size);
+        assert!(Instant::now() < deadline);
+    }
+    let _hold = pause_sort_reads(&mut v);
+    v.session
+        .as_mut()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .request_sort(Sort::Newest);
+    draw_at(&ctx, &mut v, &[Key::Tab], size);
+    draw_at(&ctx, &mut v, &[Key::Enter], size);
+    // Sorting is delayed by wall time, while egui advances its test clock
+    // per frame. Finish both entrance animations even on a slow runner.
+    let settled = ctx.input(|i| i.time) + 0.25;
+    ctx.test_ui(
+        egui::RawInput {
+            time: Some(settled),
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    let frame = loop {
+        let out = draw_at(&ctx, &mut v, &[], size);
+        if shows_position(&out, "Sorting…") {
+            break out;
+        }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    assert!(shows_position(
+        &frame,
+        "Input 1 · Snapshot · Folder limit reached"
+    ));
+    let panel = super::refresh::panel_rect(&frame);
+    assert!(frame.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Sorting…" && panel.contains_rect(t.visual_bounding_rect()))));
+    let after = ctx.test_ui(
+        egui::RawInput {
+            events: vec![
+                Event::PointerMoved(panel.center()),
+                Event::MouseWheel {
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0., -50.),
+                    modifiers: Default::default(),
+                },
+            ],
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    let mesh = |f: &egui::FullOutput| super::preview::displayed_mesh(f).unwrap().calc_bounds();
+    assert_eq!(mesh(&frame), mesh(&after));
 }

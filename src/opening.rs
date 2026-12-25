@@ -51,6 +51,51 @@ pub enum FileUpdate {
     Removed(crate::session::Removal),
 }
 
+#[derive(Clone, Copy)]
+pub enum Coverage {
+    Watching(pureviewer::discovery::Depth),
+    Snapshot(&'static str),
+    Unavailable,
+}
+
+#[derive(Default)]
+pub struct FolderStatus {
+    pub inputs: std::collections::BTreeMap<usize, Coverage>,
+    pub affected: usize,
+}
+
+impl FolderStatus {
+    fn new(roots: &Roots) -> Self {
+        let mut status = Self::default();
+        for input in roots.folder_inputs() {
+            status.set(
+                input,
+                if roots.depth == pureviewer::discovery::Depth::Shallow {
+                    Coverage::Watching(roots.depth)
+                } else {
+                    Coverage::Snapshot("Notifications unavailable")
+                },
+            );
+        }
+        status
+    }
+
+    fn set(&mut self, input: usize, coverage: Coverage) {
+        if let Some(old) = self.inputs.insert(input, coverage) {
+            self.affected -= usize::from(!matches!(old, Coverage::Watching(_)));
+        }
+        self.affected += usize::from(!matches!(coverage, Coverage::Watching(_)));
+    }
+
+    fn scanned(&mut self, roots: &Roots, root: &std::path::Path, coverage: Coverage) {
+        if roots.depth != pureviewer::discovery::Depth::Shallow {
+            for &input in roots.at(root) {
+                self.set(input, coverage);
+            }
+        }
+    }
+}
+
 struct Arrivals {
     hard_refresh: bool,
     recovery: refresh::Recovery,
@@ -113,7 +158,23 @@ impl Opening {
             .or(self.refresh_requested)
     }
 
+    pub fn folder_status(&self) -> Option<&FolderStatus> {
+        self.arrivals
+            .as_ref()
+            .map(|a| &a.recovery.status)
+            .filter(|s| s.affected > 0)
+    }
+
     #[cfg(test)]
+    pub fn set_coverage(&mut self, input: usize, coverage: Coverage) {
+        self.arrivals
+            .as_mut()
+            .unwrap()
+            .recovery
+            .status
+            .set(input, coverage);
+    }
+
     pub fn refreshing(&self) -> bool {
         self.refreshing_since().is_some()
     }
@@ -285,7 +346,10 @@ impl Opening {
                             }
                             self.arrivals = Some(Arrivals {
                                 hard_refresh: false,
-                                recovery: Default::default(),
+                                recovery: refresh::Recovery {
+                                    status: FolderStatus::new(&roots),
+                                    ..Default::default()
+                                },
                                 watch,
                                 roots,
                                 waiting: Default::default(),
@@ -371,7 +435,10 @@ impl Opening {
         let (watch, send) = Watch::synthetic();
         self.arrivals = Some(Arrivals {
             hard_refresh: false,
-            recovery: Default::default(),
+            recovery: refresh::Recovery {
+                status: FolderStatus::new(&roots),
+                ..Default::default()
+            },
             watch,
             roots,
             waiting: Default::default(),
@@ -747,6 +814,10 @@ mod tests {
             finish_refresh(&ctx, &mut opening, &mut session);
         });
         assert!(opening.refresh_failed());
+        assert!(matches!(
+            opening.folder_status().unwrap().inputs[&0],
+            Coverage::Snapshot("Some items could not be checked")
+        ));
         assert_eq!(session.as_ref().unwrap().as_ref().unwrap().current(), image);
         fs::write(&image, b"text").unwrap();
         opening.request_refresh(&ctx);
@@ -883,6 +954,10 @@ mod tests {
             assert_eq!(current.current_occurrence(), selected);
             assert_eq!(current.image(1), sibling);
             assert!(opening.refresh_failed());
+            assert!(matches!(
+                opening.folder_status().unwrap().inputs[&0],
+                Coverage::Snapshot("Some items could not be checked")
+            ));
         }
         opening.request_refresh(&ctx);
         finish_refresh(&ctx, &mut opening, &mut session);

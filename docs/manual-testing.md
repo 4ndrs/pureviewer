@@ -595,6 +595,27 @@ no extension. See [search controls](usage.md#search-the-gallery).
    its cells survive while readable siblings update. Restore permissions
    and check that another Refresh reconciles deletions.
 
+4. With a recursive folder open, press `i` to show **Snapshot** with the
+   gallery position. In image view, toggle **Options → Show File Info**
+   and check that the status and image details appear and disappear
+   together. Restart to verify the preference. With Info hidden, verify
+   F5 and the Refresh menu still work. Repeat the shortcut in an empty
+   recursive folder. Show the panel and use Tab and Enter to expand it. Repeat
+   with several folders and a file between them. Check the original input
+   numbers and confirm that the panel shows no paths. Opening details
+   should rotate the chevron and slide the details into view without
+   changing the panel width. On macOS, enable Reduce Motion and verify
+   that the panel and details appear immediately. Remove one folder,
+   refresh, restore it and retry. Its status should return to **Snapshot**.
+5. Check both appearances at normal and high display scale. Narrow the
+   window, open search and start a slow sort. Check that progress shares
+   the panel and stays clear of search. Click **Refresh**, then try F5
+   with the grid focused. The button should stay put during **Checking…**.
+   In a short window, close search to see any collapsed details.
+6. Scroll a long list of folder details. The grid and image zoom should
+   stay still. Replace the collection with one shallow folder and verify
+   the previous status disappears.
+
 ### Gallery scrollbar
 
 1. Scroll by wheel and check the thin thumb fades after a few seconds.

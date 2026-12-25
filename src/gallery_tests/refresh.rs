@@ -531,3 +531,697 @@ fn hard_refresh_shows_replaced_image_pixels_with_an_unchanged_file_version() {
     );
     assert_eq!(v.session.unwrap().unwrap().rotation(), Default::default());
 }
+
+#[test]
+fn recursive_snapshot_keeps_position_and_refresh_in_place_during_f5() {
+    let dir = tempfile::tempdir().unwrap();
+    image::RgbImage::new(37, 37)
+        .save(dir.path().join("photo.png"))
+        .unwrap();
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(None);
+    v.show_file_info = true;
+    v.gallery.visible = true;
+    v.startup = Some(OpenPaths::new(
+        dir.path().to_owned(),
+        vec![],
+        Depth::Recursive,
+    ));
+    wait_for_gallery_texture(&ctx, &mut v, 37);
+    let size = egui::vec2(320., 200.);
+    let before = draw_at(&ctx, &mut v, &[], size);
+    let after = draw_at(&ctx, &mut v, &[Key::F5], size);
+    let location = |frame: &crate::test_ui::TestOutput, label: &str| {
+        frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {label}"))
+    };
+    for label in ["1 of 1", "Snapshot"] {
+        assert_eq!(location(&before, label), location(&after, label));
+    }
+    assert_eq!(location(&before, "Refresh"), location(&after, "Checking…"));
+}
+
+#[test]
+fn keyboard_discloses_scoped_snapshot_reasons_and_clears_after_recovery() {
+    use opening::Coverage;
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
+    v.gallery.visible = true;
+    let roots: session::Roots = std::sync::Arc::new(
+        [
+            (0, "private".into()),
+            (1, "direct".into()),
+            (3, "backup".into()),
+        ]
+        .into(),
+    );
+    v.opening.silent_folders(roots, None);
+    v.opening
+        .set_coverage(0, Coverage::Snapshot("Folder limit reached"));
+    v.opening.set_coverage(3, Coverage::Unavailable);
+    let size = egui::vec2(400., 320.);
+    let before = draw_at(&ctx, &mut v, &[], size);
+    assert!(shows(&before, "2 folders need refresh"));
+    draw_at(&ctx, &mut v, &[Key::Tab], size);
+    let details = draw_at(&ctx, &mut v, &[Key::Enter], size);
+    assert!(v.gallery.visible);
+    for line in [
+        "Input 1 · Snapshot · Folder limit reached",
+        "Input 2 · Watching direct images",
+        "Input 4 · Folder unavailable",
+        "F5 · Refresh all folders",
+    ] {
+        assert!(shows(&details, line), "missing {line}");
+    }
+    v.opening
+        .set_coverage(3, Coverage::Watching(Depth::Recursive));
+    let partial = draw_at(&ctx, &mut v, &[], size);
+    assert!(shows(&partial, "1 folder needs refresh"));
+    assert!(shows(&partial, "Input 4 · Watching subfolders"));
+    v.opening
+        .set_coverage(0, Coverage::Watching(Depth::Recursive));
+    let clear = draw_at(&ctx, &mut v, &[], size);
+    assert!(!shows(&clear, "Refresh"));
+    assert!(!shows(&clear, "1 folder needs refresh"));
+}
+
+pub(super) fn panel_rect(out: &crate::test_ui::TestOutput) -> egui::Rect {
+    out.shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Rect(r)
+                if r.fill == crate::file_info::overlay_frame().fill
+                    && r.stroke.color == crate::file_info::overlay_frame().stroke.color =>
+            {
+                Some(r.rect)
+            }
+            _ => None,
+        })
+        .expect("shared status panel")
+}
+
+#[test]
+fn narrow_gallery_refresh_click_stays_below_search_and_does_not_open_a_cell() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    ctx.set_pixels_per_point(2.);
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.show_file_info = true;
+    let mut roots: session::Roots = std::sync::Arc::new([(0, dir.path().to_owned())].into());
+    std::sync::Arc::get_mut(&mut roots).unwrap().depth = Depth::Limited(1);
+    v.opening.silent_folders(roots, None);
+    let size = egui::vec2(210., 220.);
+    draw_at(&ctx, &mut v, &[Key::Slash], size);
+    for _ in 0..15 {
+        draw_at(&ctx, &mut v, &[], size);
+    }
+    let before = draw_at(&ctx, &mut v, &[], size);
+    let text = |label: &str| {
+        before
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect()),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {label}"))
+    };
+    let panel = panel_rect(&before);
+    assert!(ctx.content_rect().contains_rect(panel));
+    assert!(panel.top() > text("Type").bottom());
+    for label in ["1 of 4", "Snapshot", "Refresh"] {
+        assert!(panel.contains_rect(text(label)));
+    }
+    let pos = text("Refresh").center();
+    let mut events = vec![Event::PointerMoved(pos)];
+    events.extend([true, false].map(|pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    }));
+    let after = ctx.test_ui(
+        egui::RawInput {
+            events,
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    assert!(shows(&after, "Checking…"));
+    assert_eq!(panel_rect(&after), panel);
+    assert!(v.gallery.visible);
+    assert!(v.opening.refreshing());
+}
+
+#[test]
+fn checking_keeps_the_shared_panel_in_place_when_loading_finishes() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.gallery.snapshot = true;
+    let roots: session::Roots = std::sync::Arc::new([(0, "input".into())].into());
+    v.opening.silent_folders(roots, None);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Folder updates interrupted"));
+    let mut frame = |loading: bool, checking: bool| {
+        ctx.test_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(180., 160.),
+                )),
+                ..Default::default()
+            },
+            |ui| {
+                v.gallery.begin_frame(ui.ctx());
+                if loading {
+                    v.gallery.waiting(ui.ctx(), 178, None);
+                }
+                v.gallery
+                    .snapshot_panel(ui, v.opening.folder_status().unwrap(), checking);
+            },
+        )
+    };
+    let before = frame(true, false);
+    let after = frame(false, true);
+    assert!(shows(&before, "Loading… 178 images"));
+    assert!(shows(&after, "Checking…"));
+    assert_eq!(panel_rect(&before), panel_rect(&after));
+}
+
+#[test]
+fn keyboard_retry_in_image_view_returns_to_snapshot_after_a_folder_reconnects() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("tree");
+    let detached = dir.path().join("detached");
+    std::fs::create_dir(&root).unwrap();
+    image::RgbImage::new(37, 37)
+        .save(root.join("photo.png"))
+        .unwrap();
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
+    v.session = Ok(None);
+    v.startup = Some(OpenPaths::new(root.clone(), vec![], Depth::Limited(2)));
+    wait_for_gallery_texture(&ctx, &mut v, 37);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    wait_for_image(&ctx, &mut v);
+    let size = egui::vec2(320., 200.);
+    let before = draw_at(&ctx, &mut v, &[], size);
+    assert!(shows(&before, "Snapshot"));
+    std::fs::rename(&root, &detached).unwrap();
+    draw_at(&ctx, &mut v, &[Key::F5], size);
+    let finish = |v: &mut Viewer| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while v.opening.refreshing() {
+            draw_at(&ctx, v, &[], size);
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        draw_at(&ctx, v, &[], size)
+    };
+    let failed = finish(&mut v);
+    assert!(shows(&failed, "Folder unavailable"));
+    assert!(failed.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Folder unavailable" && t.galley.rows.len()==2)));
+    assert_eq!(panel_rect(&failed).width(), panel_rect(&before).width());
+    std::fs::rename(&detached, &root).unwrap();
+    for _ in 0..2 {
+        draw_at(&ctx, &mut v, &[Key::Tab], size);
+    }
+    let retry = draw_at(&ctx, &mut v, &[Key::Enter], size);
+    assert!(shows(&retry, "Checking…"));
+    assert_eq!(panel_rect(&failed), panel_rect(&retry));
+    let after = finish(&mut v);
+    assert!(shows(&after, "Snapshot"));
+    assert!(!v.gallery.visible);
+    assert_eq!(panel_rect(&before), panel_rect(&after));
+}
+
+#[test]
+fn focused_status_keeps_hard_refresh_available() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = silent_gallery(&ctx, dir.path());
+    v.show_file_info = true;
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Notifications unavailable"));
+    draw(&ctx, &mut v, &[]);
+    draw(&ctx, &mut v, &[Key::Tab]);
+    hard_refresh(&ctx, &mut v);
+    assert!(v.opening.refreshing());
+}
+
+#[test]
+fn wheel_over_status_details_does_not_scroll_the_gallery() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
+    v.gallery.visible = true;
+    let roots: session::Roots =
+        std::sync::Arc::new(std::array::from_fn::<_, 20, _>(|i| (i, "input".into())).into());
+    v.opening.silent_folders(roots, None);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Folder limit reached"));
+    let size = egui::vec2(320., 200.);
+    draw_at(&ctx, &mut v, &[], size);
+    draw_at(&ctx, &mut v, &[Key::Tab], size);
+    let before = draw_at(&ctx, &mut v, &[Key::Enter], size);
+    let pos = panel_rect(&before).center();
+    let after = ctx.test_ui(
+        egui::RawInput {
+            events: vec![
+                Event::PointerMoved(pos),
+                Event::MouseWheel {
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0., -50.),
+                    modifiers: Default::default(),
+                },
+            ],
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    assert_eq!(outline(&after), outline(&before));
+}
+
+#[test]
+fn checking_ignores_focused_refresh_presses_and_key_repeats() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
+    v.gallery.visible = true;
+    let roots: session::Roots = std::sync::Arc::new([(0, "input".into())].into());
+    v.opening.silent_folders(roots, None);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("System watch limit reached"));
+    for keys in [&[][..], &[Key::Tab], &[Key::Tab]] {
+        draw(&ctx, &mut v, keys);
+    }
+    for (checking, repeat) in [(true, false), (false, true), (false, false)] {
+        let mut requested = false;
+        let input = egui::RawInput {
+            events: [true, false]
+                .into_iter()
+                .take(if checking { 1 } else { 2 })
+                .map(|pressed| Event::Key {
+                    key: Key::Enter,
+                    physical_key: None,
+                    pressed,
+                    repeat: repeat && pressed,
+                    modifiers: Default::default(),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        ctx.test_ui(input, |ui| {
+            requested |= v.gallery.panel_input(ui.ctx(), checking);
+            v.gallery.begin_frame(ui.ctx());
+            requested |= v
+                .gallery
+                .snapshot_panel(ui, v.opening.folder_status().unwrap(), checking);
+        });
+        assert_eq!(requested, !checking && !repeat);
+    }
+}
+
+#[test]
+fn short_gallery_keeps_refresh_reachable_below_search() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.show_file_info = true;
+    let roots: session::Roots = std::sync::Arc::new([(0, "input".into())].into());
+    v.opening.silent_folders(roots, None);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Notifications unavailable"));
+    let size = egui::vec2(180., 120.);
+    draw_at(&ctx, &mut v, &[Key::Slash], size);
+    for _ in 0..15 {
+        draw_at(&ctx, &mut v, &[], size);
+    }
+    let before = draw_at(&ctx, &mut v, &[], size);
+    let panel = panel_rect(&before);
+    assert!(ctx.content_rect().contains_rect(panel), "{panel:?}");
+    assert!(shows(&before, "Refresh"));
+    v.opening.set_coverage(0, opening::Coverage::Unavailable);
+    assert_eq!(panel_rect(&draw_at(&ctx, &mut v, &[], size)), panel);
+    let wide = egui::vec2(260., 124.);
+    let unavailable = draw_at(&ctx, &mut v, &[], wide);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Notifications unavailable"));
+    assert_eq!(
+        panel_rect(&draw_at(&ctx, &mut v, &[], wide)),
+        panel_rect(&unavailable)
+    );
+    let tiny = egui::vec2(180., 85.);
+    draw_at(&ctx, &mut v, &[], tiny);
+    let mut hidden = || {
+        ctx.test_ui(egui::RawInput::default(), |ui| {
+            v.gallery.panel_input(ui.ctx(), false);
+            v.gallery.begin_frame(ui.ctx());
+            v.gallery
+                .snapshot_panel(ui, v.opening.folder_status().unwrap(), false);
+        })
+    };
+    for _ in 0..4 {
+        hidden();
+    }
+    assert_eq!(
+        hidden().viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+        Duration::MAX
+    );
+}
+
+#[test]
+fn expanded_status_keeps_height_when_one_input_becomes_unavailable_mid_check() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
+    v.gallery.visible = true;
+    let roots: session::Roots =
+        std::sync::Arc::new([(0, "input".into()), (1, "backup".into())].into());
+    v.opening.silent_folders(roots, None);
+    for input in 0..2 {
+        v.opening.set_coverage(
+            input,
+            opening::Coverage::Snapshot("Notifications unavailable"),
+        );
+    }
+    let size = egui::vec2(260., 480.);
+    draw_at(&ctx, &mut v, &[], size);
+    draw_at(&ctx, &mut v, &[Key::Tab], size);
+    let before = draw_at(&ctx, &mut v, &[Key::Enter], size);
+    assert!(shows(
+        &before,
+        "Input 1 · Snapshot · Notifications unavailable"
+    ));
+    v.opening.set_coverage(0, opening::Coverage::Unavailable);
+    let after = ctx.test_ui(egui::RawInput::default(), |ui| {
+        v.gallery.begin_frame(ui.ctx());
+        v.gallery
+            .snapshot_panel(ui, v.opening.folder_status().unwrap(), true);
+    });
+    assert!(shows(&after, "Input 1 · Folder unavailable"));
+    assert_eq!(panel_rect(&before), panel_rect(&after));
+}
+
+#[test]
+fn sort_beginning_during_a_check_uses_the_action_slot_without_shifting_the_panel() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.gallery.snapshot = true;
+    let roots: session::Roots = std::sync::Arc::new([(0, "input".into())].into());
+    v.opening.silent_folders(roots, None);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Notifications unavailable"));
+    let mut frame = |checking| {
+        ctx.test_ui(egui::RawInput::default(), |ui| {
+            v.gallery.begin_frame(ui.ctx());
+            if checking {
+                v.gallery.overlay(ui.ctx(), "Sorting… 1 / 20".into());
+            }
+            v.gallery
+                .snapshot_panel(ui, v.opening.folder_status().unwrap(), checking);
+        })
+    };
+    let before = frame(false);
+    let after = frame(true);
+    assert!(shows(&after, "Sorting…"));
+    assert_eq!(panel_rect(&before), panel_rect(&after));
+}
+
+#[test]
+fn compact_snapshot_only_grows_downward_through_details_and_checking() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
+    v.gallery.visible = true;
+    let roots: session::Roots = std::sync::Arc::new([(0, "input".into())].into());
+    v.opening.silent_folders(roots, None);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Notifications unavailable"));
+    let size = egui::vec2(460., 280.);
+    let first = draw_at(&ctx, &mut v, &[], size);
+    let bounds = panel_rect(&first);
+    assert!((165.0..=180.0).contains(&bounds.width()), "{bounds:?}");
+    let x = |text: &str| {
+        first
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert!(x("·").left() - x("Snapshot").right() < 27.);
+    draw_at(&ctx, &mut v, &[Key::Tab], size);
+    let expanded = draw_at(&ctx, &mut v, &[Key::Enter], size);
+    assert!(panel_rect(&expanded).height() > bounds.height());
+    let checking = draw_at(&ctx, &mut v, &[Key::F5], size);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Folder limit reached"));
+    let shorter = draw_at(&ctx, &mut v, &[], size);
+    for frame in [&expanded, &checking, &shorter] {
+        assert_eq!(panel_rect(frame).width(), bounds.width());
+    }
+}
+
+#[test]
+fn status_slides_and_fades_then_stops_repainting_and_respects_reduced_motion() {
+    for reduced in [false, true] {
+        let ctx = egui::Context::default();
+        if reduced {
+            ctx.global_style_mut(|s| s.animation_time = 0.);
+        }
+        let mut v = viewer(&ctx, None);
+        v.gallery.visible = true;
+        let roots: session::Roots = std::sync::Arc::new([(0, "input".into())].into());
+        v.opening.silent_folders(roots, None);
+        v.opening
+            .set_coverage(0, opening::Coverage::Snapshot("Folder limit reached"));
+        let mut frame = |time, key: Option<Key>| {
+            ctx.test_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    events: key
+                        .into_iter()
+                        .flat_map(|key| {
+                            [true, false].map(move |pressed| Event::Key {
+                                key,
+                                pressed,
+                                physical_key: None,
+                                repeat: false,
+                                modifiers: Default::default(),
+                            })
+                        })
+                        .collect(),
+                    ..Default::default()
+                },
+                |ui| {
+                    v.gallery.panel_input(ui.ctx(), false);
+                    v.gallery.begin_frame(ui.ctx());
+                    v.gallery
+                        .snapshot_panel(ui, v.opening.folder_status().unwrap(), false);
+                },
+            )
+        };
+        frame(0., None);
+        let half = frame(0.08, None);
+        let settled = frame(0.3, None);
+        let background = |f: &crate::test_ui::TestOutput| {
+            f.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.fill.a() > 0 => Some((r.rect, r.fill.a())),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let (mid, alpha) = background(&half);
+        let (end, opaque) = background(&settled);
+        assert_eq!(mid.width(), end.width());
+        assert_eq!(mid.top() < end.top() && alpha < opaque, !reduced);
+        frame(0.4, Some(Key::Tab));
+        frame(0.5, Some(Key::Enter));
+        let opening = frame(0.56, None);
+        let open = frame(0.8, None);
+        let hint = |f: &crate::test_ui::TestOutput| {
+            f.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "F5 · Refresh" => {
+                        Some((t.pos.y, t.fallback_color.a()))
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let (y, a) = hint(&opening);
+        let (final_y, final_a) = hint(&open);
+        assert_eq!(y < final_y && a < final_a, !reduced);
+        let arrow = |f: &crate::test_ui::TestOutput| {
+            f.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Path(p) if p.points.len() == 3 => Some(p.points[2] - p.points[0]),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(arrow(&opening).y.abs() > 1., !reduced);
+        assert!(arrow(&open).x < 0.);
+        assert!(
+            opening.shapes.iter().any(
+                |s| matches!(&s.shape,egui::Shape::LineSegment{stroke,..} if stroke.width==1.)
+            )
+        );
+        assert_eq!(panel_rect(&open).width(), end.width());
+        assert_eq!(
+            frame(1., None).viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+            Duration::MAX
+        );
+    }
+}
+
+#[test]
+fn snapshot_follows_saved_file_info_in_both_views_and_releases_focus_when_hidden() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, Some(store.clone()));
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::single_file(
+        "tests/images/red.png".into(),
+    )));
+    let roots: session::Roots = std::sync::Arc::new([(0, dir.path().to_owned())].into());
+    v.opening.silent_folders(roots, None);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Notifications unavailable"));
+    let size = egui::vec2(640., 360.);
+    let check = |out: &crate::test_ui::TestOutput, visible: bool, gallery: bool| {
+        assert_eq!(shows(out, "Snapshot"), visible);
+        assert_eq!(shows(out, "Refresh"), visible);
+        assert_eq!(shows(out, "1 of 1"), visible && gallery);
+        if !gallery {
+            assert_eq!(
+                out.shapes.iter().any(
+                    |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains('×'))
+                ),
+                visible
+            );
+        }
+    };
+    check(&draw_at(&ctx, &mut v, &[], size), false, true);
+    check(&draw_at(&ctx, &mut v, &[Key::I], size), true, true);
+    assert!(store.read().unwrap().show_file_info);
+    draw_at(&ctx, &mut v, &[Key::Tab], size);
+    assert!(ctx.egui_wants_keyboard_input());
+    check(&draw_at(&ctx, &mut v, &[Key::I], size), false, true);
+    assert!(!ctx.egui_wants_keyboard_input());
+    click(&ctx, &mut v, 30.);
+    assert!(!v.gallery.visible);
+    wait_for_image(&ctx, &mut v);
+    let enabled = draw_at(&ctx, &mut v, &[Key::I], size);
+    assert!(shows(&enabled, "Snapshot"));
+    // The image HUD measures its area on first use.
+    check(&draw_at(&ctx, &mut v, &[], size), true, false);
+    check(&draw_at(&ctx, &mut v, &[Key::I], size), false, false);
+    assert!(!store.read().unwrap().show_file_info);
+    check(&draw_at(&ctx, &mut v, &[Key::G], size), false, true);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    check(&draw_at(&ctx, &mut v, &[Key::I], size), false, true);
+    assert!(!store.read().unwrap().show_file_info);
+}
+
+#[test]
+fn hidden_snapshot_keeps_refresh_and_sort_progress_available() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    // More roots than the workers can start in two frames keep the
+    // refresh active while the delayed progress cue becomes eligible.
+    let mut roots: session::Roots = std::sync::Arc::new(
+        std::array::from_fn::<_, 5, _>(|i| {
+            let path = dir.path().join(i.to_string());
+            std::fs::create_dir(&path).unwrap();
+            (i, path)
+        })
+        .into(),
+    );
+    std::sync::Arc::get_mut(&mut roots).unwrap().depth = Depth::Recursive;
+    v.opening.silent_folders(roots, None);
+    let size = egui::vec2(512., 256.);
+    let session = v.session.as_mut().unwrap().as_mut().unwrap();
+    session.request_sort(Sort::Name);
+    let sorting = draw_at(&ctx, &mut v, &[], size);
+    assert!(shows(&sorting, "Sorting…"));
+    assert!(!shows(&sorting, "Snapshot"));
+    assert!(shows(&context_menu(&ctx, &mut v), "Refresh"));
+    draw(&ctx, &mut v, &[Key::Escape]);
+    draw(&ctx, &mut v, &[Key::F5]);
+    assert!(v.opening.refreshing());
+    std::thread::sleep(Duration::from_millis(160));
+    let progress = draw_at(&ctx, &mut v, &[], size);
+    assert!(shows(&progress, "Refreshing…"));
+    assert!(!shows(&progress, "Snapshot"));
+}
+
+#[test]
+fn empty_recursive_folder_can_toggle_snapshot_before_and_after_removing_the_last_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(None);
+    v.startup = Some(OpenPaths::new(
+        dir.path().to_owned(),
+        vec![],
+        Depth::Recursive,
+    ));
+    let size = egui::vec2(512., 256.);
+    let empty = |v: &mut Viewer| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !shows(
+            &draw_at(&ctx, v, &[], size),
+            "No supported images in directory",
+        ) || v.opening.refreshing()
+        {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    empty(&mut v);
+    assert!(shows(&draw_at(&ctx, &mut v, &[Key::I], size), "Snapshot"));
+    let path = dir.path().join("photo.png");
+    image::RgbImage::new(37, 37).save(&path).unwrap();
+    draw(&ctx, &mut v, &[Key::F5]);
+    wait_for_gallery_texture(&ctx, &mut v, 37);
+    std::fs::remove_file(path).unwrap();
+    draw(&ctx, &mut v, &[Key::F5]);
+    empty(&mut v);
+    assert!(shows(&draw_at(&ctx, &mut v, &[], size), "Snapshot"));
+    assert!(!shows(&draw_at(&ctx, &mut v, &[Key::I], size), "Snapshot"));
+}

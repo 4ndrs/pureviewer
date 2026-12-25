@@ -151,7 +151,9 @@ impl Hud {
                                     .selectable(false)
                                     .show_tooltip_when_elided(false);
                                 let response = if clipboard.is_some() {
-                                    ui.add(label.sense(Sense::click()))
+                                    // This pointer shortcut must leave Tab available to
+                                    // the folder status controls.
+                                    ui.add(label.sense(Sense::CLICK))
                                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                                 } else {
                                     ui.add(label)
@@ -173,11 +175,10 @@ impl Hud {
                                             );
                                         });
                                 }
-                                if let Some(path) = clipboard {
-                                    if response.clicked() {
-                                        copy.copy_path(ctx, path.to_owned());
-                                    }
-                                    response.surrender_focus();
+                                if let Some(path) = clipboard
+                                    && response.clicked()
+                                {
+                                    copy.copy_path(ctx, path.to_owned());
                                 }
                             }
                             if let Some(details) = details {

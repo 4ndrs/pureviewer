@@ -83,7 +83,11 @@ impl RootSet {
         path.parent().map_or(&[], |root| self.at(root))
     }
 
-    fn at(&self, root: &Path) -> &[usize] {
+    pub fn folder_inputs(&self) -> impl Iterator<Item = usize> + '_ {
+        self.folders.keys().copied()
+    }
+
+    pub fn at(&self, root: &Path) -> &[usize] {
         self.by_parent.get(root).map_or(&[], Vec::as_slice)
     }
 }
