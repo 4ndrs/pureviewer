@@ -3,6 +3,7 @@ use egui::{Color32, Context, Rect, vec2};
 
 #[derive(Default)]
 pub(super) struct Panel {
+    editor: Option<editor::Editor>,
     focus: Option<usize>,
     first: usize,
     wheel: f32,
@@ -34,71 +35,83 @@ impl Panel {
         let pos = window.left_center() + vec2(10., -size.y * 0.5);
         let bounds = Rect::from_min_size(pos, size);
         let previous = self.previous_bounds.take();
-        let progress = self.motion(ctx, viewer, bounds)?;
+        let editing = self.editor.is_some();
+        let progress = if editing {
+            1.
+        } else {
+            self.motion(ctx, viewer, bounds)?
+        };
         let pos = pos - vec2(12. * (1. - progress), 0.);
         let panel = Rect::from_min_size(pos, size);
         self.previous_bounds = Some(panel);
         self.first = self.first.min(count - rows);
         let mut action = None;
+        let mut edit = None;
         // The gallery, image and window handle raw events independently of egui.
-        ctx.input_mut(|i| {
-            let inside = |p| panel.contains(p) || previous.is_some_and(|rect| rect.contains(p));
-            let over = i.pointer.hover_pos().is_some_and(inside);
-            if over {
-                i.smooth_scroll_delta = egui::Vec2::ZERO;
-            }
-            i.events.retain(|event| match event {
-                Event::Key {
-                    key,
-                    modifiers,
-                    pressed: true,
-                    repeat,
-                    ..
-                } if modifiers.is_none() && self.focus.is_some() => {
-                    let index = self.focus.unwrap().min(count);
-                    let next = match key {
-                        Key::ArrowUp => (index + count) % (count + 1),
-                        Key::ArrowDown => (index + 1) % (count + 1),
-                        Key::Home => 0,
-                        Key::End => count,
-                        Key::Enter | Key::Space => {
-                            if !repeat {
-                                action = Some(if index == count {
-                                    Command::New
-                                } else {
-                                    Command::Select(index)
-                                });
+        if !editing {
+            ctx.input_mut(|i| {
+                let inside = |p| panel.contains(p) || previous.is_some_and(|rect| rect.contains(p));
+                let over = i.pointer.hover_pos().is_some_and(inside);
+                if over {
+                    i.smooth_scroll_delta = egui::Vec2::ZERO;
+                }
+                i.events.retain(|event| match event {
+                    Event::Key {
+                        key,
+                        modifiers,
+                        pressed: true,
+                        repeat,
+                        ..
+                    } if modifiers.is_none() && self.focus.is_some() => {
+                        let index = self.focus.unwrap().min(count);
+                        let next = match key {
+                            Key::ArrowUp => (index + count) % (count + 1),
+                            Key::ArrowDown => (index + 1) % (count + 1),
+                            Key::F2 if index < count && !repeat => {
+                                edit = Some(index);
+                                index
                             }
-                            index
-                        }
-                        _ => return true,
-                    };
-                    self.focus = Some(next);
-                    self.reveal = true;
-                    false
-                }
-                Event::MouseWheel { unit, delta, .. } if over => {
-                    self.focus = None;
-                    self.reveal = false;
-                    self.wheel -= delta.y
-                        * match unit {
-                            egui::MouseWheelUnit::Point => 1.,
-                            egui::MouseWheelUnit::Line => pitch,
-                            egui::MouseWheelUnit::Page => pitch * rows as f32,
+                            Key::Home => 0,
+                            Key::End => count,
+                            Key::Enter | Key::Space => {
+                                if !repeat {
+                                    action = Some(if index == count {
+                                        Command::New
+                                    } else {
+                                        Command::Select(index)
+                                    });
+                                }
+                                index
+                            }
+                            _ => return true,
                         };
-                    let by = (self.wheel / pitch).trunc();
-                    self.wheel -= by * pitch;
-                    self.first = self
-                        .first
-                        .saturating_add_signed(by as isize)
-                        .min(count - rows);
-                    false
-                }
-                Event::PointerButton { pos, .. } => !inside(*pos),
-                Event::Zoom(_) => !over,
-                _ => true,
+                        self.focus = Some(next);
+                        self.reveal = true;
+                        false
+                    }
+                    Event::MouseWheel { unit, delta, .. } if over => {
+                        self.focus = None;
+                        self.reveal = false;
+                        self.wheel -= delta.y
+                            * match unit {
+                                egui::MouseWheelUnit::Point => 1.,
+                                egui::MouseWheelUnit::Line => pitch,
+                                egui::MouseWheelUnit::Page => pitch * rows as f32,
+                            };
+                        let by = (self.wheel / pitch).trunc();
+                        self.wheel -= by * pitch;
+                        self.first = self
+                            .first
+                            .saturating_add_signed(by as isize)
+                            .min(count - rows);
+                        false
+                    }
+                    Event::PointerButton { pos, .. } => !inside(*pos),
+                    Event::Zoom(_) => !over,
+                    _ => true,
+                });
             });
-        });
+        }
         if std::mem::take(&mut self.reveal) {
             let target = self.focus.unwrap_or(viewer.tabs.active);
             if target < count {
@@ -107,6 +120,7 @@ impl Panel {
         }
         egui::Area::new(egui::Id::unique("collection tabs"))
             .order(egui::Order::Foreground)
+            .enabled(!editing)
             .fixed_pos(pos)
             .movable(false)
             .fade_in(false)
@@ -135,8 +149,13 @@ impl Panel {
                         center + vec2(size.x / 2. - 18., 0.),
                         vec2((size.x - 10.).max(1.), (pitch - 3.).max(1.)),
                     );
+                    let can_edit = index != count && row.width() > 57.;
+                    let mut pick = row;
+                    if can_edit {
+                        pick.max.x -= 30.;
+                    }
                     let response = ui
-                        .interact(row, ui.scope_id().with(index), egui::Sense::click())
+                        .interact(pick, ui.scope_id().with(index), egui::Sense::click())
                         .on_hover_cursor(egui::CursorIcon::PointingHand);
                     if self.focus == Some(index) {
                         painter.rect_stroke(
@@ -175,26 +194,71 @@ impl Panel {
                         continue;
                     }
                     let active = index == viewer.tabs.active;
-                    let (opening, session) = if active {
-                        (&viewer.opening, &viewer.session)
+                    let (opening, session, appearance) = if active {
+                        (&viewer.opening, &viewer.session, &viewer.tabs.appearance)
                     } else {
                         let tab =
                             &viewer.tabs.inactive[index - usize::from(index > viewer.tabs.active)];
-                        (&tab.opening, &tab.session)
+                        (&tab.opening, &tab.session, &tab.appearance)
                     };
                     let session = session.as_ref().ok().and_then(Option::as_ref);
-                    let name = opening.name.as_deref().unwrap_or(if session.is_some() {
-                        "Selection"
-                    } else {
-                        "New tab"
-                    });
+                    let single = session
+                        .filter(|s| s.len() == 1)
+                        .and_then(|s| s.current().file_name())
+                        .map(|file| file.to_string_lossy());
+                    let name = appearance
+                        .name
+                        .as_deref()
+                        .or(opening.name.as_deref())
+                        .or(single.as_deref())
+                        .unwrap_or(if session.is_some() {
+                            "Selection"
+                        } else {
+                            "Untitled"
+                        });
                     let images = session.map_or(0, Session::discovered_len);
                     let label = if images == 0 {
                         "Empty".into()
                     } else {
                         gallery::grouped_count(images)
                     };
-                    let color = Color32::from_rgb(255, 177, 138);
+                    let color = appearance.color.unwrap_or(editor::COLORS[0].1);
+                    if response.secondary_clicked() {
+                        edit = Some(index);
+                    }
+                    if can_edit {
+                        let more = row.with_min_x(pick.right());
+                        let button = ui.interact(
+                            more,
+                            ui.scope_id().with(("more", index)),
+                            egui::Sense::click(),
+                        );
+                        let bright = button.hovered() || button.has_focus();
+                        if bright {
+                            painter.rect_filled(more, 9., Color32::from_white_alpha(26));
+                        }
+                        text(
+                            more.center() - vec2(0., 3.),
+                            egui::Align2::CENTER_CENTER,
+                            "…",
+                            18.,
+                            if bright {
+                                Color32::WHITE
+                            } else {
+                                Color32::from_gray(174)
+                            },
+                        );
+                        if button.clicked() || button.secondary_clicked() {
+                            edit = Some(index);
+                        }
+                        button
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text("Edit or close tab");
+                    }
+                    if edit == Some(index) {
+                        self.editor = Some(editor::Editor::new(index, name.to_owned(), color));
+                        ctx.request_repaint();
+                    }
                     if active {
                         painter.rect_filled(row, 11., Color32::from_white_alpha(20));
                     }
@@ -204,7 +268,7 @@ impl Panel {
                         if active { color } else { Color32::TRANSPARENT },
                         (1.5, color),
                     );
-                    let mut right = panel.right() - 12.;
+                    let mut right = pick.right() - 4.;
                     if size.x >= 142. {
                         right = painter
                             .text(
@@ -234,6 +298,13 @@ impl Panel {
                     painter.galley(start - vec2(0., title.size().y * 0.5), title, color);
                 }
             });
+        if let Some(editor) = &mut self.editor {
+            if let Some(command) = editor.show(ctx) {
+                self.editor = None;
+                return command;
+            }
+            return None;
+        }
         action
     }
 
@@ -256,7 +327,10 @@ impl Panel {
             || viewer.picker.is_open()
             || viewer.gallery.drag.active()
             || egui::Popup::is_any_open(ctx)
-            || ctx.memory(|m| m.top_modal_layer().is_some())
+            || ctx.memory(|m| {
+                m.top_modal_layer()
+                    .is_some_and(|layer| layer.id != editor::id())
+            })
         {
             *self = Self::default();
             return None;

@@ -731,3 +731,173 @@ fn keyboard_panel_keeps_the_plus_and_focused_row_visible_with_forty_tabs() {
     let opened = click_panel(&ctx, &mut v, plus.center());
     assert!(label(&opened, "Open Folder").is_some());
 }
+
+#[test]
+fn edit_an_inactive_tab_without_switching_or_sending_shortcuts_to_the_viewer() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    draw(&ctx, &mut v, &[Key::F6, Key::Home, Key::F2]);
+    let edit = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert!(label(&edit, "Edit tab").is_some());
+    let typed = panel_frame(&ctx, &mut v, 2., vec![Event::Text("q".into())]);
+    assert!(!closed(&typed));
+    type_text(&ctx, &mut v, "uiet");
+    let swatch = edit
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Circle(c) if c.fill == Color32::from_rgb(155, 216, 255) => Some(c.center),
+            _ => None,
+        })
+        .unwrap();
+    let picked = click_panel(&ctx, &mut v, swatch);
+    click_panel(&ctx, &mut v, label(&picked, "Save").unwrap().center());
+    let saved = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert!(label(&saved, "Open File").is_some());
+    assert!(label(&saved, "quiet").is_some());
+    assert!(saved.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Circle(c) if c.stroke.color==Color32::from_rgb(155,216,255) && c.fill==Color32::TRANSPARENT)));
+    draw(&ctx, &mut v, &[Key::Enter]);
+    let switched = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert!(v.gallery.visible);
+    assert!(switched.shapes.iter().any(
+        |s| matches!(&s.shape,egui::Shape::Circle(c) if c.fill==Color32::from_rgb(155,216,255))
+    ));
+}
+
+#[test]
+fn closing_the_inactive_row_keeps_the_current_tab_and_closing_the_last_exits() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    let mut frame = draw_at(&ctx, &mut v, &[Key::F6], egui::vec2(512., 256.));
+    for last in [false, true] {
+        let more = label(&frame, "…").unwrap().center();
+        click_panel(&ctx, &mut v, more);
+        let dialog = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+        let close = label(&dialog, "Close tab").unwrap().center();
+        let result = click_panel(&ctx, &mut v, close);
+        assert_eq!(closed(&result), last);
+        if !last {
+            frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+            assert!(label(&frame, "Selection").is_none());
+            assert!(label(&frame, "Open File").is_some());
+        }
+    }
+}
+
+#[test]
+fn narrow_panel_truncates_long_names_before_the_count_and_edit_control() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        (0..1234).map(|i| format!("frame-{i}.png").into()),
+    )));
+    draw(&ctx, &mut v, &[Key::G, Key::F6, Key::F2]);
+    draw(&ctx, &mut v, &[]);
+    let long = "Study for the full gallery title with a long ending";
+    type_text(&ctx, &mut v, long);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    let frame = draw_at(&ctx, &mut v, &[], egui::vec2(180., 135.));
+    let name = frame
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == long => Some(t),
+            _ => None,
+        })
+        .unwrap();
+    let count = label(&frame, "1,234").unwrap();
+    let edit = label(&frame, "…").unwrap();
+    assert!(name.galley.elided);
+    assert_eq!(name.galley.rows[0].glyphs.last().unwrap().chr, '…');
+    assert!(name.visual_bounding_rect().right() < count.left());
+    assert!(count.right() < edit.left());
+    assert!(ctx.content_rect().contains_rect(edit));
+}
+
+#[test]
+fn the_tab_panel_does_not_activate_the_search_field_or_empty_buttons_beneath_it() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    let size = egui::vec2(435., 128.);
+    draw_at(&ctx, &mut v, &[Key::G], size);
+    draw_at(&ctx, &mut v, &[Key::Slash], size);
+    type_text(&ctx, &mut v, "one");
+    draw_at(&ctx, &mut v, &[Key::ArrowDown], size);
+    let shown = panel_frame(
+        &ctx,
+        &mut v,
+        1.,
+        vec![Event::PointerMoved(egui::pos2(5., 30.))],
+    );
+    let search = label(&shown, "one").unwrap().center();
+    let clicked = click_panel(&ctx, &mut v, search);
+    assert!(!ctx.text_edit_focused());
+    assert_eq!(current(&v).matches().len(), 2);
+    assert!(label(&clicked, "New tab").is_some());
+    let empty = click_panel(&ctx, &mut v, label(&clicked, "New tab").unwrap().center());
+    let button = label(&empty, "Open File").unwrap().center();
+    let result = click_panel(&ctx, &mut v, button);
+    assert!(label(&result, "Untitled").is_some());
+    assert!(!v.picker.is_open());
+}
+
+#[test]
+fn escape_hides_tabs_before_search_and_hidden_rows_do_not_intercept_a_thumbnail() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    type_text(&ctx, &mut v, "one");
+    let shown = panel_frame(
+        &ctx,
+        &mut v,
+        1.,
+        vec![Event::PointerMoved(egui::pos2(5., 10.))],
+    );
+    let point = label(&shown, "Selection").unwrap().center();
+    let hidden = draw_at(&ctx, &mut v, &[Key::Escape], egui::vec2(512., 256.));
+    assert!(label(&hidden, "New tab").is_none());
+    assert_eq!(current(&v).matches().len(), 2);
+    draw(&ctx, &mut v, &[Key::Escape]);
+    assert_eq!(current(&v).matches().len(), 4);
+    click_panel(&ctx, &mut v, point);
+    assert!(!v.gallery.visible);
+}
+
+#[test]
+fn image_pan_suppresses_tabs_and_zoom_over_the_panel_leaves_the_image_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.png");
+    image::RgbImage::new(768, 640).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::single_file(path)));
+    wait_until(&ctx, &mut v, |v| v.loader.showing_image());
+    draw(&ctx, &mut v, &[Key::Num1]);
+    let center = egui::pos2(256., 128.);
+    let edge = egui::pos2(3., 128.);
+    let start = ctx.input(|i| i.time);
+    let mut frame = |time, events| panel_frame(&ctx, &mut v, start + time, events);
+    frame(0.1, vec![mouse(center, true)]);
+    let pan = frame(0.4, vec![Event::PointerMoved(edge)]);
+    assert!(label(&pan, "New tab").is_none());
+    frame(0.5, vec![mouse(edge, false), Event::PointerMoved(center)]);
+    let before = frame(0.6, vec![Event::PointerMoved(edge)]);
+    let name = label(&before, "photo.png").unwrap().center();
+    let zoom = frame(0.8, vec![Event::PointerMoved(name), Event::Zoom(2.)]);
+    assert_eq!(
+        preview::displayed_mesh(&before).unwrap().calc_bounds(),
+        preview::displayed_mesh(&zoom).unwrap().calc_bounds()
+    );
+    assert!(!v.gallery.visible);
+}

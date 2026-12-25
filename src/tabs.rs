@@ -1,3 +1,4 @@
+mod editor;
 mod panel;
 use crate::{Viewer, gallery, loading::LoadError, session::Session};
 use eframe::egui::{self, Event, Key, Modifiers};
@@ -6,9 +7,11 @@ use eframe::egui::{self, Event, Key, Modifiers};
 pub enum Command {
     New,
     Select(usize),
+    Customize(usize, String, egui::Color32),
     Next,
     Previous,
     Close,
+    CloseAt(usize),
 }
 
 pub fn command(event: &Event) -> Option<Command> {
@@ -39,7 +42,14 @@ pub fn command(event: &Event) -> Option<Command> {
     }
 }
 
+#[derive(Default)]
+struct Appearance {
+    name: Option<String>,
+    color: Option<egui::Color32>,
+}
+
 struct Tab {
+    appearance: Appearance,
     opening: crate::opening::Opening,
     startup: Option<crate::OpenPaths>,
     stdin: Option<crate::path_stream::PathStream>,
@@ -51,6 +61,7 @@ struct Tab {
 #[derive(Default)]
 pub struct Tabs {
     panel: panel::Panel,
+    appearance: Appearance,
     inactive: Vec<Tab>,
     active: usize,
 }
@@ -113,6 +124,26 @@ impl Viewer {
         let tabs = &mut self.tabs;
         let count = tabs.inactive.len() + 1;
         let index = match command {
+            Command::Customize(index, name, color) => {
+                let appearance = if index == tabs.active {
+                    &mut tabs.appearance
+                } else {
+                    &mut tabs.inactive[index - usize::from(index > tabs.active)].appearance
+                };
+                appearance.name = Some(name);
+                appearance.color = Some(color);
+                return false;
+            }
+            Command::CloseAt(index) => {
+                if index == tabs.active {
+                    return self.apply_tab_command(ctx, Command::Close);
+                }
+                tabs.inactive
+                    .remove(index - usize::from(index > tabs.active));
+                tabs.active -= usize::from(index < tabs.active);
+                tabs.panel.selected(tabs.active);
+                return false;
+            }
             Command::New => count,
             Command::Select(index) => index,
             Command::Previous => (tabs.active + count - 1) % count,
@@ -127,6 +158,10 @@ impl Viewer {
         };
         let next = match command {
             Command::New => Tab {
+                appearance: Appearance {
+                    name: None,
+                    color: Some(editor::COLORS[count % editor::COLORS.len()].1),
+                },
                 opening: self.opening.new_tab(),
                 startup: None,
                 stdin: None,
@@ -156,6 +191,7 @@ impl Viewer {
         }
         self.opening.suspend();
         let current = Tab {
+            appearance: std::mem::replace(&mut tabs.appearance, next.appearance),
             opening: std::mem::replace(&mut self.opening, next.opening),
             startup: std::mem::replace(&mut self.startup, next.startup),
             stdin: std::mem::replace(&mut self.stdin, next.stdin),
