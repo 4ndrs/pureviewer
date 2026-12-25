@@ -28,17 +28,20 @@ impl Canvas {
         ctx.request_repaint();
     }
 
+    pub fn editing(&self) -> bool {
+        self.menu.is_some()
+    }
+
     pub fn dismiss(&mut self) {
         self.menu = None;
     }
 
+    pub fn reload(&mut self, prefs: &pureviewer::preferences::Preferences) {
+        self.current = prefs.background;
+        self.custom = prefs.background_color;
+    }
+
     pub fn interact(&mut self, ctx: &egui::Context) {
-        if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true)))
-            && let Ok(p) = Store::for_user().and_then(|store| store.read())
-        {
-            self.current = p.background;
-            self.custom = p.background_color;
-        }
         let Some(menu) = &mut self.menu else { return };
         match menu.show(ctx) {
             Decision::Choose(choice) => return self.apply(ctx, choice),

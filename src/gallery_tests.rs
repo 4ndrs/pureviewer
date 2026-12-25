@@ -2243,3 +2243,5 @@ fn gallery_ignores_copy_hit_when_the_window_resizes_on_press() {
     );
 }
 mod search;
+
+mod settings;

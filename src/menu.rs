@@ -31,6 +31,7 @@ pub struct Menu {
     pin: Option<Pin>,
     pin_row: bool,
     position: Option<egui::Pos2>,
+    pub previous_focus: Option<egui::Id>,
     selected: usize,
     submenu: Option<Submenu>,
     option_selected: usize,
@@ -54,6 +55,7 @@ pub enum Action {
     ToggleHistory,
     ClearHistory,
     CopyImage,
+    Settings,
     About,
     Close,
 }
@@ -386,6 +388,10 @@ impl Menu {
             Submenu::Options => options,
         };
         if let Some(pos) = secondary_press(ctx) {
+            // Capture the active field before the menu disables the search bar.
+            if self.position.is_none() {
+                self.previous_focus = ctx.memory(|m| m.focused());
+            }
             // A secondary click can arrive before the window receives focus.
             if !ctx.input(|i| i.focused) {
                 ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -405,9 +411,24 @@ impl Menu {
             Mode::Collection(_, true) => items.push(copy),
             _ => {}
         }
+        let settings = (
+            Entry::Run(Action::Settings),
+            "Settings…",
+            if cfg!(target_os = "macos") {
+                "⌘,"
+            } else {
+                "Ctrl+,"
+            },
+            false,
+        );
+        let before_about = items
+            .iter()
+            .position(|row| matches!(row.0, Entry::Run(Action::About)));
+        items.insert(before_about.unwrap_or(items.len()), settings);
         let refresh = (Entry::Run(Action::Refresh), "Refresh", "F5", false);
         match mode {
-            Mode::Empty | Mode::Collection(..) if can_refresh => items.push(refresh),
+            Mode::Empty if can_refresh => items.insert(0, refresh),
+            Mode::Collection(..) if can_refresh => items.push(refresh),
             Mode::Image(_) | Mode::Animated(..) if can_refresh => {
                 let about = items.len() - 2;
                 items.insert(about, refresh);
@@ -757,13 +778,21 @@ mod tests {
                 false,
                 &["Resume", "Restart", "|", "Rotate Left"],
             ),
-            (Mode::Empty, false, &["Options", "|", "About PureViewer"]),
-            (Mode::Empty, true, &["Refresh"]),
-            (Mode::Collection(sort, false), false, &["Sort by"]),
+            (
+                Mode::Empty,
+                false,
+                &["Options", "Settings…", "|", "About PureViewer"],
+            ),
+            (Mode::Empty, true, &["Refresh", "Settings…"]),
+            (
+                Mode::Collection(sort, false),
+                false,
+                &["Sort by", "Settings…"],
+            ),
             (
                 Mode::Collection(sort, true),
                 false,
-                &["Sort by", "|", "Copy Image"],
+                &["Sort by", "|", "Copy Image", "Settings…"],
             ),
         ] {
             let ctx = Context::default();
@@ -854,7 +883,7 @@ mod tests {
             .filter(|text| {
                 !matches!(
                     text.as_str(),
-                    "Shift+R" | "R" | "0" | "1" | "F" | "▶" | "Q" | "Q / ⌘W"
+                    "Shift+R" | "R" | "0" | "1" | "F" | "▶" | "Q" | "Q / ⌘W" | "⌘," | "Ctrl+,"
                 )
             })
             .collect::<Vec<_>>();
@@ -870,6 +899,7 @@ mod tests {
                 "Sort by",
                 "Options",
                 "Copy Image",
+                "Settings…",
                 "About PureViewer",
                 "Close",
             ]
@@ -913,8 +943,9 @@ mod tests {
             (3, Action::Actual),
             (4, Action::Fullscreen),
             (8, Action::CopyImage),
-            (9, Action::About),
-            (10, Action::Close),
+            (9, Action::Settings),
+            (10, Action::About),
+            (11, Action::Close),
         ] {
             let ctx = Context::default();
             let mut menu = Menu::default();

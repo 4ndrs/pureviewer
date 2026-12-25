@@ -136,7 +136,7 @@ impl Gallery {
                 loaded: Default::default(),
                 retired: Vec::new(),
             },
-            writer: PreferenceWriter::new(store, Store::try_set_thumbnail_size),
+            writer: PreferenceWriter::new(store, size, Store::try_set_thumbnail_size),
             size,
             wheel: 0.,
             offset: 0.,
@@ -337,6 +337,18 @@ impl Gallery {
         ctx.request_repaint();
     }
 
+    pub fn poll_thumbnail_size(&mut self) -> crate::preference_writer::Status {
+        self.writer.poll()
+    }
+
+    pub fn apply_thumbnail_size(&mut self, size: u32) {
+        self.writer.observe(size);
+        if self.size != size {
+            self.size = size;
+            self.reveal();
+        }
+    }
+
     fn resize(&mut self, ctx: &egui::Context) {
         let previous = self.size;
         ctx.input(|i| {
@@ -378,6 +390,7 @@ impl Gallery {
         if previous != self.size {
             self.reveal();
             self.writer.save(self.size);
+            ctx.request_repaint();
         }
     }
 

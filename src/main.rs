@@ -22,6 +22,7 @@ mod preference_writer;
 mod recent;
 mod rotation;
 mod session;
+mod settings;
 #[cfg(test)]
 mod test_ui;
 mod view;
@@ -313,16 +314,19 @@ struct ViewerConfig {
 
 impl ViewerConfig {
     fn viewer(&self, ctx: &egui::Context, viewport: egui::ViewportId) -> Viewer {
-        let (show_file_info, background, custom, gallery_size) = self
+        let mut prefetch = self.prefetch;
+        let (show_file_info, background, custom, gallery_size, directory_sort) = self
             .store
             .as_ref()
             .and_then(|store| store.read().ok())
             .map(|p| {
+                prefetch = [p.prefetch_backward, p.prefetch_forward];
                 (
                     p.show_file_info,
                     p.background,
                     p.background_color,
                     p.gallery_window_size,
+                    p.directory_sort,
                 )
             })
             .unwrap_or_default();
@@ -335,17 +339,21 @@ impl ViewerConfig {
             #[cfg(target_os = "macos")]
             always_on_top: Default::default(),
             menu: Default::default(),
+            settings: None,
+            restore_focus: None,
+            preference_notice_until: 0.,
             copy: clipboard::CopyImage::new(self.budget.clone()),
             session: Ok(None),
             startup: None,
             stdin: None,
             opening: opening::Opening::new(self.store.clone()),
             loader: Loader::new(ctx.clone(), self.budget.clone()),
-            prefetch: self.prefetch,
+            prefetch,
             store: self.store.clone(),
             sort_workers: Default::default(),
             directory_sort: preference_writer::PreferenceWriter::new(
                 self.store.clone(),
+                directory_sort,
                 pureviewer::preferences::Store::try_set_directory_sort,
             ),
             show_file_info,
@@ -376,6 +384,9 @@ struct Viewer {
     #[cfg(target_os = "macos")]
     always_on_top: window::Pin,
     menu: menu::Menu,
+    settings: Option<settings::Dialog>,
+    restore_focus: Option<egui::Id>,
+    preference_notice_until: f64,
     session: Result<Option<session::Session>, loading::LoadError>,
     opening: opening::Opening,
     stdin: Option<path_stream::PathStream>,
@@ -420,6 +431,52 @@ impl eframe::App for Viewer {
 }
 
 impl Viewer {
+    fn apply_settings(
+        &mut self,
+        prefs: pureviewer::preferences::Settings,
+        pending: settings::Pending,
+    ) {
+        self.prefetch = [prefs.backward, prefs.forward];
+        if !pending.thumbnail {
+            self.gallery.apply_thumbnail_size(prefs.thumbnail_size);
+        }
+        if !pending.sort {
+            self.directory_sort.observe(prefs.directory_sort);
+        }
+    }
+
+    fn sync_preferences(&mut self, ctx: &egui::Context) -> settings::Pending {
+        // Snapshot before reading. An in-flight writer can finish during the read.
+        let thumbnail = self.gallery.poll_thumbnail_size();
+        let sort = self.directory_sort.poll();
+        let conflict = thumbnail.conflict || sort.conflict;
+        let pending = settings::Pending {
+            thumbnail: thumbnail.pending,
+            sort: sort.pending,
+        };
+        let now = ctx.input(|i| i.time);
+        if conflict {
+            self.preference_notice_until = now + 3.;
+        }
+        if self.preference_notice_until > now {
+            placeholder::status(ctx, "Preferences changed elsewhere. Using saved defaults.");
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(
+                self.preference_notice_until - now,
+            ));
+        }
+        if pending.sort || pending.thumbnail {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        if (conflict || ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))))
+            && let Some(store) = &self.store
+            && let Ok(prefs) = store.read()
+        {
+            self.background.reload(&prefs);
+            self.apply_settings(prefs.settings(), pending);
+        }
+        pending
+    }
+
     fn draw(&mut self, ui: &mut egui::Ui, frame: Option<&mut eframe::Frame>) {
         #[cfg(target_os = "linux")]
         if let (Some(drag), Some(frame)) = (&mut self.gallery.drag.wayland, frame.as_deref()) {
@@ -482,6 +539,16 @@ impl Viewer {
         // Keep prompts and status text on black until an image is available.
         let painter = ctx.layer_painter(egui::LayerId::background());
         let base = painter.rect_filled(ctx.content_rect(), 0., Color32::BLACK);
+        if self.settings.is_none()
+            && !self.menu.is_open()
+            && !self.background.editing()
+            && settings::shortcut(ctx)
+        {
+            self.settings = Some(settings::Dialog::open(ctx, self.store.as_ref()));
+        }
+        if self.settings.is_some() {
+            ctx.input_mut(|input| input.raw.dropped_files.clear());
+        }
         let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
         if let Some(paths) = OpenPaths::from_drop(&files) {
             self.gallery.clear_preview(ctx);
@@ -522,8 +589,29 @@ impl Viewer {
                 )
             });
         });
+        let previous_prefetch = self.prefetch;
+        let pending = self.sync_preferences(ctx);
         self.background.interact(ctx);
-        let menu_was_open = self.menu.is_open();
+        let menu_was_open = self.menu.is_open() || self.settings.is_some();
+        if let Some(dialog) = &mut self.settings {
+            if let Ok(Some(session)) = &mut self.session {
+                session
+                    .view
+                    .suspend_pan(ctx.input(|i| i.pointer.latest_pos()));
+            }
+            let outcome = dialog.show(ctx, self.store.as_ref(), pending);
+            if !matches!(outcome, settings::Outcome::Open) {
+                self.restore_focus = dialog.previous_focus;
+                self.settings = None;
+                if let settings::Outcome::Saved(prefs) = outcome {
+                    self.apply_settings(prefs, pending);
+                }
+            }
+            ctx.input_mut(|input| {
+                input.events.clear();
+                input.smooth_scroll_delta = egui::Vec2::ZERO;
+            });
+        }
         let toggle_file_info = |visible: &mut bool| {
             *visible = !*visible;
             if let Some(store) = &self.store
@@ -554,6 +642,7 @@ impl Viewer {
         self.menu.set_pin(ctx, pin);
         let mut change_pin = false;
         let mut chosen_sort = None;
+        let mut open_settings = false;
         let can_refresh = self.opening.can_refresh();
         if empty || (self.session.is_err() && (can_refresh || pin.is_some() || menu_was_open)) {
             match self.menu.show_with_history(
@@ -566,6 +655,7 @@ impl Viewer {
             ) {
                 Some(menu::Action::TogglePin) => change_pin = true,
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
+                Some(menu::Action::Settings) => open_settings = true,
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
                 Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
                 Some(menu::Action::About) => self.menu.open_about(ctx),
@@ -619,6 +709,7 @@ impl Viewer {
                 ),
                 Some(menu::Action::TogglePin) => change_pin = true,
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
+                Some(menu::Action::Settings) => open_settings = true,
                 None => session.handle_turns(ctx),
             }
         } else if let Ok(Some(session)) = &mut self.session
@@ -643,7 +734,22 @@ impl Viewer {
                 Some(menu::Action::Reshuffle) => session.request_sort(Sort::Shuffle),
                 Some(menu::Action::TogglePin) => change_pin = true,
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
+                Some(menu::Action::Settings) => open_settings = true,
                 _ => {}
+            }
+        }
+        if open_settings {
+            let mut dialog = settings::Dialog::open(ctx, self.store.as_ref());
+            dialog.previous_focus = self.menu.previous_focus;
+            self.settings = Some(dialog);
+        }
+        // egui blocks the underlying field until the last modal frame retires.
+        if let Some(id) = self.restore_focus {
+            if ctx.memory(|m| m.top_modal_layer().is_some()) {
+                ctx.request_repaint();
+            } else {
+                ctx.memory_mut(|m| m.request_focus(id));
+                self.restore_focus = None;
             }
         }
         self.gallery.search_input(
@@ -989,7 +1095,7 @@ impl Viewer {
                 session.neighbors(backward, forward),
                 requested_at.unwrap_or_else(Instant::now),
             );
-        } else if appended {
+        } else if appended || self.prefetch != previous_prefetch {
             let [backward, forward] = self.prefetch;
             self.loader.update_neighbors(
                 session.order_id,

@@ -1,0 +1,458 @@
+use eframe::egui::{self, Align, Color32, Context, Key, Layout, Rect, Ui, vec2};
+use pureviewer::{
+    discovery::Sort,
+    preferences::{MIB, Settings, Store, THUMBNAIL_SIZES},
+};
+
+pub fn shortcut(ctx: &Context) -> bool {
+    let chord = if cfg!(target_os = "macos") {
+        egui::Modifiers::MAC_CMD
+    } else {
+        egui::Modifiers::CTRL
+    };
+    !egui::Popup::is_any_open(ctx) && ctx.input(|i| i.events.iter().any(|e| {
+        matches!(e, egui::Event::Key { key: Key::Comma, pressed: true, repeat: false, modifiers, .. } if modifiers.matches_exact(chord))
+    }))
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+enum Category {
+    Loading,
+    Gallery,
+    Folders,
+}
+
+#[derive(Clone, Copy)]
+pub struct Pending {
+    pub thumbnail: bool,
+    pub sort: bool,
+}
+
+pub enum Outcome {
+    Open,
+    Cancelled,
+    Saved(Settings),
+}
+
+pub struct Dialog {
+    draft: Option<Draft>,
+    error: Option<String>,
+    category: Category,
+    pub previous_focus: Option<egui::Id>,
+}
+
+impl Dialog {
+    pub fn open(ctx: &Context, store: Option<&Store>) -> Self {
+        ctx.request_repaint();
+        let draft = store
+            .and_then(|s| s.read().ok())
+            .map(|p| Draft::new(p.settings()));
+        Self {
+            draft,
+            error: None,
+            category: Category::Loading,
+            previous_focus: ctx.memory(|m| m.focused()),
+        }
+    }
+
+    pub fn show(&mut self, ctx: &Context, store: Option<&Store>, pending: Pending) -> Outcome {
+        let mut saved = None;
+        let escape = ctx.input(|i| i.key_pressed(Key::Escape));
+        let viewport = ctx.content_rect().size();
+        let too_small = viewport.x < 236. || viewport.y < 128.;
+        let short = viewport.y < 200. || too_small;
+        let margin = if short { 4 } else { 12 };
+        let inset = if short { 14. } else { 36. };
+        let size = (viewport - egui::Vec2::splat(inset)).clamp(vec2(1., 1.), vec2(534., 484.));
+        let frame = egui::Frame::new()
+            .inner_margin(margin)
+            .corner_radius(11)
+            .fill(Color32::from_gray(32))
+            .stroke((1., Color32::from_gray(70)));
+        let response = egui::Modal::new(egui::Id::unique("Settings"))
+            .frame(frame)
+            .show(ctx, |ui| {
+                if too_small {
+                    ui.set_width(size.x.min(230.));
+                    ui.vertical_centered(|ui| {
+                        ui.label("Enlarge window for Settings");
+                        ui.weak("Esc to cancel");
+                    });
+                } else {
+                    saved = self.contents(ui, size, store, short, pending);
+                }
+            });
+        let dirty = self
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.edits().ok() != Some(draft.original));
+        if saved.is_some()
+            || response.response.should_close()
+            || (!response.any_popup_open
+                && (escape || (!dirty && response.backdrop_response.clicked())))
+        {
+            ctx.request_repaint();
+            return saved.map_or(Outcome::Cancelled, Outcome::Saved);
+        }
+        Outcome::Open
+    }
+
+    fn contents(
+        &mut self,
+        ui: &mut Ui,
+        size: egui::Vec2,
+        store: Option<&Store>,
+        short: bool,
+        pending: Pending,
+    ) -> Option<Settings> {
+        let mut saved = None;
+        ui.visuals_mut().widgets.noninteractive.fg_stroke.color = Color32::from_gray(215);
+        ui.visuals_mut().weak_text_color = Some(Color32::from_gray(178));
+        for style in [egui::TextStyle::Body, egui::TextStyle::Button] {
+            ui.style_mut()
+                .text_styles
+                .insert(style, egui::FontId::proportional(14.));
+        }
+        ui.set_min_size(size);
+        ui.set_max_size(size);
+        let area = ui.min_rect();
+        let compact = size.x < 480. || size.y < 190.;
+        let control = if short { 20. } else { 26. };
+        let gap = if short { 4. } else { 10. };
+        let row = control + gap;
+        let title = Rect::from_min_size(area.min, vec2(area.width(), control));
+        let mut header = region(ui, title, Layout::left_to_right(Align::Center));
+        header.heading(egui::RichText::new("Settings").strong());
+        header.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui
+                .add_sized(
+                    [control, control],
+                    egui::Button::new(egui::RichText::new("×").size(18.)).frame(false),
+                )
+                .clicked()
+            {
+                ui.close();
+            }
+        });
+        let body = Rect::from_min_max(area.min + vec2(0., row), area.max - vec2(0., row + 2.));
+        let (nav, content) = if compact {
+            let (top, bottom) = body.split_top_bottom_at_y(body.top() + control + 1.);
+            (top, bottom.shrink2(vec2(0., gap * 0.6)))
+        } else {
+            let (left, right) = body.split_left_right_at_x(body.left() + 119.);
+            (left, right.shrink2(vec2(10., 0.)))
+        };
+        for y in [body.top() - gap / 2., body.bottom() + gap / 2.] {
+            ui.painter()
+                .hline(area.x_range(), y, (1., Color32::from_gray(60)));
+        }
+        let mut tabs = region(
+            ui,
+            nav,
+            if compact {
+                Layout::left_to_right(Align::Center)
+            } else {
+                Layout::top_down(Align::Min)
+            },
+        );
+        tabs.spacing_mut().item_spacing = vec2(4., 4.);
+        let width = if compact {
+            (nav.width() - 8.) / 3.
+        } else {
+            nav.width()
+        };
+        for (category, title) in [
+            (Category::Loading, "Loading"),
+            (Category::Gallery, "Gallery"),
+            (Category::Folders, "Folders"),
+        ] {
+            if tabs
+                .add_sized(
+                    [width, control],
+                    egui::Button::new(title).selected(category == self.category),
+                )
+                .clicked()
+            {
+                self.category = category;
+            }
+        }
+        let mut page = region(ui, content, Layout::top_down(Align::Min));
+        let scroll = egui::ScrollArea::vertical()
+            .id_salt(self.category)
+            .min_scrolled_height(1.)
+            .show(&mut page, |ui| {
+                ui.spacing_mut().item_spacing.y = 9.;
+                if let Some(error) = &self.error {
+                    ui.colored_label(ui.visuals().error_fg_color, error);
+                }
+                if let Some(draft) = &mut self.draft {
+                    draft.page(ui, self.category);
+                } else {
+                    ui.colored_label(
+                        ui.visuals().error_fg_color,
+                        "Cannot read preferences.toml. Check the file and reopen Settings.",
+                    );
+                }
+            });
+        let footer = Rect::from_min_max(
+            egui::pos2(area.left(), area.bottom() - control - 2.),
+            area.max,
+        );
+        let mut actions = region(ui, footer, Layout::right_to_left(Align::Center));
+        let edits = self
+            .draft
+            .as_ref()
+            .and_then(|d| d.edits().ok().filter(|e| *e != d.original));
+        if actions
+            .add_enabled(
+                edits.is_some(),
+                egui::Button::new("Save").min_size(vec2(65., control + 2.)),
+            )
+            .clicked()
+            && let (Some(store), Some(draft), Some(edits)) = (store, &self.draft, edits)
+        {
+            let saving_queued_field = pending.thumbnail
+                && edits.thumbnail_size != draft.original.thumbnail_size
+                || pending.sort && edits.directory_sort != draft.original.directory_sort;
+            let result = if saving_queued_field {
+                Err(std::io::ErrorKind::WouldBlock.into())
+            } else {
+                store.save_settings(draft.original, edits)
+            };
+            match result {
+                Ok(prefs) => saved = Some(prefs),
+                Err(error) => {
+                    // Reveal the wrapped message even when Save was pressed at the bottom.
+                    egui::containers::scroll_area::State::default().store(ui.ctx(), scroll.id);
+                    ui.ctx().request_repaint();
+                    self.error = Some(match error.kind() {
+                        std::io::ErrorKind::InvalidData => "Check preferences.toml".into(),
+                        std::io::ErrorKind::WouldBlock => "Busy. Retry Save.".into(),
+                        std::io::ErrorKind::Other => error.to_string(),
+                        _ => "Cannot save preferences.".into(),
+                    })
+                }
+            }
+        }
+        if actions
+            .add_sized([65., control + 2.], egui::Button::new("Cancel"))
+            .clicked()
+        {
+            ui.close();
+        }
+        saved
+    }
+}
+
+// Fixed regions keep navigation and actions stationary even when a page scrolls.
+fn region(ui: &mut Ui, rect: Rect, layout: Layout) -> Ui {
+    ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout))
+}
+
+struct Draft {
+    original: Settings,
+    forward: String,
+    backward: String,
+    budget: String,
+    thumbnail_size: u32,
+    directory_sort: Sort,
+}
+
+impl Draft {
+    fn new(original: Settings) -> Self {
+        Self {
+            forward: original.forward.to_string(),
+            backward: original.backward.to_string(),
+            budget: original.budget_mib.to_string(),
+            thumbnail_size: original.thumbnail_size,
+            directory_sort: original.directory_sort,
+            original,
+        }
+    }
+
+    fn edits(&self) -> Result<Settings, &'static str> {
+        let count = |s: &str| {
+            s.parse::<usize>()
+                .ok()
+                .filter(|n| i64::try_from(*n).is_ok())
+                .ok_or("Enter a nonnegative whole count.")
+        };
+        let budget_mib = self
+            .budget
+            .parse::<u64>()
+            .ok()
+            .filter(|n| *n > 0 && n.checked_mul(MIB).is_some())
+            .ok_or("Enter a positive image budget in MiB.")?;
+        Ok(Settings {
+            forward: count(&self.forward)?,
+            backward: count(&self.backward)?,
+            budget_mib,
+            thumbnail_size: self.thumbnail_size,
+            directory_sort: self.directory_sort,
+        })
+    }
+
+    fn page(&mut self, ui: &mut Ui, category: Category) {
+        match category {
+            Category::Loading => self.loading(ui),
+            Category::Gallery => {
+                choice(
+                    ui,
+                    "Thumbnail size",
+                    &mut self.thumbnail_size,
+                    THUMBNAIL_SIZES,
+                    |n| format!("{n} pt"),
+                );
+                ui.weak("Applies to this gallery on Save. Other windows update when focused.");
+            }
+            Category::Folders => {
+                let sorts = [
+                    Sort::Original,
+                    Sort::Name,
+                    Sort::Newest,
+                    Sort::Oldest,
+                    Sort::Shuffle,
+                ];
+                choice(
+                    ui,
+                    "Default folder order",
+                    &mut self.directory_sort,
+                    sorts,
+                    |sort| {
+                        match sort {
+                            Sort::Original => "Original order",
+                            Sort::Name => "Name",
+                            Sort::Newest => "Newest first",
+                            Sort::Oldest => "Oldest first",
+                            Sort::Shuffle => "Shuffle",
+                        }
+                        .into()
+                    },
+                );
+                ui.weak("Applies the next time you open a single folder. An explicit launch order takes priority.");
+            }
+        }
+    }
+
+    fn loading(&mut self, ui: &mut Ui) {
+        let forward = self.forward.parse::<usize>().unwrap_or_default();
+        let backward = self.backward.parse::<usize>().unwrap_or_default();
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Load nearby images");
+            if forward == 0 && backward == 0 {
+                ui.weak("Off (default)");
+            } else {
+                ui.colored_label(
+                    Color32::from_rgb(147, 206, 239),
+                    format!("{forward} ahead · {backward} behind"),
+                );
+            }
+        });
+        ui.label("Open nearby images faster in folders and selections. Loading ahead uses memory and can increase traffic on network drives.");
+        strip(ui, forward, backward);
+        stepper(ui, "Forward", &mut self.forward, 0);
+        stepper(ui, "Backward", &mut self.backward, 0);
+        ui.horizontal_wrapped(|ui| {
+            ui.weak("Zero in both directions turns it off.");
+            if ui.button("Reset to 0").clicked() {
+                self.forward = "0".into();
+                self.backward = "0".into();
+            }
+        });
+        ui.separator();
+        stepper(ui, "Image memory (MiB)", &mut self.budget, 1);
+        ui.weak("Windows in this process share the image budget. Separate launches have their own. Memory changes apply after restart.");
+        if let Err(message) = self.edits() {
+            ui.colored_label(ui.visuals().error_fg_color, message);
+        }
+    }
+}
+
+fn choice<T: Copy + PartialEq, const N: usize>(
+    ui: &mut Ui,
+    title: &str,
+    selected: &mut T,
+    choices: [T; N],
+    label: impl Fn(T) -> String,
+) {
+    ui.horizontal_wrapped(|ui| {
+        ui.label(title);
+        egui::ComboBox::from_id_salt(title)
+            .selected_text(label(*selected))
+            .width(148.)
+            .show_ui(ui, |ui| {
+                for value in choices {
+                    ui.selectable_value(selected, value, label(value));
+                }
+            });
+    });
+}
+
+fn stepper(ui: &mut Ui, title: &str, text: &mut String, min: u64) {
+    let mut controls = |ui: &mut Ui| {
+        let n = text.parse::<u64>().unwrap_or_default();
+        if ui
+            .add_enabled(n > min, egui::Button::new("−").min_size(vec2(28., 26.)))
+            .clicked()
+        {
+            *text = (n - 1).to_string();
+        }
+        ui.add(
+            egui::TextEdit::singleline(text)
+                .desired_width(60.)
+                .align(egui::Align2::CENTER_CENTER),
+        );
+        if ui.add_sized([28., 26.], egui::Button::new("+")).clicked() {
+            *text = n.saturating_add(1).to_string();
+        }
+    };
+    if ui.available_width() < 304. {
+        ui.label(title);
+        ui.horizontal(controls);
+    } else {
+        ui.horizontal(|ui| {
+            ui.label(title);
+            ui.add_space((ui.available_width() - 140.).max(0.));
+            controls(ui);
+        });
+    }
+}
+
+// Seven small landscapes are drawn locally, independent of the current files.
+fn strip(ui: &mut Ui, forward: usize, backward: usize) {
+    let side = ((ui.available_width() - 30.) / 7.).clamp(1., 44.);
+    let (area, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), side + 6.), egui::Sense::hover());
+    let painter = ui.painter();
+    for i in 0..7 {
+        let x = area.center().x + (i as f32 - 3.) * (side + 5.);
+        let rect = Rect::from_center_size(egui::pos2(x, area.center().y), vec2(side, side));
+        let lit = i >= 3usize.saturating_sub(backward) && i <= 3usize.saturating_add(forward);
+        let shade = if lit { 1. } else { 0.25 };
+        let sky = [(67, 137, 176), (180, 111, 113), (96, 149, 137)][i % 3];
+        painter.rect_filled(
+            rect,
+            3.,
+            Color32::from_rgb(sky.0, sky.1, sky.2).gamma_multiply(shade),
+        );
+        let point = |x, y| rect.min + vec2(x, y) * side;
+        painter.circle_filled(
+            point(if i % 2 == 0 { 0.3 } else { 0.7 }, 0.3),
+            side * 0.13,
+            Color32::from_rgb(255, 230, 174).gamma_multiply(shade),
+        );
+        painter.add(egui::Shape::convex_polygon(
+            vec![point(0., 0.94), point(0.55, 0.42), point(1., 0.94)],
+            Color32::from_rgb(31, 59, 80).gamma_multiply(shade),
+            egui::Stroke::NONE,
+        ));
+        if i == 3 {
+            painter.rect_stroke(
+                rect.expand(2.),
+                4.,
+                (1.5, Color32::WHITE),
+                egui::StrokeKind::Inside,
+            );
+        }
+    }
+}

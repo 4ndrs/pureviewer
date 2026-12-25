@@ -59,6 +59,12 @@ impl View {
         self.panning = false;
     }
 
+    /// Modal controls own button releases but wheel zoom still needs the cursor.
+    pub fn suspend_pan(&mut self, cursor: Option<Pos2>) {
+        self.cancel_pan();
+        self.pointer = cursor;
+    }
+
     pub fn fit_to_window(&mut self) {
         self.actual_size_on_navigation = false;
         self.zoom = Zoom::Fit;

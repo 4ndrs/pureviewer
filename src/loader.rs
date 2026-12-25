@@ -750,7 +750,7 @@ impl Drop for Loader {
 }
 
 #[cfg(test)]
-pub(crate) use tests::{controlled, immediate};
+pub(crate) use tests::{controlled, controlled_neighbors, immediate};
 
 #[cfg(test)]
 mod tests {
@@ -773,6 +773,19 @@ mod tests {
             assert!(task.is_none());
             let (tx, rx) = mpsc::channel();
             jobs.send((path, tx)).unwrap();
+            rx
+        });
+        (loader, requests)
+    }
+
+    type DecodeRequest = (PathBuf, Arc<AtomicBool>, mpsc::Sender<Decoded>);
+
+    pub(crate) fn controlled_neighbors() -> (Loader, Receiver<DecodeRequest>) {
+        let (jobs, requests) = mpsc::channel();
+        let loader = Loader::with_workers(move |path, task, cancelled| {
+            let (tx, rx) = mpsc::channel();
+            jobs.send((path, task.map_or(cancelled, |t| t.cancelled), tx))
+                .unwrap();
             rx
         });
         (loader, requests)
