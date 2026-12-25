@@ -430,8 +430,48 @@ fn gif_playback_waits_for_preview_memory_without_a_second_decode() {
 }
 
 #[test]
-fn first_image_does_not_enlarge_to_fill_the_temporary_loading_window() {
-    for accepted in [true, false] {
+fn delayed_pipe_keeps_the_same_viewer_and_geometry_after_the_deadline() {
+    use std::{
+        io::{BufReader, Write},
+        os::unix::net::UnixStream,
+        time::{Duration, Instant},
+    };
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(None);
+    let (reader, mut producer) = UnixStream::pair().unwrap();
+    v.stdin = Some(path_stream::PathStream::start(&ctx, b'\n', move || {
+        BufReader::new(reader)
+    }));
+    let start = Instant::now();
+    let choice = v.first_selection(&ctx, start, memory::Budget::new(loading::BUDGET));
+    assert!(matches!(choice, StartupSize::Gallery));
+    assert!(start.elapsed() >= Duration::from_millis(150));
+    writeln!(producer, "tests/images/corners-rotate.png").unwrap();
+    drop(producer);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let frame = draw_at(&ctx, &mut v, &[], egui::vec2(740., 510.));
+        assert!(
+            !frame.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|cmd| matches!(cmd, ViewportCommand::InnerSize(_)))
+        );
+        if displayed_mesh(&frame).is_some() {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+    }
+    assert_eq!(
+        v.session.unwrap().unwrap().current(),
+        std::path::Path::new("tests/images/corners-rotate.png")
+    );
+}
+
+#[test]
+fn decoded_image_fits_the_existing_window_without_resizing_it() {
+    for size in [egui::vec2(480., 280.), egui::vec2(160., 80.)] {
         let dir = tempfile::tempdir().unwrap();
         let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
         store.try_set_gallery_window_size([1100, 700]).unwrap();
@@ -453,26 +493,16 @@ fn first_image_does_not_enlarge_to_fill_the_temporary_loading_window() {
             root.native_pixels_per_point = Some(2.);
             ctx.test_ui(input, |ui| v.draw(ui, None))
         };
-        let loading = egui::Vec2::from(LOADING_SIZE);
-        let actual = egui::vec2(160., 80.);
-        let first = frame(loading);
+        let first = frame(size);
         assert!(
-            first.viewport_output[&egui::ViewportId::ROOT]
+            !first.viewport_output[&egui::ViewportId::ROOT]
                 .commands
-                .contains(&ViewportCommand::InnerSize(actual))
+                .iter()
+                .any(|cmd| matches!(cmd, ViewportCommand::InnerSize(_)))
         );
         assert_eq!(
-            displayed_mesh(&first).unwrap().calc_bounds(),
-            egui::Rect::from_center_size((loading * 0.5).to_pos2(), actual)
-        );
-        let next = frame(if accepted { actual } else { loading });
-        assert_eq!(
-            displayed_mesh(&next).unwrap().calc_bounds().size(),
-            if accepted {
-                actual
-            } else {
-                egui::vec2(480., 240.)
-            }
+            displayed_mesh(&first).unwrap().calc_bounds().size(),
+            egui::vec2(size.x, size.x / 2.)
         );
         let enlarged = frame(egui::vec2(800., 500.));
         assert_eq!(

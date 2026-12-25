@@ -249,7 +249,7 @@ The first gallery asks for most of the available screen space. Resize a
 floating gallery to set the size for future galleries on this computer.
 PureViewer remembers the width and height in logical points across windows
 and restarts. A smaller screen can limit the opening size without replacing
-your preference. Opening an image still uses its dimensions. Resizing in
+your preference. New image windows also use this size by default. Resizing in
 image view leaves the gallery preference alone. See
 [window sizing](technical-notes.md#loading-and-window-sizing) for platform limits.
 
@@ -556,6 +556,13 @@ for Settings, enlarge it to continue editing or press Escape to cancel.
 - **Folders** sets the [sort order](#sort-a-collection) for the next single
   folder. Your current collection keeps its order. An explicit `--sort`
   still takes priority.
+- **Window → Open images at** applies to new windows after **Save**.
+  **Gallery size** opens immediately at the same size as a new gallery.
+  **Fit window to image** uses the first image’s dimensions, subject to
+  display limits. Both options leave zoom at **Fit to Window**. Press
+  `1` to see actual pixels.
+
+**Fit window to image** waits up to 150 ms for the image dimensions. If the file is slow to open or the dimensions are unavailable, PureViewer opens at gallery size instead. The window keeps that size when the image appears. This applies only to this window. Your saved preference stays unchanged.
 
 Choose **Save** to apply nearby counts, thumbnail size and spacing to this
 window. Other windows pick them up on focus. **Cancel**, × or Escape

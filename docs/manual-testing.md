@@ -263,6 +263,26 @@ empty window for each selection.
    short-lived allocations. Record actual screen timing and process memory
    separately on a desktop.
 
+## Image window opening size
+
+1. Resize a floating gallery, then open a file, a sorted list and a pipe.
+   Check gallery size and placement from the first visible frame. Repeat
+   with a missing file and a large image that shows a preview. Neither
+   result should resize the window.
+2. In **Settings → Window → Open images at**, choose **Fit window to image**.
+   Cancel and verify **Gallery size** remains selected. Change it again,
+   save and restart. Try tiny, rotated, wide and tall images at different
+   display scales. Check the first selected image determines the requested
+   size and the existing window stays unchanged. Check Fit to Window and `1`.
+3. Open a slow file, or delay the first path with
+   `(sleep 1; printf '%s\n' IMAGE) | pview -`. Expect gallery size after
+   the 150 ms limit. Resize manually while waiting. The image should appear
+   without a second resize. Immediately open a fast file and verify the
+   image dimensions apply again.
+4. Repeat with independent Finder windows. Interact with an existing
+   viewer during a slow open. Check tiled and fullscreen placement, and
+   verify navigation and replacing a collection preserve window size.
+
 ## Gallery opening size
 
 1. Start with fresh preferences. On small and large displays at different
@@ -587,7 +607,7 @@ no extension. See [search controls](usage.md#search-the-gallery).
 ## Window, zoom, and context menu
 
 1. Open a bright, opaque image against a dark desktop. Compare initial
-   size to the image dimensions and display scale. Check that the window
+   size to the saved opening preference. Check that the window
    has hidden title and buttons, and that on macOS the image reaches the
    rounded corners. Check the shadow, edge and corner resize, and on
    Wayland try floating and tiled launches. Once the image is still,

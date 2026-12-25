@@ -22,13 +22,18 @@ pub fn take_live_resize(ctx: &egui::Context) -> bool {
 }
 
 pub fn screen_geometry(center: Option<egui::Pos2>) -> (Option<egui::Rect>, Option<egui::Vec2>) {
+    let (usable, monitor, _) = screen_info(center);
+    (usable, monitor)
+}
+
+fn screen_info(center: Option<egui::Pos2>) -> (Option<egui::Rect>, Option<egui::Vec2>, f32) {
     unsafe extern "C" {
         fn pureviewer_screen_geometry(has_center: bool, x: f64, y: f64, geometry: *mut f32)
         -> bool;
     }
-    let mut geometry = [0.; 6];
+    let mut geometry = [0.; 7];
     let point = center.unwrap_or_default();
-    // SAFETY: called on the AppKit thread with space for six logical coordinates and dimensions.
+    // SAFETY: AppKit thread, with space for six logical coordinates and dimensions plus scale.
     if unsafe {
         pureviewer_screen_geometry(
             center.is_some(),
@@ -37,21 +42,43 @@ pub fn screen_geometry(center: Option<egui::Pos2>) -> (Option<egui::Rect>, Optio
             geometry.as_mut_ptr(),
         )
     } {
-        let [left, top, w, h, full_w, full_h] = geometry;
+        let [left, top, w, h, full_w, full_h, scale] = geometry;
         (
             Some(egui::Rect::from_min_size(
                 egui::pos2(left, top),
                 egui::vec2(w, h),
             )),
             Some(egui::vec2(full_w, full_h)),
+            scale,
         )
     } else {
-        (None, None)
+        (None, None, 1.)
+    }
+}
+
+pub fn opening_viewport(
+    viewport: egui::ViewportBuilder,
+    dimensions: crate::StartupSize,
+    preferred: Option<[u32; 2]>,
+) -> egui::ViewportBuilder {
+    let (usable, monitor, scale) = screen_info(None);
+    if let (crate::StartupSize::Image(image), Some(monitor), Some(area)) =
+        (dimensions, monitor, usable)
+    {
+        let size = egui::Vec2::from(crate::view::initial_size(image, scale, monitor.into()));
+        viewport
+            .with_inner_size(size)
+            .with_position(area.center() - size * 0.5)
+    } else {
+        crate::gallery_viewport(viewport, usable, monitor, preferred)
     }
 }
 
 struct Child {
     id: ViewportId,
+    registered: Arc<std::sync::atomic::AtomicBool>,
+    viewport: egui::ViewportBuilder,
+    pending: Option<(std::time::Instant, Option<crate::startup::Probe>)>,
     viewer: Arc<Mutex<Option<Viewer>>>,
 }
 
@@ -67,7 +94,8 @@ pub struct Windows {
 impl Windows {
     pub fn new(root: Viewer, config: ViewerConfig, viewport: egui::ViewportBuilder) -> Self {
         Self {
-            bare: matches!(root.session, Ok(None))
+            bare: !root.requested_size
+                && matches!(root.session, Ok(None))
                 && root.startup.is_none()
                 && root.stdin.is_none(),
             root: Some(root),
@@ -101,27 +129,129 @@ impl eframe::App for Windows {
         [0.; 4]
     }
 
-    fn logic(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let hidden = ctx.input(|i| i.raw.viewports.values().all(|v| v.visible() == Some(false)));
         let requests = finder::take_requests();
         // When all windows are hidden, only logic runs. Creating a Finder
         // viewport needs one UI pass without restoring the initial window.
-        if hidden && !requests.is_empty() {
+        if hidden && (!requests.is_empty() || self.children.iter().any(|c| c.pending.is_some())) {
             ctx.send_viewport_cmd(ViewportCommand::RequestPaintWhileHidden);
         }
         let mut requests = requests.into_iter();
+        let fit = requests.len() > 0
+            && self
+                .config
+                .store
+                .as_ref()
+                .and_then(|store| store.read().ok())
+                .is_some_and(|p| p.fit_window_to_image);
         if std::mem::take(&mut self.bare)
             && let Some(root) = &mut self.root
+            && let Some((start, paths)) = requests.next()
         {
-            root.startup = requests.next();
+            root.startup = Some(paths);
+            root.requested_size = true;
+            // Only the very first pass can reuse the hidden, empty launch window.
+            if let Some(window) = frame.winit_window() {
+                let dimensions = if !fit {
+                    crate::StartupSize::Gallery
+                } else if let Some((path, _)) = root
+                    .startup
+                    .as_ref()
+                    .and_then(crate::OpenPaths::single_path)
+                {
+                    crate::startup::Probe::file(start, path.to_owned(), self.config.budget.clone())
+                        .wait()
+                } else {
+                    root.first_selection(ctx, start, self.config.budget.clone())
+                };
+                let viewport =
+                    opening_viewport(Default::default(), dimensions, root.gallery_size.preferred);
+                let scale = window.scale_factor() as f32;
+                if let Some(size) = viewport.inner_size {
+                    let mut physical = window.inner_size();
+                    physical.width = (size.x * scale).round().max(1.) as u32;
+                    physical.height = (size.y * scale).round().max(1.) as u32;
+                    let _ = window.request_inner_size(physical);
+                }
+                if let (Some(pos), Ok(mut physical)) = (viewport.position, window.outer_position())
+                {
+                    physical.x = (pos.x * scale).round() as i32;
+                    physical.y = (pos.y * scale).round() as i32;
+                    window.set_outer_position(physical);
+                }
+            }
         }
-        for paths in requests {
+        // Finder children wait offscreen. Poll without blocking any existing viewer.
+        for child in &mut self.children {
+            let Some((start, probe)) = &mut child.pending else {
+                continue;
+            };
+            let mut state = child.viewer.lock().unwrap();
+            let Some(viewer) = state.as_mut() else {
+                continue;
+            };
+            let result = if let Some(probe) = probe {
+                probe.poll()
+            } else if start.elapsed() >= crate::startup::LIMIT {
+                Some(crate::StartupSize::Gallery)
+            } else {
+                viewer.opening.update(ctx, &mut viewer.session);
+                match &viewer.session {
+                    Ok(Some(session)) => {
+                        *probe = Some(crate::startup::Probe::file(
+                            *start,
+                            session.current().to_owned(),
+                            self.config.budget.clone(),
+                        ));
+                        None
+                    }
+                    Err(_) => Some(crate::StartupSize::Gallery),
+                    Ok(None) => None,
+                }
+            };
+            if let Some(size) = result {
+                child.viewport =
+                    opening_viewport(self.viewport.clone(), size, viewer.gallery_size.preferred);
+                child.pending = None;
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(2));
+            }
+        }
+        for (start, paths) in requests {
             self.next_id += 1;
             let id = ViewportId::from_hash_of(self.next_id);
             let mut viewer = self.config.viewer(ctx, id);
-            viewer.startup = Some(paths);
+            let mut probe = None;
+            let registered = Arc::default();
+            if fit && paths.single_path().is_none() {
+                viewer.opening.submit_to(
+                    paths,
+                    crate::window::Repaint::deferred(ctx, id, &registered),
+                );
+            } else {
+                if fit {
+                    probe = Some(crate::startup::Probe::file(
+                        start,
+                        paths.first.clone(),
+                        self.config.budget.clone(),
+                    ));
+                }
+                viewer.startup = Some(paths);
+            }
+            if fit {
+                ctx.request_repaint();
+            }
+            viewer.requested_size = true;
             self.children.push(Child {
                 id,
+                registered,
+                pending: fit.then_some((start, probe)),
+                viewport: opening_viewport(
+                    self.viewport.clone(),
+                    crate::StartupSize::Gallery,
+                    viewer.gallery_size.preferred,
+                ),
                 viewer: Arc::new(Mutex::new(Some(viewer))),
             });
         }
@@ -153,10 +283,13 @@ impl eframe::App for Windows {
             root.draw(ui, Some(frame));
         }
         for child in &self.children {
+            if child.pending.is_some() {
+                continue;
+            }
             // Viewer owns an egui context. Capturing it strongly here would form a cycle.
             let state = Arc::downgrade(&child.viewer);
             ui.ctx()
-                .show_viewport_deferred(child.id, self.viewport.clone(), move |ui, _| {
+                .show_viewport_deferred(child.id, child.viewport.clone(), move |ui, _| {
                     let ctx = ui.ctx();
                     let Some(state) = state.upgrade() else { return };
                     let mut state = state.lock().unwrap();
@@ -167,6 +300,9 @@ impl eframe::App for Windows {
                         viewer.draw(ui, None);
                     }
                 });
+            child
+                .registered
+                .store(true, std::sync::atomic::Ordering::Release);
         }
     }
 }
@@ -306,6 +442,72 @@ mod tests {
     }
 
     #[test]
+    fn finder_fit_keeps_the_existing_viewer_while_a_selection_is_prepared() {
+        let ctx = egui::Context::default();
+        let mut app = app(
+            &ctx,
+            Some(Session::single_file("tests/images/red.png".into())),
+            None,
+        );
+        open("tests/images/red.png");
+        let visible = draw(&ctx, &mut app, false);
+        let existing = *visible
+            .viewport_output
+            .keys()
+            .find(|id| **id != ViewportId::ROOT)
+            .unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+        let original = store.read().unwrap().settings();
+        let mut fit = original;
+        fit.fit_window_to_image = true;
+        store.save_settings(original, fit).unwrap();
+        app.config.store = Some(store);
+        finder::enqueue(OpenPaths::new(
+            "tests/images/corners-rotate.png".into(),
+            vec!["tests/images/red.png".into()],
+            Depth::Shallow,
+        ));
+        let first = draw(&ctx, &mut app, false);
+        assert_eq!(first.viewport_output.len(), 2);
+        std::thread::sleep(std::time::Duration::from_millis(15));
+        let intervening = draw_child(&ctx, &first, existing, false);
+        assert_eq!(
+            intervening.viewport_output.len(),
+            2,
+            "discovery registered a window before placement"
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let frame = draw(&ctx, &mut app, false);
+            if let Some((&id, child)) = frame
+                .viewport_output
+                .iter()
+                .find(|(id, _)| **id != ViewportId::ROOT && **id != existing)
+            {
+                assert_eq!(
+                    child.builder.inner_size,
+                    opening_viewport(
+                        Default::default(),
+                        crate::StartupSize::Image([2., 3.]),
+                        None
+                    )
+                    .inner_size
+                );
+                let out = draw_child(&ctx, &frame, id, false);
+                assert!(
+                    !out.viewport_output[&id]
+                        .commands
+                        .iter()
+                        .any(|cmd| matches!(cmd, ViewportCommand::InnerSize(_)))
+                );
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+        }
+    }
+
+    #[test]
     fn finder_folder_sizes_its_own_window_after_an_explicit_gallery_launch() {
         let ctx = egui::Context::default();
         let image = Session::single_file("tests/images/red.png".into());
@@ -330,26 +532,18 @@ mod tests {
             .iter()
             .find(|(id, _)| **id != ViewportId::ROOT)
             .unwrap();
-        let callback = child.viewport_ui_cb.as_ref().unwrap();
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-        loop {
-            let mut input = egui::RawInput {
-                viewport_id: id,
-                ..Default::default()
-            };
-            input.viewports.entry(id).or_default().monitor_size = Some(egui::vec2(1280., 800.));
-            let out = ctx.test_ui(input, |ui| callback(ui));
-            if out.viewport_output[&id]
+        let (usable, monitor) = screen_geometry(None);
+        assert_eq!(
+            child.builder.inner_size,
+            Some(crate::window::gallery_placement(usable, monitor, Some([1110, 710])).0)
+        );
+        let out = draw_child(&ctx, &drawn, id, false);
+        assert!(
+            !out.viewport_output[&id]
                 .commands
-                .contains(&ViewportCommand::InnerSize(egui::vec2(1110., 710.)))
-            {
-                break;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "Finder window did not request its own size"
-            );
-        }
+                .iter()
+                .any(|cmd| matches!(cmd, ViewportCommand::InnerSize(_)))
+        );
     }
 
     #[test]

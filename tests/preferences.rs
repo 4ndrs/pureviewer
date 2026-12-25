@@ -298,3 +298,20 @@ fn gallery_spacing_defaults_to_compact_and_merges_only_unchanged_fields() {
     draft.thumbnail_spacing = 5;
     assert!(store.save_settings(saved, draft).is_err());
 }
+
+#[test]
+fn image_windows_default_to_gallery_size_until_fit_is_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    assert!(!store.read().unwrap().settings().fit_window_to_image);
+    std::fs::write(&path, "gallery_window_size = [812, 614]").unwrap();
+    let original = store.read().unwrap().settings();
+    assert!(!original.fit_window_to_image);
+    let mut draft = original;
+    draft.fit_window_to_image = true;
+    store.save_settings(original, draft).unwrap();
+    let reopened = Store::new(path).read().unwrap();
+    assert!(reopened.settings().fit_window_to_image);
+    assert_eq!(reopened.gallery_window_size, Some([812, 614]));
+}

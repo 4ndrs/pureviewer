@@ -85,7 +85,7 @@ fn settings_categories_keep_controls_fixed_in_regular_and_narrow_windows() {
         let mut frame = draw(vec![]);
         let positions = |frame: &TestOutput| {
             [
-                "Settings", "Loading", "Gallery", "Folders", "Cancel", "Save",
+                "Settings", "Loading", "Gallery", "Folders", "Window", "Cancel", "Save",
             ]
             .map(|s| label(frame, s))
         };
@@ -105,6 +105,7 @@ fn settings_categories_keep_controls_fixed_in_regular_and_narrow_windows() {
         for (tab, text) in [
             ("Gallery", "Thumbnail size"),
             ("Folders", "Default folder order"),
+            ("Window", "Open images at"),
             ("Loading", "Load nearby images"),
         ] {
             draw(click(label(&frame, tab).center()));
@@ -742,4 +743,29 @@ fn gallery_spacing_changes_on_save_and_focus_without_moving_the_highlight() {
         )),
         compact.shrink(6.)
     );
+}
+
+#[test]
+fn image_window_choice_is_staged_until_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    for action in ["Cancel", "Save"] {
+        draw(shortcut());
+        draw(vec![]);
+        let mut out = draw(vec![]);
+        for item in ["Window", "Gallery size", "Fit window to image"] {
+            let pos = label(&out, item).center();
+            out = draw(vec![Event::PointerMoved(pos)]);
+            draw(click(label(&out, item).center()));
+            draw(vec![]);
+            out = draw(vec![]);
+        }
+        assert!(!store.read().unwrap().fit_window_to_image);
+        draw(click(label(&out, action).center()));
+        assert_eq!(store.read().unwrap().fit_window_to_image, action == "Save");
+        draw(vec![]);
+    }
 }

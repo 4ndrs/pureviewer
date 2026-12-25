@@ -164,6 +164,10 @@ impl Opening {
     }
 
     pub fn submit(&mut self, paths: OpenPaths, ctx: &egui::Context) {
+        self.submit_to(paths, crate::window::Repaint::current(ctx));
+    }
+
+    pub fn submit_to(&mut self, paths: OpenPaths, repaint: crate::window::Repaint) {
         self.cached = Default::default();
         self.refresh = None;
         self.refresh_requested = None;
@@ -177,10 +181,10 @@ impl Opening {
         // Each request owns its count so cancelled walks cannot affect a replacement.
         self.buffered_images = Arc::default();
         self.latest = Some(paths);
-        self.start_latest(ctx);
+        self.start_latest(repaint);
     }
 
-    fn start_latest(&mut self, ctx: &egui::Context) {
+    fn start_latest(&mut self, repaint: crate::window::Repaint) {
         if self.active.len() == MAX_DISCOVERIES {
             return;
         }
@@ -191,9 +195,8 @@ impl Opening {
         let first = paths.first.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
-        let repaint = crate::window::Repaint::current(ctx);
         let watch_workers = self.watch_workers.clone();
-        let watch_repaint = crate::window::Repaint::current(ctx);
+        let watch_repaint = repaint.clone();
         let store = self.store.clone();
         #[cfg(test)]
         let mut resume_after_folder = self.resume_after_folder.take();
@@ -344,7 +347,9 @@ impl Opening {
         if update.folder {
             self.folder_since = Some(ctx.input(|i| i.time));
         }
-        self.start_latest(ctx);
+        if self.latest.is_some() {
+            self.start_latest(crate::window::Repaint::current(ctx));
+        }
         update
     }
 

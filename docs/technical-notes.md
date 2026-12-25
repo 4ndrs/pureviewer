@@ -176,13 +176,16 @@ Reserved reduced output, orientation copies, and color conversion buffers
 use fallible allocation. Codec internals and graphics uploads still depend on
 their library allocators.
 
-For JPEGs larger than 8 KiB, foreground opens and Linux startup sizing try
+For JPEGs larger than 8 KiB, foreground opens and optional startup sizing try
 the standard JPEG header parser on the first buffered 8 KiB. A hard limit
 can then trigger scaled decoding before reading the rest of the file.
-Startup sizing can use the same prefix for dimensions and EXIF orientation.
-If the header is incomplete, for example because of a large metadata segment,
-the standard decoder still buffers the file and a reduced open can read it
-again. Ordinary full-resolution opens reuse the buffered bytes.
+Startup sizing uses that prefix for dimensions and EXIF orientation.
+If the header is incomplete, the sizing probe reads up to 256 KiB in total
+from the JPEG decoder input. Longer headers can lead to gallery size.
+Timeout cancels further reads at I/O boundaries. A blocked system call or
+native codec can retain its reservation until it returns. A foreground
+decode can buffer the complete file and a reduced open can read it again.
+Ordinary full-resolution opens reuse the buffered bytes.
 
 The JPEG fallback uses the statically bundled MozJPEG decoder at half, quarter
 or eighth resolution. It accepts single-scan grayscale and three-component
@@ -236,28 +239,28 @@ The shared `gallery_window_size` preference holds the width and height
 in whole logical points, for example `[1100, 740]`. PureViewer ignores
 a missing or malformed pair and defaults to 85% of each usable display
 dimension. macOS centers the gallery within the visible frame, accounting for
-the menu bar and Dock. Explicit galleries use the main screen before
-creation. Folder discovery uses the screen containing the window center
-or the main screen if the window position is still unknown.
+the menu bar and Dock. New windows use the main screen for placement.
 With only monitor dimensions, the default is 80% of each. A saved width
 or height that exceeds the available space is reduced to 95% of that
 dimension for this launch only. With no valid geometry, the default and
 upper bound are 960 × 640.
 
-Explicit `-g` launches set the initial size before window creation.
-On Wayland, a single directory, including with `-r`, gets the same treatment
-when the startup probe recognizes it within 100 ms. This matters on Hyprland,
-where tiled edges can cause winit to ignore later requests even for a
-floating window. The first advertised output provides the initial estimate,
-including its rotation. Fractional scaling or placement on a different
-display can change the result.
+New galleries and image windows request gallery size before display by
+default. The empty window keeps its own initial size. Wayland uses the first
+advertised output, including rotation. Fractional scaling or placement on a
+different display can change the result. The compositor controls the final
+size. On Hyprland, tiled edges can cause winit to ignore requests even in
+a floating window.
 
-For slower paths and automatic folder launches on macOS, discovery requests
-the gallery size once. It skips the request if the window moved or changed
-size since the first frame or is known to be tiled, maximized or fullscreen.
-On Wayland, a reported mode matching the startup output’s raw dimensions
-uses that output’s rotation. Identical modes on differently rotated displays
-can be ambiguous. The compositor controls the final size. Neither path retries.
+With `fit_window_to_image = true`, a new image window allows up to 150 ms
+from the request for the first selection, its dimensions and orientation.
+Lists and pipes use the viewer’s normal discovery and sort work while the
+initial window is hidden. Running Finder windows stay interactive while
+each new window waits independently. The size calculation uses one physical
+display pixel per image pixel, capped at 90% of the monitor’s width and
+height. It does not wait for a full decode. Missing information or a timeout
+leaves the gallery size in place. No later preview, decode or error requests
+another resize. Zoom follows the actual window.
 
 Only a focused gallery can save a new window size. On macOS, AppKit signals
 the end of a live resize in the key window. On Wayland, the window backend
@@ -363,21 +366,6 @@ color. It also tries this path for PNGs above full-image limits. The
 decoder still reads the entire stream. Interlaced PNGs, APNGs and other
 formats require a full-size decode. Decoding at a smaller size saves raster
 memory but does not guarantee fewer bytes read from a network share.
-
-When launched in image view with a path, the viewer requests a size based on one
-physical display pixel per image pixel, capped at 90% of the monitor's
-width and height. On Wayland, an ordinary single-file launch probes the
-first advertised output and waits up to 100 ms for image dimensions and
-orientation. If metadata or output information is unavailable in time,
-PureViewer starts with a 480 × 280 logical-pixel fallback. Selections
-and recursive launches with a single file also start at this size.
-After the first successful decode, the viewer
-requests a size for the actual monitor when its size is known. The
-compositor controls the final size and may retain the initial one.
-While requesting a smaller window, PureViewer limits the first image frame
-to the requested dimensions so it does not flash larger in the loading window.
-Subsequent frames fit the actual window, even if the compositor declined
-the request.
 
 On macOS, AppKit clips the full-size window content at the native rounded
 corners. The window hides the title and window buttons. macOS can report

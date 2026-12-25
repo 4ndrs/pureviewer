@@ -267,9 +267,12 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
     max_side: usize,
     budget: &Budget,
     pixel_request: Option<&LoadMode>,
+    cancelled: &AtomicBool,
     read_file: impl Fn(std::fs::File) -> R,
 ) -> Result<OpenImage<impl ImageDecoder + 'reader>, LoadError> {
+    let check = || check_cancelled(cancelled).map_err(|_| LoadError::new(path, "Decode cancelled"));
     let file = std::fs::File::open(path).map_err(|error| decode_error(path, error.into()))?;
+    check()?;
     let format = format.or_else(|| image::ImageFormat::from_path(path).ok());
     // The JPEG decoder buffers the compressed input during construction.
     let (input_reservation, bytes) = if format == Some(image::ImageFormat::Jpeg) {
@@ -277,6 +280,14 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
             .metadata()
             .map_err(|error| decode_error(path, error.into()))?
             .len();
+        check()?;
+        // A sizing probe can follow an extended EXIF header, but may never
+        // buffer a whole large JPEG merely because its first 8 KiB are inconclusive.
+        let len = if pixel_request.is_none() {
+            len.min(256 * 1024)
+        } else {
+            len
+        };
         let bytes = jpeg_input_charge(len)
             .filter(|&bytes| bytes <= budget.limit())
             .ok_or_else(|| LoadError::too_large(path))?;
@@ -317,6 +328,7 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
                 Err(error) => return Err(decode_error(path, error.into())),
             }
         };
+        check()?;
         if let Ok(header) = image::codecs::jpeg::JpegDecoder::new(std::io::Cursor::new(prefix)) {
             let (width, height) = header.dimensions();
             if width.max(height) as usize > max_side {
@@ -362,6 +374,7 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
     } else {
         None
     };
+    check()?;
     let mut reader = image::ImageReader::new(input);
     if let Some(format) = format {
         reader.set_format(format);
@@ -417,14 +430,18 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
     })
 }
 
-#[cfg(any(test, target_os = "linux"))]
+#[cfg(test)]
 pub fn display_dimensions(path: &Path, budget: &Budget) -> Option<[f32; 2]> {
+    probe_dimensions(path, budget, &AtomicBool::new(false))
+}
+
+pub fn probe_dimensions(path: &Path, budget: &Budget, cancelled: &AtomicBool) -> Option<[f32; 2]> {
     use image::metadata::Orientation::*;
-    if !path.is_file() {
+    if cancelled.load(Ordering::Relaxed) || !path.is_file() {
         return None;
     }
-    let cancelled = AtomicBool::new(false);
-    let format = match format_for(path, &cancelled) {
+    check_cancelled(cancelled).ok()?;
+    let format = match format_for(path, cancelled) {
         // APNG playback uses the encoded canvas even when eXIf requests rotation.
         Some(Format::Apng { canvas, .. }) => return Some(canvas.map(|side| side as f32)),
         // Use the playback canvas directly. The still decoder would scan every
@@ -435,21 +452,17 @@ pub fn display_dimensions(path: &Path, budget: &Budget) -> Option<[f32; 2]> {
         None => None,
         Some(Format::Heic) => {
             return Some(
-                heic::Source::open(path, usize::MAX, budget, &cancelled)
+                heic::Source::open(path, usize::MAX, budget, cancelled)
                     .ok()?
                     .0
                     .dimensions(),
             );
         }
     };
-    let source = open(
-        path,
-        format,
-        usize::MAX,
-        budget,
-        None,
-        std::convert::identity,
-    )
+    check_cancelled(cancelled).ok()?;
+    let source = open(path, format, usize::MAX, budget, None, cancelled, |file| {
+        CancelableFile { file, cancelled }
+    })
     .ok()?;
     let (width, height) = source.decoder.dimensions();
     let dimensions = match source.orientation {
@@ -718,7 +731,15 @@ fn decode_with_reader<R: std::io::Read + std::io::Seek>(
             result => return result,
         }
     }
-    let source = match open(path, format, max_side, budget, Some(&mode), &read_file) {
+    let source = match open(
+        path,
+        format,
+        max_side,
+        budget,
+        Some(&mode),
+        cancelled,
+        &read_file,
+    ) {
         Ok(source) => source,
         #[cfg(unix)]
         Err(error)
@@ -919,6 +940,7 @@ fn foreground_reduced_jpeg_reads_only_a_header_before_scaled_decode() {
         usize::MAX,
         &budget,
         None,
+        &AtomicBool::new(false),
         |file| Counted(file, &read, &failure),
     )
     .unwrap();
