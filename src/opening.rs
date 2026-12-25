@@ -1008,7 +1008,9 @@ mod tests {
         let mut opening = Opening::default();
         let mut session = Ok(None);
         opening.submit(OpenPaths::new(alias, roots, Depth::Recursive), &ctx);
-        finish_discovery(&ctx, &mut opening, &mut session);
+        // FSEvents resolves the ancestors of each of the 64 explicit
+        // roots for WatchRoot. Allow for those separate native starts.
+        finish_discovery_with_timeout(&ctx, &mut opening, &mut session, Duration::from_secs(30));
         let status = opening.folder_status().expect("65th stream must fall back");
         assert_eq!(status.affected, 1);
         assert!(matches!(
@@ -1197,11 +1199,20 @@ mod tests {
         opening: &mut Opening,
         session: &mut Result<Option<Session>, LoadError>,
     ) {
-        let deadline = Instant::now() + Duration::from_secs(5);
+        finish_discovery_with_timeout(ctx, opening, session, Duration::from_secs(5));
+    }
+
+    fn finish_discovery_with_timeout(
+        ctx: &egui::Context,
+        opening: &mut Opening,
+        session: &mut Result<Option<Session>, LoadError>,
+        timeout: Duration,
+    ) {
+        let deadline = Instant::now() + timeout;
         while opening.started_at().is_some() {
             opening.update(ctx, session);
             assert!(Instant::now() < deadline);
-            std::thread::yield_now();
+            std::thread::sleep(Duration::from_millis(1));
         }
     }
 
