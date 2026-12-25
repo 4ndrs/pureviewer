@@ -37,7 +37,10 @@ empty window for each selection.
    a nested folder. Compare with dropping that directory. Both should show
    the same direct images in the gallery using the saved sort preference.
    Repeat with empty and unreadable folders where the picker allows it.
-5. In a narrow window, Tab to the arrow beside **Open Folder** and press
+5. At normal and Retina scale, resize to a narrow or short window. Check
+   that both labels stay on one line and all three controls have matching
+   heights. The folder button and its downward chevron should share a
+   straight divider with rounded outer corners. Tab to the arrow and press
    Enter. Use the arrow keys to reach each choice, scrolling if needed.
    Try a tree with one image at each of five levels. Expect one, two and
    three images for **This folder only**, **One level down** and **Two

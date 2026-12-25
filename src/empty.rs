@@ -1,5 +1,5 @@
 use crate::Depth;
-use eframe::egui;
+use eframe::egui::{self, emath::GuiRounding};
 use std::{
     path::PathBuf,
     pin::Pin,
@@ -111,9 +111,9 @@ fn prompt(
             if !bounds.is_positive() {
                 return;
             }
-            let scale = (bounds.width() / 224.).min(bounds.height() / 112.).min(1.);
+            let scale = (bounds.width() / 236.).min(bounds.height() / 112.).min(1.);
             let center = bounds.center();
-            let prompt = egui::Rect::from_center_size(center, egui::vec2(224., 112.) * scale);
+            let prompt = egui::Rect::from_center_size(center, egui::vec2(236., 112.) * scale);
             let hint = prompt.with_max_y(center.y + 20. * scale);
             let response = ui
                 .interact(hint, ui.make_persistent_id("open"), egui::Sense::click())
@@ -149,29 +149,81 @@ fn prompt(
                 egui::FontId::proportional(18. * scale),
                 egui::Color32::WHITE,
             );
-            ui.spacing_mut().interact_size *= scale;
-            ui.spacing_mut().button_padding *= scale;
-            for (action, label, x, width) in [
-                (Some(Action::File), "Open File", -67., 88.),
+            let density = ui.ctx().pixels_per_point();
+            let row = egui::Rect::from_min_size(
+                egui::pos2(prompt.left(), center.y + 22. * scale),
+                egui::vec2(prompt.width(), 32. * scale),
+            )
+            .round_to_pixels(density);
+            let file = row
+                .with_max_x(row.left() + 91. * scale)
+                .round_to_pixels(density);
+            let arrow = row
+                .with_min_x(row.right() - 25. * scale)
+                .round_to_pixels(density);
+            // Keep at least one physical pixel between the two hit targets.
+            let divider = scale.round_to_pixels(density).max(1. / density);
+            let folder = row
+                .with_min_x(file.right() + 8. * scale)
+                .with_max_x(arrow.left() - divider)
+                .round_to_pixels(density);
+            let round = egui::CornerRadius::same((6. * scale).round() as u8);
+            for (action, label, rect, corners) in [
+                (Some(Action::File), "Open File", file, round),
                 (
                     Some(Action::Folder(Depth::Shallow)),
                     "Open Folder",
-                    34.,
-                    98.,
+                    folder,
+                    egui::CornerRadius {
+                        ne: 0,
+                        se: 0,
+                        ..round
+                    },
                 ),
-                (None, "▼", 98., 28.),
+                (
+                    None,
+                    "Folder options",
+                    arrow,
+                    egui::CornerRadius {
+                        nw: 0,
+                        sw: 0,
+                        ..round
+                    },
+                ),
             ] {
-                let rect = egui::Rect::from_center_size(
-                    center + egui::vec2(x, 38.) * scale,
-                    egui::vec2(width, 30.) * scale,
+                let response =
+                    ui.interact(rect, ui.make_persistent_id(label), egui::Sense::click());
+                response.widget_info(|| {
+                    egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, label)
+                });
+                let visuals = ui.style().interact(&response);
+                painter.rect(
+                    rect,
+                    corners,
+                    visuals.weak_bg_fill,
+                    visuals.bg_stroke,
+                    egui::StrokeKind::Inside,
                 );
-                let button = egui::Button::new(egui::RichText::new(label).size(15. * scale));
-                let response = ui.put(rect, button);
-                if action.is_none() {
-                    response
-                        .clone()
-                        .accessible_name("Folder options")
-                        .on_hover_text("Folder options");
+                let color = visuals.text_color();
+                if action.is_some() {
+                    painter.text(
+                        rect.center(),
+                        egui::Align2::CENTER_CENTER,
+                        label,
+                        egui::FontId::proportional(15. * scale),
+                        color,
+                    );
+                } else {
+                    let middle = rect.center();
+                    painter.add(egui::Shape::line(
+                        vec![
+                            middle + egui::vec2(-4., -2.) * scale,
+                            middle + egui::vec2(0., 2.) * scale,
+                            middle + egui::vec2(4., -2.) * scale,
+                        ],
+                        egui::Stroke::new(1.5 * scale, color),
+                    ));
+                    response.clone().on_hover_text(label);
                 }
                 if response.clicked() && !menu_active {
                     if action.is_none() {
@@ -190,6 +242,97 @@ mod tests {
     use crate::test_ui::TestContext;
     use egui::{Event, Key, Modifiers, PointerButton, RawInput, Rect, pos2, vec2};
     use std::time::{Duration, Instant};
+
+    fn chevron(frame: &crate::test_ui::TestOutput) -> Rect {
+        frame
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Path(path) if path.points.len() == 3 => {
+                    let p = &path.points;
+                    assert!(p[0].x < p[1].x && p[1].x < p[2].x);
+                    assert!(p[0].y == p[2].y && p[1].y > p[0].y);
+                    Some(path.visual_bounding_rect())
+                }
+                _ => None,
+            })
+            .expect("downward chevron")
+    }
+
+    #[test]
+    fn split_folder_control_keeps_a_single_row_at_retina_and_narrow_sizes() {
+        for density in [2., 1.] {
+            for size in [vec2(512., 300.), vec2(160., 220.), vec2(320., 64.)] {
+                let ctx = egui::Context::default();
+                ctx.plugin_or_default::<crate::fonts::Fallback>();
+                let screen = Rect::from_min_size(egui::Pos2::ZERO, size);
+                let mut input = RawInput {
+                    screen_rect: Some(screen),
+                    ..Default::default()
+                };
+                input
+                    .viewports
+                    .get_mut(&egui::ViewportId::ROOT)
+                    .unwrap()
+                    .native_pixels_per_point = Some(density);
+                let output = ctx.test_ui(input, |ui| {
+                    Picker::default().show(ui, &mut Default::default(), false, false, |_| {
+                        std::future::ready(None)
+                    });
+                });
+                assert_eq!(output.pixels_per_point, density);
+                let buttons: Vec<_> = output
+                    .shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Rect(r) if r.rect.top() > screen.center().y => Some(r),
+                        _ => None,
+                    })
+                    .collect();
+                let [file, folder, arrow] = buttons.as_slice() else {
+                    panic!("missing button frames")
+                };
+                for (button, label) in [(file, "Open File"), (folder, "Open Folder")] {
+                    let text = output
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Text(t) if t.galley.text() == label => Some(t),
+                            _ => None,
+                        })
+                        .unwrap();
+                    assert_eq!(text.galley.rows.len(), 1, "{label} at {density}x {size:?}");
+                    assert!(ctx.fonts_mut(|f| {
+                        f.has_glyphs(&text.galley.job.sections[0].format.font_id, label)
+                    }));
+                    assert!(button.rect.contains_rect(text.visual_bounding_rect()));
+                    assert!(
+                        (text.pos.y + text.galley.size().y / 2. - button.rect.center().y).abs()
+                            <= 1.
+                    );
+                }
+                for button in [file, folder, arrow] {
+                    assert!(screen.contains_rect(button.rect));
+                    assert_eq!(button.rect.y_range(), file.rect.y_range());
+                }
+                assert!(arrow.rect.left() - folder.rect.right() >= 1. / density);
+                assert_eq!(folder.corner_radius.ne, 0);
+                assert_eq!(folder.corner_radius.se, 0);
+                assert_eq!(arrow.corner_radius.nw, 0);
+                assert_eq!(arrow.corner_radius.sw, 0);
+                assert!(folder.corner_radius.nw > 0 && arrow.corner_radius.ne > 0);
+                if size.x == 512. {
+                    assert_eq!(file.rect.size(), vec2(91., 32.));
+                    assert_eq!(folder.rect.size(), vec2(111., 32.));
+                    assert_eq!(arrow.rect.size(), vec2(25., 32.));
+                    assert_eq!(folder.rect.left() - file.rect.right(), 8.);
+                    assert_eq!(arrow.rect.left() - folder.rect.right(), 1.);
+                }
+                assert!(arrow.rect.contains_rect(chevron(&output)));
+                assert!(arrow.rect.center().distance(chevron(&output).center()) < 1.);
+            }
+        }
+    }
 
     #[test]
     fn small_window_shows_both_open_actions_below_the_drop_hint() {
@@ -265,7 +408,7 @@ mod tests {
                 .iter()
                 .any(|(_, node)| node.label() == Some("Folder options"))
         );
-        let arrow = label(&frame, "▼").expect("folder options");
+        let arrow = chevron(&frame);
         assert!(screen.contains_rect(arrow));
         assert!(arrow.left() > label(&frame, "Open Folder").unwrap().right());
         let pos = arrow.center();
