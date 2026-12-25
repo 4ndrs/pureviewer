@@ -261,22 +261,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     #[cfg(target_os = "linux")]
     let startup_scale = output.as_ref().map(|output| output.scale);
     #[cfg(target_os = "linux")]
-    let viewport = match &initial_selection {
-        _ if gallery || stdin.is_some() => {
-            wayland_gallery_viewport(viewport, startup_monitor, gallery_size)
-        }
-        Some(paths) => wayland_path_viewport(
-            viewport,
-            paths,
-            startup_monitor.zip(startup_scale),
-            gallery_size,
-            budget.clone(),
-            fit_window,
-            requested_at,
-        ),
-        None => viewport,
-    };
-    let requested_size = initial_selection.is_some() || stdin.is_some();
+    let viewport = wayland_startup_viewport(
+        viewport,
+        initial_selection.as_ref(),
+        startup_monitor.zip(startup_scale),
+        gallery_size,
+        budget.clone(),
+        fit_window && !gallery,
+        requested_at,
+    );
+    let requested_size =
+        cfg!(target_os = "linux") || initial_selection.is_some() || stdin.is_some();
     #[cfg(target_os = "macos")]
     let child_viewport = viewport.clone().with_title(PRODUCT_NAME);
     #[cfg(target_os = "macos")]
@@ -1447,9 +1442,9 @@ enum StartupSize {
 }
 
 #[cfg(any(test, target_os = "linux"))]
-fn wayland_path_viewport(
+fn wayland_startup_viewport(
     viewport: egui::ViewportBuilder,
-    paths: &OpenPaths,
+    paths: Option<&OpenPaths>,
     output: Option<(window::StartupMonitor, f32)>,
     preferred: Option<[u32; 2]>,
     budget: memory::Budget,
@@ -1460,7 +1455,7 @@ fn wayland_path_viewport(
     let viewport = wayland_gallery_viewport(viewport, monitor, preferred);
     if fit_window
         && let Some((monitor, scale)) = output
-        && let Some((path, _)) = paths.single_path()
+        && let Some((path, _)) = paths.and_then(OpenPaths::single_path)
         && let StartupSize::Image(image) =
             startup::Probe::file(start, path.to_owned(), budget).wait()
     {
@@ -1480,9 +1475,9 @@ fn fit_window_uses_rotated_dimensions_with_a_single_deadline() {
         ("missing.png", [900., 600.]),
     ] {
         let paths = OpenPaths::new(name.into(), vec![], Depth::Recursive);
-        let viewport = wayland_path_viewport(
+        let viewport = wayland_startup_viewport(
             Default::default(),
-            &paths,
+            Some(&paths),
             Some((monitor, 2.)),
             Some([900, 600]),
             memory::Budget::new(loading::BUDGET),
@@ -1504,9 +1499,9 @@ fn expired_fit_opens_at_the_saved_size_even_for_a_fast_local_image() {
         size: egui::vec2(1280., 800.),
         rotated: false,
     };
-    let viewport = wayland_path_viewport(
+    let viewport = wayland_startup_viewport(
         Default::default(),
-        &paths,
+        Some(&paths),
         Some((monitor, 1.)),
         Some([910, 630]),
         memory::Budget::new(loading::BUDGET),
@@ -1527,9 +1522,9 @@ fn default_direct_launch_requests_saved_size_before_the_first_frame() {
         size: egui::vec2(1920., 1080.),
         rotated: false,
     };
-    let viewport = wayland_path_viewport(
+    let viewport = wayland_startup_viewport(
         Default::default(),
-        &paths,
+        Some(&paths),
         Some((monitor, 1.)),
         Some([900, 600]),
         memory::Budget::new(loading::BUDGET),
@@ -1775,9 +1770,9 @@ fn wayland_folder_opens_at_gallery_size_before_any_compositor_resize() {
     ] {
         for depth in [Depth::Shallow, Depth::Recursive] {
             let paths = OpenPaths::new("tests/images".into(), vec![], depth);
-            let viewport = wayland_path_viewport(
+            let viewport = wayland_startup_viewport(
                 egui::ViewportBuilder::default().with_inner_size(LOADING_SIZE),
-                &paths,
+                Some(&paths),
                 output,
                 preferred,
                 memory::Budget::new(loading::BUDGET),
@@ -1789,5 +1784,36 @@ fn wayland_folder_opens_at_gallery_size_before_any_compositor_resize() {
                 assert_eq!(viewport.clamp_size_to_monitor_size, Some(false));
             }
         }
+    }
+}
+
+#[test]
+fn empty_wayland_launch_requests_gallery_size_before_first_paint() {
+    let output = |width, height| {
+        Some((
+            window::StartupMonitor {
+                size: egui::vec2(width, height),
+                rotated: false,
+            },
+            1.,
+        ))
+    };
+    for (monitor, saved, expected) in [
+        (output(1920., 1080.), Some([910, 630]), [910., 630.]),
+        (output(1920., 1080.), None, [1536., 864.]),
+        (output(800., 600.), Some([910, 630]), [760., 570.]),
+        (None, None, [960., 640.]),
+        (None, Some([920, 680]), [920., 640.]),
+    ] {
+        let viewport = wayland_startup_viewport(
+            egui::ViewportBuilder::default().with_inner_size(LOADING_SIZE),
+            None,
+            monitor,
+            saved,
+            memory::Budget::new(loading::BUDGET),
+            true,
+            Instant::now(),
+        );
+        assert_eq!(viewport.inner_size, Some(expected.into()));
     }
 }

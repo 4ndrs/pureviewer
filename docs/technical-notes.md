@@ -246,7 +246,8 @@ dimension for this launch only. With no valid geometry, the default and
 upper bound are 960 × 640.
 
 New galleries and image windows request gallery size before display by
-default. The empty window keeps its own initial size. Wayland uses the first
+default. On Wayland, the same request applies to launches without arguments.
+On macOS, the empty window keeps its own initial size. Wayland uses the first
 advertised output, including rotation. Fractional scaling or placement on a
 different display can change the result. The compositor controls the final
 size. On Hyprland, tiled edges can cause winit to ignore requests even in
