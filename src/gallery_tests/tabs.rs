@@ -1187,18 +1187,32 @@ fn filmstrip_center_crops_three_of_four_loaded_thumbnails() {
 
 #[test]
 fn restored_image_invalidates_the_filmstrip_on_change_or_failure() {
-    for deleted in [false, true] {
+    for (deleted, unrelated) in [(false, false), (true, false), (false, true), (true, true)] {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("photo.bmp");
         image::RgbImage::new(47, 47).save(&path).unwrap();
         let ctx = egui::Context::default();
         let mut v = viewer(&ctx, None);
-        v.session = Ok(Some(session::Session::single_file(path.clone())));
+        let third = if unrelated {
+            let other = dir.path().join("other.bmp");
+            image::RgbImage::new(51, 51).save(&other).unwrap();
+            other
+        } else {
+            path.clone()
+        };
+        v.session = Ok(Some(session::Session::synthetic_paths(
+            [path.clone(), path.clone(), third].into_iter(),
+        )));
         v.gallery.visible = true;
-        wait_for_gallery_texture(&ctx, &mut v, 47);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while v.gallery.filmstrip(current(&v)).len() < 3 {
+            draw_at(&ctx, &mut v, &[], egui::vec2(768., 256.));
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
         draw(&ctx, &mut v, &[Key::Enter]);
         wait_until(&ctx, &mut v, |v| v.loader.showing_image());
-        assert_eq!(v.gallery.filmstrip(current(&v)).len(), 1);
+        assert_eq!(v.gallery.filmstrip(current(&v)).len(), 3);
         shortcut(&ctx, &mut v, command(), Key::T);
         if deleted {
             std::fs::remove_file(&path).unwrap();
@@ -1209,7 +1223,10 @@ fn restored_image_invalidates_the_filmstrip_on_change_or_failure() {
         wait_until(&ctx, &mut v, |v| {
             v.loader.showing_image() || v.loader.showing_error()
         });
-        assert!(v.gallery.filmstrip(current(&v)).is_empty());
+        assert_eq!(
+            v.gallery.filmstrip(current(&v)).len(),
+            usize::from(unrelated)
+        );
     }
 }
 

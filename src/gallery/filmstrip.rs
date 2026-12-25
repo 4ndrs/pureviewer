@@ -48,8 +48,12 @@ pub(super) struct Filmstrips {
 
 impl Filmstrips {
     pub(super) fn remove(&mut self, ctx: &egui::Context, discard: impl Fn(Occurrence) -> bool) {
+        self.remove_if(ctx, |frame| discard(frame.occurrence));
+    }
+
+    fn remove_if(&mut self, ctx: &egui::Context, discard: impl Fn(&Frame) -> bool) {
         let mut frames = self.frames.lock().unwrap();
-        for frame in frames.extract_if(.., |frame| discard(frame.occurrence)) {
+        for frame in frames.extract_if(.., |frame| discard(frame)) {
             self.retired.push((ctx.cumulative_frame_nr(), frame.hold));
             ctx.request_repaint();
         }
@@ -73,18 +77,12 @@ impl Filmstrips {
     fn check(
         &mut self,
         ctx: &egui::Context,
-        occurrence: Occurrence,
+        matches: impl Fn(Occurrence) -> bool,
         version: Option<crate::loading::SourceVersion>,
     ) {
-        if self
-            .frames
-            .lock()
-            .unwrap()
-            .iter()
-            .any(|f| f.occurrence == occurrence && (version.is_none() || version != f.version))
-        {
-            self.remove(ctx, |id| id == occurrence);
-        }
+        self.remove_if(ctx, |frame| {
+            matches(frame.occurrence) && (version.is_none() || version != frame.version)
+        });
     }
 
     pub(super) fn capture(
@@ -95,7 +93,7 @@ impl Filmstrips {
         thumbnail: &Thumbnail,
     ) {
         let source = &thumbnail.image;
-        self.check(ctx, occurrence, thumbnail.version);
+        self.check(ctx, |id| id == occurrence, thumbnail.version);
         if ctx.input(|i| i.max_texture_side) < SIDE {
             return;
         }
@@ -141,10 +139,15 @@ impl Gallery {
     pub fn check_filmstrip(
         &mut self,
         ctx: &egui::Context,
-        occurrence: Occurrence,
+        session: &Session,
         version: Option<crate::loading::SourceVersion>,
     ) {
-        self.tiles.filmstrips.check(ctx, occurrence, version);
+        let current = session.current();
+        self.tiles.filmstrips.check(
+            ctx,
+            |id| id.0 == session.session_id && session.occurrence_path(id) == current,
+            version,
+        );
     }
 
     // A folder reconciliation only verifies files already needed by the viewer.

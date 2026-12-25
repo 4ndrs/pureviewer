@@ -1354,8 +1354,7 @@ impl Viewer {
                 return;
             }
             Content::Error(error) => {
-                self.gallery
-                    .check_filmstrip(ctx, session.current_occurrence(), None);
+                self.gallery.check_filmstrip(ctx, session, None);
                 if !error.hard_limit
                     && error.budget_shortfall.is_none()
                     && self.gallery.retry_open(ctx, session)
@@ -1381,7 +1380,7 @@ impl Viewer {
         };
         if let Some(info) = self.loader.file_info() {
             self.gallery
-                .check_filmstrip(ctx, session.current_occurrence(), info.source.version);
+                .check_filmstrip(ctx, session, info.source.version);
         }
         let scale = ctx.pixels_per_point();
         let window = ctx.content_rect();
