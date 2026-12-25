@@ -300,7 +300,7 @@ fn overlapping_refreshes_keep_a_large_gallery_stable_under_the_menu_and_include_
     );
 }
 
-fn hard_refresh(ctx: &egui::Context, v: &mut Viewer) {
+fn hard_refresh(ctx: &egui::Context, v: &mut Viewer) -> crate::test_ui::TestOutput {
     #[cfg(target_os = "macos")]
     let (key, modifiers) = (
         Key::R,
@@ -322,7 +322,7 @@ fn hard_refresh(ctx: &egui::Context, v: &mut Viewer) {
             ..Default::default()
         },
         |ui| v.draw(ui, None),
-    );
+    )
 }
 
 #[test]
@@ -415,17 +415,15 @@ fn check_explicit_reload(relative: &str) {
         draw(&ctx, &mut v, &[]);
         assert!(Instant::now() < deadline);
     }
-    hard_refresh(&ctx, &mut v);
-    loop {
-        let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
-        if frame
-            .uploads()
-            .any(|(_, d)| d.image.resolution() == [37, 19])
-        {
-            break;
-        }
+    // A fast decode can upload the replacement on the shortcut frame itself.
+    let mut frame = hard_refresh(&ctx, &mut v);
+    while !frame
+        .uploads()
+        .any(|(_, d)| d.image.resolution() == [37, 19])
+    {
         assert!(Instant::now() < deadline, "no replacement texture");
         std::thread::sleep(Duration::from_millis(2));
+        frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
     }
     let session = v.session.unwrap().unwrap();
     assert_eq!(session.len(), 2);
