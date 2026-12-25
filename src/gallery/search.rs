@@ -28,6 +28,7 @@ pub(super) struct Bar {
     opening_press: bool,
     dirty: bool,
     pub(super) editing_at_press: bool,
+    pub(super) refocus_after_click: bool,
     pub(super) after_click: Vec<Event>,
     pub(super) activate: Option<Occurrence>,
     pub(super) pending_move: Option<Event>,
@@ -166,6 +167,7 @@ impl Bar {
     fn prepare_click(&mut self, input: &mut egui::InputState) {
         use egui::Modifiers;
         self.editing_at_press = self.focused;
+        self.refocus_after_click = false;
         self.after_click.clear();
         let mut pressed = false;
         let mut released = false;
@@ -175,6 +177,9 @@ impl Bar {
             } = event && !self.bounds.contains(*pos) {
                 pressed |= *down;
                 released |= !down;
+            }
+            if released && is_press(event, Modifiers::COMMAND, Key::F) {
+                self.refocus_after_click = true;
             }
             if released && self.editing_at_press && let Event::Key {
                 key: Key::Enter | Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight,
@@ -341,6 +346,7 @@ impl Gallery {
                 opening_press: ctx.input(|i| i.pointer.primary_down()),
                 dirty: false,
                 editing_at_press: false,
+                refocus_after_click: false,
                 after_click: Vec::new(),
                 activate: None,
                 pending_move: None,

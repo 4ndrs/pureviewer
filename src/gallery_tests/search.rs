@@ -1235,3 +1235,31 @@ fn gallery_search_enter_after_a_cancelled_click_cannot_open_another_cell() {
     assert!(v.gallery.visible);
     assert_eq!(v.session.unwrap().unwrap().index(), 0);
 }
+
+#[test]
+fn gallery_search_refocusing_after_a_click_keeps_the_next_click_in_the_grid() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(
+        &ctx,
+        &mut v,
+        vec![
+            second_match(true),
+            second_match(false),
+            Event::Key {
+                key: Key::F,
+                modifiers: egui::Modifiers::COMMAND,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+            },
+        ],
+    );
+    assert!(ctx.egui_wants_keyboard_input());
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
+    frame(&ctx, &mut v, vec![second_match(true), second_match(false)]);
+    assert!(v.gallery.visible);
+    assert!(!ctx.egui_wants_keyboard_input());
+}
