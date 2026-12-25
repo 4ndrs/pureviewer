@@ -72,7 +72,11 @@ impl RootSet {
     }
 
     pub fn paths(&self) -> Vec<PathBuf> {
-        self.by_parent.keys().cloned().collect()
+        self.folders
+            .iter()
+            .filter(|(index, path)| self.at(path).first() == Some(*index))
+            .map(|(_, path)| path.clone())
+            .collect()
     }
 
     pub fn file_key(&self, path: &Path) -> PathBuf {
@@ -231,7 +235,7 @@ impl Batches {
         check_discovery(&path, cancelled)?;
         let mut add = |entry| self.push(entry, false, None, &mut publish);
         if path.is_dir() {
-            SelectionEntries::visit_directory(path, Depth::Shallow, true, cancelled, add)
+            SelectionEntries::visit_directory(path, Depth::Shallow, true, cancelled, None, add)
         } else {
             add((path, None));
             Ok(())
@@ -245,19 +249,30 @@ impl SelectionEntries {
         depth: Depth,
         keep_directory_errors: bool,
         cancelled: &AtomicBool,
+        client: Option<&crate::watch::recursive::Client>,
         mut visit: impl FnMut((PathBuf, Option<LoadError>)),
     ) -> Result<(), LoadError> {
         let mut found = false;
-        let discovery = pureviewer::discovery::visit_directory_images(
+        let mut pass = client.map(|c| c.begin(&path, cancelled));
+        let discovery = pureviewer::discovery::visit_listings(
             &path,
             depth,
             cancelled,
-            |file| crate::loading::is_candidate(file, cancelled),
+            |file| Ok(crate::loading::is_candidate(file, cancelled)),
             |image| {
                 found = true;
                 visit((image, None));
             },
+            |dir, id| {
+                if let Some(pass) = &mut pass {
+                    pass.before(dir, id)
+                }
+            },
+            false,
         );
+        if let Some(pass) = pass {
+            pass.discovered(discovery.as_ref().ok().map(HashSet::is_empty));
+        }
         check_discovery(&path, cancelled)?;
         if discovery.is_err() {
             let error = LoadError::new(&path, "Could not read directory");
@@ -391,13 +406,28 @@ impl OpenPaths {
     }
 
     /// A single directory opens in the gallery, so its order can grow as we walk.
+    #[cfg(test)]
     pub fn discover(
         self,
         cancelled: &AtomicBool,
         store: Option<&Store>,
-        mut publish: Option<&mut dyn FnMut(SelectionBatch)>,
+        publish: Option<&mut dyn FnMut(SelectionBatch)>,
         mut progress: impl FnMut(DiscoveryProgress),
     ) -> Result<Option<Session>, LoadError> {
+        self.discover_watched(cancelled, store, publish, |p| {
+            progress(p);
+            None
+        })
+    }
+
+    pub fn discover_watched(
+        self,
+        cancelled: &AtomicBool,
+        store: Option<&Store>,
+        mut publish: Option<&mut dyn FnMut(SelectionBatch)>,
+        mut progress: impl FnMut(DiscoveryProgress) -> Option<crate::watch::recursive::Client>,
+    ) -> Result<Option<Session>, LoadError> {
+        let mut client = None;
         let selection = !self.remaining.is_empty();
         let mut entries = SelectionEntries::default();
         let mut sort = self.sort.unwrap_or_default();
@@ -450,7 +480,7 @@ impl OpenPaths {
                 set.devices = devices;
                 set.depth = self.depth;
                 let folders = Arc::new(set);
-                progress(DiscoveryProgress::Watch(folders.clone()));
+                client = progress(DiscoveryProgress::Watch(folders.clone()));
                 roots = Some(folders);
             }
             let segment = (selection && roots.is_some()).then_some(index);
@@ -488,6 +518,7 @@ impl OpenPaths {
                         self.depth,
                         selection,
                         cancelled,
+                        client.as_ref(),
                         |entry| {
                             names.push(entry.1.is_none().then(|| {
                                 entry.0.strip_prefix(path).unwrap().as_os_str().to_owned()
@@ -503,6 +534,7 @@ impl OpenPaths {
                     self.depth,
                     selection,
                     cancelled,
+                    client.as_ref(),
                     add,
                 )
                 .inspect_err(|_| {

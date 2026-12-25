@@ -61,7 +61,11 @@ impl Drop for Slot {
 
 enum Output {
     Changes(Vec<Change>),
-    Done { uncovered: bool, partial: bool },
+    Done {
+        uncovered: bool,
+        partial: bool,
+        coverage: Coverage,
+    },
 }
 
 #[derive(Default)]
@@ -175,7 +179,11 @@ impl Run {
         cached: Cached,
     ) -> Self {
         let roots = &arrivals.roots;
-        let todo = roots.paths();
+        let mut todo = roots.paths();
+        if !arrivals.manual && !arrivals.dirty.is_empty() {
+            todo.retain(|root| arrivals.dirty.contains(root));
+        }
+        todo.reverse();
         let mut ready = VecDeque::new();
         if arrivals.hard_refresh {
             // Invalidate folder images only after a successful listing. Explicit
@@ -291,24 +299,35 @@ impl Run {
             let _ = std::thread::Builder::new().spawn(move || {
                 // Close the channel before the slot wakes the UI on failure.
                 let (output, slot) = &(output, slot);
-                let Some(before) = directory_identity(&root) else {
+                let mut pass = previous
+                    .recursive
+                    .as_ref()
+                    .map(|client| client.begin(&root, &cancelled));
+                let Some(before) =
+                    directory_identity(&root).filter(|id| device.is_none_or(|old| old == id.0))
+                else {
+                    if let Some(pass) = pass {
+                        pass.finish(None);
+                    }
                     return;
                 };
-                if device.is_some_and(|old| old != before.0) {
-                    return;
-                }
                 let uncovered = depth == pureviewer::discovery::Depth::Shallow
                     && !installed
                     && (force || !previous.covers(std::slice::from_ref(&root)));
-                let Some(scan) = reconcile(
+                let scan = reconcile(
                     &root,
                     &cancelled,
                     input,
                     slot,
                     &cached,
-                    (before, depth),
+                    (before, depth, pass.as_mut()),
                     force,
-                ) else {
+                );
+                let coverage = pass
+                    .map_or(Coverage::Snapshot("Notifications unavailable"), |pass| {
+                        pass.finish(scan.as_ref().map(|scan| scan.incomplete.is_empty()))
+                    });
+                let Some(scan) = scan else {
                     return;
                 };
                 let partial = !scan.incomplete.is_empty();
@@ -323,7 +342,11 @@ impl Run {
                     }
                     slot.repaint.request();
                 }
-                let _ = output.send(Output::Done { uncovered, partial });
+                let _ = output.send(Output::Done {
+                    uncovered,
+                    partial,
+                    coverage,
+                });
             });
         }
         self.jobs.retain_mut(|job| {
@@ -338,14 +361,18 @@ impl Run {
                     ctx.request_repaint();
                     true
                 }
-                Ok(Output::Done { uncovered, partial }) => {
+                Ok(Output::Done {
+                    uncovered,
+                    partial,
+                    coverage,
+                }) => {
                     recovery.status.scanned(
                         &self.registration.roots,
                         &job.root,
                         if partial {
                             Coverage::Snapshot("Some items could not be checked")
                         } else {
-                            Coverage::Snapshot("Notifications unavailable")
+                            coverage
                         },
                     );
                     *failed |= partial;
@@ -458,7 +485,11 @@ fn reconcile(
     input: mpsc::Receiver<Vec<KnownImage>>,
     slot: &Slot,
     cached: &Cached,
-    (before, depth): ((u64, u64), pureviewer::discovery::Depth),
+    (before, depth, mut pass): (
+        (u64, u64),
+        pureviewer::discovery::Depth,
+        Option<&mut crate::watch::recursive::Pass>,
+    ),
     force: bool,
 ) -> Option<Scan> {
     let mut previous = HashMap::new();
@@ -490,7 +521,7 @@ fn reconcile(
         }
     }
     let mut upserts = Vec::new();
-    let incomplete = pureviewer::discovery::revisit_directory_images(
+    let incomplete = pureviewer::discovery::visit_listings(
         root,
         depth,
         cancelled,
@@ -506,6 +537,12 @@ fn reconcile(
                 upserts.push(path);
             }
         },
+        |path, id| {
+            if let Some(pass) = &mut pass {
+                pass.before(path, id);
+            }
+        },
+        true,
     )
     .ok()?;
     if directory_identity(root)? != before || cancelled.load(Ordering::Relaxed) {

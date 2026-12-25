@@ -1,3 +1,4 @@
+pub mod recursive;
 use crate::window::Repaint;
 use notify::{
     Event, EventKind, RecursiveMode, Watcher,
@@ -237,7 +238,7 @@ impl Pending {
 }
 
 #[derive(Clone, Default)]
-pub struct WatchWorkers(Arc<AtomicUsize>);
+pub struct WatchWorkers(Arc<AtomicUsize>, pub recursive::Budget);
 
 struct Slot(Arc<AtomicUsize>);
 
@@ -280,6 +281,7 @@ impl Rescan {
 
 #[derive(Clone, Default)]
 pub struct Registration {
+    pub recursive: Option<recursive::Client>,
     invalid: Arc<AtomicBool>,
     identities: Arc<HashMap<PathBuf, (u64, u64)>>,
     #[cfg(test)]
@@ -308,6 +310,7 @@ impl Registration {
 }
 
 pub struct Watch {
+    pub trees: Option<recursive::Updates>,
     registration: Registration,
     rescan: Arc<Rescan>,
     // Disconnecting this channel releases the native watcher independently
@@ -329,6 +332,7 @@ impl Watch {
         (
             Self {
                 registration: Registration::default(),
+                trees: None,
                 rescan: Arc::default(),
                 _registration: registration,
                 arrivals,
@@ -362,12 +366,28 @@ impl Watch {
         self.rescan.0.swap(false, Ordering::Acquire)
     }
 
-    pub fn try_recv(&mut self) -> Option<Change> {
-        self.arrivals.try_recv().ok()
+    pub fn try_recv(&mut self) -> Option<(Change, Option<Arc<recursive::Scope>>)> {
+        if let Some(trees) = &self.trees {
+            return trees
+                .arrivals
+                .try_recv()
+                .ok()
+                .map(|(change, scope)| (change, Some(scope)));
+        }
+        self.arrivals.try_recv().ok().map(|change| (change, None))
     }
 }
 
 impl WatchWorkers {
+    fn slot(&self) -> Option<Arc<Slot>> {
+        self.0
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                (count < 2).then_some(count + 1)
+            })
+            .ok()?;
+        Some(Arc::new(Slot(self.0.clone())))
+    }
+
     // Register on the discovery thread before the first read_dir.
     pub fn start(
         &self,
@@ -431,12 +451,7 @@ impl WatchWorkers {
     ) -> Option<Watch> {
         // Count both halves until teardown AND any outstanding probe finish.
         // Leave discovery available even when both slots are stalled.
-        self.0
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
-                (count < 2).then_some(count + 1)
-            })
-            .ok()?;
-        let slot = Arc::new(Slot(self.0.clone()));
+        let slot = self.slot()?;
         let mut aliases: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
         let mut identities = HashMap::new();
         for root in roots {
@@ -534,6 +549,7 @@ impl WatchWorkers {
         // Reserve a second probe only for multi-folder selections. A blocked
         // read holds its slot until every worker and the registration finish.
         let delivery = Arc::new(Delivery {
+            recursive: None,
             rescan: watch.rescan.clone(),
             pending,
             ready,
@@ -581,6 +597,7 @@ fn obsolete_spelling(path: &Path, file: &std::fs::Metadata) -> bool {
 }
 
 struct Delivery<M> {
+    recursive: Option<Arc<recursive::Inbox>>,
     rescan: Arc<Rescan>,
     pending: Arc<Mutex<Pending>>,
     ready: Arc<Condvar>,
@@ -654,6 +671,10 @@ impl<M: Fn(&Path) -> std::io::Result<std::fs::Metadata>> Delivery<M> {
     }
 
     fn deliver(&self, path: PathBuf, check: Check) {
+        if let Some(inbox) = &self.recursive {
+            inbox.deliver(path, check, &self.cancelled);
+            return;
+        }
         let Self {
             pending,
             metadata,

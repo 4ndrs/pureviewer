@@ -97,12 +97,35 @@ impl FolderStatus {
 }
 
 struct Arrivals {
+    dirty: std::collections::HashSet<PathBuf>,
+    manual: bool,
     hard_refresh: bool,
     recovery: refresh::Recovery,
     watch: Watch,
     roots: Roots,
-    waiting: std::collections::VecDeque<Change>,
+    waiting: std::collections::VecDeque<(Change, Option<Arc<crate::watch::recursive::Scope>>)>,
     empty: Option<Sort>,
+}
+
+impl Arrivals {
+    fn take_rescan(&mut self) -> bool {
+        let lost = self.watch.take_rescan();
+        if let Some(trees) = &self.watch.trees {
+            if lost {
+                for root in self.roots.paths() {
+                    if self.roots.at(&root).first().is_some_and(|input| {
+                        matches!(self.recovery.status.inputs[input], Coverage::Watching(_))
+                    }) {
+                        self.dirty.insert(root);
+                    }
+                }
+            }
+            self.dirty.extend(trees.take_dirty());
+            !self.dirty.is_empty()
+        } else {
+            lost
+        }
+    }
 }
 
 #[derive(Default)]
@@ -126,6 +149,11 @@ pub struct Opening {
 
 impl Opening {
     #[cfg(test)]
+    pub fn set_watch_budget(&mut self, limit: usize) {
+        self.watch_workers.1 = crate::watch::recursive::Budget::new(limit);
+    }
+
+    #[cfg(test)]
     pub fn pause_after_folder(&mut self) -> mpsc::Sender<()> {
         let (resume, wait) = mpsc::channel();
         self.resume_after_folder = Some(wait);
@@ -139,6 +167,7 @@ impl Opening {
     pub fn request_refresh(&mut self, ctx: &egui::Context) {
         if let Some(arrivals) = &mut self.arrivals {
             arrivals.recovery.attempts = 0;
+            arrivals.manual = true;
             self.refresh_requested.get_or_insert_with(Instant::now);
             ctx.request_repaint();
         }
@@ -192,7 +221,7 @@ impl Opening {
         let Some(arrivals) = &mut self.arrivals else {
             return;
         };
-        if arrivals.watch.take_rescan() {
+        if arrivals.take_rescan() {
             self.refresh_requested.get_or_insert_with(Instant::now);
         }
         let starting = self.refresh_requested.is_some()
@@ -270,40 +299,47 @@ impl Opening {
             };
             let mut watching = None;
             let mut watch_repaint = Some(watch_repaint);
-            let mut opened = paths.discover(
+            let mut opened = paths.discover_watched(
                 &worker_cancelled,
                 store.as_ref(),
                 Some(&mut |batch| send(Message::Batch(batch))),
-                |progress| match progress {
-                    DiscoveryProgress::Folder => {
-                        send(Message::Folder);
-                        #[cfg(test)]
-                        if let Some(wait) = resume_after_folder.take() {
-                            // Dropping the sender also releases discovery on test panic.
-                            let _ = wait.recv();
+                |progress| {
+                    match progress {
+                        DiscoveryProgress::Folder => {
+                            send(Message::Folder);
+                            #[cfg(test)]
+                            if let Some(wait) = resume_after_folder.take() {
+                                // Dropping the sender also releases discovery on test panic.
+                                let _ = wait.recv();
+                            }
+                        }
+                        DiscoveryProgress::Watch(roots) => {
+                            let paths = roots.paths();
+                            let watch = if roots.depth == pureviewer::discovery::Depth::Shallow {
+                                watch_workers
+                                    .start(
+                                        &paths,
+                                        &roots.devices,
+                                        watch_repaint.take().unwrap(),
+                                        &worker_cancelled,
+                                    )
+                                    .unwrap_or_else(Watch::inactive)
+                            } else {
+                                watch_workers
+                                    .recursive(roots.clone(), watch_repaint.take().unwrap())
+                                    .unwrap_or_else(Watch::inactive)
+                            };
+                            watching = Some(roots.clone());
+                            let client = watch.registration().recursive;
+                            send(Message::Watch(watch, roots));
+                            return client;
+                        }
+                        DiscoveryProgress::EmptyFolder(sort) => send(Message::EmptyFolder(sort)),
+                        DiscoveryProgress::BufferedImage => {
+                            buffered_images.fetch_add(1, Ordering::Relaxed);
                         }
                     }
-                    DiscoveryProgress::Watch(roots) => {
-                        let paths = roots.paths();
-                        let watch = if roots.depth == pureviewer::discovery::Depth::Shallow {
-                            watch_workers
-                                .start(
-                                    &paths,
-                                    &roots.devices,
-                                    watch_repaint.take().unwrap(),
-                                    &worker_cancelled,
-                                )
-                                .unwrap_or_else(Watch::inactive)
-                        } else {
-                            Watch::inactive()
-                        };
-                        watching = Some(roots.clone());
-                        send(Message::Watch(watch, roots));
-                    }
-                    DiscoveryProgress::EmptyFolder(sort) => send(Message::EmptyFolder(sort)),
-                    DiscoveryProgress::BufferedImage => {
-                        buffered_images.fetch_add(1, Ordering::Relaxed);
-                    }
+                    None
                 },
             );
             if let Some(roots) = watching
@@ -345,6 +381,8 @@ impl Opening {
                                 current.enable_roots(roots.clone());
                             }
                             self.arrivals = Some(Arrivals {
+                                dirty: Default::default(),
+                                manual: false,
                                 hard_refresh: false,
                                 recovery: refresh::Recovery {
                                     status: FolderStatus::new(&roots),
@@ -412,6 +450,16 @@ impl Opening {
             ctx.request_repaint();
             true
         });
+        if let Some(arrivals) = &mut self.arrivals
+            && let Some(trees) = &arrivals.watch.trees
+        {
+            for (root, status) in trees.status.try_iter() {
+                arrivals
+                    .recovery
+                    .status
+                    .scanned(&arrivals.roots, &root, status);
+            }
+        }
         if update.folder {
             self.folder_since = Some(ctx.input(|i| i.time));
         }
@@ -434,6 +482,8 @@ impl Opening {
     ) -> mpsc::SyncSender<Change> {
         let (watch, send) = Watch::synthetic();
         self.arrivals = Some(Arrivals {
+            dirty: Default::default(),
+            manual: false,
             hard_refresh: false,
             recovery: refresh::Recovery {
                 status: FolderStatus::new(&roots),
@@ -462,11 +512,11 @@ impl Opening {
         // Drain events that predate a request before collecting its baseline.
         // Only later notifications can supersede a scan result.
         while arrivals.waiting.len() < CHANGE_LIMIT {
-            let Some(change) = arrivals.watch.try_recv() else {
+            let Some((change, scope)) = arrivals.watch.try_recv() else {
                 // Register before listing, drain the previous receiver before
                 // switching, then drain events accumulated by the new watch.
                 if let Some(replacement) = arrivals.recovery.replacement.take() {
-                    if arrivals.watch.take_rescan() {
+                    if arrivals.take_rescan() {
                         self.refresh_requested.get_or_insert_with(Instant::now);
                     }
                     arrivals.watch = replacement;
@@ -483,13 +533,21 @@ impl Opening {
                 self.refresh = None;
                 self.refresh_requested.get_or_insert_with(Instant::now);
             }
-            arrivals.waiting.push_back(change);
+            arrivals.waiting.push_back((change, scope));
         }
         if self.started_at.is_none()
             && self.refresh.is_none()
             && arrivals.waiting.is_empty()
             && let Some(started) = self.refresh_requested.take()
         {
+            if arrivals.roots.depth != pureviewer::discovery::Depth::Shallow
+                && arrivals.watch.trees.is_none()
+                && let Some(watch) = self
+                    .watch_workers
+                    .recursive(arrivals.roots.clone(), crate::window::Repaint::current(ctx))
+            {
+                arrivals.watch = watch;
+            }
             self.refresh = Some(refresh::Run::new(
                 started,
                 arrivals,
@@ -497,6 +555,8 @@ impl Opening {
                 std::mem::take(&mut self.cached),
             ));
             arrivals.hard_refresh = false;
+            arrivals.manual = false;
+            arrivals.dirty.clear();
             self.refresh_failed = false;
         }
         if let Some(run) = &mut self.refresh
@@ -511,7 +571,7 @@ impl Opening {
             self.refresh = None;
             ctx.request_repaint();
         }
-        if arrivals.watch.take_rescan() {
+        if arrivals.take_rescan() {
             // A signal after prepare_refresh needs a new cache snapshot.
             self.refresh_requested.get_or_insert_with(Instant::now);
             ctx.request_repaint();
@@ -525,6 +585,7 @@ impl Opening {
             let mut held = arrivals
                 .waiting
                 .iter()
+                .map(|(change, _)| change)
                 .chain(self.refresh.iter().flat_map(refresh::Run::changes))
                 .peekable();
             if held.peek().is_some()
@@ -575,10 +636,18 @@ impl Opening {
             ctx.request_repaint();
         }
         for _ in 0..CHANGE_LIMIT {
+            if arrivals
+                .waiting
+                .front()
+                .is_some_and(|(_, scope)| scope.as_ref().is_some_and(|s| !s.active()))
+            {
+                arrivals.waiting.pop_front();
+                continue;
+            }
             let Some((path, root)) = arrivals
                 .waiting
                 .pop_front()
-                .map(|change| (change, None))
+                .map(|(change, scope)| (change, scope.map(|s| s.root.clone())))
                 .or_else(|| self.refresh.as_mut().and_then(refresh::Run::next))
             else {
                 return appended;
@@ -588,7 +657,7 @@ impl Opening {
             let path = match path {
                 Change::Rename { from, to } if matches!(session, Ok(Some(s)) if !s.can_pair(&from, &to)) =>
                 {
-                    arrivals.waiting.push_front(Change::Upsert(to));
+                    arrivals.waiting.push_front((Change::Upsert(to), None));
                     Change::Remove(from)
                 }
                 other => other,
@@ -694,6 +763,129 @@ impl Opening {
 mod tests {
     use super::*;
     use std::time::Duration;
+    #[test]
+    fn growth_past_the_budget_keeps_incoming_images_and_refresh_can_restore_coverage() {
+        use pureviewer::discovery::Depth;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        opening.set_watch_budget(1);
+        let mut session = Ok(None);
+        opening.submit(OpenPaths::new(root.into(), vec![], Depth::Limited(2)), &ctx);
+        finish_discovery(&ctx, &mut opening, &mut session);
+        assert!(opening.folder_status().is_none());
+        let client = opening
+            .arrivals
+            .as_ref()
+            .unwrap()
+            .watch
+            .registration()
+            .recursive
+            .unwrap();
+        let added = root.join("incoming");
+        let photo = added.join("photo.png");
+        std::fs::create_dir_all(added.join("too-deep")).unwrap();
+        std::fs::write(&photo, []).unwrap();
+        std::fs::write(added.join("too-deep/skip.png"), []).unwrap();
+        client.inject(
+            notify::Event::new(notify::EventKind::Other).set_flag(notify::event::Flag::Rescan),
+        );
+        opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+        assert!(opening.refreshing());
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert_eq!(opening.folder_status().unwrap().affected, 1);
+        let current = session.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!(current.len(), 1);
+        assert_eq!(current.current(), photo);
+        std::fs::remove_dir_all(added).unwrap();
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert!(session.is_err());
+        assert!(opening.folder_status().is_none());
+    }
+
+    #[test]
+    fn nested_writes_route_to_live_occurrences_without_refreshing_the_snapshot() {
+        use pureviewer::discovery::Depth;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let album = root.join("album");
+        std::fs::create_dir(&album).unwrap();
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        opening.set_watch_budget(1);
+        let mut session = Ok(None);
+        opening.submit(
+            OpenPaths::new(
+                root.into(),
+                vec![album.clone(), album.clone()],
+                Depth::Recursive,
+            ),
+            &ctx,
+        );
+        finish_discovery(&ctx, &mut opening, &mut session);
+        let image = album.join("photo.png");
+        std::fs::copy("tests/images/red.png", &image).unwrap();
+        let close = notify::EventKind::Access(notify::event::AccessKind::Close(
+            notify::event::AccessMode::Write,
+        ));
+        let client = opening
+            .arrivals
+            .as_ref()
+            .unwrap()
+            .watch
+            .registration()
+            .recursive
+            .unwrap();
+        client.inject(notify::Event::new(close).add_path(image.canonicalize().unwrap()));
+        let deadline = Instant::now() + Duration::from_secs(3);
+        loop {
+            opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+            assert!(!opening.refreshing());
+            if let Ok(Some(current)) = &session {
+                assert_eq!(current.len(), 2);
+                assert_eq!(current.image(0), image);
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn recursive_budget_falls_back_per_input_without_truncating_discovery() {
+        use pureviewer::discovery::Depth;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let album = root.join("album");
+        std::fs::create_dir_all(album.join("empty")).unwrap();
+        std::fs::write(album.join("photo.png"), []).unwrap();
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        opening.set_watch_budget(2);
+        let mut session = Ok(None);
+        opening.submit(
+            OpenPaths::new(root.into(), vec![album.clone(), album], Depth::Recursive),
+            &ctx,
+        );
+        finish_discovery(&ctx, &mut opening, &mut session);
+        assert_eq!(session.unwrap().unwrap().len(), 3);
+        let status = opening.folder_status().unwrap();
+        assert_eq!(status.affected, 1);
+        assert!(matches!(
+            status.inputs[&0],
+            Coverage::Snapshot("Folder limit reached")
+        ));
+        assert!(matches!(
+            status.inputs[&1],
+            Coverage::Watching(Depth::Recursive)
+        ));
+        assert!(matches!(
+            status.inputs[&2],
+            Coverage::Watching(Depth::Recursive)
+        ));
+    }
 
     fn finish_discovery(
         ctx: &egui::Context,
