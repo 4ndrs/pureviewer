@@ -242,9 +242,12 @@ size and pin setting. Closing a tab selects the next tab, or the previous
 one at the end. Closing the final tab closes the window. Tabs last only
 until you close them or the window.
 
-Only the active tab watches folders. On return, the saved gallery appears
-while PureViewer checks for missed changes at the original depth.
-[Refresh and Snapshot](#open-files-and-directories) work as usual.
+PureViewer tries to keep every folder tab watched. On return it checks
+the names that changed while you were away. Quiet, fully watched folders
+skip a scan. If notifications were lost or a folder shows **Snapshot**,
+PureViewer checks for missed changes at the original depth. Press **F5**
+to [retry coverage](#open-files-and-directories) or pick up a network
+change that produced no notification.
 Thumbnails and images can take time to load again. Animations stop when
 you leave and start over on return. A pipeline keeps delivering paths
 while you browse other tabs.
