@@ -428,6 +428,7 @@ applied before sizing and fitting.
 | `1` | Center at actual size, one physical display pixel per image pixel |
 | `r` or Shift+R | Rotate 90° clockwise or counterclockwise, respectively |
 | `f` | Toggle fullscreen |
+| Shift+T | [Keep a reference visible](#keep-a-reference-visible) where supported |
 | F5 | Refresh shallow folders from the gallery or image view |
 | Ctrl+F5 (Linux), Command+Shift+R (macOS) | Hard Refresh in either view |
 | Escape | Dismiss the topmost submenu, menu, editor or dialog, leave fullscreen, or return to the gallery, in that order |
@@ -567,3 +568,24 @@ background_color = "#000000"
 Valid background names are `black`, `white`, `checkerboard`, `transparent`,
 and `custom`. Use a `#RRGGBB` value for `background_color`. The last custom
 color stays available when switching modes.
+
+## Keep a reference visible
+
+Right-click the image or gallery, open **Options** and select the checkbox
+for this window. You can also press **Shift+T** while the window has focus.
+Use either control again to turn it off, even after changing folders or
+opening a broken image. PureViewer does not save this choice.
+
+- **Always on Top** on macOS keeps a window above ordinary windows on its
+  Space. Each new window starts with this off. Entering fullscreen clears
+  the choice. You can turn it back on after leaving fullscreen.
+- **Pin Across Workspaces** on Hyprland 0.57.2 keeps a floating window
+  visible across workspaces on its monitor. Float the window yourself
+  first. Stay on the intended workspace until the change completes as
+  pinning and unpinning can move the window to the active workspace.
+  Reopen the menu to check the result. Unpin before tiling again.
+  Hyprland controls what happens to a pin during fullscreen.
+- Other Wayland compositors have no such menu action. Use your compositor's
+  own window controls where available.
+
+See [platform limits](technical-notes.md#window-ordering-and-pinning).

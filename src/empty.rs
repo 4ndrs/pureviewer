@@ -30,6 +30,10 @@ pub struct Picker {
 }
 
 impl Picker {
+    pub fn is_open(&self) -> bool {
+        self.pending.is_some()
+    }
+
     pub fn show<F>(
         &mut self,
         ui: &mut egui::Ui,

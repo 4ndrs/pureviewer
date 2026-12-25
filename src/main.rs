@@ -332,6 +332,8 @@ impl ViewerConfig {
             #[cfg(target_os = "linux")]
             tiling: Default::default(),
             gallery: gallery::Gallery::new(self.store.clone(), self.budget.clone()),
+            #[cfg(target_os = "macos")]
+            always_on_top: Default::default(),
             menu: Default::default(),
             copy: clipboard::CopyImage::new(self.budget.clone()),
             session: Ok(None),
@@ -371,6 +373,8 @@ struct Viewer {
     drops: Option<wayland::Listener>,
     #[cfg(target_os = "linux")]
     tiling: hyprland::Tiling,
+    #[cfg(target_os = "macos")]
+    always_on_top: window::Pin,
     menu: menu::Menu,
     session: Result<Option<session::Session>, loading::LoadError>,
     opening: opening::Opening,
@@ -446,6 +450,11 @@ impl Viewer {
         live_resize: Option<bool>,
     ) {
         let ctx = ui.ctx();
+        let fullscreen = ctx.input(|i| i.viewport().fullscreen.unwrap_or(false));
+        #[cfg(target_os = "macos")]
+        if fullscreen {
+            self.always_on_top.set(ctx, false);
+        }
         let tiled = layout == Layout::Tiled;
         // Hyprland sets the XDG maximized flag to hide client decorations.
         // Only a confirmed floating window can disregard that flag.
@@ -538,9 +547,15 @@ impl Viewer {
             };
             self.copy.target(session, index, self.gallery.visible);
         }
+        #[cfg(target_os = "macos")]
+        let pin = (!fullscreen).then_some(self.always_on_top);
+        #[cfg(target_os = "linux")]
+        let pin = self.tiling.pin().filter(|_| !fullscreen);
+        self.menu.set_pin(ctx, pin);
+        let mut change_pin = false;
         let mut chosen_sort = None;
         let can_refresh = self.opening.can_refresh();
-        if empty || (self.session.is_err() && can_refresh) {
+        if empty || (self.session.is_err() && (can_refresh || pin.is_some() || menu_was_open)) {
             match self.menu.show_with_history(
                 ctx,
                 self.show_file_info,
@@ -549,6 +564,7 @@ impl Viewer {
                 menu::Mode::Empty,
                 self.background.settings(),
             ) {
+                Some(menu::Action::TogglePin) => change_pin = true,
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
                 Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
@@ -588,9 +604,9 @@ impl Viewer {
                 Some(menu::Action::Fit) => session.view.fit_to_window(),
                 Some(menu::Action::Actual) => session.view.actual_size(),
                 Some(menu::Action::Fullscreen) => {
-                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(
-                        !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)),
-                    ))
+                    #[cfg(target_os = "macos")]
+                    self.always_on_top.set(ctx, false);
+                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen))
                 }
                 Some(menu::Action::About) => self.menu.open_about(ctx),
                 Some(menu::Action::Close) => self.recent.close_window(ctx),
@@ -601,6 +617,7 @@ impl Viewer {
                     #[cfg(target_os = "linux")]
                     self.drops.as_ref(),
                 ),
+                Some(menu::Action::TogglePin) => change_pin = true,
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 None => session.handle_turns(ctx),
             }
@@ -624,6 +641,7 @@ impl Viewer {
                 ),
                 Some(menu::Action::Sort(sort)) => chosen_sort = Some(sort),
                 Some(menu::Action::Reshuffle) => session.request_sort(Sort::Shuffle),
+                Some(menu::Action::TogglePin) => change_pin = true,
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 _ => {}
             }
@@ -633,7 +651,22 @@ impl Viewer {
             self.session.as_mut().ok().and_then(Option::as_mut),
             menu_was_open || self.menu.is_open(),
         );
-        if !menu_was_open && !self.menu.is_open() {
+        let shortcuts = !menu_was_open && !self.menu.is_open();
+        if let Some(pin) = pin
+            && (change_pin || (shortcuts && !self.picker.is_open() && menu::pin_shortcut(ctx)))
+        {
+            #[cfg(target_os = "linux")]
+            {
+                self.tiling.toggle_pin(pin);
+                // Skip egui's optimistic checkbox before IPC confirmation.
+                if change_pin {
+                    ctx.request_discard("awaiting Hyprland pin confirmation");
+                }
+            }
+            #[cfg(target_os = "macos")]
+            self.always_on_top.set(ctx, !pin.checked);
+        }
+        if shortcuts {
             if can_refresh && menu::hard_refresh(ctx) {
                 self.gallery.cancel_pending(ctx);
                 if self.loader.cancel_pending(ctx) {
@@ -655,7 +688,6 @@ impl Viewer {
             session.choose_sort(sort, &mut self.directory_sort);
         }
         if let Some(command) = ctx.input(|input| {
-            let fullscreen = input.viewport().fullscreen.unwrap_or(false);
             input
                 .events
                 .iter()
@@ -664,6 +696,10 @@ impl Viewer {
             if command == ViewportCommand::Close {
                 self.recent.close_window(ctx);
             } else {
+                #[cfg(target_os = "macos")]
+                if command == ViewportCommand::Fullscreen(true) {
+                    self.always_on_top.set(ctx, false);
+                }
                 ctx.send_viewport_cmd(command);
             }
         }

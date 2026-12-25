@@ -15,6 +15,7 @@ enum Entry {
     Open(Submenu),
 }
 use crate::rotation::Turn;
+use crate::window::Pin;
 use eframe::egui::{self, Context, Key};
 
 #[derive(Clone, Copy)]
@@ -27,6 +28,8 @@ pub enum Mode {
 
 #[derive(Default)]
 pub struct Menu {
+    pin: Option<Pin>,
+    pin_row: bool,
     position: Option<egui::Pos2>,
     selected: usize,
     submenu: Option<Submenu>,
@@ -44,6 +47,7 @@ pub enum Action {
     Fit,
     Actual,
     Fullscreen,
+    TogglePin,
     SetBackground(Background),
     CustomColor,
     ToggleFileInfo,
@@ -111,6 +115,29 @@ pub fn shortcut(ctx: &Context, shortcut: Key) -> bool {
     modified_shortcut(ctx, shortcut, egui::Modifiers::NONE)
 }
 
+pub fn pin_shortcut(ctx: &Context) -> bool {
+    shortcuts_allowed(ctx)
+        && ctx.input(|i| {
+            if !i.focused
+                || i.viewport().focused == Some(false)
+                || i.events.contains(&egui::Event::WindowFocused(false))
+            {
+                return false;
+            }
+            // Multiple taps can arrive together after a delayed frame.
+            let presses = i
+                .events
+                .iter()
+                .filter(|e| {
+                    matches!(e, egui::Event::Key {
+                        key: Key::T, pressed: true, repeat: false, modifiers, ..
+                    } if *modifiers == egui::Modifiers::SHIFT)
+                })
+                .count();
+            !presses.is_multiple_of(2)
+        })
+}
+
 pub fn hard_refresh(ctx: &Context) -> bool {
     #[cfg(target_os = "macos")]
     let chord = (Key::R, egui::Modifiers::MAC_CMD | egui::Modifiers::SHIFT);
@@ -119,10 +146,14 @@ pub fn hard_refresh(ctx: &Context) -> bool {
     modified_shortcut(ctx, chord.0, chord.1)
 }
 
-fn modified_shortcut(ctx: &Context, shortcut: Key, required: egui::Modifiers) -> bool {
+fn shortcuts_allowed(ctx: &Context) -> bool {
     !ctx.egui_wants_keyboard_input()
         && !egui::Popup::is_any_open(ctx)
         && ctx.memory(|m| m.top_modal_layer().is_none())
+}
+
+fn modified_shortcut(ctx: &Context, shortcut: Key, required: egui::Modifiers) -> bool {
+    shortcuts_allowed(ctx)
         && ctx.input(|i| {
             i.events.iter().any(|e| {
                 matches!(e, egui::Event::Key {
@@ -147,6 +178,27 @@ pub fn secondary_press(ctx: &Context) -> Option<egui::Pos2> {
 }
 
 impl Menu {
+    pub fn set_pin(&mut self, ctx: &Context, pin: Option<Pin>) {
+        // A press on an old checkbox must not activate its replacement.
+        // Leave the row disabled until the gesture is over.
+        if self.position.is_some() && self.pin != pin {
+            let (held, activate) = ctx.input(|i| {
+                (
+                    i.pointer.primary_down(),
+                    i.pointer.primary_released() || i.key_pressed(Key::Enter),
+                )
+            });
+            if held || activate {
+                self.pin = None;
+                if !held {
+                    ctx.request_repaint();
+                }
+                return;
+            }
+        }
+        self.pin = pin;
+    }
+
     pub fn is_open(&self) -> bool {
         self.position.is_some() || self.about.is_some()
     }
@@ -244,7 +296,14 @@ impl Menu {
             Mode::Empty => &items[9..],
         };
 
-        let options = [
+        let pin_only =
+            matches!(mode, Mode::Collection(..)) || matches!(mode, Mode::Empty) && can_refresh;
+        if self.position.is_none() || secondary_press(ctx).is_some() {
+            // Reserve the same rows throughout an open menu, including
+            // while the compositor rechecks the viewer's eligibility.
+            self.pin_row = self.pin.is_some();
+        }
+        let mut options = [
             (
                 Action::ToggleFileInfo,
                 "Show File Info",
@@ -256,8 +315,30 @@ impl Menu {
                 Some(history_enabled),
             ),
             (Action::ClearHistory, "Clear Recent Images", None),
+            (
+                Action::TogglePin,
+                if cfg!(target_os = "macos") {
+                    "Always on Top"
+                } else {
+                    "Pin Across Workspaces"
+                },
+                self.pin.map(|pin| pin.checked),
+            ),
         ];
-        let options = if empty { &options[1..] } else { &options[..] };
+        let regular_count = options.len() - 1;
+        if self.pin_row && !pin_only {
+            // Place Pin before the history pair, after File Info when present.
+            options[1..].rotate_right(1);
+        }
+        let first = if pin_only {
+            regular_count
+        } else {
+            usize::from(empty)
+        };
+        let options = &options[first..regular_count + usize::from(self.pin_row)];
+        if options.is_empty() && self.submenu == Some(Submenu::Options) {
+            self.submenu = None;
+        }
         let backgrounds = [
             (
                 Action::SetBackground(Background::Black),
@@ -333,6 +414,9 @@ impl Menu {
             }
             _ => {}
         }
+        if pin_only && self.pin_row {
+            items.push((Entry::Open(Submenu::Options), "Options", "▶", true));
+        }
         self.selected = self.selected.min(items.len() - 1);
 
         let mut action = None;
@@ -394,7 +478,8 @@ impl Menu {
         });
         let size = (ctx.content_rect().size() - egui::Vec2::splat(16.)).max(egui::Vec2::splat(1.));
         let mut anchor = None;
-        let area = egui::Area::new(egui::Id::unique("viewer menu"))
+        let viewport = ctx.viewport_id();
+        let area = egui::Area::new(egui::Id::unique(("viewer menu", viewport)))
             .order(egui::Order::Foreground)
             .fixed_pos(pos)
             .show(ctx, |ui| {
@@ -459,13 +544,18 @@ impl Menu {
             let right = ctx.content_rect().right() - parent.right();
             let left = parent.left() - ctx.content_rect().left();
             // Wrap on the roomier side before allowing overlap in tiny windows.
-            let width = size.x.min((right.max(left) - 16.).clamp(130., 172.));
+            let max_width = if kind == Submenu::Options && self.pin_row {
+                225.
+            } else {
+                172.
+            };
+            let width = size.x.min((right.max(left) - 16.).clamp(130., max_width));
             let popup_left = if right >= width + 16. || right >= left {
                 parent.right()
             } else {
                 parent.left() - width - 16.
             };
-            let submenu = egui::Area::new(egui::Id::unique(("viewer submenu", kind)))
+            let submenu = egui::Area::new(egui::Id::unique(("viewer submenu", viewport, kind)))
                 .order(egui::Order::Foreground)
                 .fixed_pos(egui::pos2(popup_left, anchor.top()))
                 .show(ctx, |ui| {
@@ -509,7 +599,7 @@ impl Menu {
                         && submenu_rect.is_none_or(|rect| !rect.contains(p))
                 })
         });
-        if dismiss {
+        if dismiss || (action == Some(Action::TogglePin) && self.pin.is_none()) {
             action = None;
         }
         if dismiss || action.is_some() {
@@ -521,6 +611,38 @@ impl Menu {
     }
 }
 
+fn checkbox(
+    ui: &mut egui::Ui,
+    label: &str,
+    state: Option<bool>,
+    selected: bool,
+    pin: bool,
+) -> egui::Response {
+    ui.scope(|ui| {
+        let mut checked = state.unwrap_or(false);
+        if state.is_none() {
+            ui.disable();
+        }
+        if selected {
+            ui.visuals_mut().widgets.inactive.bg_fill = ui.visuals().selection.bg_fill;
+        }
+        let mut atoms = egui::Atoms::new(label);
+        let compact = pin && ui.available_width() < 160.;
+        if !compact {
+            atoms.push_right(egui::Atom::grow());
+        }
+        if pin {
+            let hint = egui::RichText::new("Shift+T").weak();
+            atoms.push_right(if compact { hint.small() } else { hint });
+        }
+        ui.add_sized(
+            [ui.available_width(), 22.],
+            egui::Checkbox::new(&mut checked, atoms).indeterminate(state.is_none()),
+        )
+    })
+    .inner
+}
+
 fn choice_row(
     ui: &mut egui::Ui,
     kind: Submenu,
@@ -530,9 +652,12 @@ fn choice_row(
     selected: bool,
     custom: [u8; 3],
 ) -> egui::Response {
+    if kind == Submenu::Options && choice != Action::ClearHistory {
+        return checkbox(ui, label, check, selected, choice == Action::TogglePin);
+    }
     let row = [ui.available_width(), 22.];
     ui.scope(|ui| {
-        let Some(mut checked) = check else {
+        let Some(checked) = check else {
             let spacer = egui::Atom::custom(
                 egui::IdSalt::new("blank icon"),
                 egui::Vec2::splat(ui.spacing().icon_width),
@@ -549,9 +674,6 @@ fn choice_row(
             ui.visuals_mut().widgets.inactive.bg_fill = ui.visuals().selection.bg_fill;
         }
         let mut atoms = egui::Atoms::new((label, egui::Atom::grow()));
-        if kind == Submenu::Options {
-            return ui.add_sized(row, egui::Checkbox::new(&mut checked, atoms));
-        }
         if choice == Action::CustomColor {
             atoms.push_right(egui::Atom::custom(
                 egui::IdSalt::new("swatch"),

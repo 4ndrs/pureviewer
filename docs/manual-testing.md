@@ -898,3 +898,40 @@ animation frame appears in thumbnails and on opening the image.
    never replace a new image.
 5. Check responsive navigation during a slow mounted read and after a
    damaged frame produces an error. Check memory during repeated loops.
+
+## Keep a reference visible
+
+Record the build SHA, OS and compositor version for each run. Follow
+[the platform-specific controls](usage.md#keep-a-reference-visible).
+
+1. Overlap a viewer showing an image, another showing a gallery and a
+   text editor. Use a Finder window on macOS and separate launches on
+   Wayland. Check ordinary overlap first. On Hyprland check that tiled
+   windows lack the action, then float both. On other Wayland compositors
+   confirm neither menu offers either action.
+2. Open **Options** in the image menu. Check that the action appears
+   only there and shows **Shift+T**. Enable it, switch to the editor and
+   type. The chosen viewer should stay above the editor while the other can
+   be covered. Text should reach the editor. Reopen both menus and
+   check only the chosen viewer is checked. Repeat with the gallery.
+   In a narrow window check that the label and shortcut stay readable.
+   Hold Shift+T to toggle once, then release and press it again to undo.
+   Type a capital T into gallery search and check the pin stays unchanged.
+   Repeat with a menu or dialog open and confirm the shortcut has no effect.
+3. Click without moving, deliberately drag the window, zoom and pan the
+   image. Open and dismiss menus with the mouse and keyboard. Compare
+   with the option off. Switch images and gallery modes, then drop a
+   broken image and confirm the off switch still works.
+4. Switch desktops. On macOS check the original Space and Mission Control.
+   Enter fullscreen by menu, keyboard and native controls where available.
+   Check the level and checkmark stay off after exit, including rapid
+   changes or cancellation. Close the initial window before the Finder
+   window, then open a fresh viewer and check normal ordering.
+5. On Hyprland check visibility across workspaces, toggle the pin externally
+   and verify the menu follows. Check fullscreen and return against the
+   compositor's actual pin state. Switch focus during a request and verify
+   the other viewer never changes. With disposable windows, switch workspaces
+   during a request and record any workspace reassignment.
+6. Disable the option and confirm ordinary overlap returns. On Hyprland
+   check the viewer stays floating and stays on the workspace where you
+   unpinned it.

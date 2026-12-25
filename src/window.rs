@@ -12,6 +12,28 @@ pub enum Layout {
     MaximizedOrFullscreen,
 }
 
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub struct Pin {
+    pub checked: bool,
+    #[cfg(target_os = "linux")]
+    pub stable_id: u64,
+}
+
+#[cfg(target_os = "macos")]
+impl Pin {
+    pub fn set(&mut self, ctx: &Context, enabled: bool) {
+        use eframe::egui::WindowLevel;
+        if self.checked != enabled {
+            self.checked = enabled;
+            ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if enabled {
+                WindowLevel::AlwaysOnTop
+            } else {
+                WindowLevel::Normal
+            }));
+        }
+    }
+}
+
 pub struct GallerySize {
     pub preferred: Option<[u32; 2]>,
     writer: PreferenceWriter<[u32; 2]>,

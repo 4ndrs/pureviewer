@@ -122,6 +122,9 @@ impl eframe::App for Windows {
         // eframe exits when its root closes. Keep the hidden native host
         // while other viewers are open.
         if ready_to_close(ctx, self.root.as_ref()) {
+            if let Some(root) = &mut self.root {
+                root.always_on_top.set(ctx, false);
+            }
             self.root = None;
             if !self.children.is_empty() {
                 ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -162,6 +165,7 @@ impl eframe::App for Windows {
 
 #[cfg(test)]
 mod tests {
+    mod pin;
     use super::*;
     use crate::test_ui::TestContext;
     use crate::{
