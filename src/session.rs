@@ -1901,6 +1901,11 @@ mod sort_tests {
             assert_eq!(s.current_occurrence(), selected);
             settle(&mut s, Sort::Shuffle);
             let before = ids(&s);
+            let deadline = Instant::now() + Duration::from_secs(2);
+            while !s.accepts_arrivals() {
+                assert!(Instant::now() < deadline, "arrivals stalled after shuffle");
+                std::thread::yield_now();
+            }
             s.arrive_all(&second.join("extra.png"));
             assert_eq!(&ids(&s)[..4], &before);
             settle(&mut s, Sort::Original);
