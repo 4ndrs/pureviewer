@@ -39,6 +39,19 @@ impl Options {
     pub fn show(&mut self, ctx: &Context) -> Outcome {
         let size = (ctx.content_rect().size() - egui::Vec2::splat(18.)).max(egui::Vec2::splat(1.));
         let id = egui::Id::unique(("folder depth", self.custom.is_some()));
+        // Holding Enter while opening either step must not confirm the next.
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+                !matches!(
+                    event,
+                    egui::Event::Key {
+                        key: Key::Enter,
+                        repeat: true,
+                        ..
+                    }
+                )
+            })
+        });
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
         let modal = egui::Modal::new(id).show(ctx, |ui| {
             ui.set_width(size.x.min(204.));
@@ -62,19 +75,19 @@ impl Options {
         let presets = &PRESETS[usize::from(!self.include_direct)..];
         // Enter follows the highlighted row. Consume it before egui can also
         // activate a button that held focus during arrow-key navigation.
-        let (down, up, enter, tab) = ui.input_mut(|i| {
+        let (down, up, enter) = ui.input_mut(|i| {
             (
                 i.key_pressed(Key::ArrowDown),
                 i.key_pressed(Key::ArrowUp),
                 i.consume_key(egui::Modifiers::NONE, Key::Enter),
-                i.key_pressed(Key::Tab),
             )
         });
         if down || up {
             self.selected =
                 (self.selected + if down { 1 } else { presets.len() - 1 }) % presets.len();
         }
-        for (index, (label, depth)) in presets.iter().copied().enumerate() {
+        let mut clicked = None;
+        for (index, (label, _)) in presets.iter().copied().enumerate() {
             if self.include_direct && index == 1 {
                 ui.separator();
             }
@@ -90,21 +103,26 @@ impl Options {
                 if selected {
                     response.scroll_to_me(None);
                 }
-            } else if tab && response.has_focus() {
+            } else if response.has_focus() && !selected {
+                // Shift+Tab can move focus on the frame after the key press.
                 self.selected = index;
-            }
-            if response.clicked() || selected && enter {
-                if let Some(depth) = depth {
-                    return Outcome::Choose(depth);
-                }
-                self.custom = Some(Custom {
-                    limit: "4".into(),
-                    unlimited: false,
-                    focus: true,
-                });
+                response.scroll_to_me(None);
                 ui.ctx().request_repaint();
-                return Outcome::Open;
             }
+            if response.clicked() {
+                clicked = Some(index);
+            }
+        }
+        if let Some(index) = clicked.or(enter.then_some(self.selected)) {
+            if let Some(depth) = presets[index].1 {
+                return Outcome::Choose(depth);
+            }
+            self.custom = Some(Custom {
+                limit: "4".into(),
+                unlimited: false,
+                focus: true,
+            });
+            ui.ctx().request_repaint();
         }
         ui.weak("The chosen folder is level 1");
         Outcome::Open
@@ -132,7 +150,9 @@ impl Custom {
                     self.limit = (n - 1).to_string();
                 }
                 let enter = ui.input(|i| i.key_pressed(Key::Enter));
-                let number = ui.add(egui::TextEdit::singleline(&mut self.limit).desired_width(86.));
+                let number = ui
+                    .add(egui::TextEdit::singleline(&mut self.limit).desired_width(86.))
+                    .accessible_name("Maximum depth");
                 if !ui.is_sizing_pass() && std::mem::take(&mut self.focus) {
                     let mut state = egui::text_edit::TextEditState::default();
                     state

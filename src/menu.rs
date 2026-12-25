@@ -1283,9 +1283,7 @@ mod tests {
             Some(Action::FolderOptions)
         );
         menu.folder_options(&ctx, false);
-        ctx.test_pass(Default::default(), |ctx| {
-            menu.show(ctx, false);
-        });
+        frame(&ctx, &mut menu, release_enter());
         let output = ctx.test_pass(Default::default(), |ctx| {
             menu.show(ctx, false);
         });
@@ -1313,34 +1311,80 @@ mod tests {
         assert!(!menu.is_open());
     }
 
+    fn release_enter() -> Event {
+        let mut event = press(Key::Enter);
+        if let Event::Key { pressed, .. } = &mut event {
+            *pressed = false;
+        }
+        event
+    }
+
     #[test]
-    fn tabbing_to_a_preset_activates_the_focused_choice() {
+    fn holding_enter_does_not_confirm_a_new_folder_menu() {
         let ctx = Context::default();
         let mut menu = Menu::default();
         menu.folder_options(&ctx, false);
-        for key in [None, None, Some(Key::Tab), Some(Key::Tab), Some(Key::Enter)] {
+        ctx.test_pass(
+            RawInput {
+                events: vec![press(Key::Enter)],
+                ..Default::default()
+            },
+            |_| {},
+        );
+        assert_eq!(frame(&ctx, &mut menu, press(Key::Enter)), None);
+        assert!(menu.is_open());
+    }
+
+    #[test]
+    fn tabbing_to_a_preset_activates_the_focused_choice() {
+        assert_eq!(
+            tabbed_choice(false),
+            Some(Action::Pick(crate::empty::Action::Folder(
+                crate::Depth::Limited(2)
+            )))
+        );
+        assert_eq!(
+            tabbed_choice(true),
+            Some(Action::Pick(crate::empty::Action::Folder(
+                crate::Depth::Recursive
+            )))
+        );
+    }
+
+    fn tabbed_choice(reverse: bool) -> Option<Action> {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        menu.folder_options(&ctx, false);
+        let mut draw = |event: Option<Event>| {
             let mut action = None;
             ctx.test_pass(
                 RawInput {
-                    events: key.into_iter().map(press).collect(),
+                    events: event.into_iter().collect(),
                     ..Default::default()
                 },
                 |ctx| action = menu.show(ctx, false),
             );
-            if key == Some(Key::Enter) {
-                assert_eq!(
-                    action,
-                    Some(Action::Pick(crate::empty::Action::Folder(
-                        crate::Depth::Limited(2)
-                    )))
-                );
+            action
+        };
+        draw(None);
+        draw(None);
+        draw(Some(press(Key::Tab)));
+        draw(Some(press(Key::Tab)));
+        if reverse {
+            let mut back = press(Key::Tab);
+            if let Event::Key { modifiers, .. } = &mut back {
+                *modifiers = Modifiers::SHIFT;
             }
+            draw(Some(back));
+            draw(None);
         }
+        draw(Some(press(Key::Enter)))
     }
 
     #[test]
     fn custom_depth_can_be_changed_by_keyboard_before_choosing() {
         let ctx = Context::default();
+        ctx.enable_accesskit();
         let mut menu = Menu::default();
         menu.folder_options(&ctx, false);
         for key in [Key::ArrowUp, Key::Enter] {
@@ -1361,8 +1405,18 @@ mod tests {
             );
             (output, action)
         };
-        draw(vec![]);
+        draw(vec![release_enter()]);
         let output = draw(vec![]).0;
+        assert!(
+            output
+                .platform_output
+                .accesskit_update
+                .as_ref()
+                .unwrap()
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Maximum depth"))
+        );
         for label in [
             "Max depth",
             "The chosen folder is level 1",

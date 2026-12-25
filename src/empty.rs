@@ -168,7 +168,10 @@ fn prompt(
                 let button = egui::Button::new(egui::RichText::new(label).size(15. * scale));
                 let response = ui.put(rect, button);
                 if action.is_none() {
-                    response.clone().on_hover_text("Folder options");
+                    response
+                        .clone()
+                        .accessible_name("Folder options")
+                        .on_hover_text("Folder options");
                 }
                 if response.clicked() && !menu_active {
                     if action.is_none() {
@@ -226,6 +229,7 @@ mod tests {
     #[test]
     fn narrow_prompt_arrow_opens_presets_and_escape_returns_to_prompt() {
         let ctx = egui::Context::default();
+        ctx.enable_accesskit();
         let mut viewer = crate::ViewerConfig {
             store: None,
             budget: crate::memory::Budget::new(32 << 20),
@@ -251,6 +255,16 @@ mod tests {
             })
         };
         let frame = draw(vec![]);
+        assert!(
+            frame
+                .platform_output
+                .accesskit_update
+                .as_ref()
+                .unwrap()
+                .nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Folder options"))
+        );
         let arrow = label(&frame, "▼").expect("folder options");
         assert!(screen.contains_rect(arrow));
         assert!(arrow.left() > label(&frame, "Open Folder").unwrap().right());
