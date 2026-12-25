@@ -665,3 +665,17 @@ arriving during the final check cancels the request. Reopen the menu
 to check the current state before trying again.
 
 See [Keep a reference visible](usage.md#keep-a-reference-visible) for the controls.
+
+## Text rendering
+
+All windows share egui’s font selection. PureViewer tries the bundled
+fonts first, including the menu symbols. The first missing character
+starts a background lookup of [installed fonts](install.md#text-fonts).
+A box may appear briefly until the viewer redraws the text. Subsequent
+lookups use the same system font provider and egui caches the results.
+
+PureViewer requests a Japanese font before other system fonts so shared
+Han characters keep Japanese forms regardless of label order. The system
+may select a different face depending on its font configuration. Other
+faces can supply characters missing from the Japanese font. If no suitable
+glyph is available, a box remains in its place.

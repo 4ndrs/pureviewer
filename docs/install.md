@@ -175,14 +175,13 @@ Run `python3 scripts/check-release.py` from the checkout with Python 3.11+
 for local fixture checks. The test substitutes a fake GitHub CLI and
 creates no tags or releases.
 
-## Path fonts
+## Text fonts
 
-The File Info panel can load a Japanese font from macOS or Fontconfig on
-Linux when a path uses characters absent from the default fonts. On Gentoo,
-the fallback uses the `fc-match` command to find an installed Japanese
-outline font. If those characters appear as missing glyphs, verify that
-Fontconfig can find such a font. Its coverage determines which characters
-the panel can display.
+For characters missing from its bundled fonts, PureViewer uses Core Text
+on macOS and the Fontconfig library on Linux. Install fonts for the
+scripts you use, such as Noto Sans CJK for Chinese, Japanese and Korean.
+On Gentoo, make sure Fontconfig can find them in the account that runs
+PureViewer. Restart the viewer after installing fonts.
 
 ## Menu symbols
 

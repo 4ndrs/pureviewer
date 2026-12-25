@@ -815,6 +815,21 @@ no extension. See [search controls](usage.md#search-the-gallery).
    matching the floating and tiled dimensions. Ordinary drags should move
    the floating window immediately and stop moving it when tiled again.
 
+## Mixed-script text
+
+1. With [CJK fonts installed](install.md#text-fonts) and File Info off,
+   launch a fresh process with a file named `étéやる気猫简體한.png`.
+   Press F6 and wait for any initial boxes to clear without further input.
+   Check the filename, then press F2, enter `City東京汉字한국` and save.
+   Check the editor, saved name and gallery search for readable text.
+2. Open `简汉骨.png` before `骨あ.png` and repeat in reverse order after
+   restarting. Check that 骨 keeps its Japanese form alongside kana.
+   Repeat in a second window on macOS and check the menu symbols.
+3. On Linux with CJK coverage, run
+   `PUREVIEWER_REQUIRE_CJK_FONT=1 cargo test --bin pureviewer gallery_tests::tabs`.
+   Without matching fonts, check that missing characters leave the
+   surrounding text and controls usable.
+
 ## File information
 
 1. Open a directory containing a path such as `Summer photos/été 猫.png`.
