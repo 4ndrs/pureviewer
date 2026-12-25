@@ -588,7 +588,7 @@ impl Gallery {
     pub fn reveal(&mut self) {
         self.viewport = Vec2::ZERO;
     }
-    fn navigate(&mut self, ctx: &egui::Context, session: &mut Session, grid: &Grid) -> bool {
+    fn navigate(&mut self, events: &[Event], session: &mut Session, grid: &Grid) -> bool {
         let Grid {
             window,
             columns,
@@ -611,74 +611,72 @@ impl Gallery {
         }
         self.viewport = window.size();
         let pending = self.search.as_mut().and_then(|bar| bar.pending_move.take());
-        ctx.input(|i| {
-            for event in pending.iter().chain(&i.events) {
-                if matches!(event, Event::MouseWheel { modifiers, .. } if !modifiers.command) {
-                    reveal = false;
-                }
-                if let Event::Key {
-                    key,
-                    modifiers,
-                    pressed: true,
-                    ..
-                } = event
-                    && modifiers.is_none()
-                {
-                    if session.reordering_matches()
-                        && matches!(
-                            key,
-                            Key::ArrowUp
-                                | Key::ArrowDown
-                                | Key::ArrowLeft
-                                | Key::ArrowRight
-                                | Key::PageUp
-                                | Key::PageDown
-                                | Key::End
-                        )
-                        && let Some(bar) = &mut self.search
-                    {
-                        bar.pending_move = Some(event.clone());
-                        continue;
-                    }
-                    let index = session.matches().position(session.index()).unwrap();
-                    let next = match key {
-                        Key::Home => {
-                            self.offset = 0.;
-                            0
-                        }
-                        Key::End => {
-                            self.offset = count.div_ceil(columns) as f32 * edge - window.height();
-                            count - 1
-                        }
-                        Key::PageUp | Key::PageDown => {
-                            let page = ((window.height() / edge) as usize).max(1);
-                            let row = index / columns;
-                            let target = if *key == Key::PageUp {
-                                row.saturating_sub(page)
-                            } else {
-                                row.saturating_add(page).min((count - 1) / columns)
-                            };
-                            (target * columns + index % columns).min(count - 1)
-                        }
-                        Key::ArrowLeft => index.saturating_sub(1),
-                        Key::ArrowRight => (index + 1).min(count - 1),
-                        Key::ArrowUp => index.saturating_sub(columns),
-                        Key::ArrowDown => (index + columns).min(count - 1),
-                        Key::Enter if self.can_activate(session) => {
-                            self.visible = false;
-                            break;
-                        }
-                        _ => continue,
-                    };
-                    self.follow_top = *key == Key::Home;
-                    session.select(session.matches().session_index(next));
-                    if let Some(bar) = &mut self.search {
-                        bar.moved(session.current_occurrence());
-                    }
-                    reveal = true;
-                }
+        for event in pending.iter().chain(events) {
+            if matches!(event, Event::MouseWheel { modifiers, .. } if !modifiers.command) {
+                reveal = false;
             }
-        });
+            if let Event::Key {
+                key,
+                modifiers,
+                pressed: true,
+                ..
+            } = event
+                && modifiers.is_none()
+            {
+                if session.reordering_matches()
+                    && matches!(
+                        key,
+                        Key::ArrowUp
+                            | Key::ArrowDown
+                            | Key::ArrowLeft
+                            | Key::ArrowRight
+                            | Key::PageUp
+                            | Key::PageDown
+                            | Key::End
+                    )
+                    && let Some(bar) = &mut self.search
+                {
+                    bar.pending_move = Some(event.clone());
+                    continue;
+                }
+                let index = session.matches().position(session.index()).unwrap();
+                let next = match key {
+                    Key::Home => {
+                        self.offset = 0.;
+                        0
+                    }
+                    Key::End => {
+                        self.offset = count.div_ceil(columns) as f32 * edge - window.height();
+                        count - 1
+                    }
+                    Key::PageUp | Key::PageDown => {
+                        let page = ((window.height() / edge) as usize).max(1);
+                        let row = index / columns;
+                        let target = if *key == Key::PageUp {
+                            row.saturating_sub(page)
+                        } else {
+                            row.saturating_add(page).min((count - 1) / columns)
+                        };
+                        (target * columns + index % columns).min(count - 1)
+                    }
+                    Key::ArrowLeft => index.saturating_sub(1),
+                    Key::ArrowRight => (index + 1).min(count - 1),
+                    Key::ArrowUp => index.saturating_sub(columns),
+                    Key::ArrowDown => (index + columns).min(count - 1),
+                    Key::Enter if self.can_activate(session) => {
+                        self.visible = false;
+                        break;
+                    }
+                    _ => continue,
+                };
+                self.follow_top = *key == Key::Home;
+                session.select(session.matches().session_index(next));
+                if let Some(bar) = &mut self.search {
+                    bar.moved(session.current_occurrence());
+                }
+                reveal = true;
+            }
+        }
         reveal
     }
 
@@ -696,8 +694,7 @@ impl Gallery {
         let limits = ctx.options(|o| o.input_options);
         let mut start_drag = false;
         // The text editor may have surrendered focus while drawing this frame.
-        let mut editing =
-            self.search.is_some() && ctx.memory(|m| m.had_focus_last_frame(search::field_id()));
+        let mut editing = self.search.as_ref().is_some_and(|s| s.editing_at_press);
         let click = ctx.input(|input| {
             let mut highlight = None;
             // A focus gain and the activating press can arrive together in
@@ -911,7 +908,7 @@ impl Gallery {
         if session.matches().position(session.index()).is_none() {
             session.select(session.matches().session_index(0));
         }
-        let reveal = self.navigate(ctx, session, &grid);
+        let mut reveal = ctx.input(|i| self.navigate(&i.events, session, &grid));
         if self.take_activation(session) {
             self.visible = false;
         }
@@ -956,6 +953,21 @@ impl Gallery {
             self.follow_top = false;
             self.navigated(ctx, session);
             selected = position;
+            if let Some(search) = &mut self.search
+                && !search.after_click.is_empty()
+            {
+                let events = std::mem::take(&mut search.after_click);
+                reveal = self.navigate(&events, session, &grid);
+                if !self.visible {
+                    self.activate_thumbnail(ctx, session);
+                    return;
+                }
+                selected = session
+                    .matches()
+                    .position(session.index())
+                    .unwrap_or(position);
+                grid.clamp_offset(selected, &mut self.offset, reveal, bar.max_offset);
+            }
         }
         let hits = session.matches();
         // Try the file once. A rejected or unsupported drag still owns

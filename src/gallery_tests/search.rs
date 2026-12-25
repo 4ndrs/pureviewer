@@ -1136,3 +1136,102 @@ fn gallery_search_cancelled_press_cannot_consume_the_next_click_in_the_batch() {
     assert!(v.gallery.visible);
     assert_eq!(v.session.unwrap().unwrap().index(), 1);
 }
+
+#[test]
+fn gallery_search_enter_uses_the_highlight_at_its_place_in_the_batch() {
+    for split in [false, true] {
+        for enter_first in [false, true] {
+            let ctx = egui::Context::default();
+            let mut v = viewer(&ctx, None);
+            draw(&ctx, &mut v, &[Key::G]);
+            frame(&ctx, &mut v, vec![press(Key::Slash)]);
+            frame(&ctx, &mut v, vec![Event::Text("one".into())]);
+            let mut events = vec![second_match(true), second_match(false)];
+            if split {
+                frame(&ctx, &mut v, vec![events.remove(0)]);
+            }
+            events.insert(
+                if enter_first { 0 } else { events.len() },
+                press(Key::Enter),
+            );
+            frame(&ctx, &mut v, events);
+            assert!(!v.gallery.visible);
+            assert_eq!(
+                v.session.unwrap().unwrap().index(),
+                if enter_first { 0 } else { 3 }
+            );
+        }
+    }
+}
+
+#[test]
+fn gallery_search_arrows_follow_a_click_in_the_same_batch() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(
+        &ctx,
+        &mut v,
+        vec![
+            second_match(true),
+            second_match(false),
+            press(Key::ArrowRight),
+            press(Key::Enter),
+        ],
+    );
+    assert!(!v.gallery.visible);
+    assert_eq!(v.session.unwrap().unwrap().index(), 2);
+}
+
+#[test]
+fn gallery_search_uses_focus_shortcuts_before_a_batched_click() {
+    for shortcut_first in [true, false] {
+        for refocus in [true, false] {
+            let ctx = egui::Context::default();
+            let mut v = viewer(&ctx, None);
+            draw(&ctx, &mut v, &[Key::G]);
+            frame(&ctx, &mut v, vec![press(Key::Slash)]);
+            let shortcut = if refocus {
+                frame(&ctx, &mut v, vec![press(Key::ArrowDown)]);
+                Event::Key {
+                    key: Key::F,
+                    modifiers: egui::Modifiers::COMMAND,
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                }
+            } else {
+                press(Key::ArrowDown)
+            };
+            let mut events = vec![second_match(true), second_match(false)];
+            events.insert(if shortcut_first { 0 } else { 2 }, shortcut);
+            frame(&ctx, &mut v, events);
+            assert_eq!(v.gallery.visible, refocus == shortcut_first);
+            assert_eq!(
+                v.session.unwrap().unwrap().index(),
+                if !shortcut_first && !refocus { 3 } else { 1 }
+            );
+        }
+    }
+}
+
+#[test]
+fn gallery_search_enter_after_a_cancelled_click_cannot_open_another_cell() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(
+        &ctx,
+        &mut v,
+        vec![
+            second_match(true),
+            Event::PointerGone,
+            second_match(false),
+            press(Key::Enter),
+        ],
+    );
+    assert!(v.gallery.visible);
+    assert_eq!(v.session.unwrap().unwrap().index(), 0);
+}

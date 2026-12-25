@@ -14,7 +14,7 @@ enum Place {
 const OPEN_TIME: f64 = 0.20;
 const CLOSE_TIME: f64 = 0.15;
 
-pub(super) fn field_id() -> egui::Id {
+fn field_id() -> egui::Id {
     egui::Id::unique("gallery filter")
 }
 
@@ -27,6 +27,8 @@ pub(super) struct Bar {
     focused: bool,
     opening_press: bool,
     dirty: bool,
+    pub(super) editing_at_press: bool,
+    pub(super) after_click: Vec<Event>,
     pub(super) activate: Option<Occurrence>,
     pub(super) pending_move: Option<Event>,
 }
@@ -159,17 +161,59 @@ impl Bar {
         self.focused = response.has_focus();
     }
 
+    // The editor runs before the grid validates the click. Remember focus at
+    // press time and reserve later keys for a successful handoff on release.
+    fn prepare_click(&mut self, input: &mut egui::InputState) {
+        use egui::Modifiers;
+        self.editing_at_press = self.focused;
+        self.after_click.clear();
+        let mut pressed = false;
+        let mut released = false;
+        input.events.retain(|event| {
+            if let Event::PointerButton {
+                button: egui::PointerButton::Primary, pressed: down, pos, ..
+            } = event && !self.bounds.contains(*pos) {
+                pressed |= *down;
+                released |= !down;
+            }
+            if released && self.editing_at_press && let Event::Key {
+                key: Key::Enter | Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight,
+                pressed: true, repeat: false, modifiers, ..
+            } = event && modifiers.is_none() {
+                self.after_click.push(event.clone());
+                return false;
+            }
+            if !pressed && !released {
+                if is_press(event, Modifiers::NONE, Key::ArrowDown) {
+                    self.editing_at_press = false;
+                } else if is_press(event, Modifiers::COMMAND, Key::F)
+                    || is_press(event, Modifiers::NONE, Key::Slash)
+                    || matches!(event, Event::Text(text) if text == "/")
+                {
+                    self.editing_at_press = true;
+                }
+            }
+            true
+        });
+    }
+
     pub(super) fn moved(&mut self, occurrence: Occurrence) {
         self.previous = Some(Place::Selected(occurrence));
         self.pending_move = None;
     }
 }
 
+fn is_press(event: &Event, required: egui::Modifiers, desired: Key) -> bool {
+    matches!(event, Event::Key{key,modifiers,pressed:true,repeat:false,..}
+        if *key == desired && modifiers.matches_exact(required) && !(modifiers.mac_cmd && modifiers.ctrl))
+}
+
 fn take_press(input: &mut egui::InputState, required: egui::Modifiers, desired: Key) -> bool {
-    let Some(at) = input.events.iter().position(|event| {
-        matches!(event, Event::Key{key,modifiers,pressed:true,repeat:false,..}
-            if *key == desired && modifiers.matches_exact(required) && !(modifiers.mac_cmd && modifiers.ctrl))
-    }) else {
+    let Some(at) = input
+        .events
+        .iter()
+        .position(|event| is_press(event, required, desired))
+    else {
         return false;
     };
     input.events.remove(at);
@@ -233,6 +277,12 @@ impl Gallery {
         let field = field_id();
         let popup = egui::Popup::is_any_open(ctx);
         let editing = self.search.as_ref().is_some_and(|s| s.focused);
+        if let Some(bar) = &mut self.search
+            && !menu
+            && !popup
+        {
+            ctx.input_mut(|input| bar.prepare_click(input));
+        }
         let open = !menu
             && !popup
             && ctx.input_mut(|input| {
@@ -290,6 +340,8 @@ impl Gallery {
                 focused: false,
                 opening_press: ctx.input(|i| i.pointer.primary_down()),
                 dirty: false,
+                editing_at_press: false,
+                after_click: Vec::new(),
                 activate: None,
                 pending_move: None,
             });
@@ -370,6 +422,7 @@ impl Gallery {
             consume_dialog_input(ctx);
         }
         if bar.dirty {
+            bar.after_click.clear();
             bar.activate = None;
         }
         if editing || open || bar.focused {
