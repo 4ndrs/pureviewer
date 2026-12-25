@@ -231,7 +231,7 @@ pub fn thumbnail_wait(painter: &egui::Painter, rect: Rect, started: f64, settle:
     );
 }
 
-fn reduced_motion(ctx: &egui::Context) -> bool {
+pub fn reduced_motion(ctx: &egui::Context) -> bool {
     let reduce = ctx.global_style().animation_time <= 0.;
     #[cfg(target_os = "macos")]
     let reduce = reduce || crate::macos::reduce_motion();

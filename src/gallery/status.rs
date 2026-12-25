@@ -2,6 +2,21 @@ use super::*;
 use crate::opening::{Coverage, FolderStatus};
 use pureviewer::discovery::Depth;
 
+#[derive(Default)]
+pub(super) struct Motion {
+    entered: Option<f64>,
+    expanded: bool,
+    changed: Option<f64>,
+}
+
+fn ease(ctx: &egui::Context, elapsed: f64, duration: f64) -> f32 {
+    if elapsed >= duration {
+        return 1.;
+    }
+    ctx.request_repaint();
+    egui::emath::easing::quadratic_out((elapsed / duration).clamp(0., 1.) as f32)
+}
+
 fn toggle_id() -> egui::Id {
     egui::Id::unique("folder status details")
 }
@@ -29,8 +44,12 @@ fn summary(status: &FolderStatus) -> String {
 
 fn details(ui: &mut egui::Ui, status: &FolderStatus) {
     let multi = status.inputs.len() > 1;
-    let mut line = |text: String| {
-        ui.label(egui::RichText::new(text).color(Color32::WHITE).size(13.));
+    let mut line = |text: String, gray| {
+        ui.label(
+            egui::RichText::new(text)
+                .color(Color32::from_gray(gray))
+                .size(12.),
+        );
     };
     for (&input, coverage) in &status.inputs {
         let description = match coverage {
@@ -41,11 +60,14 @@ fn details(ui: &mut egui::Ui, status: &FolderStatus) {
             Coverage::Snapshot(reason) if !multi => reason.to_string(),
             Coverage::Snapshot(reason) => format!("Snapshot · {reason}"),
         };
-        line(if multi {
-            format!("Input {} · {description}", input + 1)
-        } else {
-            description
-        });
+        line(
+            if multi {
+                format!("Input {} · {description}", input + 1)
+            } else {
+                description
+            },
+            221,
+        );
     }
     line(
         if multi {
@@ -54,6 +76,7 @@ fn details(ui: &mut egui::Ui, status: &FolderStatus) {
             "F5 · Refresh"
         }
         .into(),
+        199,
     );
 }
 
@@ -78,6 +101,7 @@ fn button(ui: &mut egui::Ui, id: egui::Id, rect: Rect, text: &str, enabled: bool
 impl Gallery {
     pub fn panel_input(&mut self, ctx: &egui::Context, checking: bool) -> bool {
         if !self.panel_bounds.is_positive() {
+            self.motion = Default::default();
             self.details = false;
             self.details_height = None;
             self.progress_slot = None;
@@ -125,27 +149,44 @@ impl Gallery {
         let frame = crate::file_info::overlay_frame().inner_margin(egui::Margin::symmetric(8, 5));
         let window = ui.ctx().content_rect();
         let available = window.shrink(8.) - frame.total_margin();
-        let painter = ui.painter().clone();
+        let now = ui.input(|i| i.time);
+        let reduced = crate::placeholder::reduced_motion(ui.ctx());
+        let elapsed = now - *self.motion.entered.get_or_insert(now);
+        let entrance = if reduced {
+            1.
+        } else {
+            ease(ui.ctx(), elapsed, 0.2)
+        };
+        let mut painter = ui.painter().clone();
+        painter.multiply_opacity(entrance);
         let width = available.width().max(1.);
         let layout = |text: &str, color, limit| {
             painter.layout(text.into(), egui::FontId::proportional(14.), color, limit)
         };
         let title = summary(status);
-        let label = layout(&title, Color32::WHITE, (width - 16.).max(1.));
-        let busy = layout("Checking…", Color32::WHITE, width);
-        let action = layout("Refresh", Color32::from_rgb(171, 216, 255), width);
-        let progress = self
-            .progress_label
-            .take()
-            .map(|text| layout(&text, Color32::WHITE, width));
-        // Reserve both states up front, including the longer retry label.
+        // Measure the whole row once. Alternate descriptions wrap in the
+        // label column, leaving any spare space after the action.
         let reserve = if status.inputs.len() == 1 {
-            "Folder unavailable".to_string()
+            "Snapshot".to_string()
         } else {
             format!("{} folders need refresh", status.inputs.len())
         };
-        let longest = layout(&reserve, Color32::WHITE, (width - 16.).max(1.));
-        let label_size = label.size().max(longest.size()) + egui::vec2(16., 0.);
+        let natural = layout(&reserve, Color32::WHITE, f32::INFINITY).size().x;
+        let column = natural.min((width - 15.).max(1.));
+        // The second line of “Folder unavailable” can use the space
+        // below the chevron, keeping the full word intact.
+        let label = layout(
+            &title,
+            Color32::WHITE,
+            if title == "Folder unavailable" {
+                (column + 15.).min(width)
+            } else {
+                column
+            },
+        );
+        let label_size = egui::vec2(column + 15., label.size().y);
+        let busy = layout("Checking…", Color32::from_gray(221), width);
+        let action = layout("Refresh", Color32::from_rgb(171, 216, 255), width);
         let action_size = busy.size().max(action.size()).max(egui::vec2(0., 20.));
         let stacked = label_size.x + 16. + action_size.x > width;
         let offset = if stacked {
@@ -154,6 +195,11 @@ impl Gallery {
             egui::vec2(label_size.x + 16., 0.)
         };
         let row = label_size.max(offset + action_size);
+        let panel_width = (natural + 31. + action_size.x).min(width);
+        let progress = self
+            .progress_label
+            .take()
+            .map(|text| layout(&text, Color32::WHITE, panel_width));
         // A refresh can outlast initial discovery or begin a new sort. Keep
         // the progress slot until the check finishes, unless the window changes.
         let measured = progress
@@ -168,15 +214,13 @@ impl Gallery {
             self.progress_slot = Some((window.size(), measured));
             measured
         };
-        let mut size = egui::vec2(row.x.max(slot.x).min(width), row.y + slot.y);
-        if self.details {
-            size.x = size.x.max(310f32.min(width));
-        }
+        let size = egui::vec2(panel_width, row.y + slot.y);
         let mut rect = Rect::from_min_size(available.min, size);
         let search = self.search_bounds();
         if self.visible && search.expand(8.).intersects(rect + frame.total_margin()) {
             rect = rect.translate(Vec2::new(0., search.bottom() - window.top()));
         }
+        rect = rect.translate(egui::vec2(0., -4. * (1. - entrance)));
         // When a slow sort starts after Refresh there may be no progress
         // row. Show its cue in the disabled action without widening it.
         let busy = if checking
@@ -237,15 +281,27 @@ impl Gallery {
         if button(ui, toggle_id(), toggle, &title, true) {
             self.details = !self.details;
         }
-        let arrow = start + egui::vec2(label.size().x + 9., 9.);
-        let dy = if self.details { -2. } else { 2. };
+        let arrow = start + egui::vec2(label.rows[0].size.x + 9., 9.);
+        if self.motion.expanded != self.details {
+            self.motion.expanded = self.details;
+            self.motion.changed = Some(now);
+        }
+        let elapsed = self
+            .motion
+            .changed
+            .filter(|_| !reduced)
+            .map_or(f64::INFINITY, |t| now - t);
+        let turn = ease(ui.ctx(), elapsed, 0.15);
+        let angle = std::f32::consts::PI * if self.details { turn } else { 1. - turn };
+        let rotation = egui::emath::Rot2::from_angle(angle);
+        let points = [
+            egui::vec2(-4., -2.),
+            egui::vec2(0., 2.),
+            egui::vec2(4., -2.),
+        ];
         painter.add(egui::Shape::line(
-            vec![
-                arrow + egui::vec2(-4., -dy),
-                arrow + egui::vec2(0., dy),
-                arrow + egui::vec2(4., -dy),
-            ],
-            (1.5, Color32::WHITE),
+            points.map(|v| arrow + rotation * v).into(),
+            (1.5, Color32::from_gray(211)),
         ));
         painter.galley(start, label, Color32::WHITE);
         if !stacked {
@@ -261,14 +317,23 @@ impl Gallery {
         let clicked = refresh_button(ui, refresh);
         if self.details && rect.bottom() + 20. < available.bottom() {
             let space = Rect::from_min_max(
-                rect.left_bottom() + egui::vec2(0., 4.),
+                rect.left_bottom() + egui::vec2(0., 10.),
                 egui::pos2(rect.right(), available.bottom()),
+            );
+            let fade = ease(ui.ctx(), elapsed, 0.18);
+            let slide = egui::vec2(0., -4. * (1. - fade));
+            painter.hline(
+                rect.x_range(),
+                rect.bottom() + 5. + slide.y,
+                (1., Color32::from_white_alpha(48).gamma_multiply(fade)),
             );
             let mut child = ui.new_child(
                 egui::UiBuilder::new()
-                    .max_rect(space)
+                    .max_rect(space.translate(slide))
                     .layout(egui::Layout::top_down(egui::Align::Min)),
             );
+            child.multiply_opacity(entrance * fade);
+            child.spacing_mut().item_spacing.y = 2.;
             // Input descriptions can wrap differently as individual roots
             // finish. Scroll within the pre-check height until all are done.
             let fixed = self

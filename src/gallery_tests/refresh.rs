@@ -539,6 +539,7 @@ fn recursive_snapshot_keeps_position_and_refresh_in_place_during_f5() {
         .save(dir.path().join("photo.png"))
         .unwrap();
     let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
     v.session = Ok(None);
     v.show_file_info = true;
@@ -572,6 +573,7 @@ fn recursive_snapshot_keeps_position_and_refresh_in_place_during_f5() {
 fn keyboard_discloses_scoped_snapshot_reasons_and_clears_after_recovery() {
     use opening::Coverage;
     let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
     v.gallery.visible = true;
     let roots: session::Roots = std::sync::Arc::new(
@@ -684,6 +686,7 @@ fn narrow_gallery_refresh_click_stays_below_search_and_does_not_open_a_cell() {
 #[test]
 fn checking_keeps_the_shared_panel_in_place_when_loading_finishes() {
     let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
     v.gallery.visible = true;
     v.gallery.snapshot = true;
@@ -727,6 +730,7 @@ fn keyboard_retry_in_image_view_returns_to_snapshot_after_a_folder_reconnects() 
         .save(root.join("photo.png"))
         .unwrap();
     let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
     v.session = Ok(None);
     v.startup = Some(OpenPaths::new(root.clone(), vec![], Depth::Limited(2)));
@@ -749,7 +753,8 @@ fn keyboard_retry_in_image_view_returns_to_snapshot_after_a_folder_reconnects() 
     };
     let failed = finish(&mut v);
     assert!(shows(&failed, "Folder unavailable"));
-    assert_eq!(panel_rect(&failed), panel_rect(&before));
+    assert!(failed.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Folder unavailable" && t.galley.rows.len()==2)));
+    assert_eq!(panel_rect(&failed).width(), panel_rect(&before).width());
     std::fs::rename(&detached, &root).unwrap();
     for _ in 0..2 {
         draw_at(&ctx, &mut v, &[Key::Tab], size);
@@ -760,7 +765,7 @@ fn keyboard_retry_in_image_view_returns_to_snapshot_after_a_folder_reconnects() 
     let after = finish(&mut v);
     assert!(shows(&after, "Snapshot"));
     assert!(!v.gallery.visible);
-    assert_eq!(panel_rect(&failed), panel_rect(&after));
+    assert_eq!(panel_rect(&before), panel_rect(&after));
 }
 
 #[test]
@@ -779,6 +784,7 @@ fn focused_status_keeps_hard_refresh_available() {
 #[test]
 fn wheel_over_status_details_does_not_scroll_the_gallery() {
     let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
     v.gallery.visible = true;
     let roots: session::Roots =
@@ -873,6 +879,7 @@ fn short_gallery_keeps_refresh_reachable_below_search() {
 #[test]
 fn expanded_status_keeps_height_when_one_input_becomes_unavailable_mid_check() {
     let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
     v.gallery.visible = true;
     let roots: session::Roots =
@@ -905,6 +912,7 @@ fn expanded_status_keeps_height_when_one_input_becomes_unavailable_mid_check() {
 #[test]
 fn sort_beginning_during_a_check_uses_the_action_slot_without_shifting_the_panel() {
     let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
     v.gallery.visible = true;
     v.gallery.snapshot = true;
@@ -926,4 +934,138 @@ fn sort_beginning_during_a_check_uses_the_action_slot_without_shifting_the_panel
     let after = frame(true);
     assert!(shows(&after, "Sorting…"));
     assert_eq!(panel_rect(&before), panel_rect(&after));
+}
+
+#[test]
+fn compact_snapshot_only_grows_downward_through_details_and_checking() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    let roots: session::Roots = std::sync::Arc::new([(0, "input".into())].into());
+    v.opening.silent_folders(roots, None);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Notifications unavailable"));
+    let size = egui::vec2(460., 280.);
+    let first = draw_at(&ctx, &mut v, &[], size);
+    let bounds = panel_rect(&first);
+    assert!((165.0..=180.0).contains(&bounds.width()), "{bounds:?}");
+    let x = |text: &str| {
+        first
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect()),
+                _ => None,
+            })
+            .unwrap()
+    };
+    assert!(x("·").left() - x("Snapshot").right() < 27.);
+    draw_at(&ctx, &mut v, &[Key::Tab], size);
+    let expanded = draw_at(&ctx, &mut v, &[Key::Enter], size);
+    assert!(panel_rect(&expanded).height() > bounds.height());
+    let checking = draw_at(&ctx, &mut v, &[Key::F5], size);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Folder limit reached"));
+    let shorter = draw_at(&ctx, &mut v, &[], size);
+    for frame in [&expanded, &checking, &shorter] {
+        assert_eq!(panel_rect(frame).width(), bounds.width());
+    }
+}
+
+#[test]
+fn status_slides_and_fades_then_stops_repainting_and_respects_reduced_motion() {
+    for reduced in [false, true] {
+        let ctx = egui::Context::default();
+        if reduced {
+            ctx.global_style_mut(|s| s.animation_time = 0.);
+        }
+        let mut v = viewer(&ctx, None);
+        v.gallery.visible = true;
+        let roots: session::Roots = std::sync::Arc::new([(0, "input".into())].into());
+        v.opening.silent_folders(roots, None);
+        v.opening
+            .set_coverage(0, opening::Coverage::Snapshot("Folder limit reached"));
+        let mut frame = |time, key: Option<Key>| {
+            ctx.test_ui(
+                egui::RawInput {
+                    time: Some(time),
+                    events: key
+                        .into_iter()
+                        .flat_map(|key| {
+                            [true, false].map(move |pressed| Event::Key {
+                                key,
+                                pressed,
+                                physical_key: None,
+                                repeat: false,
+                                modifiers: Default::default(),
+                            })
+                        })
+                        .collect(),
+                    ..Default::default()
+                },
+                |ui| {
+                    v.gallery.panel_input(ui.ctx(), false);
+                    v.gallery.begin_frame(ui.ctx());
+                    v.gallery
+                        .snapshot_panel(ui, v.opening.folder_status().unwrap(), false);
+                },
+            )
+        };
+        frame(0., None);
+        let half = frame(0.08, None);
+        let settled = frame(0.3, None);
+        let background = |f: &crate::test_ui::TestOutput| {
+            f.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.fill.a() > 0 => Some((r.rect, r.fill.a())),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let (mid, alpha) = background(&half);
+        let (end, opaque) = background(&settled);
+        assert_eq!(mid.width(), end.width());
+        assert_eq!(mid.top() < end.top() && alpha < opaque, !reduced);
+        frame(0.4, Some(Key::Tab));
+        frame(0.5, Some(Key::Enter));
+        let opening = frame(0.56, None);
+        let open = frame(0.8, None);
+        let hint = |f: &crate::test_ui::TestOutput| {
+            f.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "F5 · Refresh" => {
+                        Some((t.pos.y, t.fallback_color.a()))
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let (y, a) = hint(&opening);
+        let (final_y, final_a) = hint(&open);
+        assert_eq!(y < final_y && a < final_a, !reduced);
+        let arrow = |f: &crate::test_ui::TestOutput| {
+            f.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Path(p) if p.points.len() == 3 => Some(p.points[2] - p.points[0]),
+                    _ => None,
+                })
+                .unwrap()
+        };
+        assert_eq!(arrow(&opening).y.abs() > 1., !reduced);
+        assert!(arrow(&open).x < 0.);
+        assert!(
+            opening.shapes.iter().any(
+                |s| matches!(&s.shape,egui::Shape::LineSegment{stroke,..} if stroke.width==1.)
+            )
+        );
+        assert_eq!(panel_rect(&open).width(), end.width());
+        assert_eq!(
+            frame(1., None).viewport_output[&egui::ViewportId::ROOT].repaint_delay,
+            Duration::MAX
+        );
+    }
 }

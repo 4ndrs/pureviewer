@@ -598,7 +598,10 @@ no extension. See [search controls](usage.md#search-the-gallery).
 4. With a recursive folder open, compare the top-left **Snapshot** panel
    in image view and the gallery. Use Tab and Enter to expand it. Repeat
    with several folders and a file between them. Check the original input
-   numbers and confirm that the panel shows no paths. Remove one folder,
+   numbers and confirm that the panel shows no paths. Opening details
+   should rotate the chevron and slide the details into view without
+   changing the panel width. On macOS, enable Reduce Motion and verify
+   that the panel and details appear immediately. Remove one folder,
    refresh, restore it and retry. Its status should return to **Snapshot**.
 5. Check both appearances at normal and high display scale. Narrow the
    window, open search and start a slow sort. Check that progress shares
