@@ -767,7 +767,14 @@ Use a disposable profile and a folder with enough images to scroll.
    the current image and gallery position stay anchored. Switch to another
    window, then open a new one. Check the updated preferences and the next
    folder’s order. Confirm that a launch with `--sort` takes precedence.
-5. Change the image budget. Verify the restart notice and repeat the
+5. Scroll partway through a gallery, then try each [spacing choice](usage.md#thumbnail-gallery).
+   Check Cancel keeps the old spacing and Save changes only the gaps and
+   image bounds. The top row, columns and highlight should stay in place,
+   with the outline inside the image. Drag from just outside a thumbnail
+   to move a floating window, then from just inside to offer the file.
+   Repeat near a partial row, at fractional scale and in a narrow window.
+   Check the saved spacing in a second window on focus and after restart.
+6. Change the image budget. Verify the restart notice and repeat the
    [reduced image check](#reduced-images) before and after a full restart.
 
 ## Directory prefetch

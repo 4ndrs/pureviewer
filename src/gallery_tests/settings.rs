@@ -670,3 +670,76 @@ fn settings_conflict_is_readable_above_the_actions_in_small_windows() {
         assert_eq!(store.read().unwrap().prefetch_forward, 2);
     }
 }
+
+#[test]
+fn gallery_spacing_changes_on_save_and_focus_without_moving_the_highlight() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let other_ctx = egui::Context::default();
+    let mut other = viewer(&other_ctx, Some(store.clone()));
+    let compact = outline(&frame(
+        &other_ctx,
+        &mut other,
+        LARGE,
+        key(Key::G, Modifiers::NONE),
+    ));
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let size = vec2(320., 260.);
+    let mut draw = |events| frame(&ctx, &mut v, size, events);
+    draw(key(Key::G, Modifiers::NONE));
+    let before = outline(&draw(key(Key::End, Modifiers::NONE)));
+    for (choice, action) in [
+        ("Comfortable (8 pt)", "Cancel"),
+        ("Spacious (16 pt)", "Save"),
+    ] {
+        draw(shortcut());
+        draw(vec![]);
+        let mut out = draw(vec![]);
+        for item in ["Gallery", "Compact (4 pt)", choice] {
+            let pos = label(&out, item).center();
+            out = draw(vec![Event::PointerMoved(pos)]);
+            draw(click(label(&out, item).center()));
+            draw(vec![]);
+            out = draw(vec![]);
+        }
+        label(&out, choice);
+        assert_eq!(store.read().unwrap().thumbnail_spacing, 4);
+        draw(click(label(&out, action).center()));
+        assert_eq!(
+            store.read().unwrap().thumbnail_spacing,
+            if action == "Save" { 16 } else { 4 }
+        );
+        let after = outline(&draw(vec![]));
+        if action == "Cancel" {
+            assert_eq!(after, before);
+        } else {
+            assert_eq!(after, before.shrink(6.));
+        }
+    }
+    assert_eq!(v.session.unwrap().unwrap().index(), 3);
+    assert_eq!(
+        outline(&frame(&other_ctx, &mut other, LARGE, vec![])),
+        compact
+    );
+    assert_eq!(
+        outline(&frame(
+            &other_ctx,
+            &mut other,
+            LARGE,
+            vec![Event::WindowFocused(true)]
+        )),
+        compact.shrink(6.)
+    );
+    let ctx = egui::Context::default();
+    let mut reopened = viewer(&ctx, Some(store));
+    assert_eq!(
+        outline(&frame(
+            &ctx,
+            &mut reopened,
+            LARGE,
+            key(Key::G, Modifiers::NONE)
+        )),
+        compact.shrink(6.)
+    );
+}

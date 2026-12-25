@@ -97,7 +97,7 @@ fn gallery_resize_keeps_the_scrolled_occurrence_until_keyboard_navigation() {
         assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
         if keyboard {
             let out = draw_at(&ctx, &mut v, &[Key::ArrowRight], egui::Vec2::splat(256.));
-            assert_eq!(outline(&out), ctx.content_rect().shrink(1.));
+            assert_eq!(outline(&out), ctx.content_rect().shrink(2.));
         } else {
             click(&ctx, &mut v, 45.);
             assert_eq!(v.session.unwrap().unwrap().index(), 3);
