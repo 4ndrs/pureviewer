@@ -843,6 +843,16 @@ impl Session {
         };
     }
 
+    // A live feed waits indefinitely for the next arrival. Release that
+    // worker while retaining the published order and any manual request.
+    pub fn suspend_sort(&mut self) {
+        if let Some(pending) = &self.pending
+            && pending.feed.is_some()
+        {
+            self.queue_sort(pending.sort, pending.started);
+        }
+    }
+
     pub fn request_sort(&mut self, sort: Sort) {
         // Returning to a progressive order can require a new worker even if
         // the last published prefix still uses that method.

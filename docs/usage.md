@@ -19,11 +19,11 @@ shows **Open File** and **Open Folder** as buttons.
   [folder notification limits](technical-notes.md#folder-notifications).
   This choice applies only to the folder you open.
 
-Choosing a path replaces the collection in that window just like dropping
-it there. Cancel to keep your current image, zoom, gallery position and
+Choosing a path or dropping it replaces only the [active tab](#collection-tabs).
+Cancel to keep your current image, zoom, gallery position and
 search. Leave the search field before using the shortcuts.
 
-The empty window shows recent images below the prompt. Scroll the row for
+An empty tab shows recent images below the prompt. Scroll the row for
 more entries. Click an entry to open that file in single-image mode. The
 list keeps up to 20 distinct file paths, newest viewed first. A file on an
 unavailable share is hidden until PureViewer can read it on a later empty
@@ -185,6 +185,32 @@ restores the selected sizing mode, including when navigation wraps.
 Drop local files or directories onto the viewer to replace the session
 and return to Fit to Window. The window keeps its size. A multi-item
 drop uses the order supplied by your file manager.
+
+## Collection tabs
+
+Use the keyboard to keep several collections open in one window. Leave
+the search field with Down or dismiss a dialog before using tab shortcuts.
+
+| Action | macOS | Linux |
+| --- | --- | --- |
+| Open an empty tab at the end | Command+T | Ctrl+T |
+| Next tab, wrapping to the first | Ctrl+Tab | Ctrl+Tab |
+| Previous tab, wrapping to the last | Ctrl+Shift+Tab | Ctrl+Shift+Tab |
+| Close the active tab | Command+W | Ctrl+W |
+
+Open a file, choose a recent image or drop a folder into the empty tab.
+Each tab keeps its order, search filters, scroll position, highlighted
+occurrence, view, rotations, zoom and pan. Switching keeps the window
+size and pin setting. Closing a tab selects the next tab, or the previous
+one at the end. Closing the final tab closes the window. Tabs last only
+until you close them or the window.
+
+Only the active tab watches folders. On return, the saved gallery appears
+while PureViewer checks for missed changes at the original depth.
+[Refresh and Snapshot](#open-files-and-directories) work as usual.
+Thumbnails and images can take time to load again. Animations stop when
+you leave and start over on return. A pipeline keeps delivering paths
+while you browse other tabs.
 
 ## Animation controls
 
@@ -473,7 +499,7 @@ Press `r` to turn the image clockwise or Shift+R to turn it
 counterclockwise. The image context menu also offers **Rotate Left** and
 **Rotate Right**. Turns apply after EXIF orientation and leave the
 source file and its metadata intact. The session remembers turns by
-image path while you browse. Dropping a replacement or closing the window
+image path while you browse. Replacing the collection or closing its tab
 clears them.
 
 The window keeps its size. Fit mode adapts to the rotated image, actual
@@ -511,7 +537,7 @@ applied before sizing and fitting.
 | F5 | Refresh folders at the original depth in either view |
 | Ctrl+F5 (Linux), Command+Shift+R (macOS) | Hard Refresh in either view |
 | Escape | Dismiss the topmost submenu, menu, editor or dialog, leave fullscreen, or return to the gallery, in that order |
-| Lowercase `q` or Command+W on macOS | Close the focused window, including in fullscreen. Closing the last window quits the app |
+| Lowercase `q` | Close the focused window, including in fullscreen. Closing the last window quits the app |
 | Command+Q on macOS | Quit the app and close all its windows |
 
 On Hyprland, when PureViewer detects that its window is tiled, hold Alt

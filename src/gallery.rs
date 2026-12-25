@@ -97,6 +97,32 @@ struct CellPress {
     time: f64,
 }
 
+pub struct Position {
+    size: u32,
+    editor: Option<egui::text_edit::TextEditState>,
+    search: Option<search::Bar>,
+    pub visible: bool,
+    offset: f32,
+    follow_top: bool,
+    anchor: Option<Anchor>,
+    viewport: Vec2,
+}
+
+impl Default for Position {
+    fn default() -> Self {
+        Self {
+            size: 0,
+            editor: None,
+            search: None,
+            visible: false,
+            offset: 0.,
+            follow_top: true,
+            anchor: None,
+            viewport: Vec2::ZERO,
+        }
+    }
+}
+
 pub struct Gallery {
     pub snapshot: bool,
     progress_label: Option<String>,
@@ -369,6 +395,32 @@ impl Gallery {
         }
         painter.add(frame.paint(rect));
         painter.galley(rect.min, label, Color32::WHITE);
+    }
+
+    pub fn switch(&mut self, ctx: &egui::Context, next: Position) -> Position {
+        let saved = Position {
+            size: self.size,
+            editor: search::switch_editor(ctx, next.editor),
+            search: self.search.take(),
+            visible: self.visible,
+            offset: self.offset,
+            follow_top: self.follow_top,
+            anchor: self.anchor,
+            viewport: self.viewport,
+        };
+        self.hide_snapshot(ctx);
+        self.clear_preview(ctx);
+        self.close(ctx);
+        self.search = next.search;
+        self.visible = next.visible;
+        self.offset = next.offset;
+        self.follow_top = next.follow_top;
+        self.anchor = next.anchor;
+        self.viewport = next.viewport;
+        if self.size != next.size {
+            self.reveal();
+        }
+        saved
     }
 
     pub fn close(&mut self, ctx: &egui::Context) {

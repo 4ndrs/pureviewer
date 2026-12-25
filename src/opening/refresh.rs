@@ -47,18 +47,6 @@ impl Cached {
     }
 }
 
-struct Slot {
-    active: Arc<AtomicUsize>,
-    repaint: crate::window::Repaint,
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        self.active.fetch_sub(1, Ordering::Relaxed);
-        self.repaint.request();
-    }
-}
-
 enum Output {
     Changes(Vec<Change>),
     Done {
@@ -279,17 +267,10 @@ impl Run {
             return false;
         }
         while self.jobs.len() < MAX_ACTIVE && !self.todo.is_empty() {
-            if slots
-                .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
-                    (count < MAX_WORKERS).then_some(count + 1)
-                })
-                .is_err()
-            {
+            let Some(slot) =
+                Slot::acquire(slots, MAX_WORKERS, crate::window::Repaint::current(ctx))
+            else {
                 break;
-            }
-            let slot = Slot {
-                active: slots.clone(),
-                repaint: crate::window::Repaint::current(ctx),
             };
             let (root, force) = self.todo.pop().unwrap();
             let (send, input) = mpsc::sync_channel(2);

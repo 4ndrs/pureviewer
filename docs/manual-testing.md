@@ -69,6 +69,32 @@ empty window for each selection.
    stale results and verify [recursive refresh](#refresh-recursive-folders)
    behavior, including the warning when coverage is partial.
 
+## Collection tabs
+
+Use the [tab shortcuts](usage.md#collection-tabs) on macOS and native
+Wayland. Check both a floating window and a tiled window where available.
+
+1. Open a gallery with repeated paths. Sort, filter, leave the editor
+   with Down and scroll to a later occurrence. Open two new tabs. In one,
+   drop an image, rotate it, zoom and pan. In the other, choose a recent
+   image or use **Open Folder**. Cycle both ways past each end. Check
+   the same views, highlight, search and position with no window resize.
+2. Keep a search field focused and try the shortcuts. They should leave
+   the tab in place. On Linux Ctrl+W can delete a word. Repeat with
+   Settings open. Switch during a slow open, drop a replacement or close
+   the tab. Check that later results stay out of the active collection.
+3. Switch away from a recursive folder. Add and remove files within and
+   beyond its depth limit. Return and check the saved grid appears before
+   it catches up. Verify a later save appears under live coverage, and
+   try F5 in a Snapshot folder. Cycle rapidly while a folder is slow.
+4. Switch away from a [paused pipeline](#progressive-stdin-selections),
+   resume the producer and check all paths arrive in order. Leave an
+   animation, then return and check that playback starts over.
+5. Check pinning stays with the window. Close individual tabs and then
+   the last one. Try lowercase `q` with several tabs and confirm it closes
+   that window. On macOS check Finder opens a separate window and
+   Command+Q quits all windows. Relaunch and check tabs are gone.
+
 ## Recent images
 
 1. Open a collection with several valid files and a broken file. View two

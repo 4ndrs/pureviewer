@@ -33,6 +33,36 @@ enum Message {
     Done(Result<Option<Box<Session>>, LoadError>),
 }
 
+struct Slot {
+    active: Arc<AtomicUsize>,
+    repaint: crate::window::Repaint,
+}
+
+impl Drop for Slot {
+    fn drop(&mut self) {
+        self.active.fetch_sub(1, Ordering::Relaxed);
+        self.repaint.request();
+    }
+}
+
+impl Slot {
+    fn acquire(
+        active: &Arc<AtomicUsize>,
+        limit: usize,
+        repaint: crate::window::Repaint,
+    ) -> Option<Self> {
+        active
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                (count < limit).then_some(count + 1)
+            })
+            .ok()?;
+        Some(Self {
+            active: active.clone(),
+            repaint,
+        })
+    }
+}
+
 struct Discovery {
     first: PathBuf,
     cancelled: Arc<AtomicBool>,
@@ -129,6 +159,8 @@ impl Arrivals {
 
 #[derive(Default)]
 pub struct Opening {
+    inactive: Arc<AtomicBool>,
+    resume_at: Option<f64>,
     #[cfg(test)]
     resume_after_folder: Option<mpsc::Receiver<()>>,
     refresh: Option<refresh::Run>,
@@ -137,7 +169,8 @@ pub struct Opening {
     refresh_requested: Option<Instant>,
     refresh_failed: bool,
     store: Option<pureviewer::preferences::Store>,
-    active: Vec<Discovery>,
+    active: Option<Discovery>,
+    discovery_slots: Arc<AtomicUsize>,
     arrivals: Option<Arrivals>,
     watch_workers: WatchWorkers,
     latest: Option<OpenPaths>,
@@ -159,12 +192,50 @@ impl Opening {
         resume
     }
 
+    pub fn new_tab(&self) -> Self {
+        Self {
+            watch_workers: self.watch_workers.clone(),
+            refresh_slots: self.refresh_slots.clone(),
+            discovery_slots: self.discovery_slots.clone(),
+            ..Self::new(self.store.clone())
+        }
+    }
+
+    pub fn suspend(&mut self) {
+        self.inactive.store(true, Ordering::Release);
+        self.resume_at = None;
+        self.refresh_requested = None;
+        self.refresh = None;
+        self.cached = Default::default();
+        if let Some(arrivals) = &mut self.arrivals {
+            arrivals.watch = Watch::inactive();
+            arrivals.recovery.replacement = None;
+            arrivals.waiting.clear();
+            arrivals.dirty.clear();
+            arrivals.interrupted.clear();
+        }
+    }
+
+    pub fn resume(&mut self, ctx: &egui::Context) {
+        self.inactive.store(false, Ordering::Release);
+        // Keep the first frame free of filesystem work. Only the tab where
+        // cycling settles needs a new registration and a reconciliation.
+        if self.arrivals.is_some() || self.started_at.is_some() {
+            self.resume_at = Some(ctx.input(|i| i.time) + 0.12);
+        }
+    }
+
+    pub fn settling(&self) -> bool {
+        self.resume_at.is_some() && self.started_at.is_none()
+    }
+
     pub fn can_refresh(&self) -> bool {
         self.arrivals.is_some()
     }
 
     pub fn request_refresh(&mut self, ctx: &egui::Context) {
         if let Some(arrivals) = &mut self.arrivals {
+            self.resume_at = None;
             arrivals.recovery.attempts = 0;
             arrivals.manual = true;
             self.refresh_requested.get_or_insert_with(Instant::now);
@@ -257,6 +328,7 @@ impl Opening {
     }
 
     pub fn submit_to(&mut self, paths: OpenPaths, repaint: crate::window::Repaint) {
+        self.resume_at = None;
         self.cached = Default::default();
         self.refresh = None;
         self.refresh_requested = None;
@@ -264,9 +336,9 @@ impl Opening {
         self.started_at = Some(Instant::now());
         self.arrivals = None;
         self.folder_since = None;
-        for discovery in &self.active {
-            discovery.cancelled.store(true, Ordering::Relaxed);
-        }
+        // Disconnect blocked sends and release any queued watch immediately.
+        // The retiring worker still owns its slot until the thread returns.
+        self.active = None;
         // Each request owns its count so cancelled walks cannot affect a replacement.
         self.buffered_images = Arc::default();
         self.latest = Some(paths);
@@ -274,9 +346,12 @@ impl Opening {
     }
 
     fn start_latest(&mut self, repaint: crate::window::Repaint) {
-        if self.active.len() == MAX_DISCOVERIES {
+        // A tab can close while its thread is in a blocked filesystem call.
+        // Count the worker until it returns, independent of its receiver.
+        let Some(slot) = Slot::acquire(&self.discovery_slots, MAX_DISCOVERIES, repaint.clone())
+        else {
             return;
-        }
+        };
         let Some(paths) = self.latest.take() else {
             return;
         };
@@ -285,12 +360,14 @@ impl Opening {
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let watch_workers = self.watch_workers.clone();
+        let inactive = self.inactive.clone();
         let watch_repaint = repaint.clone();
         let store = self.store.clone();
         #[cfg(test)]
         let mut resume_after_folder = self.resume_after_folder.take();
         let buffered_images = self.buffered_images.clone();
         std::thread::spawn(move || {
+            let _slot = slot;
             let send = |message| {
                 if sender.send(message).is_ok() {
                     repaint.request();
@@ -314,7 +391,9 @@ impl Opening {
                         }
                         DiscoveryProgress::Watch(roots) => {
                             let paths = roots.paths();
-                            let watch = if roots.depth == pureviewer::discovery::Depth::Shallow {
+                            let watch = if inactive.load(Ordering::Acquire) {
+                                Watch::inactive()
+                            } else if roots.depth == pureviewer::discovery::Depth::Shallow {
                                 watch_workers
                                     .start(
                                         &paths,
@@ -348,7 +427,7 @@ impl Opening {
             }
             send(Message::Done(opened.map(|s| s.map(Box::new))));
         });
-        self.active.push(Discovery {
+        self.active = Some(Discovery {
             first,
             cancelled,
             result,
@@ -361,8 +440,7 @@ impl Opening {
         session: &mut Result<Option<Session>, LoadError>,
     ) -> Update {
         let mut update = Update::default();
-        self.active.retain(|discovery| {
-            let cancelled = discovery.cancelled.load(Ordering::Relaxed);
+        self.active = self.active.take().filter(|discovery| {
             // Yield promptly on the first batch. For subsequent sorted batches,
             // cap both the path count and the time spent draining the queue.
             let started = Instant::now();
@@ -373,37 +451,40 @@ impl Opening {
             let mut received = 0;
             while received < limit && started.elapsed() < std::time::Duration::from_millis(1) {
                 match discovery.result.try_recv() {
-                    Ok(Message::Folder) => update.folder |= !cancelled,
+                    Ok(Message::Folder) => update.folder = true,
                     Ok(Message::Watch(watch, roots)) => {
-                        if !cancelled {
-                            if let Ok(Some(current)) = session {
-                                current.enable_roots(roots.clone());
-                            }
-                            self.arrivals = Some(Arrivals {
-                                interrupted: Default::default(),
-                                dirty: Default::default(),
-                                manual: false,
-                                hard_refresh: false,
-                                recovery: refresh::Recovery {
-                                    status: FolderStatus::new(&roots, &watch),
-                                    ..Default::default()
-                                },
-                                watch,
-                                roots,
-                                waiting: Default::default(),
-                                empty: None,
-                            });
+                        if let Ok(Some(current)) = session {
+                            current.enable_roots(roots.clone());
                         }
+                        let watch = if self.inactive.load(Ordering::Acquire) {
+                            Watch::inactive()
+                        } else {
+                            watch
+                        };
+                        self.arrivals = Some(Arrivals {
+                            interrupted: Default::default(),
+                            dirty: Default::default(),
+                            manual: false,
+                            hard_refresh: false,
+                            recovery: refresh::Recovery {
+                                status: FolderStatus::new(&roots, &watch),
+                                ..Default::default()
+                            },
+                            watch,
+                            roots,
+                            waiting: Default::default(),
+                            empty: None,
+                        });
                     }
                     Ok(Message::EmptyFolder(sort)) => {
-                        if !cancelled && let Some(arrivals) = &mut self.arrivals {
+                        if let Some(arrivals) = &mut self.arrivals {
                             arrivals.empty = Some(sort);
                         }
                     }
                     Ok(Message::Batch(entries)) => {
                         let entries = entries.take();
                         received += entries.len();
-                        if !cancelled && let Ok(current) = session {
+                        if let Ok(current) = session {
                             if let Some(current) = current {
                                 current.append(entries);
                             } else {
@@ -418,30 +499,26 @@ impl Opening {
                         }
                     }
                     Ok(Message::Done(result)) => {
-                        if !cancelled {
-                            match result {
-                                Ok(Some(complete)) => *session = Ok(Some(*complete)),
-                                Err(error) => {
-                                    if self.arrivals.as_ref().is_some_and(|a| a.empty.is_none()) {
-                                        self.arrivals = None;
-                                        self.refresh_requested = None;
-                                    }
-                                    *session = Err(error);
+                        match result {
+                            Ok(Some(complete)) => *session = Ok(Some(*complete)),
+                            Err(error) => {
+                                if self.arrivals.as_ref().is_some_and(|a| a.empty.is_none()) {
+                                    self.arrivals = None;
+                                    self.refresh_requested = None;
                                 }
-                                Ok(None) => {}
+                                *session = Err(error);
                             }
-                            self.started_at = None;
+                            Ok(None) => {}
                         }
+                        self.started_at = None;
                         return false;
                     }
                     Err(TryRecvError::Disconnected) => {
-                        if !cancelled {
-                            self.arrivals = None;
-                            self.refresh_requested = None;
-                            *session =
-                                Err(LoadError::new(&discovery.first, "Could not open selection"));
-                            self.started_at = None;
-                        }
+                        self.arrivals = None;
+                        self.refresh_requested = None;
+                        *session =
+                            Err(LoadError::new(&discovery.first, "Could not open selection"));
+                        self.started_at = None;
                         return false;
                     }
                     Err(TryRecvError::Empty) => return true,
@@ -463,7 +540,18 @@ impl Opening {
         if update.folder {
             self.folder_since = Some(ctx.input(|i| i.time));
         }
-        if self.latest.is_some() {
+        if let Some(due) = self.resume_at
+            && self.started_at.is_none()
+        {
+            let wait = due - ctx.input(|i| i.time);
+            if wait > 0. {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
+            } else {
+                self.resume_at = None;
+                self.request_refresh(ctx);
+            }
+        }
+        if self.latest.is_some() && !self.inactive.load(Ordering::Acquire) {
             self.start_latest(crate::window::Repaint::current(ctx));
         }
         update
@@ -842,7 +930,7 @@ mod tests {
         let client = watch.registration().recursive.unwrap();
         let (send, result) = mpsc::channel();
         opening.started_at = Some(Instant::now());
-        opening.active.push(Discovery {
+        opening.active = Some(Discovery {
             first: root.to_owned(),
             cancelled: Arc::default(),
             result,
@@ -1553,11 +1641,11 @@ mod tests {
         let (send, result) = mpsc::channel();
         let mut opening = Opening {
             started_at: Some(Instant::now()),
-            active: vec![Discovery {
+            active: Some(Discovery {
                 first: root.clone(),
                 cancelled: Arc::default(),
                 result,
-            }],
+            }),
             ..Default::default()
         };
         let mut session = Ok(None);
@@ -2108,11 +2196,11 @@ mod tests {
         let cancelled = Arc::new(AtomicBool::new(false));
         let (_worker, result) = mpsc::channel();
         let opening = Opening {
-            active: vec![Discovery {
+            active: Some(Discovery {
                 first: "offline mount".into(),
                 cancelled: cancelled.clone(),
                 result,
-            }],
+            }),
             ..Opening::default()
         };
         drop(opening);
@@ -2146,11 +2234,11 @@ mod tests {
         let ctx = egui::Context::default();
         let (stalled, result) = mpsc::channel();
         let mut opening = Opening {
-            active: vec![Discovery {
+            active: Some(Discovery {
                 first: "offline mount".into(),
                 cancelled: Arc::new(AtomicBool::new(false)),
                 result,
-            }],
+            }),
             started_at: Some(Instant::now()),
             ..Opening::default()
         };
@@ -2166,8 +2254,13 @@ mod tests {
             vec![],
             pureviewer::discovery::Depth::Shallow,
         );
+        let (queued, unclaimed) = Watch::synthetic();
+        stalled
+            .send(Message::Watch(queued, Default::default()))
+            .unwrap();
         opening.submit(latest, &ctx);
         assert!(arrivals.send("late.png".into()).is_err());
+        assert!(unclaimed.send("late.png".into()).is_err());
 
         let deadline = Instant::now() + Duration::from_secs(2);
         let opened = loop {
@@ -2186,14 +2279,18 @@ mod tests {
         // A watch that only finishes registration after the replacement
         // belongs to the superseded discovery as well.
         let (late_watch, late_arrivals) = Watch::synthetic();
-        stalled
-            .send(Message::Watch(late_watch, Default::default()))
-            .unwrap();
-        stalled
-            .send(Message::Done(Ok(Some(Box::new(Session::single_file(
-                "stale.png".into(),
-            ))))))
-            .unwrap();
+        assert!(
+            stalled
+                .send(Message::Watch(late_watch, Default::default()))
+                .is_err()
+        );
+        assert!(
+            stalled
+                .send(Message::Done(Ok(Some(Box::new(Session::single_file(
+                    "stale.png".into(),
+                ))))))
+                .is_err()
+        );
         let mut session = Ok(Some(opened));
         opening.update(&ctx, &mut session);
         assert!(late_arrivals.send("stale.png".into()).is_err());

@@ -279,17 +279,6 @@ impl std::task::Wake for Repaint {
     }
 }
 
-#[cfg(target_os = "macos")]
-pub fn command_w(event: &Event) -> bool {
-    matches!(event, Event::Key {
-        key: Key::W,
-        pressed: true,
-        repeat: false,
-        modifiers,
-        ..
-    } if modifiers.mac_cmd && !modifiers.shift && !modifiers.alt && !modifiers.ctrl)
-}
-
 pub fn command(event: &Event, fullscreen: bool) -> Option<ViewportCommand> {
     if matches!(event, Event::Text(text) if text == "q") {
         return Some(ViewportCommand::Close);
@@ -404,8 +393,11 @@ mod tests {
     fn command_w_closes_the_focused_window_and_command_q_belongs_to_appkit() {
         let close = press(Key::W, Modifiers::MAC_CMD | Modifiers::COMMAND);
         let quit = press(Key::Q, Modifiers::MAC_CMD | Modifiers::COMMAND);
-        assert!(command_w(&close));
-        assert!(!command_w(&quit));
+        assert_eq!(
+            crate::tabs::command(&close),
+            Some(crate::tabs::Command::Close)
+        );
+        assert_eq!(crate::tabs::command(&quit), None);
         for fullscreen in [false, true] {
             assert_eq!(command(&quit, fullscreen), None);
         }

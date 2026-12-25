@@ -14,8 +14,23 @@ enum Place {
 const OPEN_TIME: f64 = 0.20;
 const CLOSE_TIME: f64 = 0.15;
 
-fn field_id() -> egui::Id {
-    egui::Id::unique("gallery filter")
+fn field_id(ctx: &egui::Context) -> egui::Id {
+    // All Finder windows share egui's widget data map.
+    egui::Id::unique(("gallery filter", ctx.viewport_id()))
+}
+
+// egui keeps selection and undo history under the widget id, separately
+// from the text. Move both with the tab and release them on replacement.
+pub(super) fn switch_editor(
+    ctx: &egui::Context,
+    next: Option<egui::text_edit::TextEditState>,
+) -> Option<egui::text_edit::TextEditState> {
+    let id = field_id(ctx);
+    let saved = ctx.data_mut(|data| data.remove_temp::<egui::text_edit::TextEditState>(id));
+    if let Some(editor) = next {
+        editor.store(ctx, id);
+    }
+    saved
 }
 
 pub(super) struct Bar {
@@ -153,7 +168,7 @@ impl Bar {
     fn field(&mut self, ui: &mut egui::Ui, width: f32) {
         let response = ui.add(
             egui::TextEdit::singleline(&mut self.filter.text)
-                .id(field_id())
+                .id(field_id(ui.ctx()))
                 .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 3)))
                 .return_key(None)
                 .desired_width(width.max(1.))
@@ -270,9 +285,11 @@ impl Gallery {
     }
 
     pub fn reset_search(&mut self, ctx: &egui::Context) {
+        switch_editor(ctx, None);
         self.closing_search = None;
         if self.search.take().is_some() {
-            ctx.memory_mut(|m| m.surrender_focus(field_id()));
+            let field = field_id(ctx);
+            ctx.memory_mut(|m| m.surrender_focus(field));
             egui::Popup::close_all(ctx);
         }
     }
@@ -288,7 +305,7 @@ impl Gallery {
             return;
         }
         let now = ctx.input(|i| i.time);
-        let field = field_id();
+        let field = field_id(ctx);
         let popup = egui::Popup::is_any_open(ctx);
         let editing = self.search.as_ref().is_some_and(|s| s.focused);
         if let Some(bar) = &mut self.search
@@ -463,7 +480,8 @@ impl Gallery {
         if let Some(bar) = &mut self.search {
             bar.moved(session.current_occurrence());
             bar.focused = false;
-            ctx.memory_mut(|m| m.surrender_focus(field_id()));
+            let field = field_id(ctx);
+            ctx.memory_mut(|m| m.surrender_focus(field));
         }
     }
 
