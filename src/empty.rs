@@ -10,13 +10,22 @@ use std::{
 pub enum Action {
     File,
     Folder,
+    RecursiveFolder,
 }
 
 impl Action {
+    pub fn paths(self, path: PathBuf) -> crate::OpenPaths {
+        let depth = match self {
+            Self::File | Self::Folder => crate::Depth::Shallow,
+            Self::RecursiveFolder => crate::Depth::Recursive,
+        };
+        crate::OpenPaths::new(path, vec![], depth)
+    }
+
     pub async fn pick(self, dialog: rfd::AsyncFileDialog) -> Option<PathBuf> {
         let selected = match self {
             Self::File => dialog.pick_file().await,
-            Self::Folder => dialog.pick_folder().await,
+            Self::Folder | Self::RecursiveFolder => dialog.pick_folder().await,
         };
         selected.map(|file| file.path().to_owned())
     }
@@ -301,7 +310,7 @@ mod tests {
     fn waiting_viewer(
         ctx: &egui::Context,
         store: Option<pureviewer::preferences::Store>,
-        modifiers: Modifiers,
+        request: Action,
     ) -> (crate::Viewer, std::sync::mpsc::Sender<PathBuf>) {
         let mut viewer = crate::ViewerConfig {
             store,
@@ -312,22 +321,16 @@ mod tests {
         .viewer(ctx, egui::ViewportId::ROOT);
         let (send, receive) = std::sync::mpsc::channel();
         let mut receive = Some(receive);
-        let _ = ctx.test_ui(
-            RawInput {
-                events: vec![shortcut(modifiers)],
-                ..Default::default()
-            },
-            |ui| {
-                viewer.picker.show(ui, false, false, |_| {
-                    let receive = receive.take().unwrap();
-                    std::future::poll_fn(move |_| match receive.try_recv() {
-                        Ok(path) => Poll::Ready(Some(path)),
-                        Err(std::sync::mpsc::TryRecvError::Disconnected) => Poll::Ready(None),
-                        Err(std::sync::mpsc::TryRecvError::Empty) => Poll::Pending,
-                    })
-                });
-            },
-        );
+        let _ = ctx.test_pass(Default::default(), |ctx| {
+            viewer.picker.update(ctx, Some(request), |_| {
+                let receive = receive.take().unwrap();
+                std::future::poll_fn(move |_| match receive.try_recv() {
+                    Ok(path) => Poll::Ready(Some(path)),
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => Poll::Ready(None),
+                    Err(std::sync::mpsc::TryRecvError::Empty) => Poll::Pending,
+                })
+            });
+        });
         (viewer, send)
     }
 
@@ -341,8 +344,7 @@ mod tests {
             std::fs::write(dir.path().join(path), []).unwrap();
         }
         let ctx = egui::Context::default();
-        let (mut viewer, selection) =
-            waiting_viewer(&ctx, Some(store), Modifiers::COMMAND | Modifiers::SHIFT);
+        let (mut viewer, selection) = waiting_viewer(&ctx, Some(store), Action::Folder);
         selection.send(dir.path().into()).unwrap();
         finish_opening(&ctx, &mut viewer);
         let session = opened_session(&viewer);
@@ -350,6 +352,33 @@ mod tests {
         assert_eq!(session.sort(), crate::Sort::Name);
         assert_eq!(session.len(), 2);
         assert_eq!(session.image(0), dir.path().join("2.png"));
+        assert_eq!(session.image(1), dir.path().join("10.png"));
+    }
+
+    #[test]
+    fn recursive_picker_replaces_the_collection_with_a_sorted_nested_gallery() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+        store.set_directory_sort(crate::Sort::Name).unwrap();
+        std::fs::create_dir_all(dir.path().join("nested/deep")).unwrap();
+        for path in ["10.png", "nested/deep/2.png", "nested/.hidden.png"] {
+            std::fs::write(dir.path().join(path), []).unwrap();
+        }
+        for n in 11..=512 {
+            std::fs::write(dir.path().join(format!("nested/{n}.png")), []).unwrap();
+        }
+        let ctx = egui::Context::default();
+        let (mut viewer, selection) = waiting_viewer(&ctx, Some(store), Action::RecursiveFolder);
+        viewer.session = Ok(Some(crate::session::Session::single_file(
+            "original.png".into(),
+        )));
+        selection.send(dir.path().into()).unwrap();
+        finish_opening(&ctx, &mut viewer);
+        let session = opened_session(&viewer);
+        assert!(viewer.gallery.visible);
+        assert_eq!(session.sort(), crate::Sort::Name);
+        assert_eq!(session.len(), 504);
+        assert_eq!(session.image(0), dir.path().join("nested/deep/2.png"));
         assert_eq!(session.image(1), dir.path().join("10.png"));
     }
 
@@ -375,27 +404,50 @@ mod tests {
 
     #[test]
     fn dropping_a_file_discards_a_late_folder_result() {
+        for request in [Action::Folder, Action::RecursiveFolder] {
+            let ctx = egui::Context::default();
+            let (mut viewer, selection) = waiting_viewer(&ctx, None, request);
+            let dropped = PathBuf::from("newer.png");
+            let _ = ctx.test_ui(
+                RawInput {
+                    dropped_files: vec![crate::session::dropped(dropped.clone())],
+                    ..Default::default()
+                },
+                |ui| viewer.draw(ui, None),
+            );
+            assert!(
+                viewer.picker.is_open(),
+                "a second dialog must wait until the first closes"
+            );
+            selection.send("late-folder".into()).unwrap();
+            finish_opening(&ctx, &mut viewer);
+            assert_eq!(opened_session(&viewer).current(), dropped);
+            let mut frame = eframe::Frame::_new_kittest();
+            let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, Some(&mut frame)));
+            assert_eq!(opened_session(&viewer).current(), dropped);
+        }
+    }
+
+    #[test]
+    fn closing_the_window_discards_a_recursive_picker_reply() {
         let ctx = egui::Context::default();
-        let (mut viewer, selection) =
-            waiting_viewer(&ctx, None, Modifiers::COMMAND | Modifiers::SHIFT);
-        let dropped = PathBuf::from("newer.png");
-        let _ = ctx.test_ui(
-            RawInput {
-                dropped_files: vec![crate::session::dropped(dropped.clone())],
-                ..Default::default()
-            },
-            |ui| viewer.draw(ui, None),
-        );
-        assert!(
-            viewer.picker.is_open(),
-            "a second dialog must wait until the first closes"
-        );
+        let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::RecursiveFolder);
+        viewer.session = Ok(Some(crate::session::Session::single_file(
+            "original.png".into(),
+        )));
+        let mut input = RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .events
+            .push(egui::ViewportEvent::Close);
         selection.send("late-folder".into()).unwrap();
-        finish_opening(&ctx, &mut viewer);
-        assert_eq!(opened_session(&viewer).current(), dropped);
-        let mut frame = eframe::Frame::_new_kittest();
-        let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, Some(&mut frame)));
-        assert_eq!(opened_session(&viewer).current(), dropped);
+        let _ = ctx.test_ui(input, |ui| viewer.draw(ui, None));
+        assert_eq!(
+            opened_session(&viewer).current(),
+            std::path::Path::new("original.png")
+        );
     }
 
     #[test]
@@ -465,29 +517,30 @@ mod tests {
 
     #[test]
     fn cancelling_a_folder_picker_keeps_the_gallery_and_its_current_image() {
-        let ctx = egui::Context::default();
-        let (mut viewer, selection) =
-            waiting_viewer(&ctx, None, Modifiers::COMMAND | Modifiers::SHIFT);
-        viewer.session = Ok(Some(crate::session::Session::single_file(
-            "original.png".into(),
-        )));
-        viewer.gallery.visible = true;
-        let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, None));
-        assert!(viewer.gallery.visible);
-        drop(selection);
-        let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, None));
-        assert!(!viewer.picker.is_open());
-        assert!(viewer.gallery.visible);
-        assert_eq!(
-            opened_session(&viewer).current(),
-            std::path::Path::new("original.png")
-        );
+        for request in [Action::Folder, Action::RecursiveFolder] {
+            let ctx = egui::Context::default();
+            let (mut viewer, selection) = waiting_viewer(&ctx, None, request);
+            viewer.session = Ok(Some(crate::session::Session::single_file(
+                "original.png".into(),
+            )));
+            viewer.gallery.visible = true;
+            let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, None));
+            assert!(viewer.gallery.visible);
+            drop(selection);
+            let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, None));
+            assert!(!viewer.picker.is_open());
+            assert!(viewer.gallery.visible);
+            assert_eq!(
+                opened_session(&viewer).current(),
+                std::path::Path::new("original.png")
+            );
+        }
     }
 
     #[test]
     fn a_picker_can_replace_an_empty_folder_error() {
         let ctx = egui::Context::default();
-        let (mut viewer, selection) = waiting_viewer(&ctx, None, Modifiers::COMMAND);
+        let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::File);
         let dir = tempfile::tempdir().unwrap();
         viewer.session = crate::session::Session::open(dir.path().into()).map(Some);
         assert!(viewer.session.is_err());
@@ -502,7 +555,7 @@ mod tests {
     #[test]
     fn choosing_a_file_replaces_the_gallery_in_the_same_window() {
         let ctx = egui::Context::default();
-        let (mut viewer, selection) = waiting_viewer(&ctx, None, Modifiers::COMMAND);
+        let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::File);
         viewer.session = Ok(Some(crate::session::Session::single_file(
             "original.png".into(),
         )));
@@ -523,7 +576,7 @@ mod tests {
         std::fs::write(&image, []).unwrap();
         std::fs::write(dir.path().join("neighbor.png"), []).unwrap();
         let ctx = egui::Context::default();
-        let (mut viewer, selection) = waiting_viewer(&ctx, None, Modifiers::COMMAND);
+        let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::File);
         selection.send(image.clone()).unwrap();
         let mut frame = eframe::Frame::_new_kittest();
         let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, Some(&mut frame)));

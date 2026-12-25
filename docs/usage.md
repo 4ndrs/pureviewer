@@ -9,11 +9,15 @@ usage without opening a window. Invalid arguments print the same usage
 to standard error and exit with a nonzero status.
 
 Right-click an image or the gallery and choose **Open** at the top of the menu. The empty window
-shows both actions directly.
+shows **Open File** and **Open Folder** as buttons.
 
 - **Open File** (Command+O on macOS, Ctrl+O on Linux) opens one image.
 - **Open Folder** (Command+Shift+O or Ctrl+Shift+O) opens the folder’s
   direct images in the gallery using the saved directory sort order.
+- **Open Folder Recursively…** includes eligible images in subfolders,
+  just like `pview -r FOLDER`. It uses the same saved sort order and
+  [folder notification limits](technical-notes.md#folder-notifications).
+  This choice applies only to the folder you open.
 
 Choosing a path replaces the collection in that window just like dropping
 it there. Cancel to keep your current image, zoom, gallery position and
