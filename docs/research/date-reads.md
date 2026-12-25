@@ -81,12 +81,15 @@ for at least 25 ms stayed occupied until released and published nothing.
 
 ## Correctness and limits
 
-- All four methods matched the directory sequence and the complete sort's
-  keys and source indexes for Newest first and Oldest first on both flat
-  fixtures, including ties and nanosecond differences. Timed runs used
-  Newest first. A separate parity pass checked both directions.
-- In a separate recursive APFS tree, sequential, bulk and four agreed on all
-  nine occurrences. A file link used its target date. A dangling link, directory
+- All four methods matched the directory sequence on both flat fixtures.
+  Timed runs used Newest first. In separate checks on 2,048 images, the
+  progressive worker matched the complete sort's keys and source indexes
+  in both directions. On 80,000 images, the probe checked progressive
+  Newest first and used `Order::extend` on the captured keys to check
+  Oldest first, including ties and nanosecond differences.
+- On the recursive APFS tree, sequential, bulk and four matched the complete
+  sort in both directions through the progressive worker for all nine
+  occurrences. A file link used its target date. A dangling link, directory
   loop and inaccessible subtree were skipped. A mode-000 file still had a date.
   An explicit repeat kept its own position. An absent path and an explicit path
   inside the inaccessible directory sorted last in source order both ways.
