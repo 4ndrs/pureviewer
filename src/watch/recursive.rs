@@ -301,12 +301,14 @@ type RetiringPermit = Mutex<Option<NativePermit>>;
 
 #[derive(Default)]
 struct Retired {
+    owner: Arc<()>,
     directories: Vec<Reservation>,
     permits: Vec<Arc<RetiringPermit>>,
 }
 
 #[derive(Default)]
 struct Native {
+    preferred: HashMap<Identity, (PathBuf, Weak<()>)>,
     retiring: HashMap<PathBuf, Weak<RetiringPermit>>,
     permits: HashMap<PathBuf, (Identity, NativePermit)>,
     paths: HashMap<Identity, PathBuf>,
@@ -345,7 +347,16 @@ impl Native {
         // A bind mount can have a distinct canonical path to the same
         // inode. inotify would reuse the descriptor and notify would
         // replace its first route. Keep the existing registration intact.
-        if self.paths.get(&id).is_some_and(|existing| existing != path) {
+        // Preserve the live route during a concurrent retry. Its own
+        // renewal may still discover this inode under a renamed subtree.
+        if self.paths.get(&id).is_some_and(|existing| existing != path)
+            || self.preferred.get(&id).is_some_and(|(preferred, owner)| {
+                preferred != path
+                    && owner
+                        .upgrade()
+                        .is_some_and(|old| !Arc::ptr_eq(&old, &retained.owner))
+            })
+        {
             return Err(UNSUPPORTED);
         }
         // The last alias to detach retains the permit, but either of two
@@ -399,6 +410,7 @@ impl Native {
                 .map_err(|_| UNSUPPORTED)?;
             self.streams.insert(path.to_owned(), stream);
         }
+        self.preferred.remove(&id);
         self.paths.insert(id, path.to_owned());
         self.permits.insert(path.to_owned(), (id, permit));
         Ok(())
@@ -456,6 +468,9 @@ impl Registry {
         let mut native = self.native.lock().unwrap();
         drop(trees);
         native.retiring.retain(|_, slot| slot.strong_count() > 0);
+        native
+            .preferred
+            .retain(|_, (_, owner)| owner.strong_count() > 0);
         let mut retained = Retired::default();
         for (path, reservation) in tree.directories {
             let mut routes = self.inbox.routes.lock().unwrap();
@@ -472,6 +487,10 @@ impl Registry {
             drop(routes);
             if release && let Some(permit) = native.remove(&path) {
                 let slot = Arc::new(Mutex::new(Some(permit)));
+                native.preferred.insert(
+                    reservation.id,
+                    (path.clone(), Arc::downgrade(&retained.owner)),
+                );
                 native.retiring.insert(path, Arc::downgrade(&slot));
                 retained.permits.push(slot);
             }
@@ -766,10 +785,23 @@ mod tests {
         let mut alias = client.begin(other.path(), &cancelled);
         alias.before(other.path(), directory_identity(first.path()));
         assert!(matches!(alias.finish(Some(true)), Coverage::Snapshot(_)));
+        // F5 starts both walks. The snapshot can reach its listing first
+        // while the original registration is detached for renewal.
+        let mut renewing = client.begin(first.path(), &cancelled);
+        let mut retry = client.begin(other.path(), &cancelled);
+        retry.before(other.path(), directory_identity(first.path()));
+        renewing.before(first.path(), None);
+        assert!(matches!(retry.finish(Some(true)), Coverage::Snapshot(_)));
+        assert!(matches!(renewing.finish(Some(true)), Coverage::Watching(_)));
         client.inject(Event::new(EventKind::Other).set_flag(notify::event::Flag::Rescan));
         let dirty = watch.trees.as_ref().unwrap().take_dirty();
         assert_eq!(dirty.len(), 1);
         assert!(dirty.contains_key(first.path()));
+        // A failed renewal releases the preference along with its permit.
+        client.begin(first.path(), &cancelled).finish(None);
+        let mut retry = client.begin(other.path(), &cancelled);
+        retry.before(other.path(), directory_identity(first.path()));
+        assert!(matches!(retry.finish(Some(true)), Coverage::Watching(_)));
     }
 
     #[cfg(target_os = "macos")]
