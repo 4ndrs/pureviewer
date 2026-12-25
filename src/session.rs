@@ -79,12 +79,11 @@ impl RootSet {
     }
 
     fn segments(&self, path: &Path) -> &[usize] {
-        path.ancestors()
-            .skip(1)
-            .enumerate()
-            .take_while(|(level, _)| self.depth.lists_directory(*level))
-            .find_map(|(_, root)| self.by_parent.get(root))
-            .map_or(&[], Vec::as_slice)
+        path.parent().map_or(&[], |root| self.at(root))
+    }
+
+    fn at(&self, root: &Path) -> &[usize] {
+        self.by_parent.get(root).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -105,11 +104,13 @@ struct Live {
 
 impl Live {
     fn add(&mut self, segment: usize, path: &Path, source: usize) {
-        if let Some(root) = self.roots.folders.get(&segment) {
-            self.names.entry(segment).or_default().insert(
-                path.strip_prefix(root).unwrap().as_os_str().to_owned(),
-                source,
-            );
+        if let Some(root) = self.roots.folders.get(&segment)
+            && let Ok(relative) = path.strip_prefix(root)
+        {
+            self.names
+                .entry(segment)
+                .or_default()
+                .insert(relative.as_os_str().to_owned(), source);
         } else {
             self.fixed
                 .entry(self.roots.base.join(path))
@@ -130,12 +131,17 @@ impl Live {
 
     fn sources(&self, path: &Path) -> Vec<usize> {
         let mut sources = self.fixed_sources(path);
-        sources.extend(self.roots.segments(path).iter().filter_map(|i| {
-            self.names
-                .get(i)?
-                .get(path.strip_prefix(&self.roots.folders[i]).ok()?.as_os_str())
-                .copied()
-        }));
+        for (level, root) in path.ancestors().skip(1).enumerate() {
+            if !self.roots.depth.lists_directory(level) {
+                break;
+            }
+            sources.extend(self.roots.at(root).iter().filter_map(|i| {
+                self.names
+                    .get(i)?
+                    .get(path.strip_prefix(root).ok()?.as_os_str())
+                    .copied()
+            }));
+        }
         sources
     }
 }
@@ -553,15 +559,20 @@ impl Session {
         Self::from_empty(path, sort, Roots::default()).unwrap()
     }
 
+    #[cfg(test)]
     pub fn from_empty(path: PathBuf, sort: Sort, roots: Roots) -> Option<Self> {
-        let segments = roots.segments(&path);
+        Self::from_empty_in(&path, sort, roots, path.parent()?)
+    }
+
+    pub fn from_empty_in(path: &Path, sort: Sort, roots: Roots, root: &Path) -> Option<Self> {
+        let segments = roots.at(root);
         if !roots.folders.is_empty() && segments.is_empty() {
             return None;
         }
         let directory = roots.folders.len() <= 1;
         let mut session = SelectionEntries {
             items: (0..segments.len().max(1))
-                .map(|_| (path.clone(), None))
+                .map(|_| (path.to_owned(), None))
                 .collect(),
             segments: if directory {
                 Vec::new()
@@ -660,12 +671,12 @@ impl Session {
             .filter_map(|source| self.position_of((self.session_id, source)))
     }
 
-    fn take_folder_source(&mut self, path: &Path) -> Option<usize> {
+    fn take_folder_source(&mut self, path: &Path, root: &Path) -> Option<usize> {
         let live = self.live.as_mut()?;
-        live.roots.segments(path).iter().find_map(|i| {
+        live.roots.at(root).iter().find_map(|i| {
             live.names
                 .get_mut(i)?
-                .remove(path.strip_prefix(&live.roots.folders[i]).ok()?.as_os_str())
+                .remove(path.strip_prefix(root).ok()?.as_os_str())
         })
     }
 
@@ -674,9 +685,14 @@ impl Session {
         self.arrive_all(&path).pop().unwrap()
     }
 
+    #[cfg(test)]
     pub fn arrive_all(&mut self, path: &Path) -> Vec<Arrival> {
+        self.arrive_in(path, path.parent().unwrap())
+    }
+
+    pub fn arrive_in(&mut self, path: &Path, root: &Path) -> Vec<Arrival> {
         let roots = self.live.as_ref().unwrap().roots.clone();
-        let segments = roots.segments(path);
+        let segments = roots.at(root);
         let selected = self.current_occurrence();
         let mut arrivals: Vec<_> = self
             .fixed_occurrences(path)
@@ -687,19 +703,13 @@ impl Session {
             })
             .collect();
         for &segment in segments {
-            if let Some(&source) =
-                self.live
-                    .as_ref()
-                    .unwrap()
-                    .names
-                    .get(&segment)
-                    .and_then(|names| {
-                        names.get(
-                            path.strip_prefix(&roots.folders[&segment])
-                                .ok()?
-                                .as_os_str(),
-                        )
-                    })
+            if let Some(&source) = self
+                .live
+                .as_ref()
+                .unwrap()
+                .names
+                .get(&segment)
+                .and_then(|names| names.get(path.strip_prefix(root).ok()?.as_os_str()))
             {
                 if matches!(self.sort(), Sort::Newest | Sort::Oldest) {
                     self.refresh_key(source);
@@ -760,7 +770,7 @@ impl Session {
         if from == to {
             return None;
         }
-        let source = self.take_folder_source(from)?;
+        let source = self.take_folder_source(from, from.parent()?)?;
         let live = self.live.as_mut()?;
         let old = self.segments.get(source).map_or(0, |key| key.0);
         let destination = if from.parent() == to.parent() {
@@ -797,8 +807,13 @@ impl Session {
         Some(((self.session_id, source), displaced))
     }
 
+    #[cfg(test)]
     pub fn remove(&mut self, path: &Path) -> Option<Removal> {
-        let source = self.take_folder_source(path)?;
+        self.remove_in(path, path.parent()?)
+    }
+
+    pub fn remove_in(&mut self, path: &Path, root: &Path) -> Option<Removal> {
+        let source = self.take_folder_source(path, root)?;
         Some(self.remove_source(path, source))
     }
 

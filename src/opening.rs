@@ -508,9 +508,10 @@ impl Opening {
             ctx.request_repaint();
         }
         for _ in 0..CHANGE_LIMIT {
-            let Some(path) = arrivals
+            let Some((path, root)) = arrivals
                 .waiting
                 .pop_front()
+                .map(|change| (change, None))
                 .or_else(|| self.refresh.as_mut().and_then(refresh::Run::next))
             else {
                 return appended;
@@ -535,7 +536,10 @@ impl Opening {
                                 current,
                             );
                         }
-                        while let Some(removal) = current.remove(&path) {
+                        while let Some(removal) = current.remove_in(
+                            &path,
+                            root.as_deref().unwrap_or_else(|| path.parent().unwrap()),
+                        ) {
                             received(FileUpdate::Removed(removal), &path, current);
                             appended = true;
                         }
@@ -572,8 +576,9 @@ impl Opening {
                 }
                 Change::Upsert(to) => to,
             };
+            let root = root.as_deref().unwrap_or_else(|| path.parent().unwrap());
             if let Some(sort) = arrivals.empty {
-                let Some(first) = Session::from_empty(path.clone(), sort, arrivals.roots.clone())
+                let Some(first) = Session::from_empty_in(&path, sort, arrivals.roots.clone(), root)
                 else {
                     continue;
                 };
@@ -584,7 +589,7 @@ impl Opening {
                 *session = Ok(Some(first));
                 appended = true;
             } else if let Ok(Some(current)) = session {
-                for arrival in current.arrive_all(&path) {
+                for arrival in current.arrive_in(&path, root) {
                     received(
                         FileUpdate::Present(arrival.occurrence),
                         current.occurrence_path(arrival.occurrence),
@@ -634,6 +639,56 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    #[test]
+    fn refresh_routes_changes_to_repeated_overlapping_roots_and_keeps_fixed_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let inner = root.join("inner");
+        std::fs::create_dir_all(inner.join("day")).unwrap();
+        let explicit = inner.join("day/explicit.png");
+        std::fs::write(&explicit, []).unwrap();
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        let mut session = Ok(None);
+        opening.submit(
+            OpenPaths::new(
+                root.into(),
+                vec![explicit.clone(), inner.clone(), root.into()],
+                pureviewer::discovery::Depth::Limited(2),
+            ),
+            &ctx,
+        );
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while opening.started_at().is_some() {
+            opening.update(&ctx, &mut session);
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+        let selected = session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .current_occurrence();
+        let common = inner.join("sun.png");
+        let deep = inner.join("day/moon.png");
+        std::fs::remove_file(&explicit).unwrap();
+        std::fs::write(&common, []).unwrap();
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        std::fs::write(&deep, []).unwrap();
+        opening.request_hard_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        let current = session.unwrap().unwrap();
+        assert_eq!(current.current_occurrence(), selected);
+        assert_eq!(
+            (0..current.len())
+                .map(|i| current.image(i))
+                .collect::<Vec<_>>(),
+            [&common, &explicit, &common, &deep, &common]
+        );
     }
 
     #[test]

@@ -153,6 +153,8 @@ pub(super) struct Run {
     todo: Vec<(PathBuf, bool)>,
     jobs: Vec<Job>,
     cancelled: Arc<AtomicBool>,
+    // A page belongs to one scan, even when two roots share a subtree.
+    ready_root: Option<Arc<Path>>,
     ready: VecDeque<Change>,
     pub recovered: Option<PathBuf>,
     touched: HashSet<PathBuf>,
@@ -205,6 +207,7 @@ impl Run {
                 .collect(),
             jobs: Vec::new(),
             cancelled: Arc::default(),
+            ready_root: None,
             ready,
             recovered: None,
             touched: HashSet::new(),
@@ -319,6 +322,7 @@ impl Run {
             }
             match job.output.try_recv() {
                 Ok(Output::Changes(page)) => {
+                    self.ready_root = Some(Arc::from(job.root.as_path()));
                     self.ready.extend(page);
                     ctx.request_repaint();
                     true
@@ -380,11 +384,13 @@ impl Run {
         self.ready.len() >= CHANGE_LIMIT
     }
 
-    pub fn next(&mut self) -> Option<Change> {
-        std::iter::from_fn(|| self.ready.pop_front()).find(|change| match change {
-            Change::Upsert(path) | Change::Remove(path) => !self.touched.contains(path),
-            Change::Rename { .. } => unreachable!(),
-        })
+    pub fn next(&mut self) -> Option<(Change, Option<Arc<Path>>)> {
+        std::iter::from_fn(|| self.ready.pop_front())
+            .find(|change| match change {
+                Change::Upsert(path) | Change::Remove(path) => !self.touched.contains(path),
+                Change::Rename { .. } => unreachable!(),
+            })
+            .map(|change| (change, self.ready_root.clone()))
     }
 }
 
