@@ -578,6 +578,23 @@ no extension. See [search controls](usage.md#search-the-gallery).
    unavailable folder keeps its entries, the warning clears on recovery
    and a later save appears without another shortcut.
 
+### Refresh recursive folders
+
+1. Put distinct copies of `same.png` under `tree/a/` and `tree/b/`.
+   Run `pview -rg tree tree/a tree`. Highlight the last copy from
+   `tree/b/`, search for `same` and scroll away from the top if possible.
+   Move `tree/a/` outside the tree, add a populated sibling and press F5.
+   Check the surviving highlight, sort, search and scroll position.
+   The unavailable explicit root keeps its old entry. Restore it and retry.
+2. Repeat with `--max-depth 2` and an initially empty tree. Add images at
+   depths 1, 2 and 3. Check that only the first two appear after F5.
+   Open one, replace its pixels, use Hard Refresh and check it stays open
+   with the new pixels. Add a directory symlink and verify it stays excluded.
+3. On a large tree, replace the collection during Refresh. Check that no
+   earlier results appear. Retry with an unreadable child and verify that
+   its cells survive while readable siblings update. Restore permissions
+   and check that another Refresh reconciles deletions.
+
 ### Gallery scrollbar
 
 1. Scroll by wheel and check the thin thumb fades after a few seconds.

@@ -42,6 +42,7 @@ pub struct Removal {
 pub type Roots = Arc<RootSet>;
 
 pub struct KnownImage {
+    pub source: usize,
     pub name: OsString,
     pub time: Option<Result<std::time::SystemTime, ()>>,
 }
@@ -49,6 +50,7 @@ pub struct KnownImage {
 #[derive(Debug, Default, PartialEq)]
 pub struct RootSet {
     pub(crate) devices: HashMap<PathBuf, u64>,
+    pub depth: Depth,
     folders: BTreeMap<usize, PathBuf>,
     by_parent: HashMap<PathBuf, Vec<usize>>,
     base: PathBuf,
@@ -62,6 +64,7 @@ impl RootSet {
         }
         Self {
             devices: HashMap::new(),
+            depth: Depth::Shallow,
             folders,
             by_parent,
             base,
@@ -77,9 +80,11 @@ impl RootSet {
     }
 
     fn segments(&self, path: &Path) -> &[usize] {
-        path.parent()
-            .and_then(|root| self.by_parent.get(root))
-            .map_or(&[], Vec::as_slice)
+        path.parent().map_or(&[], |root| self.at(root))
+    }
+
+    fn at(&self, root: &Path) -> &[usize] {
+        self.by_parent.get(root).map_or(&[], Vec::as_slice)
     }
 }
 
@@ -92,7 +97,7 @@ impl<const N: usize> From<[(usize, PathBuf); N]> for RootSet {
 
 struct Live {
     roots: Roots,
-    // Keep only the basename in each directory index. An explicit file
+    // Keep paths relative to their argument in each directory index. An explicit file
     // can share pixels and invalidations without joining that index.
     names: BTreeMap<usize, BTreeMap<OsString, usize>>,
     fixed: HashMap<PathBuf, Vec<usize>>,
@@ -100,13 +105,13 @@ struct Live {
 
 impl Live {
     fn add(&mut self, segment: usize, path: &Path, source: usize) {
-        if self.roots.folders.contains_key(&segment)
-            && let Some(name) = path.file_name()
+        if let Some(root) = self.roots.folders.get(&segment)
+            && let Ok(relative) = path.strip_prefix(root)
         {
             self.names
                 .entry(segment)
                 .or_default()
-                .insert(name.to_owned(), source);
+                .insert(relative.as_os_str().to_owned(), source);
         } else {
             self.fixed
                 .entry(self.roots.base.join(path))
@@ -127,12 +132,17 @@ impl Live {
 
     fn sources(&self, path: &Path) -> Vec<usize> {
         let mut sources = self.fixed_sources(path);
-        sources.extend(
-            self.roots
-                .segments(path)
-                .iter()
-                .filter_map(|i| self.names.get(i)?.get(path.file_name()?).copied()),
-        );
+        for (level, root) in path.ancestors().skip(1).enumerate() {
+            if !self.roots.depth.lists_directory(level) {
+                break;
+            }
+            sources.extend(self.roots.at(root).iter().filter_map(|i| {
+                self.names
+                    .get(i)?
+                    .get(path.strip_prefix(root).ok()?.as_os_str())
+                    .copied()
+            }));
+        }
         sources
     }
 }
@@ -389,7 +399,7 @@ impl OpenPaths {
         let mut sort = self.sort.unwrap_or_default();
         let mut batches = Batches::default();
         let mut roots: Option<Roots> = None;
-        // Only repeated shallow roots need a replay buffer. Keep basenames
+        // Only repeated roots need a replay buffer. Keep relative paths
         // from their first walk, including any directory error at its end.
         let mut repeated: HashMap<PathBuf, Option<Vec<Option<OsString>>>> = HashMap::new();
         let mut inputs = std::iter::once(&self.first)
@@ -413,7 +423,7 @@ impl OpenPaths {
                     sort = prefs.directory_sort;
                 }
             }
-            if directory && self.depth == Depth::Shallow && roots.is_none() {
+            if directory && self.depth.lists_directory(0) && roots.is_none() {
                 // Register as a set before the first enumeration. Leading file
                 // arguments have already been published in streaming modes.
                 let mut folders = BTreeMap::from([(index, path.clone())]);
@@ -434,6 +444,7 @@ impl OpenPaths {
                 let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
                 let mut set = RootSet::new(folders, base);
                 set.devices = devices;
+                set.depth = self.depth;
                 let folders = Arc::new(set);
                 progress(DiscoveryProgress::Watch(folders.clone()));
                 roots = Some(folders);
@@ -474,12 +485,9 @@ impl OpenPaths {
                         selection,
                         cancelled,
                         |entry| {
-                            names.push(
-                                entry
-                                    .1
-                                    .is_none()
-                                    .then(|| entry.0.file_name().unwrap().to_owned()),
-                            );
+                            names.push(entry.1.is_none().then(|| {
+                                entry.0.strip_prefix(path).unwrap().as_os_str().to_owned()
+                            }));
                             add(entry);
                         },
                     )?;
@@ -494,7 +502,7 @@ impl OpenPaths {
                     add,
                 )
                 .inspect_err(|_| {
-                    // A shallow directory can disappear between classification
+                    // A directory can disappear between classification
                     // and read_dir. Keep the known root available for retry.
                     if roots.is_some() && !selection && !cancelled.load(Ordering::Relaxed) {
                         progress(DiscoveryProgress::EmptyFolder(sort));
@@ -552,15 +560,20 @@ impl Session {
         Self::from_empty(path, sort, Roots::default()).unwrap()
     }
 
+    #[cfg(test)]
     pub fn from_empty(path: PathBuf, sort: Sort, roots: Roots) -> Option<Self> {
-        let segments = roots.segments(&path);
+        Self::from_empty_in(&path, sort, roots, path.parent()?)
+    }
+
+    pub fn from_empty_in(path: &Path, sort: Sort, roots: Roots, root: &Path) -> Option<Self> {
+        let segments = roots.at(root);
         if !roots.folders.is_empty() && segments.is_empty() {
             return None;
         }
         let directory = roots.folders.len() <= 1;
         let mut session = SelectionEntries {
             items: (0..segments.len().max(1))
-                .map(|_| (path.clone(), None))
+                .map(|_| (path.to_owned(), None))
                 .collect(),
             segments: if directory {
                 Vec::new()
@@ -644,6 +657,7 @@ impl Session {
             .range::<OsString, _>((after.map_or(Unbounded, Excluded), Unbounded))
             .take(limit)
             .map(|(name, &source)| KnownImage {
+                source,
                 name: name.clone(),
                 time: self.order.known_times.get(source).copied().flatten(),
             })
@@ -659,12 +673,13 @@ impl Session {
             .filter_map(|source| self.position_of((self.session_id, source)))
     }
 
-    fn take_folder_source(&mut self, path: &Path) -> Option<usize> {
+    fn take_folder_source(&mut self, path: &Path, root: &Path) -> Option<usize> {
         let live = self.live.as_mut()?;
-        live.roots
-            .segments(path)
-            .iter()
-            .find_map(|i| live.names.get_mut(i)?.remove(path.file_name()?))
+        live.roots.at(root).iter().find_map(|i| {
+            live.names
+                .get_mut(i)?
+                .remove(path.strip_prefix(root).ok()?.as_os_str())
+        })
     }
 
     #[cfg(test)]
@@ -672,9 +687,14 @@ impl Session {
         self.arrive_all(&path).pop().unwrap()
     }
 
+    #[cfg(test)]
     pub fn arrive_all(&mut self, path: &Path) -> Vec<Arrival> {
+        self.arrive_in(path, path.parent().unwrap())
+    }
+
+    pub fn arrive_in(&mut self, path: &Path, root: &Path) -> Vec<Arrival> {
         let roots = self.live.as_ref().unwrap().roots.clone();
-        let segments = roots.segments(path);
+        let segments = roots.at(root);
         let selected = self.current_occurrence();
         let mut arrivals: Vec<_> = self
             .fixed_occurrences(path)
@@ -691,7 +711,7 @@ impl Session {
                 .unwrap()
                 .names
                 .get(&segment)
-                .and_then(|names| names.get(path.file_name()?))
+                .and_then(|names| names.get(path.strip_prefix(root).ok()?.as_os_str()))
             {
                 if matches!(self.sort(), Sort::Newest | Sort::Oldest) {
                     self.refresh_key(source);
@@ -706,7 +726,10 @@ impl Session {
             let source = images.len();
             self.live.as_mut().unwrap().add(segment, path, source);
             if !self.segments.is_empty() {
-                self.segments.push(self.original.insert(segment, source));
+                self.segments.push(
+                    self.original
+                        .insert_arrival(segment, source, segments.len()),
+                );
             }
             if self.pending.is_none() {
                 self.order.append_shuffled(source);
@@ -752,7 +775,7 @@ impl Session {
         if from == to {
             return None;
         }
-        let source = self.take_folder_source(from)?;
+        let source = self.take_folder_source(from, from.parent()?)?;
         let live = self.live.as_mut()?;
         let old = self.segments.get(source).map_or(0, |key| key.0);
         let destination = if from.parent() == to.parent() {
@@ -789,8 +812,13 @@ impl Session {
         Some(((self.session_id, source), displaced))
     }
 
+    #[cfg(test)]
     pub fn remove(&mut self, path: &Path) -> Option<Removal> {
-        let source = self.take_folder_source(path)?;
+        self.remove_in(path, path.parent()?)
+    }
+
+    pub fn remove_in(&mut self, path: &Path, root: &Path) -> Option<Removal> {
+        let source = self.take_folder_source(path, root)?;
         Some(self.remove_source(path, source))
     }
 

@@ -224,14 +224,18 @@ impl Opening {
                     }
                     DiscoveryProgress::Watch(roots) => {
                         let paths = roots.paths();
-                        let watch = watch_workers
-                            .start(
-                                &paths,
-                                &roots.devices,
-                                watch_repaint.take().unwrap(),
-                                &worker_cancelled,
-                            )
-                            .unwrap_or_else(Watch::inactive);
+                        let watch = if roots.depth == pureviewer::discovery::Depth::Shallow {
+                            watch_workers
+                                .start(
+                                    &paths,
+                                    &roots.devices,
+                                    watch_repaint.take().unwrap(),
+                                    &worker_cancelled,
+                                )
+                                .unwrap_or_else(Watch::inactive)
+                        } else {
+                            Watch::inactive()
+                        };
                         watching = Some(roots.clone());
                         send(Message::Watch(watch, roots));
                     }
@@ -504,9 +508,10 @@ impl Opening {
             ctx.request_repaint();
         }
         for _ in 0..CHANGE_LIMIT {
-            let Some(path) = arrivals
+            let Some((path, root)) = arrivals
                 .waiting
                 .pop_front()
+                .map(|change| (change, None))
                 .or_else(|| self.refresh.as_mut().and_then(refresh::Run::next))
             else {
                 return appended;
@@ -531,7 +536,10 @@ impl Opening {
                                 current,
                             );
                         }
-                        while let Some(removal) = current.remove(&path) {
+                        while let Some(removal) = current.remove_in(
+                            &path,
+                            root.as_deref().unwrap_or_else(|| path.parent().unwrap()),
+                        ) {
                             received(FileUpdate::Removed(removal), &path, current);
                             appended = true;
                         }
@@ -568,8 +576,9 @@ impl Opening {
                 }
                 Change::Upsert(to) => to,
             };
+            let root = root.as_deref().unwrap_or_else(|| path.parent().unwrap());
             if let Some(sort) = arrivals.empty {
-                let Some(first) = Session::from_empty(path.clone(), sort, arrivals.roots.clone())
+                let Some(first) = Session::from_empty_in(&path, sort, arrivals.roots.clone(), root)
                 else {
                     continue;
                 };
@@ -580,7 +589,7 @@ impl Opening {
                 *session = Ok(Some(first));
                 appended = true;
             } else if let Ok(Some(current)) = session {
-                for arrival in current.arrive_all(&path) {
+                for arrival in current.arrive_in(&path, root) {
                     received(
                         FileUpdate::Present(arrival.occurrence),
                         current.occurrence_path(arrival.occurrence),
@@ -619,6 +628,19 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    fn finish_discovery(
+        ctx: &egui::Context,
+        opening: &mut Opening,
+        session: &mut Result<Option<Session>, LoadError>,
+    ) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while opening.started_at().is_some() {
+            opening.update(ctx, session);
+            assert!(Instant::now() < deadline);
+            std::thread::yield_now();
+        }
+    }
+
     fn finish_refresh(
         ctx: &egui::Context,
         opening: &mut Opening,
@@ -629,6 +651,354 @@ mod tests {
             opening.receive_arrivals(ctx, session, false, |_, _, _| {});
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    #[test]
+    fn replacing_a_recursive_collection_discards_held_and_queued_refresh_pages() {
+        use pureviewer::discovery::Depth;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("old");
+        let nested = root.join("child");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(root.join("original.png"), []).unwrap();
+        let replacement = dir.path().join("new.png");
+        std::fs::write(&replacement, []).unwrap();
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        let mut session = Ok(None);
+        opening.submit(OpenPaths::new(root, vec![], Depth::Recursive), &ctx);
+        finish_discovery(&ctx, &mut opening, &mut session);
+        for i in 0..1024 {
+            std::fs::write(nested.join(format!("{i}.png")), []).unwrap();
+        }
+        opening.request_refresh(&ctx);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !opening.changes_full() {
+            opening.receive_arrivals(&ctx, &mut session, true, |_, _, _| {});
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(session.as_ref().unwrap().as_ref().unwrap().len(), 1);
+        session = Ok(None);
+        opening.submit(
+            OpenPaths::new(replacement.clone(), vec![], Depth::Recursive),
+            &ctx,
+        );
+        finish_discovery(&ctx, &mut opening, &mut session);
+        opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| panic!("stale update"));
+        assert!(!opening.refreshing());
+        let current = session.unwrap().unwrap();
+        assert_eq!(current.len(), 1);
+        assert_eq!(current.current(), replacement);
+    }
+
+    fn with_unreadable_path(path: &std::path::Path, check: impl FnOnce()) {
+        use std::{
+            fs,
+            os::unix::fs::{PermissionsExt, symlink},
+        };
+        let metadata = fs::metadata(path).unwrap();
+        let readable = || {
+            if metadata.is_dir() {
+                fs::read_dir(path).is_ok()
+            } else {
+                fs::File::open(path).is_ok()
+            }
+        };
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        let bypassed = readable();
+        let hidden = path.with_file_name(".saved");
+        if bypassed {
+            // Privileged runs can bypass mode bits. Force a real lookup error.
+            fs::rename(path, &hidden).unwrap();
+            symlink(path, path).unwrap();
+            assert!(!readable());
+        }
+        check();
+        if bypassed {
+            fs::remove_file(path).unwrap();
+            fs::rename(hidden, path).unwrap();
+        }
+        fs::set_permissions(path, metadata.permissions()).unwrap();
+    }
+
+    #[test]
+    fn recursive_refresh_does_not_remove_an_extensionless_image_on_probe_failure() {
+        use std::fs;
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("child/photo");
+        fs::create_dir(dir.path().join("child")).unwrap();
+        fs::copy("tests/images/red.png", &image).unwrap();
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        let mut session = Ok(None);
+        opening.submit(
+            OpenPaths::new(
+                dir.path().into(),
+                vec![],
+                pureviewer::discovery::Depth::Recursive,
+            ),
+            &ctx,
+        );
+        finish_discovery(&ctx, &mut opening, &mut session);
+        with_unreadable_path(&image, || {
+            opening.request_refresh(&ctx);
+            finish_refresh(&ctx, &mut opening, &mut session);
+        });
+        assert!(opening.refresh_failed());
+        assert_eq!(session.as_ref().unwrap().as_ref().unwrap().current(), image);
+        fs::write(&image, b"text").unwrap();
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert!(session.is_err());
+    }
+
+    #[test]
+    fn refresh_preserves_relative_and_absolute_routes_from_an_empty_gallery() {
+        use pureviewer::discovery::Depth;
+        for depth in [Depth::Shallow, Depth::Recursive, Depth::Limited(2)] {
+            let dir = tempfile::tempdir_in(".").unwrap();
+            let cwd = std::env::current_dir().unwrap();
+            let relative = std::path::Path::new(".").join(dir.path().strip_prefix(&cwd).unwrap());
+            let inner = dir.path().join("child");
+            std::fs::create_dir(&inner).unwrap();
+            let absolute = if depth == Depth::Shallow {
+                dir.path().to_owned()
+            } else {
+                inner
+            };
+            let ctx = egui::Context::default();
+            let mut opening = Opening::default();
+            let mut session = Ok(None);
+            opening.submit(
+                OpenPaths::new(relative.clone(), vec![absolute.clone()], depth),
+                &ctx,
+            );
+            finish_discovery(&ctx, &mut opening, &mut session);
+            let file = absolute.join("photo.png");
+            std::fs::write(&file, []).unwrap();
+            opening.request_refresh(&ctx);
+            finish_refresh(&ctx, &mut opening, &mut session);
+            let current = session.as_ref().unwrap().as_ref().unwrap();
+            assert_eq!(current.len(), 2);
+            assert_eq!(
+                current.image(0),
+                relative.join(file.strip_prefix(dir.path()).unwrap())
+            );
+            assert_eq!(current.image(1), file);
+            std::fs::remove_file(file).unwrap();
+            opening.request_refresh(&ctx);
+            finish_refresh(&ctx, &mut opening, &mut session);
+            assert!(session.is_err());
+        }
+    }
+
+    #[test]
+    fn hard_refresh_waits_for_nested_listings_before_invalidating_shared_pixels() {
+        let parent = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir_in(parent.path()).unwrap();
+        let folder = dir.path().join("sub");
+        let photo = folder.join("same.png");
+        std::fs::create_dir(&folder).unwrap();
+        std::fs::write(&photo, []).unwrap();
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        let mut session = Ok(None);
+        opening.submit(
+            OpenPaths::new(
+                photo.clone(),
+                vec![dir.path().to_owned()],
+                pureviewer::discovery::Depth::Recursive,
+            ),
+            &ctx,
+        );
+        finish_discovery(&ctx, &mut opening, &mut session);
+        let gallery = crate::gallery::Gallery::new(None, crate::memory::Budget::new(1 << 20));
+        let (mut loader, _reads) = crate::loader::controlled();
+        loader.request_window(&ctx, 1, photo.clone(), vec![], Instant::now());
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let offline = dir.path().with_extension("offline");
+        for online in [false, true] {
+            if online {
+                std::fs::rename(&offline, dir.path()).unwrap();
+            } else {
+                std::fs::rename(dir.path(), &offline).unwrap();
+            }
+            opening.request_hard_refresh(&ctx);
+            opening.prepare_refresh(session.as_ref().unwrap().as_ref(), &gallery, &loader);
+            let mut updates = Vec::new();
+            while opening.refreshing() {
+                opening.receive_arrivals(&ctx, &mut session, false, |update, _, _| {
+                    if let FileUpdate::Present(id) = update {
+                        updates.push(id.1);
+                    }
+                });
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            if online {
+                assert_eq!(updates, [0, 1]);
+            } else {
+                assert!(updates.is_empty());
+            }
+        }
+    }
+
+    #[test]
+    fn recursive_refresh_keeps_a_failed_subtree_until_a_successful_retry() {
+        use std::fs;
+        let dir = tempfile::tempdir().unwrap();
+        let blocked = dir.path().join("blocked");
+        let photo = blocked.join("day/photo.png");
+        let sibling = dir.path().join("available.png");
+        fs::create_dir_all(photo.parent().unwrap()).unwrap();
+        fs::write(&photo, []).unwrap();
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        let mut session = Ok(None);
+        opening.submit(
+            OpenPaths::new(
+                dir.path().into(),
+                vec![],
+                pureviewer::discovery::Depth::Recursive,
+            ),
+            &ctx,
+        );
+        finish_discovery(&ctx, &mut opening, &mut session);
+        let selected = session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .current_occurrence();
+        fs::write(&sibling, []).unwrap();
+        fs::remove_file(&photo).unwrap();
+        with_unreadable_path(&blocked, || {
+            opening.request_refresh(&ctx);
+            finish_refresh(&ctx, &mut opening, &mut session);
+        });
+        {
+            let current = session.as_ref().unwrap().as_ref().unwrap();
+            assert_eq!(current.current_occurrence(), selected);
+            assert_eq!(current.image(1), sibling);
+            assert!(opening.refresh_failed());
+        }
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert!(!opening.refresh_failed());
+        let current = session.unwrap().unwrap();
+        assert_eq!(current.len(), 1);
+        assert_eq!(current.current(), sibling);
+    }
+
+    #[test]
+    fn repeated_root_arrivals_stay_grouped_across_removal_and_reinsertion() {
+        let root = PathBuf::from("photos");
+        let roots: Roots =
+            Arc::new([(0, root.clone()), (1, root.clone()), (2, root.clone())].into());
+        let mut current =
+            Session::from_empty(root.join("first.png"), Sort::Original, roots).unwrap();
+        current.select(1);
+        let selected = current.current_occurrence();
+        for n in 0..1024 {
+            current.arrive_all(&root.join(format!("{n}.png")));
+        }
+        let removed = root.join("10.png");
+        while current.remove(&removed).is_some() {}
+        current.arrive_all(&removed);
+        assert_eq!(current.current_occurrence(), selected);
+        assert_eq!(current.len(), 3075);
+        for start in [0, 1025, 2050] {
+            assert_eq!(current.image(start), root.join("first.png"));
+            assert_eq!(current.image(start + 11), root.join("11.png"));
+            assert_eq!(current.image(start + 1024), removed);
+            for index in start..start + 1025 {
+                assert_eq!(current.position_of(current.occurrence(index)), Some(index));
+            }
+        }
+    }
+
+    #[test]
+    fn refresh_routes_changes_to_repeated_overlapping_roots_and_keeps_fixed_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let inner = root.join("inner");
+        std::fs::create_dir_all(inner.join("day")).unwrap();
+        let explicit = inner.join("day/explicit.png");
+        std::fs::write(&explicit, []).unwrap();
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        let mut session = Ok(None);
+        opening.submit(
+            OpenPaths::new(
+                root.into(),
+                vec![explicit.clone(), inner.clone(), root.into()],
+                pureviewer::discovery::Depth::Limited(2),
+            ),
+            &ctx,
+        );
+        finish_discovery(&ctx, &mut opening, &mut session);
+        let selected = session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .current_occurrence();
+        let common = inner.join("sun.png");
+        let deep = inner.join("day/moon.png");
+        std::fs::remove_file(&explicit).unwrap();
+        std::fs::write(&common, []).unwrap();
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        std::fs::write(&deep, []).unwrap();
+        opening.request_hard_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        let current = session.unwrap().unwrap();
+        assert_eq!(current.current_occurrence(), selected);
+        assert_eq!(
+            (0..current.len())
+                .map(|i| current.image(i))
+                .collect::<Vec<_>>(),
+            [&common, &explicit, &common, &deep, &common]
+        );
+    }
+
+    #[test]
+    fn refresh_reuses_depth_and_preserves_the_surviving_duplicate_basename() {
+        use pureviewer::discovery::Depth;
+        for depth in [Depth::Recursive, Depth::Limited(2)] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let a = root.join("a/same.png");
+            let b = root.join("b/same.png");
+            let deep = root.join("a/deep/new.png");
+            std::fs::create_dir_all(deep.parent().unwrap()).unwrap();
+            std::fs::create_dir(root.join("b")).unwrap();
+            for file in [&a, &b] {
+                std::fs::write(file, []).unwrap();
+            }
+            let ctx = egui::Context::default();
+            let mut opening = Opening::default();
+            let mut session = Ok(None);
+            opening.submit(OpenPaths::new(root.into(), vec![], depth), &ctx);
+            finish_discovery(&ctx, &mut opening, &mut session);
+            let current = session.as_mut().unwrap().as_mut().unwrap();
+            current.select(usize::from(current.current() != b));
+            let selected = current.current_occurrence();
+            std::fs::remove_file(a).unwrap();
+            std::fs::write(&deep, []).unwrap();
+            opening.request_refresh(&ctx);
+            finish_refresh(&ctx, &mut opening, &mut session);
+            let current = session.unwrap().unwrap();
+            assert_eq!(current.current_occurrence(), selected);
+            assert_eq!(current.current(), b);
+            assert_eq!(current.image(0), b);
+            if depth == Depth::Recursive {
+                assert_eq!(current.image(1), deep);
+            } else {
+                assert_eq!(current.len(), 1);
+            }
         }
     }
 

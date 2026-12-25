@@ -88,10 +88,14 @@ only that file to the session. Recursive and standard-input browsing
 use snapshots of the directories they expand.
 
 Press **F5** or choose **Refresh** from the right-click menu in the
-gallery or image view to check explicitly opened shallow folders for
-missed changes. This includes empty folders and folders that become
+gallery or image view to check explicitly opened folders for missed
+changes. This includes empty folders and folders that become
 unavailable after opening. A path already missing when opened is
 handled as an unavailable input.
+
+Recursive browsing uses the same depth and exclusions as when you
+opened the collection. A limit of zero leaves no folders to refresh.
+Standard-input browsing has no folder refresh.
 
 The check runs in the background. You can keep browsing the last
 usable grid. A surviving occurrence stays highlighted unless the
@@ -100,13 +104,15 @@ usable grid. A surviving occurrence stays highlighted unless the
 Ordinary Refresh reuses cached images when their file metadata looks
 unchanged. If a replacement still looks stale, use **Hard Refresh** with
 **Ctrl+F5** on Linux or **Command+Shift+R** on macOS. It checks the same
-folders, tries to reconnect notifications and reloads the current image
+folders, retries available shallow watches and reloads the current image
 even when the name and metadata match. It discards this window’s cached
 previews and prefetched images and rebuilds thumbnails as they come into
 view. It cannot force a mounted filesystem to return fresh bytes.
 
 If **Folder unavailable. Refresh to retry.** appears, restore access and
-try Refresh again. PureViewer can also recover automatically when it
+try Refresh again. Unreadable subfolders keep their previous entries.
+Refresh still checks accessible siblings. For shallow folders, PureViewer
+can also recover automatically when it
 detects lost notifications. Some filesystems (including network shares)
 can miss changes silently. Use Refresh when an expected update is absent.
 See [folder notification limits](technical-notes.md#folder-notifications).
@@ -472,7 +478,7 @@ applied before sizing and fitting.
 | `r` or Shift+R | Rotate 90° clockwise or counterclockwise, respectively |
 | `f` | Toggle fullscreen |
 | Shift+T | [Keep a reference visible](#keep-a-reference-visible) where supported |
-| F5 | Refresh shallow folders from the gallery or image view |
+| F5 | Refresh folders at the original depth in either view |
 | Ctrl+F5 (Linux), Command+Shift+R (macOS) | Hard Refresh in either view |
 | Escape | Dismiss the topmost submenu, menu, editor or dialog, leave fullscreen, or return to the gallery, in that order |
 | Lowercase `q` or Command+W on macOS | Close the focused window, including in fullscreen. Closing the last window quits the app |
