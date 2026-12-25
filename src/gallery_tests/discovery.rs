@@ -836,9 +836,9 @@ fn sort_chosen_in_image_view_keeps_the_open_occurrence_when_returning_to_the_gal
             modifiers: Default::default(),
         }],
     );
-    // Image view has six actions before Sort by.
+    // Image view has seven actions before Sort by.
     for key in
-        [Key::ArrowDown; 6]
+        [Key::ArrowDown; 7]
             .into_iter()
             .chain([Key::ArrowRight, Key::ArrowDown, Key::Enter, Key::G])
     {

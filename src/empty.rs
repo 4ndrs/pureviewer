@@ -1,4 +1,4 @@
-use eframe::egui::{self, Key, Modifiers};
+use eframe::egui;
 use std::{
     path::PathBuf,
     pin::Pin,
@@ -22,16 +22,24 @@ impl Action {
     }
 }
 
-type Dialog = Pin<Box<dyn Future<Output = Option<(Action, PathBuf)>> + Send>>;
+type Dialog = Pin<Box<dyn Future<Output = Option<PathBuf>> + Send>>;
 
 #[derive(Default)]
 pub struct Picker {
     pending: Option<Dialog>,
+    action: Option<Action>,
+    superseded_frame: Option<u64>,
 }
 
 impl Picker {
     pub fn is_open(&self) -> bool {
         self.pending.is_some()
+    }
+
+    // A native sheet may outlive a drop. Drain it before accepting another request.
+    pub fn supersede(&mut self, ctx: &egui::Context) {
+        self.superseded_frame = Some(ctx.cumulative_frame_nr());
+        self.action = None;
     }
 
     pub fn show<F>(
@@ -44,16 +52,28 @@ impl Picker {
     where
         F: Future<Output = Option<PathBuf>> + Send + 'static,
     {
-        if let Some(action) = prompt(ui, menu_active, tiled)
-            && self.pending.is_none()
+        let request = prompt(ui, menu_active, tiled);
+        self.update(ui.ctx(), request, pick)
+    }
+
+    pub fn update<F>(
+        &mut self,
+        ctx: &egui::Context,
+        request: Option<Action>,
+        pick: impl FnOnce(Action) -> F,
+    ) -> Option<(Action, PathBuf)>
+    where
+        F: Future<Output = Option<PathBuf>> + Send + 'static,
+    {
+        if self.pending.is_none()
+            && self.superseded_frame != Some(ctx.cumulative_frame_nr())
+            && let Some(action) = request.or_else(|| crate::menu::open_shortcut(ctx))
         {
-            let selection = pick(action);
-            self.pending = Some(Box::pin(async move {
-                selection.await.map(|path| (action, path))
-            }));
+            self.action = Some(action);
+            self.pending = Some(Box::pin(pick(action)));
         }
         let pending = self.pending.as_mut()?;
-        let waker = Waker::from(Arc::new(crate::window::Repaint::current(ui.ctx())));
+        let waker = Waker::from(Arc::new(crate::window::Repaint::current(ctx)));
         match pending
             .as_mut()
             .poll(&mut std::task::Context::from_waker(&waker))
@@ -61,23 +81,14 @@ impl Picker {
             Poll::Pending => None,
             Poll::Ready(path) => {
                 self.pending = None;
-                path
+                self.action.take().zip(path)
             }
         }
     }
 }
 
 fn prompt(ui: &mut egui::Ui, menu_active: bool, tiled: bool) -> Option<Action> {
-    let mut open = ui.input_mut(|input| {
-        // egui also accepts extra Shift on the plain shortcut.
-        if input.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::O) {
-            Some(Action::Folder)
-        } else {
-            input
-                .consume_key(Modifiers::COMMAND, Key::O)
-                .then_some(Action::File)
-        }
-    });
+    let mut open = None;
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
         .show(ui, |ui| {
@@ -146,7 +157,7 @@ fn prompt(ui: &mut egui::Ui, menu_active: bool, tiled: bool) -> Option<Action> {
 mod tests {
     use super::*;
     use crate::test_ui::TestContext;
-    use egui::{Event, PointerButton, RawInput, Rect, pos2, vec2};
+    use egui::{Event, Key, Modifiers, PointerButton, RawInput, Rect, pos2, vec2};
     use std::time::{Duration, Instant};
 
     #[test]
@@ -217,6 +228,11 @@ mod tests {
             );
         };
         send(shortcut(Modifiers::COMMAND));
+        let mut release = shortcut(Modifiers::COMMAND);
+        if let Event::Key { pressed, .. } = &mut release {
+            *pressed = false;
+        }
+        send(release);
         send(shortcut(Modifiers::COMMAND | Modifiers::SHIFT));
         for pos in [pos2(45., 75.), pos2(135., 75.)] {
             send(Event::PointerMoved(pos));
@@ -306,7 +322,8 @@ mod tests {
                     let receive = receive.take().unwrap();
                     std::future::poll_fn(move |_| match receive.try_recv() {
                         Ok(path) => Poll::Ready(Some(path)),
-                        Err(_) => Poll::Pending,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => Poll::Ready(None),
+                        Err(std::sync::mpsc::TryRecvError::Empty) => Poll::Pending,
                     })
                 });
             },
@@ -369,12 +386,134 @@ mod tests {
             },
             |ui| viewer.draw(ui, None),
         );
-        let _ = selection.send("late-folder".into());
+        assert!(
+            viewer.picker.is_open(),
+            "a second dialog must wait until the first closes"
+        );
+        selection.send("late-folder".into()).unwrap();
         finish_opening(&ctx, &mut viewer);
         assert_eq!(opened_session(&viewer).current(), dropped);
         let mut frame = eframe::Frame::_new_kittest();
         let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, Some(&mut frame)));
         assert_eq!(opened_session(&viewer).current(), dropped);
+    }
+
+    #[test]
+    fn a_drop_or_close_supersedes_even_a_shortcut_in_the_same_frame() {
+        let ctx = egui::Context::default();
+        let mut picker = Picker::default();
+        let _ = ctx.test_pass(
+            RawInput {
+                events: vec![shortcut(Modifiers::COMMAND)],
+                ..Default::default()
+            },
+            |ctx| {
+                picker.supersede(ctx);
+                let choice =
+                    picker.update(ctx, None, |_| std::future::ready(Some("late.png".into())));
+                assert_eq!(choice, None);
+            },
+        );
+    }
+
+    #[test]
+    fn collection_shortcuts_request_once_and_respect_text_focus() {
+        for (modifiers, expected) in [
+            (Modifiers::COMMAND, Action::File),
+            (Modifiers::COMMAND | Modifiers::SHIFT, Action::Folder),
+        ] {
+            let ctx = egui::Context::default();
+            let mut picker = Picker::default();
+            let mut requests = Vec::new();
+            let mut release = shortcut(modifiers);
+            if let Event::Key { pressed, .. } = &mut release {
+                *pressed = false;
+            }
+            for focused in [true, false, false] {
+                let _ = ctx.test_pass(
+                    RawInput {
+                        events: if focused {
+                            vec![shortcut(modifiers), release.clone()]
+                        } else {
+                            vec![shortcut(modifiers)]
+                        },
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        let field = egui::Id::unique("text");
+                        ctx.memory_mut(|m| {
+                            if focused {
+                                m.request_focus(field)
+                            } else {
+                                m.surrender_focus(field)
+                            }
+                        });
+                        assert_eq!(
+                            picker.update(ctx, None, |action| {
+                                requests.push(action);
+                                std::future::ready(None)
+                            }),
+                            None
+                        );
+                    },
+                );
+                assert_eq!(requests.len(), usize::from(!focused));
+            }
+            assert_eq!(requests, [expected]);
+        }
+    }
+
+    #[test]
+    fn cancelling_a_folder_picker_keeps_the_gallery_and_its_current_image() {
+        let ctx = egui::Context::default();
+        let (mut viewer, selection) =
+            waiting_viewer(&ctx, None, Modifiers::COMMAND | Modifiers::SHIFT);
+        viewer.session = Ok(Some(crate::session::Session::single_file(
+            "original.png".into(),
+        )));
+        viewer.gallery.visible = true;
+        let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, None));
+        assert!(viewer.gallery.visible);
+        drop(selection);
+        let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, None));
+        assert!(!viewer.picker.is_open());
+        assert!(viewer.gallery.visible);
+        assert_eq!(
+            opened_session(&viewer).current(),
+            std::path::Path::new("original.png")
+        );
+    }
+
+    #[test]
+    fn a_picker_can_replace_an_empty_folder_error() {
+        let ctx = egui::Context::default();
+        let (mut viewer, selection) = waiting_viewer(&ctx, None, Modifiers::COMMAND);
+        let dir = tempfile::tempdir().unwrap();
+        viewer.session = crate::session::Session::open(dir.path().into()).map(Some);
+        assert!(viewer.session.is_err());
+        selection.send("chosen.png".into()).unwrap();
+        finish_opening(&ctx, &mut viewer);
+        assert_eq!(
+            opened_session(&viewer).current(),
+            std::path::Path::new("chosen.png")
+        );
+    }
+
+    #[test]
+    fn choosing_a_file_replaces_the_gallery_in_the_same_window() {
+        let ctx = egui::Context::default();
+        let (mut viewer, selection) = waiting_viewer(&ctx, None, Modifiers::COMMAND);
+        viewer.session = Ok(Some(crate::session::Session::single_file(
+            "original.png".into(),
+        )));
+        viewer.gallery.visible = true;
+        selection.send("chosen.png".into()).unwrap();
+        finish_opening(&ctx, &mut viewer);
+        assert_eq!(
+            opened_session(&viewer).current(),
+            std::path::Path::new("chosen.png")
+        );
+        assert!(!viewer.gallery.visible);
     }
 
     #[test]

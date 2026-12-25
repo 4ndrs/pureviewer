@@ -8,11 +8,16 @@ Prefix a relative filename beginning with a dash with `./`, for example
 usage without opening a window. Invalid arguments print the same usage
 to standard error and exit with a nonzero status.
 
-With no path, choose **Open File** (Command+O on macOS, Ctrl+O on Linux)
-to browse folders and select one image. Choose **Open Folder**
-(Command+Shift+O or Ctrl+Shift+O) to open the folder itself in the gallery
-using the saved directory sort order. Both actions use the same window.
-Cancel either picker to return to the prompt.
+Right-click an image or the gallery and choose **Open** at the top of the menu. The empty window
+shows both actions directly.
+
+- **Open File** (Command+O on macOS, Ctrl+O on Linux) opens one image.
+- **Open Folder** (Command+Shift+O or Ctrl+Shift+O) opens the folder’s
+  direct images in the gallery using the saved directory sort order.
+
+Choosing a path replaces the collection in that window just like dropping
+it there. Cancel to keep your current image, zoom, gallery position and
+search. Leave the search field before using the shortcuts.
 
 The empty window shows recent images below the prompt. Scroll the row for
 more entries. Click an entry to open that file in single-image mode. The

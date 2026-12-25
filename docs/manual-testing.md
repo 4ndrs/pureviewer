@@ -42,6 +42,23 @@ empty window for each selection.
    picker result cannot replace the dropped image. Check that dropping a
    file still opens just that image and lowercase `q` quits an empty window.
 
+## Replace a collection
+
+1. Zoom an image. Right-click and check **Open** is first, even in a short
+   window. Choose **Open → Open Folder**. Cancel
+   and check the same image and zoom. Repeat from a scrolled, filtered
+   gallery with **Open → Open File**. Check the query, highlight and scroll.
+2. Try both shortcuts above in each view. Holding the shortcut should open
+   one dialog. Check that typing in search or navigating a menu keeps
+   shortcuts from opening a picker. Try choosing a file and a folder and
+   compare each result with dropping that path.
+3. Try a slow folder, navigate as images arrive, then open a different
+   collection. Check that late images stay out. From an empty or unreadable
+   folder’s error message, use **Open** to recover.
+4. On macOS open another viewer through Finder. Check that its dialog and
+   selection belong to that window. Where possible, close the window with
+   a pending picker and check that other viewers remain unchanged.
+
 ## Recent images
 
 1. Open a collection with several valid files and a broken file. View two

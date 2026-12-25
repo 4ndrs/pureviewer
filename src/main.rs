@@ -478,6 +478,21 @@ impl Viewer {
         pending
     }
 
+    fn replace_collection(&mut self, ctx: &egui::Context, paths: OpenPaths) {
+        self.gallery.clear_preview(ctx);
+        self.gallery.close(ctx);
+        self.gallery.reset_search(ctx);
+        self.stdin = None;
+        self.session = Ok(None);
+        self.opening.submit(paths, ctx);
+        self.menu = Default::default();
+        self.background.dismiss();
+        self.picker.supersede(ctx);
+        self.loader.clear(ctx);
+        self.initial_load = true;
+        self.requested_size = true;
+    }
+
     fn draw(&mut self, ui: &mut egui::Ui, frame: Option<&mut eframe::Frame>) {
         #[cfg(target_os = "linux")]
         if let (Some(drag), Some(frame)) = (&mut self.gallery.drag.wayland, frame.as_deref()) {
@@ -552,18 +567,7 @@ impl Viewer {
         }
         let files = ctx.input_mut(|input| std::mem::take(&mut input.raw.dropped_files));
         if let Some(paths) = OpenPaths::from_drop(&files) {
-            self.gallery.clear_preview(ctx);
-            self.gallery.close(ctx);
-            self.gallery.reset_search(ctx);
-            self.stdin = None;
-            self.session = Ok(None);
-            self.opening.submit(paths, ctx);
-            self.menu = Default::default();
-            self.background.dismiss();
-            self.picker = Default::default();
-            self.loader.clear(ctx);
-            self.initial_load = true;
-            self.requested_size = true;
+            self.replace_collection(ctx, paths);
         }
 
         let empty = matches!(self.session, Ok(None))
@@ -574,6 +578,7 @@ impl Viewer {
         #[cfg(target_os = "macos")]
         if ctx.input(|i| i.events.iter().any(window::command_w)) {
             self.copy.cancel();
+            self.picker.supersede(ctx);
             self.recent.close_window(ctx);
             return;
         }
@@ -644,23 +649,30 @@ impl Viewer {
         let mut change_pin = false;
         let mut chosen_sort = None;
         let mut open_settings = false;
+        let mut pick = None;
+        let mut close = false;
         let can_refresh = self.opening.can_refresh();
-        if empty || (self.session.is_err() && (can_refresh || pin.is_some() || menu_was_open)) {
+        if empty || self.session.is_err() {
             match self.menu.show_with_history(
                 ctx,
                 self.show_file_info,
                 self.recent.enabled(),
                 can_refresh,
-                menu::Mode::Empty,
+                if empty {
+                    menu::Mode::Empty
+                } else {
+                    menu::Mode::Error
+                },
                 self.background.settings(),
             ) {
                 Some(menu::Action::TogglePin) => change_pin = true,
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 Some(menu::Action::Settings) => open_settings = true,
+                Some(menu::Action::Pick(action)) => pick = Some(action),
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
                 Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
                 Some(menu::Action::About) => self.menu.open_about(ctx),
-                Some(menu::Action::Close) => self.recent.close_window(ctx),
+                Some(menu::Action::Close) => close = true,
                 _ => {}
             }
         } else if image_menu_active && let Ok(Some(session)) = &mut self.session {
@@ -700,7 +712,7 @@ impl Viewer {
                     ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen))
                 }
                 Some(menu::Action::About) => self.menu.open_about(ctx),
-                Some(menu::Action::Close) => self.recent.close_window(ctx),
+                Some(menu::Action::Close) => close = true,
                 Some(menu::Action::Animation(command)) => self.loader.command(command),
                 Some(menu::Action::Rotate(turn)) => session.turn(turn),
                 Some(menu::Action::CopyImage) => self.copy.start(
@@ -711,6 +723,7 @@ impl Viewer {
                 Some(menu::Action::TogglePin) => change_pin = true,
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 Some(menu::Action::Settings) => open_settings = true,
+                Some(menu::Action::Pick(action)) => pick = Some(action),
                 None => session.handle_turns(ctx),
             }
         } else if let Ok(Some(session)) = &mut self.session
@@ -736,6 +749,7 @@ impl Viewer {
                 Some(menu::Action::TogglePin) => change_pin = true,
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 Some(menu::Action::Settings) => open_settings = true,
+                Some(menu::Action::Pick(action)) => pick = Some(action),
                 _ => {}
             }
         }
@@ -801,7 +815,7 @@ impl Viewer {
                 .find_map(|event| window::command(event, fullscreen))
         }) {
             if command == ViewportCommand::Close {
-                self.recent.close_window(ctx);
+                close = true;
             } else {
                 #[cfg(target_os = "macos")]
                 if command == ViewportCommand::Fullscreen(true) {
@@ -809,6 +823,30 @@ impl Viewer {
                 }
                 ctx.send_viewport_cmd(command);
             }
+        }
+
+        if close {
+            self.picker.supersede(ctx);
+            self.recent.close_window(ctx);
+            return;
+        }
+        if ctx.input(|i| i.viewport().close_requested()) {
+            self.picker.supersede(ctx);
+        }
+        if !empty
+            && (pick.is_some() || (shortcuts && !self.background.editing()))
+            && let Some((_, path)) = self.picker.update(ctx, pick, |action| {
+                let dialog = rfd::AsyncFileDialog::new();
+                // Finder viewports have no Frame. rfd uses AppKit's main window.
+                action.pick(match frame.as_deref() {
+                    Some(frame) => dialog.set_parent(frame),
+                    None => dialog,
+                })
+            })
+        {
+            self.replace_collection(ctx, OpenPaths::new(path, vec![], Depth::Shallow));
+            ctx.request_repaint();
+            return;
         }
 
         // Input queued while loading still belongs to discovery on its final frame.
@@ -940,7 +978,10 @@ impl Viewer {
                 let choice = self
                     .recent
                     .show(ui, menu_active)
-                    .map(|path| (empty::Action::File, path))
+                    .map(|path| {
+                        self.picker.supersede(ui.ctx());
+                        (empty::Action::File, path)
+                    })
                     .or_else(|| {
                         self.picker.show(ui, menu_active, tiled, |action| {
                             action.pick(rfd::AsyncFileDialog::new().set_parent(frame))

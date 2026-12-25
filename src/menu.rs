@@ -4,6 +4,7 @@ use pureviewer::{discovery::Sort, preferences::Background};
 
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
 enum Submenu {
+    Open,
     Sort,
     Background,
     Options,
@@ -20,6 +21,7 @@ use eframe::egui::{self, Context, Key};
 
 #[derive(Clone, Copy)]
 pub enum Mode {
+    Error,
     Empty,
     Image(Sort),
     Animated(Sort, bool),
@@ -40,6 +42,7 @@ pub struct Menu {
 
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Action {
+    Pick(crate::empty::Action),
     Animation(Command),
     Sort(Sort),
     Reshuffle,
@@ -115,6 +118,26 @@ pub fn animation_shortcuts(ctx: &Context, blocked: bool, mut apply: impl FnMut(C
 
 pub fn shortcut(ctx: &Context, shortcut: Key) -> bool {
     modified_shortcut(ctx, shortcut, egui::Modifiers::NONE)
+}
+
+pub fn open_shortcut(ctx: &Context) -> Option<crate::empty::Action> {
+    if ctx.input(|i| {
+        !i.focused
+            || i.viewport().focused == Some(false)
+            || i.events.contains(&egui::Event::WindowFocused(false))
+    }) {
+        return None;
+    }
+    if modified_shortcut(
+        ctx,
+        Key::O,
+        egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+    ) {
+        Some(crate::empty::Action::Folder)
+    } else {
+        modified_shortcut(ctx, Key::O, egui::Modifiers::COMMAND)
+            .then_some(crate::empty::Action::File)
+    }
 }
 
 pub fn pin_shortcut(ctx: &Context) -> bool {
@@ -238,9 +261,9 @@ impl Menu {
             ctx.input_mut(|i| i.events.retain(pointer_tracking));
             return None;
         }
-        let empty = matches!(mode, Mode::Empty | Mode::Collection(..));
+        let empty = matches!(mode, Mode::Error | Mode::Empty | Mode::Collection(..));
         let sort = match mode {
-            Mode::Empty => Sort::Original,
+            Mode::Error | Mode::Empty => Sort::Original,
             Mode::Animated(sort, _) | Mode::Image(sort) | Mode::Collection(sort, _) => sort,
         };
         let items = [
@@ -294,13 +317,14 @@ impl Menu {
             Mode::Animated(..) => &items[..],
             Mode::Image(_) => &items[2..],
             Mode::Collection(..) => &items[8..9],
-            Mode::Empty if can_refresh => &[],
-            Mode::Empty => &items[9..],
+            Mode::Error | Mode::Empty if can_refresh => &[],
+            Mode::Error | Mode::Empty => &items[9..],
         };
 
-        let pin_only =
-            matches!(mode, Mode::Collection(..)) || matches!(mode, Mode::Empty) && can_refresh;
-        if self.position.is_none() || secondary_press(ctx).is_some() {
+        let pin_only = matches!(mode, Mode::Collection(..))
+            || matches!(mode, Mode::Empty | Mode::Error) && can_refresh;
+        let opening = secondary_press(ctx);
+        if self.position.is_none() || opening.is_some() {
             // Reserve the same rows throughout an open menu, including
             // while the compositor rechecks the viewer's eligibility.
             self.pin_row = self.pin.is_some();
@@ -382,12 +406,21 @@ impl Menu {
         } else {
             &orders[..5]
         };
+        let open = [
+            (Action::Pick(crate::empty::Action::File), "Open File", None),
+            (
+                Action::Pick(crate::empty::Action::Folder),
+                "Open Folder",
+                None,
+            ),
+        ];
         let choices = |submenu| match submenu {
+            Submenu::Open => &open[..],
             Submenu::Sort => orders,
             Submenu::Background => &backgrounds[..],
             Submenu::Options => options,
         };
-        if let Some(pos) = secondary_press(ctx) {
+        if let Some(pos) = opening {
             // Capture the active field before the menu disables the search bar.
             if self.position.is_none() {
                 self.previous_focus = ctx.memory(|m| m.focused());
@@ -427,7 +460,7 @@ impl Menu {
         items.insert(before_about.unwrap_or(items.len()), settings);
         let refresh = (Entry::Run(Action::Refresh), "Refresh", "F5", false);
         match mode {
-            Mode::Empty if can_refresh => items.insert(0, refresh),
+            Mode::Error | Mode::Empty if can_refresh => items.insert(0, refresh),
             Mode::Collection(..) if can_refresh => items.push(refresh),
             Mode::Image(_) | Mode::Animated(..) if can_refresh => {
                 let about = items.len() - 2;
@@ -437,6 +470,9 @@ impl Menu {
         }
         if pin_only && self.pin_row {
             items.push((Entry::Open(Submenu::Options), "Options", "▶", true));
+        }
+        if !matches!(mode, Mode::Empty) {
+            items.insert(0, (Entry::Open(Submenu::Open), "Open", "▶", false));
         }
         self.selected = self.selected.min(items.len() - 1);
 
@@ -508,52 +544,54 @@ impl Menu {
                     ui.set_width(size.x.min(172.));
                     // Area remembers its previous size, even after the window grows.
                     ui.set_max_height(size.y);
-                    egui::ScrollArea::vertical()
-                        .min_scrolled_height(1.)
-                        .show(ui, |ui| {
-                            for (n, (item, label, shortcut, separator)) in
-                                items.iter().copied().enumerate()
+                    let mut menu_scroll_area = egui::ScrollArea::vertical();
+                    if opening.is_some() {
+                        menu_scroll_area = menu_scroll_area.vertical_scroll_offset(0.);
+                    }
+                    menu_scroll_area.min_scrolled_height(1.).show(ui, |ui| {
+                        for (n, (item, label, shortcut, separator)) in
+                            items.iter().copied().enumerate()
+                        {
+                            if n > 0 && separator {
+                                ui.separator();
+                            }
+                            let selected = n == self.selected;
+                            let size = egui::vec2(ui.available_width(), 22.);
+                            let button = if shortcut.is_empty() {
+                                egui::Button::new(label).wrap()
+                            } else if ui.available_width() < 130. {
+                                egui::Button::new(format!("{label} ({shortcut})")).wrap()
+                            } else {
+                                egui::Button::new(label).shortcut_text(shortcut)
+                            };
+                            let response = ui.add(button.selected(selected).min_size(size));
+                            if response.hovered()
+                                && self.submenu.is_none()
+                                && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO)
                             {
-                                if n > 0 && separator {
-                                    ui.separator();
-                                }
-                                let selected = n == self.selected;
-                                let size = egui::vec2(ui.available_width(), 22.);
-                                let button = if shortcut.is_empty() {
-                                    egui::Button::new(label).wrap()
-                                } else if ui.available_width() < 130. {
-                                    egui::Button::new(format!("{label} ({shortcut})")).wrap()
-                                } else {
-                                    egui::Button::new(label).shortcut_text(shortcut)
-                                };
-                                let response = ui.add(button.selected(selected).min_size(size));
-                                if response.hovered()
-                                    && self.submenu.is_none()
-                                    && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO)
-                                {
-                                    self.selected = n;
-                                }
-                                if moved && selected {
-                                    response.scroll_to_me(None);
-                                }
-                                if response.clicked() {
-                                    match item {
-                                        Entry::Open(submenu) => {
-                                            self.selected = n;
-                                            self.submenu =
-                                                (self.submenu != Some(submenu)).then_some(submenu);
-                                            self.option_selected = 0;
-                                        }
-                                        Entry::Run(command) => action = Some(command),
+                                self.selected = n;
+                            }
+                            if moved && selected {
+                                response.scroll_to_me(None);
+                            }
+                            if response.clicked() {
+                                match item {
+                                    Entry::Open(submenu) => {
+                                        self.selected = n;
+                                        self.submenu =
+                                            (self.submenu != Some(submenu)).then_some(submenu);
+                                        self.option_selected = 0;
                                     }
-                                }
-                                if let Entry::Open(submenu) = item
-                                    && self.submenu == Some(submenu)
-                                {
-                                    anchor = Some(response.rect);
+                                    Entry::Run(command) => action = Some(command),
                                 }
                             }
-                        });
+                            if let Entry::Open(submenu) = item
+                                && self.submenu == Some(submenu)
+                            {
+                                anchor = Some(response.rect);
+                            }
+                        }
+                    });
                 });
             });
         let mut submenu_rect = None;
@@ -565,10 +603,10 @@ impl Menu {
             let right = ctx.content_rect().right() - parent.right();
             let left = parent.left() - ctx.content_rect().left();
             // Wrap on the roomier side before allowing overlap in tiny windows.
-            let max_width = if kind == Submenu::Options && self.pin_row {
-                225.
-            } else {
-                172.
+            let max_width = match kind {
+                Submenu::Options if self.pin_row => 225.,
+                Submenu::Open => 195.,
+                _ => 172.,
             };
             let width = size.x.min((right.max(left) - 16.).clamp(130., max_width));
             let popup_left = if right >= width + 16. || right >= left {
@@ -673,6 +711,24 @@ fn choice_row(
     selected: bool,
     custom: [u8; 3],
 ) -> egui::Response {
+    if let Action::Pick(action) = choice {
+        let shortcut = match (action, cfg!(target_os = "macos")) {
+            (crate::empty::Action::File, true) => "⌘O",
+            (crate::empty::Action::Folder, true) => "Shift+⌘O",
+            (crate::empty::Action::File, false) => "Ctrl+O",
+            (crate::empty::Action::Folder, false) => "Ctrl+Shift+O",
+        };
+        let button = if ui.available_width() < 175. {
+            egui::Button::new(format!("{label} ({shortcut})")).wrap()
+        } else {
+            egui::Button::new(label).shortcut_text(shortcut)
+        };
+        return ui.add(
+            button
+                .selected(selected)
+                .min_size(egui::vec2(ui.available_width(), 22.)),
+        );
+    }
     if kind == Submenu::Options && choice != Action::ClearHistory {
         return checkbox(ui, label, check, selected, choice == Action::TogglePin);
     }
@@ -804,7 +860,7 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(hints.iter().filter(|s| s.contains('▶')).count(), 3);
+            assert_eq!(hints.iter().filter(|s| s.contains('▶')).count(), 4);
             if cfg!(target_os = "macos") {
                 assert!(hints.iter().any(|s| s.contains("⌘,")));
                 assert!(hints.iter().any(|s| s.contains("Q / ⌘W")));
@@ -822,17 +878,24 @@ mod tests {
             (
                 Mode::Image(sort),
                 false,
-                &["Rotate Left", "Rotate Right", "|", "Fit to Window"][..],
+                &[
+                    "Open",
+                    "|",
+                    "Rotate Left",
+                    "Rotate Right",
+                    "|",
+                    "Fit to Window",
+                ][..],
             ),
             (
                 Mode::Animated(sort, true),
                 false,
-                &["Pause", "Restart", "|", "Rotate Left"],
+                &["Open", "|", "Pause", "Restart", "|", "Rotate Left"],
             ),
             (
                 Mode::Animated(sort, false),
                 false,
-                &["Resume", "Restart", "|", "Rotate Left"],
+                &["Open", "|", "Resume", "Restart", "|", "Rotate Left"],
             ),
             (
                 Mode::Empty,
@@ -840,15 +903,17 @@ mod tests {
                 &["Options", "Settings…", "|", "About PureViewer"],
             ),
             (Mode::Empty, true, &["Refresh", "Settings…"]),
+            (Mode::Error, true, &["Open", "Refresh", "Settings…"]),
+            (Mode::Error, false, &["Open", "Options", "Settings…"]),
             (
                 Mode::Collection(sort, false),
                 false,
-                &["Sort by", "Settings…"],
+                &["Open", "Sort by", "Settings…"],
             ),
             (
                 Mode::Collection(sort, true),
                 false,
-                &["Sort by", "|", "Copy Image", "Settings…"],
+                &["Open", "Sort by", "|", "Copy Image", "Settings…"],
             ),
         ] {
             let ctx = Context::default();
@@ -946,6 +1011,7 @@ mod tests {
         assert_eq!(
             visible,
             [
+                "Open",
                 "Rotate Left",
                 "Rotate Right",
                 "Fit to Window",
@@ -993,15 +1059,15 @@ mod tests {
     #[test]
     fn arrows_and_enter_choose_viewer_actions_without_passing_keys_to_image() {
         for (index, action) in [
-            (0, Action::Rotate(Turn::Left)),
-            (1, Action::Rotate(Turn::Right)),
-            (2, Action::Fit),
-            (3, Action::Actual),
-            (4, Action::Fullscreen),
-            (8, Action::CopyImage),
-            (9, Action::Settings),
-            (10, Action::About),
-            (11, Action::Close),
+            (1, Action::Rotate(Turn::Left)),
+            (2, Action::Rotate(Turn::Right)),
+            (3, Action::Fit),
+            (4, Action::Actual),
+            (5, Action::Fullscreen),
+            (9, Action::CopyImage),
+            (10, Action::Settings),
+            (11, Action::About),
+            (12, Action::Close),
         ] {
             let ctx = Context::default();
             let mut menu = Menu::default();
@@ -1018,7 +1084,7 @@ mod tests {
             let ctx = Context::default();
             let mut menu = Menu::default();
             frame(&ctx, &mut menu, open());
-            for _ in 0..5 {
+            for _ in 0..6 {
                 frame(&ctx, &mut menu, press(Key::ArrowDown));
             }
             for key in [enter, back, enter, Key::ArrowDown] {
@@ -1039,7 +1105,7 @@ mod tests {
             let ctx = Context::default();
             let mut menu = Menu::default();
             assert_eq!(frame(&ctx, &mut menu, open()), None);
-            for _ in 0..7 {
+            for _ in 0..8 {
                 assert_eq!(frame(&ctx, &mut menu, press(Key::ArrowDown)), None);
             }
             assert_eq!(frame(&ctx, &mut menu, press(open_key)), None);
@@ -1097,10 +1163,80 @@ mod tests {
                 action
             };
             draw(vec![open()]);
-            draw(vec![press(Key::ArrowDown); 6]);
+            draw(vec![press(Key::ArrowDown); 7]);
             draw(vec![press(Key::ArrowRight)]);
             draw(vec![press(Key::ArrowUp)]);
             assert_eq!(draw(vec![press(Key::Enter)]), Some(expected));
+        }
+    }
+
+    #[test]
+    fn first_row_requests_open_file_even_in_short_windows() {
+        let sort = Sort::Original;
+        for mode in [
+            Mode::Image(sort),
+            Mode::Animated(sort, true),
+            Mode::Animated(sort, false),
+            Mode::Collection(sort, false),
+            Mode::Collection(sort, true),
+            Mode::Error,
+        ] {
+            let ctx = Context::default();
+            let mut menu = Menu::default();
+            let mut draw = |events| {
+                let mut action = None;
+                let output = ctx.test_pass(
+                    RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(440., 112.),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        action = menu.show_with_history(
+                            ctx,
+                            false,
+                            true,
+                            true,
+                            mode,
+                            (Background::Black, [0; 3]),
+                        );
+                    },
+                );
+                (output, action)
+            };
+            draw(vec![open()]);
+            draw(vec![]);
+            // Scroll to the last row, then reopen the menu.
+            draw(vec![press(Key::ArrowUp)]);
+            for _ in 0..20 {
+                draw(vec![]);
+            }
+            draw(vec![press(Key::Escape)]);
+            draw(vec![open()]);
+            let (output, _) = draw(vec![]);
+            assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                if t.galley.text() == "Open" && s.clip_rect.contains_rect(t.visual_bounding_rect()))));
+            draw(vec![press(Key::ArrowRight)]);
+            assert_eq!(
+                draw(vec![press(Key::Enter)]).1,
+                Some(Action::Pick(crate::empty::Action::File))
+            );
+        }
+    }
+
+    #[test]
+    fn open_submenu_requests_the_clicked_picker() {
+        for (label, action) in [
+            ("Open File", crate::empty::Action::File),
+            ("Open Folder", crate::empty::Action::Folder),
+        ] {
+            assert_eq!(
+                click_option("Open", label, false, true, 540.),
+                Some(Action::Pick(action))
+            );
         }
     }
 
@@ -1214,6 +1350,16 @@ mod tests {
         assert_eq!(draw(vec![button(options, false)]).1, None);
         draw(vec![]);
         let output = draw(vec![]).0;
+        if parent == "Open" {
+            let hint = if cfg!(target_os = "macos") {
+                "Shift+⌘O"
+            } else {
+                "Ctrl+Shift+O"
+            };
+            assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                if t.galley.text() == hint && s.clip_rect.contains_rect(t.visual_bounding_rect())
+                && ctx.fonts_mut(|f| f.has_glyphs(&t.galley.job.sections[0].format.font_id, hint)))));
+        }
         let labels: Vec<_> = output
             .shapes
             .iter()
@@ -1221,7 +1367,9 @@ mod tests {
                 egui::Shape::Text(text)
                     if matches!(
                         text.galley.text(),
-                        "Show File Info"
+                        "Open File"
+                            | "Open Folder"
+                            | "Show File Info"
                             | "Remember Recent Images"
                             | "Clear Recent Images"
                             | "Black"
@@ -1245,7 +1393,7 @@ mod tests {
             labels.len(),
             if matches!(parent, "Background" | "Sort by") {
                 5
-            } else if empty {
+            } else if empty || parent == "Open" {
                 2
             } else {
                 3
@@ -1339,6 +1487,7 @@ mod tests {
             Event::PointerMoved(pos),
             button(true),
             button(false),
+            press(Key::Enter),
         ] {
             let _ = ctx.test_pass(
                 RawInput {
@@ -1351,7 +1500,7 @@ mod tests {
                 },
             );
         }
-        assert_eq!(action, Some(Action::Rotate(Turn::Left)));
+        assert_eq!(action, Some(Action::Pick(crate::empty::Action::File)));
     }
 
     #[test]
@@ -1550,6 +1699,7 @@ mod tests {
         assert_eq!(draw(press(Key::ArrowRight)), None);
         assert_eq!(draw(press(Key::Enter)), None);
         assert_eq!(draw(open()), None);
+        assert_eq!(draw(press(Key::ArrowDown)), None);
         assert_eq!(
             draw(press(Key::Enter)),
             Some(Action::Animation(Command::Toggle))

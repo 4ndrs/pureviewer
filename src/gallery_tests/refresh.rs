@@ -39,7 +39,7 @@ fn refresh_discovers_a_silent_save_in_an_empty_folder_and_f5_handles_deletion_in
     assert!(shows(&menu, "F5"));
 
     image::RgbImage::new(37, 37).save(&path).unwrap();
-    draw(&ctx, &mut v, &[Key::Enter]);
+    draw(&ctx, &mut v, &[Key::ArrowDown, Key::Enter]);
     wait_for_gallery_texture(&ctx, &mut v, 37);
     draw(&ctx, &mut v, &[Key::Enter]);
     wait_for_image(&ctx, &mut v);
