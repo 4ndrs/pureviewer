@@ -629,6 +629,7 @@ impl Viewer {
     }
 
     fn replace_collection(&mut self, ctx: &egui::Context, paths: OpenPaths) {
+        self.gallery.forget_filmstrip(ctx, &self.session);
         self.gallery.clear_preview(ctx);
         self.gallery.close(ctx);
         self.gallery.reset_search(ctx);
@@ -1083,6 +1084,11 @@ impl Viewer {
             &self.gallery,
             &self.loader,
         );
+        if self.opening.refreshing()
+            && let Ok(Some(session)) = &self.session
+        {
+            self.gallery.refresh_filmstrip(ctx, session);
+        }
         let arrived = self.opening.receive_arrivals(
             ctx,
             &mut self.session,
@@ -1331,9 +1337,11 @@ impl Viewer {
         // Texture frees run after paint, so the preview remains usable on
         // the frame that releases its reservation for playback.
         let preview = self.gallery.preview(session);
-        let content = self.loader.poll_with_preview(ctx, Instant::now(), || {
-            self.gallery.take_preview_reservation()
-        });
+        let content = self
+            .loader
+            .poll_with_preview(ctx, Instant::now(), |shortfall| {
+                self.gallery.release_for_playback(ctx, shortfall)
+            });
         if matches!(content, Content::Image(_) | Content::Error(_)) {
             self.gallery.clear_preview(ctx);
         }
@@ -1341,7 +1349,8 @@ impl Viewer {
             Content::Image(texture) => (texture.id(), texture.resolution_vec2()),
             Content::Error(error)
                 if error.budget_shortfall.is_some()
-                    && (preview.is_some()
+                    && (self.gallery.evict_filmstrips(ctx)
+                        || preview.is_some()
                         || (self.retry_after_gallery && !self.gallery.draining())) =>
             {
                 self.initial_load = true;
@@ -1349,6 +1358,7 @@ impl Viewer {
                 return;
             }
             Content::Error(error) => {
+                self.gallery.check_filmstrip(ctx, session, None);
                 if !error.hard_limit
                     && error.budget_shortfall.is_none()
                     && self.gallery.retry_open(ctx, session)
@@ -1372,6 +1382,10 @@ impl Viewer {
                 preview
             }
         };
+        if let Some(info) = self.loader.file_info() {
+            self.gallery
+                .check_filmstrip(ctx, session, info.source.version);
+        }
         let scale = ctx.pixels_per_point();
         let window = ctx.content_rect();
         painter.set(base, self.background.paint(ctx));

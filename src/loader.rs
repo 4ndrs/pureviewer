@@ -534,7 +534,7 @@ impl Loader {
         &mut self,
         ctx: &egui::Context,
         now: Instant,
-        release_preview: impl FnOnce() -> Option<Reservation>,
+        release_preview: impl FnOnce(u64) -> bool,
     ) {
         let retiring = self.retiring();
         let Some(wanted) = &mut self.wanted else {
@@ -578,8 +578,7 @@ impl Loader {
             }
             // Playback may need more than the first frame. Keep the decoded
             // pixels and original deadline while the preview texture retires.
-            if let Some(hold) = release_preview() {
-                self.retired.push((ctx.cumulative_frame_nr(), hold));
+            if release_preview(shortfall) {
                 wanted.ready = Some(pixels);
                 ctx.request_repaint();
                 return;
@@ -691,14 +690,14 @@ impl Loader {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context, now: Instant) -> &Content {
-        self.poll_with_preview(ctx, now, || None)
+        self.poll_with_preview(ctx, now, |_| false)
     }
 
     pub fn poll_with_preview(
         &mut self,
         ctx: &egui::Context,
         now: Instant,
-        release_preview: impl FnOnce() -> Option<Reservation>,
+        release_preview: impl FnOnce(u64) -> bool,
     ) -> &Content {
         self.release_retired(ctx);
         if let Some(active) = &self.active

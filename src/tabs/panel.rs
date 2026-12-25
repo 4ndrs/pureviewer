@@ -29,10 +29,11 @@ struct Layout {
 impl Layout {
     fn new(window: Rect, count: usize) -> Self {
         let usable = (window.height() - 24.).max(2.);
-        let pitch = (usable * 0.5).min(44.);
+        let previews = window.width() >= 350. && usable >= 120.;
+        let pitch = (usable * 0.5).min(if previews { 60. } else { 44. });
         let rows = count.min((usable / pitch) as usize - 1);
         let size = vec2(
-            (window.width() - 20.).clamp(1., 242.),
+            (window.width() - 20.).clamp(1., if previews { 400. } else { 242. }),
             14. + pitch * (rows + 1) as f32,
         );
         let pos = window.left_center() + vec2(10., -size.y * 0.5);
@@ -423,6 +424,22 @@ fn row_button(
             },
             (1.5, tab.color),
         );
+        if row.width() >= 320. {
+            right -= 148.;
+            for (slot, &texture) in tab.previews.iter().enumerate() {
+                let rect = Rect::from_min_size(
+                    egui::pos2(right + slot as f32 * 50., center.y - 24.),
+                    vec2(48., 48.),
+                );
+                painter.image(
+                    texture,
+                    rect,
+                    Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                    Color32::WHITE,
+                );
+            }
+            right -= 12.;
+        }
         if row.width() >= 132. {
             right = painter
                 .text(

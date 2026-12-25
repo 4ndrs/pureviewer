@@ -61,6 +61,7 @@ mod search;
 mod status;
 pub use status::status_focused;
 
+pub(crate) mod filmstrip;
 type Occurrence = (u64, usize);
 
 #[derive(Clone, Copy)]
@@ -174,6 +175,7 @@ impl Gallery {
             arrival_progress_at: None,
             preview: None,
             tiles: Tiles {
+                filmstrips: budget.filmstrips().register(),
                 budget,
                 edge: 0,
                 order: None,
@@ -283,22 +285,26 @@ impl Gallery {
         }
         self.held_cells.clear();
         self.all_cells_held = false;
-        let before = self.tiles.retired.len();
+        let before = self.tiles.retiring();
+        self.tiles
+            .filmstrips
+            .retired
+            .retain(|(frame, _)| *frame == ctx.cumulative_frame_nr());
         self.tiles
             .retired
             .retain(|(frame, _)| *frame == ctx.cumulative_frame_nr());
-        if self.tiles.retired.len() != before {
+        if self.tiles.retiring() != before {
             self.tiles.releases += 1;
         }
         // The last cell can be removed with reads still in flight.
         // An empty watched folder draws a placeholder instead of the grid.
         if !self.visible || self.tiles.visible.is_empty() {
-            self.tiles.poll(ctx);
+            self.tiles.poll(ctx, None);
         }
     }
 
     pub fn draining(&self) -> bool {
-        !self.tiles.active.is_empty() || !self.tiles.retired.is_empty()
+        !self.tiles.active.is_empty() || self.tiles.retiring() > 0
     }
 
     fn activate_thumbnail(&mut self, ctx: &egui::Context, session: &mut Session) {
@@ -315,7 +321,7 @@ impl Gallery {
 
     pub fn open_current(&mut self, ctx: &egui::Context, session: &Session) {
         self.navigated(ctx, session);
-        self.tiles.poll(ctx);
+        self.tiles.poll(ctx, Some(session));
         let occurrence = session.current_occurrence();
         if self.tiles.order == Some(session.order_id)
             && matches!(self.tiles.loaded.get(&occurrence), Some(Tile::Image(tile)) if tile.original.is_some())
@@ -333,8 +339,18 @@ impl Gallery {
             .then_some((preview.texture.id(), preview.original?))
     }
 
-    pub fn take_preview_reservation(&mut self) -> Option<Reservation> {
-        self.preview.take().map(|(_, preview)| preview.hold)
+    pub fn release_for_playback(&mut self, ctx: &egui::Context, shortfall: u64) -> bool {
+        self.clear_preview(ctx);
+        let retiring: u64 = self
+            .tiles
+            .retired
+            .iter()
+            .map(|(_, hold)| hold.bytes())
+            .sum();
+        if retiring < shortfall {
+            self.evict_filmstrips(ctx);
+        }
+        self.tiles.retiring() > 0
     }
 
     pub fn cancel_pending(&mut self, ctx: &egui::Context) {
@@ -345,8 +361,10 @@ impl Gallery {
     }
 
     pub fn clear_preview(&mut self, ctx: &egui::Context) {
-        if let Some(hold) = self.take_preview_reservation() {
-            self.tiles.retired.push((ctx.cumulative_frame_nr(), hold));
+        if let Some((_, preview)) = self.preview.take() {
+            self.tiles
+                .retired
+                .push((ctx.cumulative_frame_nr(), preview.hold));
             ctx.request_repaint();
         }
     }
@@ -572,6 +590,7 @@ impl Gallery {
     }
 
     fn invalidate(&mut self, ctx: &egui::Context, occurrence: Occurrence) {
+        self.tiles.filmstrips.remove(ctx, |id| id == occurrence);
         if self
             .preview
             .as_ref()
@@ -1509,6 +1528,7 @@ impl Drop for Active {
 }
 
 struct Tiles {
+    filmstrips: filmstrip::Filmstrips,
     budget: Budget,
     edge: u32,
     order: Option<u64>,
@@ -1522,6 +1542,10 @@ struct Tiles {
 }
 
 impl Tiles {
+    fn retiring(&self) -> usize {
+        self.retired.len() + self.filmstrips.retired.len()
+    }
+
     fn keep(&mut self, ctx: &egui::Context, session: Option<&Session>, visible: Range<usize>) {
         if session.is_some() && self.visible == visible {
             return;
@@ -1576,18 +1600,26 @@ impl Tiles {
         }
     }
 
-    fn poll(&mut self, ctx: &egui::Context) {
+    fn poll(&mut self, ctx: &egui::Context, session: Option<&Session>) {
         self.active.retain(|job| {
             let result = match job.result.try_recv() {
                 Ok(result) => Some(result),
                 Err(mpsc::TryRecvError::Disconnected) => None,
                 Err(mpsc::TryRecvError::Empty) => return true,
             };
-            if job.cancelled.load(Ordering::Relaxed) {
-                self.releases += 1;
-            } else {
+            // Without a visible collection we only drain obsolete workers.
+            if let Some(session) = session.filter(|s| s.session_id == job.occurrence.0)
+                && !job.cancelled.load(Ordering::Relaxed)
+            {
+                let version = result
+                    .as_ref()
+                    .and_then(|r| r.as_ref().ok())
+                    .and_then(|tile| tile.version);
+                self.filmstrips.check(ctx, session, &job.path, version);
                 let tile = match result {
                     Some(Ok(tile)) => {
+                        self.filmstrips
+                            .capture(ctx, &self.budget, job.occurrence, &tile);
                         let pixels = Arc::new(tile.image);
                         Tile::Image(Preview {
                             original: tile.original,
@@ -1629,6 +1661,8 @@ impl Tiles {
                     self.releases += 1;
                 }
                 self.loaded.insert(job.occurrence, tile);
+            } else {
+                self.releases += 1;
             }
             false
         });
@@ -1651,7 +1685,7 @@ impl Tiles {
             self.edge = edge;
         }
         self.keep(ctx, Some(session), visible.clone());
-        self.poll(ctx);
+        self.poll(ctx, Some(session));
         if self.draining && !draining {
             self.releases += 1;
         }
@@ -1668,9 +1702,10 @@ impl Tiles {
                 Some(Tile::Retry(_))
             )
         }) {
+            self.filmstrips.evict(ctx, &self.budget);
             self.trim(ctx, Some(session), 0);
         }
-        if self.active.len() >= MAX_THUMBNAIL_JOBS || !self.retired.is_empty() {
+        if self.active.len() >= MAX_THUMBNAIL_JOBS || self.retiring() > 0 {
             return;
         }
         let mut started_retry = false;
