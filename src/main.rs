@@ -650,12 +650,17 @@ impl Viewer {
         #[cfg(not(target_os = "macos"))]
         let live_resize = None;
         self.draw_with_window(ui, frame, layout, live_resize);
-        if let Some(status) = self.opening.folder_status()
-            && self
+        if self.show_file_info
+            && let Some(status) = self.opening.folder_status()
+        {
+            if self
                 .gallery
                 .snapshot_panel(ui, status, self.opening.refreshing())
-        {
-            self.opening.request_refresh(ui.ctx());
+            {
+                self.opening.request_refresh(ui.ctx());
+            }
+        } else {
+            self.gallery.hide_snapshot(ui.ctx());
         }
         // Let a path click supersede even an image result ready in this frame.
         self.copy.poll(
@@ -1023,7 +1028,7 @@ impl Viewer {
             }
         }
         let update = self.opening.update(ctx, &mut self.session);
-        self.gallery.snapshot = self.opening.folder_status().is_some();
+        self.gallery.snapshot = self.show_file_info && self.opening.folder_status().is_some();
         appended |= update.appended;
         if update.folder {
             self.gallery.visible = true;
@@ -1118,11 +1123,23 @@ impl Viewer {
             self.gallery.hold_all_cells();
         }
 
+        let toggle_gallery_info = |visible: &mut bool, gallery: &mut gallery::Gallery| {
+            if !was_discovering
+                && !menu_was_open
+                && !self.menu.is_open()
+                && menu::shortcut(ctx, egui::Key::I)
+            {
+                toggle_file_info(visible);
+                gallery.snapshot = *visible && self.opening.folder_status().is_some();
+            }
+        };
         let refresh_failed = self.opening.refresh_failed();
-        let refresh = if self.opening.folder_status().is_some() {
-            None
-        } else {
-            placeholder::refresh_label(ctx, self.opening.refreshing_since(), refresh_failed)
+        let refresh_label = |snapshot: bool| {
+            if snapshot {
+                None
+            } else {
+                placeholder::refresh_label(ctx, self.opening.refreshing_since(), refresh_failed)
+            }
         };
 
         // The backend supplies its texture limit with the first frame.
@@ -1160,7 +1177,10 @@ impl Viewer {
                 return;
             }
             Err(error) => {
-                if let Some(label) = refresh {
+                if self.opening.folder_status().is_some() {
+                    toggle_gallery_info(&mut self.show_file_info, &mut self.gallery);
+                }
+                if let Some(label) = refresh_label(self.gallery.snapshot) {
                     self.gallery.overlay(ctx, label.into());
                 }
                 // Drain any worker from the previous session without uploading it.
@@ -1230,15 +1250,14 @@ impl Viewer {
                 menu_active,
             );
             if self.gallery.visible && !discovering {
-                if !was_discovering && !menu_active && menu::shortcut(ctx, egui::Key::I) {
-                    toggle_file_info(&mut self.show_file_info);
-                }
+                toggle_gallery_info(&mut self.show_file_info, &mut self.gallery);
+                let refresh = refresh_label(self.gallery.snapshot);
                 let show_position = self.show_file_info && (refresh.is_none() || refresh_failed);
                 self.gallery.status(ctx, session, show_position, refresh);
             }
             return;
         }
-        if let Some(label) = refresh {
+        if let Some(label) = refresh_label(self.gallery.snapshot) {
             placeholder::status(ctx, label);
         } else if let Some(started) = session.pending_since() {
             if self.gallery.snapshot {

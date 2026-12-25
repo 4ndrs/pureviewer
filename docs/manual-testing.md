@@ -595,8 +595,12 @@ no extension. See [search controls](usage.md#search-the-gallery).
    its cells survive while readable siblings update. Restore permissions
    and check that another Refresh reconciles deletions.
 
-4. With a recursive folder open, compare the top-left **Snapshot** panel
-   in image view and the gallery. Use Tab and Enter to expand it. Repeat
+4. With a recursive folder open, press `i` to show **Snapshot** with the
+   gallery position. In image view, toggle **Options → Show File Info**
+   and check that the status and image details appear and disappear
+   together. Restart to verify the preference. With Info hidden, verify
+   F5 and the Refresh menu still work. Repeat the shortcut in an empty
+   recursive folder. Show the panel and use Tab and Enter to expand it. Repeat
    with several folders and a file between them. Check the original input
    numbers and confirm that the panel shows no paths. Opening details
    should rotate the chevron and slide the details into view without

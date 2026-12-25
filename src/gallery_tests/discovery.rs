@@ -1712,6 +1712,7 @@ fn home_follows_fresh_dates_and_pixels_when_returning_to_the_displayed_order() {
 fn narrow_image_sort_stays_inside_status_and_scrolling_details_keeps_zoom() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
     v.session = Ok(Some(session::Session::synthetic_paths(
         ["tests/images/red.png", "slow.png"]
             .map(PathBuf::from)

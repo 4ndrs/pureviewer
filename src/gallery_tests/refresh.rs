@@ -575,6 +575,7 @@ fn keyboard_discloses_scoped_snapshot_reasons_and_clears_after_recovery() {
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
     v.gallery.visible = true;
     let roots: session::Roots = std::sync::Arc::new(
         [
@@ -732,6 +733,7 @@ fn keyboard_retry_in_image_view_returns_to_snapshot_after_a_folder_reconnects() 
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
     v.session = Ok(None);
     v.startup = Some(OpenPaths::new(root.clone(), vec![], Depth::Limited(2)));
     wait_for_gallery_texture(&ctx, &mut v, 37);
@@ -773,6 +775,7 @@ fn focused_status_keeps_hard_refresh_available() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = egui::Context::default();
     let mut v = silent_gallery(&ctx, dir.path());
+    v.show_file_info = true;
     v.opening
         .set_coverage(0, opening::Coverage::Snapshot("Notifications unavailable"));
     draw(&ctx, &mut v, &[]);
@@ -786,6 +789,7 @@ fn wheel_over_status_details_does_not_scroll_the_gallery() {
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
     v.gallery.visible = true;
     let roots: session::Roots =
         std::sync::Arc::new(std::array::from_fn::<_, 20, _>(|i| (i, "input".into())).into());
@@ -820,6 +824,7 @@ fn wheel_over_status_details_does_not_scroll_the_gallery() {
 fn checking_ignores_focused_refresh_presses_and_key_repeats() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
     v.gallery.visible = true;
     let roots: session::Roots = std::sync::Arc::new([(0, "input".into())].into());
     v.opening.silent_folders(roots, None);
@@ -908,6 +913,7 @@ fn expanded_status_keeps_height_when_one_input_becomes_unavailable_mid_check() {
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
     v.gallery.visible = true;
     let roots: session::Roots =
         std::sync::Arc::new([(0, "input".into()), (1, "backup".into())].into());
@@ -968,6 +974,7 @@ fn compact_snapshot_only_grows_downward_through_details_and_checking() {
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
     v.gallery.visible = true;
     let roots: session::Roots = std::sync::Arc::new([(0, "input".into())].into());
     v.opening.silent_folders(roots, None);
@@ -1095,4 +1102,126 @@ fn status_slides_and_fades_then_stops_repainting_and_respects_reduced_motion() {
             Duration::MAX
         );
     }
+}
+
+#[test]
+fn snapshot_follows_saved_file_info_in_both_views_and_releases_focus_when_hidden() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, Some(store.clone()));
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::single_file(
+        "tests/images/red.png".into(),
+    )));
+    let roots: session::Roots = std::sync::Arc::new([(0, dir.path().to_owned())].into());
+    v.opening.silent_folders(roots, None);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Notifications unavailable"));
+    let size = egui::vec2(640., 360.);
+    let check = |out: &crate::test_ui::TestOutput, visible: bool, gallery: bool| {
+        assert_eq!(shows(out, "Snapshot"), visible);
+        assert_eq!(shows(out, "Refresh"), visible);
+        assert_eq!(shows(out, "1 of 1"), visible && gallery);
+        if !gallery {
+            assert_eq!(
+                out.shapes.iter().any(
+                    |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains('×'))
+                ),
+                visible
+            );
+        }
+    };
+    check(&draw_at(&ctx, &mut v, &[], size), false, true);
+    check(&draw_at(&ctx, &mut v, &[Key::I], size), true, true);
+    assert!(store.read().unwrap().show_file_info);
+    draw_at(&ctx, &mut v, &[Key::Tab], size);
+    assert!(ctx.egui_wants_keyboard_input());
+    check(&draw_at(&ctx, &mut v, &[Key::I], size), false, true);
+    assert!(!ctx.egui_wants_keyboard_input());
+    click(&ctx, &mut v, 30.);
+    assert!(!v.gallery.visible);
+    wait_for_image(&ctx, &mut v);
+    let enabled = draw_at(&ctx, &mut v, &[Key::I], size);
+    assert!(shows(&enabled, "Snapshot"));
+    // The image HUD measures its area on first use.
+    check(&draw_at(&ctx, &mut v, &[], size), true, false);
+    check(&draw_at(&ctx, &mut v, &[Key::I], size), false, false);
+    assert!(!store.read().unwrap().show_file_info);
+    check(&draw_at(&ctx, &mut v, &[Key::G], size), false, true);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    check(&draw_at(&ctx, &mut v, &[Key::I], size), false, true);
+    assert!(!store.read().unwrap().show_file_info);
+}
+
+#[test]
+fn hidden_snapshot_keeps_refresh_and_sort_progress_available() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    // More roots than the workers can start in two frames keep the
+    // refresh active while the delayed progress cue becomes eligible.
+    let mut roots: session::Roots = std::sync::Arc::new(
+        std::array::from_fn::<_, 5, _>(|i| {
+            let path = dir.path().join(i.to_string());
+            std::fs::create_dir(&path).unwrap();
+            (i, path)
+        })
+        .into(),
+    );
+    std::sync::Arc::get_mut(&mut roots).unwrap().depth = Depth::Recursive;
+    v.opening.silent_folders(roots, None);
+    let size = egui::vec2(512., 256.);
+    let session = v.session.as_mut().unwrap().as_mut().unwrap();
+    session.request_sort(Sort::Name);
+    let sorting = draw_at(&ctx, &mut v, &[], size);
+    assert!(shows(&sorting, "Sorting…"));
+    assert!(!shows(&sorting, "Snapshot"));
+    assert!(shows(&context_menu(&ctx, &mut v), "Refresh"));
+    draw(&ctx, &mut v, &[Key::Escape]);
+    draw(&ctx, &mut v, &[Key::F5]);
+    assert!(v.opening.refreshing());
+    std::thread::sleep(Duration::from_millis(160));
+    let progress = draw_at(&ctx, &mut v, &[], size);
+    assert!(shows(&progress, "Refreshing…"));
+    assert!(!shows(&progress, "Snapshot"));
+}
+
+#[test]
+fn empty_recursive_folder_can_toggle_snapshot_before_and_after_removing_the_last_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(None);
+    v.startup = Some(OpenPaths::new(
+        dir.path().to_owned(),
+        vec![],
+        Depth::Recursive,
+    ));
+    let size = egui::vec2(512., 256.);
+    let empty = |v: &mut Viewer| {
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !shows(
+            &draw_at(&ctx, v, &[], size),
+            "No supported images in directory",
+        ) || v.opening.refreshing()
+        {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    };
+    empty(&mut v);
+    assert!(shows(&draw_at(&ctx, &mut v, &[Key::I], size), "Snapshot"));
+    let path = dir.path().join("photo.png");
+    image::RgbImage::new(37, 37).save(&path).unwrap();
+    draw(&ctx, &mut v, &[Key::F5]);
+    wait_for_gallery_texture(&ctx, &mut v, 37);
+    std::fs::remove_file(path).unwrap();
+    draw(&ctx, &mut v, &[Key::F5]);
+    empty(&mut v);
+    assert!(shows(&draw_at(&ctx, &mut v, &[], size), "Snapshot"));
+    assert!(!shows(&draw_at(&ctx, &mut v, &[Key::I], size), "Snapshot"));
 }

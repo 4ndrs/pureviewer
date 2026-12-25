@@ -94,7 +94,12 @@ unavailable after opening. A path already missing when opened is
 handled as an unavailable input.
 
 In recursive collections, **Snapshot** means changes between scans can
-go unnoticed. Click **Refresh** in the status panel to check all folders.
+go unnoticed. The status panel follows [Show File Info](#file-information)
+in both views. Press `i` to show or hide it, even in an empty recursive
+folder after discovery. With the panel hidden, F5 and the right-click
+menu still work. Loading, sorting and refresh progress remain visible.
+
+Click **Refresh** in the status panel to check all folders.
 The button shows **Checking…** while the scan runs. A sort can use this
 space for its progress cue. A successful scan updates the
 snapshot. It does not turn on automatic updates.

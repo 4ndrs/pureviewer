@@ -99,6 +99,17 @@ fn button(ui: &mut egui::Ui, id: egui::Id, rect: Rect, text: &str, enabled: bool
 }
 
 impl Gallery {
+    pub fn hide_snapshot(&mut self, ctx: &egui::Context) {
+        if self.motion.entered.is_some() {
+            ctx.memory_mut(|m| {
+                m.ignore_focus(toggle_id());
+                m.ignore_focus(refresh_id());
+            });
+            self.panel_bounds = Rect::NOTHING;
+            self.motion = Default::default();
+        }
+    }
+
     pub fn panel_input(&mut self, ctx: &egui::Context, checking: bool) -> bool {
         if !self.panel_bounds.is_positive() {
             self.motion = Default::default();
