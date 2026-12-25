@@ -58,6 +58,16 @@ empty window for each selection.
 4. On macOS open another viewer through Finder. Check that its dialog and
    selection belong to that window. Where possible, close the window with
    a pending picker and check that other viewers remain unchanged.
+5. Check that **Open Folder Recursively…** comes third under **Open**.
+   Cancel from a filtered gallery and verify the query, highlight and scroll.
+   Then choose a folder with nested images and compare with `pview -r FOLDER`
+   using the same saved sort order. Reopen with **Open Folder** and check
+   that only direct images remain.
+6. Repeat the recursive choice with an empty tree, an unreadable folder
+   where permitted, and a large tree. Compare errors and progress with
+   `pview -r`. Try a drop or close while the picker is pending. Check for
+   stale results and verify [recursive refresh](#refresh-recursive-folders)
+   behavior, including the warning when coverage is partial.
 
 ## Recent images
 

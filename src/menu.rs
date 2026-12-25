@@ -413,6 +413,11 @@ impl Menu {
                 "Open Folder",
                 None,
             ),
+            (
+                Action::Pick(crate::empty::Action::RecursiveFolder),
+                "Open Folder Recursively…",
+                None,
+            ),
         ];
         let choices = |submenu| match submenu {
             Submenu::Open => &open[..],
@@ -713,12 +718,15 @@ fn choice_row(
 ) -> egui::Response {
     if let Action::Pick(action) = choice {
         let shortcut = match (action, cfg!(target_os = "macos")) {
+            (crate::empty::Action::RecursiveFolder, _) => "",
             (crate::empty::Action::File, true) => "⌘O",
             (crate::empty::Action::Folder, true) => "Shift+⌘O",
             (crate::empty::Action::File, false) => "Ctrl+O",
             (crate::empty::Action::Folder, false) => "Ctrl+Shift+O",
         };
-        let button = if ui.available_width() < 175. {
+        let button = if shortcut.is_empty() {
+            egui::Button::new(label).wrap()
+        } else if ui.available_width() < 175. {
             egui::Button::new(format!("{label} ({shortcut})")).wrap()
         } else {
             egui::Button::new(label).shortcut_text(shortcut)
@@ -1232,6 +1240,10 @@ mod tests {
         for (label, action) in [
             ("Open File", crate::empty::Action::File),
             ("Open Folder", crate::empty::Action::Folder),
+            (
+                "Open Folder Recursively…",
+                crate::empty::Action::RecursiveFolder,
+            ),
         ] {
             assert_eq!(
                 click_option("Open", label, false, true, 540.),
@@ -1351,6 +1363,20 @@ mod tests {
         draw(vec![]);
         let output = draw(vec![]).0;
         if parent == "Open" {
+            let entries: Vec<_> = output
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text().starts_with("Open ") => {
+                        Some(t.galley.text())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(
+                entries,
+                ["Open File", "Open Folder", "Open Folder Recursively…"]
+            );
             let hint = if cfg!(target_os = "macos") {
                 "Shift+⌘O"
             } else {
@@ -1369,6 +1395,7 @@ mod tests {
                         text.galley.text(),
                         "Open File"
                             | "Open Folder"
+                            | "Open Folder Recursively…"
                             | "Show File Info"
                             | "Remember Recent Images"
                             | "Clear Recent Images"
@@ -1393,7 +1420,7 @@ mod tests {
             labels.len(),
             if matches!(parent, "Background" | "Sort by") {
                 5
-            } else if empty || parent == "Open" {
+            } else if empty {
                 2
             } else {
                 3

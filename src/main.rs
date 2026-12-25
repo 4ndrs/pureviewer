@@ -993,7 +993,7 @@ impl Viewer {
         }
         if !empty
             && (pick.is_some() || (shortcuts && !self.background.editing()))
-            && let Some((_, path)) = self.picker.update(ctx, pick, |action| {
+            && let Some((action, path)) = self.picker.update(ctx, pick, |action| {
                 let dialog = rfd::AsyncFileDialog::new();
                 // Finder viewports have no Frame. rfd uses AppKit's main window.
                 action.pick(match frame.as_deref() {
@@ -1002,7 +1002,7 @@ impl Viewer {
                 })
             })
         {
-            self.replace_collection(ctx, OpenPaths::new(path, vec![], Depth::Shallow));
+            self.replace_collection(ctx, action.paths(path));
             ctx.request_repaint();
             return;
         }
@@ -1166,9 +1166,9 @@ impl Viewer {
                         empty::Action::File => {
                             self.session = Ok(Some(session::Session::single_file(path)))
                         }
-                        empty::Action::Folder => self
-                            .opening
-                            .submit(OpenPaths::new(path, vec![], Depth::Shallow), ui.ctx()),
+                        empty::Action::Folder | empty::Action::RecursiveFolder => {
+                            self.opening.submit(action.paths(path), ui.ctx())
+                        }
                     }
                     self.initial_load = true;
                     self.requested_size = true;
