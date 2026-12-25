@@ -618,7 +618,7 @@ impl Session {
         self.live = Some(live);
         if self.pending.is_none() && matches!(self.sort(), Sort::Name | Sort::Newest | Sort::Oldest)
         {
-            self.request_sort(self.sort());
+            self.queue_sort(self.sort(), None);
         }
     }
 

@@ -446,10 +446,11 @@ impl Gallery {
     }
 
     pub fn order_changed(&mut self, session: &mut Session) {
-        self.anchor = None;
         if self.visible && self.follow_top {
             self.offset = 0.;
             session.select(0);
+        } else if self.visible && self.anchor.is_some() {
+            self.restore_anchor(session);
         } else if session.sort() != pureviewer::discovery::Sort::Original {
             self.reveal();
         }
@@ -470,6 +471,7 @@ impl Gallery {
 
     pub fn showing_sort_progress(&self, ctx: &egui::Context, session: &Session) -> bool {
         session.extending()
+            && session.pending_since().is_none()
             && self
                 .arrival_progress_at
                 .is_none_or(|at| ctx.input(|i| i.time) >= at)
@@ -642,6 +644,7 @@ impl Gallery {
                 let index = session.matches().position(session.index()).unwrap();
                 let next = match key {
                     Key::Home => {
+                        self.anchor = None;
                         self.offset = 0.;
                         0
                     }
@@ -992,7 +995,11 @@ impl Gallery {
             }
         }
         let visible = grid.rows(hits.len(), self.offset);
-        if !self.follow_top && (reveal || self.anchor.is_none() || self.offset != aligned_offset) {
+        // A partial search can clamp the viewport before the anchored match
+        // has a rank. Keep its saved offset unless the user moves again.
+        let moved = self.offset != aligned_offset
+            && (!session.reordering_matches() || self.offset != before_pointer);
+        if !self.follow_top && (reveal || self.anchor.is_none() || moved) {
             // At large offsets rounding can clamp an anchored row by a few
             // pixels. That isn't a scroll and must not replace the selection
             // with the first visible cell of an incomplete result set.
@@ -1048,7 +1055,7 @@ impl Gallery {
 
     fn show_progress(&self, ctx: &egui::Context, session: &Session, receiving: bool) {
         let now = ctx.input(|i| i.time);
-        if receiving || (session.extending() && session.pending_since().is_some()) {
+        if receiving {
             let cue = session
                 .pending_since()
                 .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
@@ -1058,7 +1065,7 @@ impl Gallery {
             && now < at
         {
             ctx.request_repaint_after(Duration::from_secs_f64(at - now));
-        } else if session.extending() {
+        } else if self.showing_sort_progress(ctx, session) {
             self.overlay(
                 ctx,
                 format!(
@@ -1073,15 +1080,21 @@ impl Gallery {
     pub fn status(
         &self,
         ctx: &egui::Context,
-        session: &Session,
+        session: &mut Session,
         show_position: bool,
         refresh: Option<&str>,
     ) {
-        if let Some(cue) = session
-            .pending_since()
-            .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
-        {
-            self.overlay(ctx, cue.into());
+        if session.pending_since().is_some() {
+            let label = if let Some((done, total)) = session.date_progress(ctx) {
+                format!(
+                    "Reading dates… {} / {}",
+                    grouped_count(done),
+                    grouped_count(total)
+                )
+            } else {
+                crate::placeholder::sort_cue(session.sort()).into()
+            };
+            self.overlay(ctx, label);
         } else if show_position && let Some(index) = session.matches().position(session.index()) {
             self.position(ctx, index, session.matches().len(), refresh);
         } else if let Some(label) = refresh {

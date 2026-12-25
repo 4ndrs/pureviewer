@@ -982,7 +982,7 @@ fn wheel_cancels_the_click_but_holds_the_order_until_mouse_up() {
 }
 
 #[test]
-fn restoring_original_keeps_a_scrolled_gallery_away_from_the_selection() {
+fn restoring_original_keeps_the_scrolled_occurrence_at_its_new_rank() {
     use std::io::Write;
     let ctx = egui::Context::default();
     let (mut v, mut producer) = piped_gallery(&ctx, Sort::Name);
@@ -1005,7 +1005,7 @@ fn restoring_original_keeps_a_scrolled_gallery_away_from_the_selection() {
     click(&ctx, &mut v, 100.);
     assert_eq!(
         v.session.unwrap().unwrap().current(),
-        std::path::Path::new("c.png")
+        std::path::Path::new("b.png")
     );
 }
 
@@ -1164,7 +1164,6 @@ fn populated_gallery_sort_cues_replace_position_until_cancelled() {
             .as_mut()
             .unwrap()
             .request_sort(sort);
-        std::thread::sleep(std::time::Duration::from_millis(160));
         let frame = draw_at(&ctx, &mut v, &[], size);
         let labels: Vec<_> = frame
             .shapes
@@ -1440,5 +1439,256 @@ fn only_verified_floating_galleries_override_the_wayland_maximized_flag() {
         }
         drop(v);
         assert_eq!(store.read().unwrap().gallery_window_size, expected);
+    }
+}
+
+#[test]
+fn loaded_gallery_samples_date_progress_only_for_the_current_request() {
+    use std::{sync::mpsc, time::Duration};
+    for live in [false, true] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.gallery.visible = true;
+        if live {
+            v.session = Ok(Some(session::Session::first_arrival(
+                "z.png".into(),
+                Sort::Original,
+            )));
+            let send = v.opening.synthetic_arrivals();
+            send.send("a.png".into()).unwrap();
+            wait_for_cells(&ctx, &mut v, 2);
+        } else {
+            v.session = Ok(Some(session::Session::synthetic_paths(
+                ["z.png", "a.png"].map(PathBuf::from).into_iter(),
+            )));
+        }
+        let (entered, reads) = mpsc::channel();
+        let (release, wait) = mpsc::channel();
+        let wait = std::sync::Mutex::new(wait);
+        v.sort_workers = session::SortWorkers::new(move |_| {
+            entered.send(()).ok()?;
+            wait.lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(3))
+                .ok()?;
+            None
+        });
+        let request = |v: &mut Viewer, sort| {
+            v.session
+                .as_mut()
+                .unwrap()
+                .as_mut()
+                .unwrap()
+                .request_sort(sort)
+        };
+        request(&mut v, Sort::Newest);
+        let frame = gallery_frame_at(&ctx, &mut v, Some(1.));
+        assert!(shows_position(&frame, "Reading dates… 0 / 2"));
+        reads.recv_timeout(Duration::from_secs(2)).unwrap();
+        release.send(()).unwrap();
+        reads.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(shows_position(
+            &gallery_frame_at(&ctx, &mut v, Some(1.05)),
+            "Reading dates… 0 / 2"
+        ));
+        assert!(shows_position(
+            &gallery_frame_at(&ctx, &mut v, Some(1.11)),
+            "Reading dates… 1 / 2"
+        ));
+        request(&mut v, Sort::Oldest);
+        assert!(shows_position(
+            &gallery_frame_at(&ctx, &mut v, Some(1.12)),
+            "Reading dates… 0 / 2"
+        ));
+        request(&mut v, Sort::Original);
+        v.show_file_info = true;
+        assert!(shows_position(&gallery_frame(&ctx, &mut v), "1 of 2"));
+    }
+}
+
+#[test]
+fn resort_keeps_the_duplicate_scrolled_into_view_while_dates_are_pending() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        ["z.png", "y.png", "y.png", "x.png", "w.png", "v.png"]
+            .map(PathBuf::from)
+            .into_iter(),
+    )));
+    let selected = gallery_session(&v).current_occurrence();
+    let second = gallery_session(&v).occurrence(2);
+    let (release, wait) = std::sync::mpsc::channel();
+    let wait = std::sync::Mutex::new(wait);
+    v.sort_workers = session::SortWorkers::new(move |path| {
+        if path == std::path::Path::new("z.png") {
+            wait.lock()
+                .unwrap()
+                .recv_timeout(std::time::Duration::from_secs(3))
+                .ok()?;
+        }
+        let seconds = path.to_str()?.bytes().next()? as u64;
+        Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds))
+    });
+    gallery_frame(&ctx, &mut v);
+    v.session
+        .as_mut()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .request_sort(Sort::Oldest);
+    gallery_frame(&ctx, &mut v);
+    gallery_page(&ctx, &mut v, -2.25);
+    release.send(()).unwrap();
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while gallery_session(&v).pending_since().is_some() {
+        gallery_frame(&ctx, &mut v);
+        assert!(Instant::now() < deadline);
+    }
+    assert_eq!(gallery_session(&v).current_occurrence(), selected);
+    // After the second y moves from row 2 to row 4, its bottom is still
+    // at 192. The highlighted z starts immediately below, inset two points.
+    assert_eq!(outline(&gallery_frame(&ctx, &mut v)).top(), 194.);
+    click(&ctx, &mut v, 180.);
+    assert!(!v.gallery.visible);
+    assert_eq!(gallery_session(&v).current_occurrence(), second);
+}
+
+#[test]
+fn resort_after_home_does_not_restore_the_previous_scroll() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        ["z", "b", "a", "c", "d", "e"]
+            .map(PathBuf::from)
+            .into_iter(),
+    )));
+    gallery_frame(&ctx, &mut v);
+    gallery_page(&ctx, &mut v, -2.);
+    draw(&ctx, &mut v, &[Key::Home]);
+    gallery_sort(&ctx, &mut v, 1);
+    assert_eq!(gallery_session(&v).index(), 5);
+    let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert!(ctx.content_rect().intersects(outline(&frame)));
+}
+
+#[test]
+fn live_arrival_keeps_the_loaded_gallery_date_cue() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::first_arrival(
+        "slow.png".into(),
+        Sort::Original,
+    )));
+    let send = v.opening.synthetic_arrivals();
+    let release = pause_sort_reads(&mut v);
+    gallery_frame(&ctx, &mut v);
+    v.session
+        .as_mut()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .request_sort(Sort::Newest);
+    assert!(shows_position(
+        &gallery_frame(&ctx, &mut v),
+        "Reading dates… 0 / 1"
+    ));
+    send.send("later.png".into()).unwrap();
+    let frame = gallery_frame(&ctx, &mut v);
+    assert!(shows_position(&frame, "Reading dates… 0 / 2"));
+    assert_eq!(discovery_label(&frame), None);
+    release.send(()).unwrap();
+    wait_for_cells(&ctx, &mut v, 2);
+}
+
+#[test]
+fn returning_to_the_displayed_date_order_shows_the_new_request_until_publication() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.show_file_info = true;
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        ["slow.png", "next.png"].map(PathBuf::from).into_iter(),
+    )));
+    gallery_sort(&ctx, &mut v, 2);
+    assert_eq!(gallery_session(&v).sort(), Sort::Newest);
+    let release = pause_sort_reads(&mut v);
+    for sort in [Sort::Oldest, Sort::Newest] {
+        v.session
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .request_sort(sort);
+        assert!(shows_position(
+            &gallery_frame(&ctx, &mut v),
+            "Reading dates… 0 / 2"
+        ));
+    }
+    release.send(()).unwrap();
+    release.send(()).unwrap();
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while !shows_position(&gallery_frame(&ctx, &mut v), "1 of 2") {
+        assert!(Instant::now() < deadline);
+    }
+}
+
+#[test]
+fn home_follows_fresh_dates_and_pixels_when_returning_to_the_displayed_order() {
+    use std::time::{Duration, UNIX_EPOCH};
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("first.png");
+    let second = dir.path().join("second.png");
+    let save = |path: &std::path::Path, edge, seconds| {
+        image::RgbImage::new(edge, edge).save(path).unwrap();
+        std::fs::File::open(path)
+            .unwrap()
+            .set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+            .unwrap();
+    };
+    save(&first, 32, 200);
+    save(&second, 48, 100);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        [first.clone(), second.clone()].into_iter(),
+    )));
+    gallery_sort(&ctx, &mut v, 2);
+    assert_eq!(gallery_session(&v).current(), first);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let draw_grid = |v: &mut Viewer, keys: &[Key]| {
+        assert!(Instant::now() < deadline);
+        draw_at(&ctx, v, keys, egui::vec2(512., 256.))
+    };
+    while draw_grid(&mut v, &[])
+        .shapes
+        .iter()
+        .filter(|s| matches!(s.shape, egui::Shape::Mesh(_)))
+        .count()
+        < 2
+    {
+        std::thread::yield_now();
+    }
+    save(&second, 64, 300);
+    let session = v.session.as_mut().unwrap().as_mut().unwrap();
+    session.request_sort(Sort::Oldest);
+    session.request_sort(Sort::Newest);
+    draw_grid(&mut v, &[Key::Home]);
+    loop {
+        let frame = draw_grid(&mut v, &[]);
+        if gallery_session(&v).pending_since().is_none() {
+            assert_eq!(gallery_session(&v).current(), second);
+            assert_eq!(outline(&frame).left(), 2.);
+            if frame
+                .uploads()
+                .any(|(_, d)| d.image.resolution() == [64, 64])
+            {
+                break;
+            }
+        }
+        std::thread::yield_now();
     }
 }
