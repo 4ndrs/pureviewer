@@ -1,3 +1,4 @@
+use crate::Depth;
 use eframe::egui;
 use std::{
     path::PathBuf,
@@ -9,15 +10,14 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     File,
-    Folder,
-    RecursiveFolder,
+    Folder(Depth),
 }
 
 impl Action {
     pub fn paths(self, path: PathBuf) -> crate::OpenPaths {
         let depth = match self {
-            Self::File | Self::Folder => crate::Depth::Shallow,
-            Self::RecursiveFolder => crate::Depth::Recursive,
+            Self::File => Depth::Shallow,
+            Self::Folder(depth) => depth,
         };
         crate::OpenPaths::new(path, vec![], depth)
     }
@@ -25,7 +25,7 @@ impl Action {
     pub async fn pick(self, dialog: rfd::AsyncFileDialog) -> Option<PathBuf> {
         let selected = match self {
             Self::File => dialog.pick_file().await,
-            Self::Folder | Self::RecursiveFolder => dialog.pick_folder().await,
+            Self::Folder(_) => dialog.pick_folder().await,
         };
         selected.map(|file| file.path().to_owned())
     }
@@ -54,6 +54,7 @@ impl Picker {
     pub fn show<F>(
         &mut self,
         ui: &mut egui::Ui,
+        menu: &mut crate::menu::Menu,
         menu_active: bool,
         tiled: bool,
         pick: impl FnOnce(Action) -> F,
@@ -61,7 +62,7 @@ impl Picker {
     where
         F: Future<Output = Option<PathBuf>> + Send + 'static,
     {
-        let request = prompt(ui, menu_active, tiled);
+        let request = prompt(ui, menu, menu_active, tiled);
         self.update(ui.ctx(), request, pick)
     }
 
@@ -96,7 +97,12 @@ impl Picker {
     }
 }
 
-fn prompt(ui: &mut egui::Ui, menu_active: bool, tiled: bool) -> Option<Action> {
+fn prompt(
+    ui: &mut egui::Ui,
+    menu: &mut crate::menu::Menu,
+    menu_active: bool,
+    tiled: bool,
+) -> Option<Action> {
     let mut open = None;
     egui::CentralPanel::default()
         .frame(egui::Frame::NONE)
@@ -145,17 +151,30 @@ fn prompt(ui: &mut egui::Ui, menu_active: bool, tiled: bool) -> Option<Action> {
             );
             ui.spacing_mut().interact_size *= scale;
             ui.spacing_mut().button_padding *= scale;
-            for (action, label, x) in [
-                (Action::File, "Open File", -55.),
-                (Action::Folder, "Open Folder", 55.),
+            for (action, label, x, width) in [
+                (Some(Action::File), "Open File", -67., 88.),
+                (
+                    Some(Action::Folder(Depth::Shallow)),
+                    "Open Folder",
+                    34.,
+                    98.,
+                ),
+                (None, "▼", 98., 28.),
             ] {
                 let rect = egui::Rect::from_center_size(
                     center + egui::vec2(x, 38.) * scale,
-                    egui::vec2(102., 30.) * scale,
+                    egui::vec2(width, 30.) * scale,
                 );
                 let button = egui::Button::new(egui::RichText::new(label).size(15. * scale));
-                if ui.put(rect, button).clicked() && !menu_active {
-                    open = Some(action);
+                let response = ui.put(rect, button);
+                if action.is_none() {
+                    response.clone().on_hover_text("Folder options");
+                }
+                if response.clicked() && !menu_active {
+                    if action.is_none() {
+                        menu.folder_options(ui.ctx(), true);
+                    }
+                    open = action;
                 }
             }
         });
@@ -179,7 +198,9 @@ mod tests {
                 ..Default::default()
             },
             |ui| {
-                Picker::default().show(ui, false, false, |_| std::future::ready(None));
+                Picker::default().show(ui, &mut Default::default(), false, false, |_| {
+                    std::future::ready(None)
+                });
             },
         );
         let label = |name| {
@@ -200,6 +221,122 @@ mod tests {
         assert!(file.top() > hint.bottom() && folder.top() > hint.bottom());
         assert!(file.right() < folder.left());
         assert!(screen.contains_rect(file.union(folder)));
+    }
+
+    #[test]
+    fn narrow_prompt_arrow_opens_presets_and_escape_returns_to_prompt() {
+        let ctx = egui::Context::default();
+        let mut viewer = crate::ViewerConfig {
+            store: None,
+            budget: crate::memory::Budget::new(32 << 20),
+            prefetch: [0; 2],
+            alpha: false,
+        }
+        .viewer(&ctx, egui::ViewportId::ROOT);
+        let screen = Rect::from_min_size(pos2(0., 0.), vec2(180., 240.));
+        let mut draw = |events| {
+            ctx.test_ui(
+                RawInput {
+                    screen_rect: Some(screen),
+                    events,
+                    ..Default::default()
+                },
+                |ui| viewer.draw(ui, None),
+            )
+        };
+        let label = |frame: &crate::test_ui::TestOutput, name: &str| {
+            frame.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == name => Some(t.visual_bounding_rect()),
+                _ => None,
+            })
+        };
+        let frame = draw(vec![]);
+        let arrow = label(&frame, "▼").expect("folder options");
+        assert!(screen.contains_rect(arrow));
+        assert!(arrow.left() > label(&frame, "Open Folder").unwrap().right());
+        let pos = arrow.center();
+        for pressed in [true, false] {
+            draw(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        draw(vec![]);
+        let options = draw(vec![]);
+        for name in [
+            "This folder only",
+            "All subfolders",
+            "One level down",
+            "Two levels down",
+            "Custom depth…",
+        ] {
+            assert!(screen.contains_rect(label(&options, name).unwrap()));
+        }
+        draw(vec![Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        }]);
+        assert!(label(&draw(vec![]), "This folder only").is_none());
+        assert!(!viewer.picker.is_open());
+    }
+
+    #[test]
+    fn tab_reaches_the_arrow_and_keyboard_selection_requests_two_levels_down() {
+        let ctx = egui::Context::default();
+        let mut picker = Picker::default();
+        let mut menu = crate::menu::Menu::default();
+        let mut requests = Vec::new();
+        for key in [
+            None,
+            Some(Key::Tab),
+            Some(Key::Tab),
+            Some(Key::Tab),
+            Some(Key::Tab),
+            Some(Key::Enter),
+            None,
+            None,
+            Some(Key::ArrowUp),
+            Some(Key::ArrowUp),
+            Some(Key::Enter),
+        ] {
+            let events = key
+                .into_iter()
+                .flat_map(|key| {
+                    [true, false].map(|pressed| Event::Key {
+                        key,
+                        pressed,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                        physical_key: None,
+                    })
+                })
+                .collect();
+            ctx.test_ui(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let active = menu.is_open();
+                    if let Some(crate::menu::Action::Pick(action)) = menu.show(ui.ctx(), false) {
+                        requests.push(action);
+                    }
+                    picker.show(ui, &mut menu, active, false, |action| {
+                        requests.push(action);
+                        std::future::ready(None)
+                    });
+                },
+            );
+        }
+        assert_eq!(requests, [Action::Folder(Depth::Limited(3))]);
     }
 
     fn shortcut(modifiers: Modifiers) -> Event {
@@ -227,7 +364,7 @@ mod tests {
                 },
                 |ui| {
                     assert_eq!(
-                        picker.show(ui, false, false, |action| {
+                        picker.show(ui, &mut Default::default(), false, false, |action| {
                             requests.push(action);
                             std::future::ready(None)
                         }),
@@ -256,7 +393,12 @@ mod tests {
         }
         assert_eq!(
             requests,
-            [Action::File, Action::Folder, Action::File, Action::Folder]
+            [
+                Action::File,
+                Action::Folder(Depth::Shallow),
+                Action::File,
+                Action::Folder(Depth::Shallow)
+            ]
         );
     }
 
@@ -288,7 +430,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
-                    path = picker.show(ui, false, false, |_| {
+                    path = picker.show(ui, &mut Default::default(), false, false, |_| {
                         calls += 1;
                         let mut pending = calls == 1;
                         let selected = calls == 2;
@@ -344,7 +486,8 @@ mod tests {
             std::fs::write(dir.path().join(path), []).unwrap();
         }
         let ctx = egui::Context::default();
-        let (mut viewer, selection) = waiting_viewer(&ctx, Some(store), Action::Folder);
+        let (mut viewer, selection) =
+            waiting_viewer(&ctx, Some(store), Action::Folder(Depth::Shallow));
         selection.send(dir.path().into()).unwrap();
         finish_opening(&ctx, &mut viewer);
         let session = opened_session(&viewer);
@@ -368,7 +511,8 @@ mod tests {
             std::fs::write(dir.path().join(format!("nested/{n}.png")), []).unwrap();
         }
         let ctx = egui::Context::default();
-        let (mut viewer, selection) = waiting_viewer(&ctx, Some(store), Action::RecursiveFolder);
+        let (mut viewer, selection) =
+            waiting_viewer(&ctx, Some(store), Action::Folder(Depth::Recursive));
         viewer.session = Ok(Some(crate::session::Session::single_file(
             "original.png".into(),
         )));
@@ -380,6 +524,30 @@ mod tests {
         assert_eq!(session.len(), 504);
         assert_eq!(session.image(0), dir.path().join("nested/deep/2.png"));
         assert_eq!(session.image(1), dir.path().join("10.png"));
+    }
+
+    #[test]
+    fn one_level_down_replaces_the_collection_and_stops_before_grandchildren() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(dir.path().join("child/grandchild")).unwrap();
+        for path in [
+            "root.png",
+            "child/included.png",
+            "child/grandchild/excluded.png",
+        ] {
+            std::fs::write(dir.path().join(path), []).unwrap();
+        }
+        let ctx = egui::Context::default();
+        let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::Folder(Depth::Limited(2)));
+        viewer.session = Ok(Some(crate::session::Session::single_file(
+            "original.png".into(),
+        )));
+        selection.send(dir.path().into()).unwrap();
+        finish_opening(&ctx, &mut viewer);
+        let session = opened_session(&viewer);
+        assert!(viewer.gallery.visible);
+        assert_eq!(session.len(), 2);
+        assert!((0..2).any(|i| session.image(i) == dir.path().join("child/included.png")));
     }
 
     fn opened_session(viewer: &crate::Viewer) -> &crate::session::Session {
@@ -404,7 +572,11 @@ mod tests {
 
     #[test]
     fn dropping_a_file_discards_a_late_folder_result() {
-        for request in [Action::Folder, Action::RecursiveFolder] {
+        for request in [
+            Action::Folder(Depth::Shallow),
+            Action::Folder(Depth::Recursive),
+            Action::Folder(Depth::Limited(3)),
+        ] {
             let ctx = egui::Context::default();
             let (mut viewer, selection) = waiting_viewer(&ctx, None, request);
             let dropped = PathBuf::from("newer.png");
@@ -452,7 +624,7 @@ mod tests {
     #[test]
     fn closing_the_window_discards_a_recursive_picker_reply() {
         let ctx = egui::Context::default();
-        let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::RecursiveFolder);
+        let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::Folder(Depth::Recursive));
         viewer.session = Ok(Some(crate::session::Session::single_file(
             "original.png".into(),
         )));
@@ -493,7 +665,10 @@ mod tests {
     fn collection_shortcuts_request_once_and_respect_text_focus() {
         for (modifiers, expected) in [
             (Modifiers::COMMAND, Action::File),
-            (Modifiers::COMMAND | Modifiers::SHIFT, Action::Folder),
+            (
+                Modifiers::COMMAND | Modifiers::SHIFT,
+                Action::Folder(Depth::Shallow),
+            ),
         ] {
             let ctx = egui::Context::default();
             let mut picker = Picker::default();
@@ -538,7 +713,11 @@ mod tests {
 
     #[test]
     fn cancelling_a_folder_picker_keeps_the_gallery_and_its_current_image() {
-        for request in [Action::Folder, Action::RecursiveFolder] {
+        for request in [
+            Action::Folder(Depth::Shallow),
+            Action::Folder(Depth::Recursive),
+            Action::Folder(Depth::Limited(3)),
+        ] {
             let ctx = egui::Context::default();
             let (mut viewer, selection) = waiting_viewer(&ctx, None, request);
             viewer.session = Ok(Some(crate::session::Session::single_file(
