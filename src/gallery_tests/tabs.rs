@@ -407,7 +407,8 @@ fn picking_a_folder_in_a_new_tab_follows_the_first_sorted_arrival() {
     shortcut(&ctx, &mut v, command(), Key::T);
     let folder = dir.path().to_owned();
     let mut wait = true;
-    v.picker.update(&ctx, Some(empty::Action::Folder), |_| {
+    let folder_request = empty::Action::Folder(Depth::Shallow);
+    v.picker.update(&ctx, Some(folder_request), |_| {
         std::future::poll_fn(move |_| {
             if std::mem::take(&mut wait) {
                 std::task::Poll::Pending

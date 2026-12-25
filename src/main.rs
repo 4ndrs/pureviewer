@@ -850,6 +850,7 @@ impl Viewer {
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 Some(menu::Action::Settings) => open_settings = true,
                 Some(menu::Action::Pick(action)) => pick = Some(action),
+                Some(menu::Action::FolderOptions) => self.menu.folder_options(ctx, false),
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
                 Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
                 Some(menu::Action::About) => self.menu.open_about(ctx),
@@ -905,6 +906,7 @@ impl Viewer {
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 Some(menu::Action::Settings) => open_settings = true,
                 Some(menu::Action::Pick(action)) => pick = Some(action),
+                Some(menu::Action::FolderOptions) => self.menu.folder_options(ctx, false),
                 None => session.handle_turns(ctx),
             }
         } else if let Ok(Some(session)) = &mut self.session
@@ -931,6 +933,7 @@ impl Viewer {
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 Some(menu::Action::Settings) => open_settings = true,
                 Some(menu::Action::Pick(action)) => pick = Some(action),
+                Some(menu::Action::FolderOptions) => self.menu.folder_options(ctx, false),
                 _ => {}
             }
         }
@@ -1022,8 +1025,7 @@ impl Viewer {
                 None => dialog,
             })
         };
-        if !empty
-            && (pick.is_some() || (shortcuts && !self.background.editing()))
+        if (pick.is_some() || (!empty && shortcuts && !self.background.editing()))
             && let Some((action, path)) = self.picker.update(ctx, pick, pick_path)
         {
             self.replace_collection(ctx, action.paths(path));
@@ -1184,13 +1186,16 @@ impl Viewer {
                         self.picker.supersede(ui.ctx());
                         (empty::Action::File, path)
                     })
-                    .or_else(|| self.picker.show(ui, menu_active, tiled, pick_path));
+                    .or_else(|| {
+                        self.picker
+                            .show(ui, &mut self.menu, menu_active, tiled, pick_path)
+                    });
                 if let Some((action, path)) = choice {
                     match action {
                         empty::Action::File => {
                             self.session = Ok(Some(session::Session::single_file(path)))
                         }
-                        empty::Action::Folder | empty::Action::RecursiveFolder => {
+                        empty::Action::Folder(_) => {
                             self.opening.submit(action.paths(path), ui.ctx())
                         }
                     }

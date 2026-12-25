@@ -14,10 +14,19 @@ shows **Open File** and **Open Folder** as buttons.
 - **Open File** (Command+O on macOS, Ctrl+O on Linux) opens one image.
 - **Open Folder** (Command+Shift+O or Ctrl+Shift+O) opens the folder’s
   direct images in the gallery using the saved directory sort order.
-- **Open Folder Recursively…** includes eligible images in subfolders,
-  just like `pview -r FOLDER`. It uses the same saved sort order and
-  [folder notification limits](technical-notes.md#folder-notifications).
-  This choice applies only to the folder you open.
+- Use the arrow beside **Open Folder** in an empty tab, or **Open →
+  Open Folder Recursively…** in the gallery or image view, to choose
+  how far to look before selecting a folder. Use ↑ and ↓ to highlight
+  a choice, Enter to select it and Escape to cancel.
+
+The chosen folder is level 1. **This folder only** on the arrow menu
+opens direct images. **One level down** includes immediate subfolders
+(`--max-depth 2`), and **Two levels down** includes their subfolders too
+(`--max-depth 3`). **All subfolders** has no depth limit (`-r`).
+For **Custom depth…**, enter a maximum level of 2 or more and select
+**Choose Folder…**. The choice applies just once. The saved sort order
+and [folder notification limits](technical-notes.md#folder-notifications)
+still apply.
 
 Choosing a path or dropping it replaces only the [active tab](#collection-tabs).
 Cancel to keep your current image, zoom, gallery position and

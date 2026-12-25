@@ -389,7 +389,9 @@ fn shift_t_leaves_gallery_typing_menus_and_dialogs_alone() {
             physical_key: None,
         }]),
         |ui| {
-            picker.show(ui, false, false, |_| std::future::pending());
+            picker.show(ui, &mut Default::default(), false, false, |_| {
+                std::future::pending()
+            });
         },
     );
     expect_no_level(&ctx.test_ui(input(shift_t()), |ui| run(&mut empty, ui)));
