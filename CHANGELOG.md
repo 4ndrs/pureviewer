@@ -4,6 +4,21 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.10.0]
+
+- Choose **Open → Open Folder Recursively…** from the right-click menu
+  to include images in subfolders. This applies only to the folder you open.
+- Use `pview --max-depth 2 FOLDER` to include images in the folder and
+  its immediate subfolders. Each step counts, including the filename.
+- Recursive collections now update automatically within the chosen depth.
+  If PureViewer can’t watch a folder tree, you can still browse it as a
+  **Snapshot**. Other watched folders keep updating.
+- Press **F5** or choose **Refresh** in either view to check for missed
+  changes at the original depth and retry automatic updates. If a replaced
+  image still looks stale, use **Hard Refresh** with **Command+Shift+R**
+  on macOS or **Ctrl+F5** on Linux.
+- Improved contrast makes gallery search easier to read on its dark overlay.
+
 ## [0.9.0]
 
 - Replace the current collection from **Open → Open File** or **Open Folder**
