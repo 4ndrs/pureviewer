@@ -181,7 +181,14 @@ empty window for each selection.
    cue replaces the position at the top left. The position should return
    on cancellation or completion. Check that the cue leaves cells in place
    and accepts clicks through to the grid. Repeat with Info off and verify
-   the cue clears without a position.
+   the cue clears without a position. Try **Newest first** on a large
+   loaded collection. Check for immediate feedback and an advancing
+   **Reading dates…** count on slow reads. Switch to **Name** and check
+   that the count disappears. Scroll a repeated image partly out of
+   view during the wait. Verify one change of order, the same occurrence
+   at the same height where bounds allow and a separate highlight.
+   Repeat with search active, then press Home while sorting and verify
+   the gallery follows the new first row.
 9. Choose **Shuffle** while browsing one directory and relaunch. Check
    that the method persists with a fresh sequence. Change the order while
    browsing a list or pipe, then reopen the directory. It should still use

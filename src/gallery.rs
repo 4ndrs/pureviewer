@@ -446,10 +446,11 @@ impl Gallery {
     }
 
     pub fn order_changed(&mut self, session: &mut Session) {
-        self.anchor = None;
         if self.visible && self.follow_top {
             self.offset = 0.;
             session.select(0);
+        } else if self.visible && self.anchor.is_some() {
+            self.restore_anchor(session);
         } else if session.sort() != pureviewer::discovery::Sort::Original {
             self.reveal();
         }
@@ -642,6 +643,7 @@ impl Gallery {
                 let index = session.matches().position(session.index()).unwrap();
                 let next = match key {
                     Key::Home => {
+                        self.anchor = None;
                         self.offset = 0.;
                         0
                     }
@@ -992,7 +994,11 @@ impl Gallery {
             }
         }
         let visible = grid.rows(hits.len(), self.offset);
-        if !self.follow_top && (reveal || self.anchor.is_none() || self.offset != aligned_offset) {
+        // A partial search can clamp the viewport before the anchored match
+        // has a rank. Keep its saved offset unless the user moves again.
+        let moved = self.offset != aligned_offset
+            && (!session.reordering_matches() || self.offset != before_pointer);
+        if !self.follow_top && (reveal || self.anchor.is_none() || moved) {
             // At large offsets rounding can clamp an anchored row by a few
             // pixels. That isn't a scroll and must not replace the selection
             // with the first visible cell of an incomplete result set.
@@ -1073,12 +1079,21 @@ impl Gallery {
     pub fn status(
         &self,
         ctx: &egui::Context,
-        session: &Session,
+        session: &mut Session,
         show_position: bool,
         refresh: Option<&str>,
     ) {
         if session.pending_since().is_some() {
-            self.overlay(ctx, crate::placeholder::sort_cue(session.sort()).into());
+            let label = if let Some((done, total)) = session.date_progress(ctx) {
+                format!(
+                    "Reading dates… {} / {}",
+                    grouped_count(done),
+                    grouped_count(total)
+                )
+            } else {
+                crate::placeholder::sort_cue(session.sort()).into()
+            };
+            self.overlay(ctx, label);
         } else if show_position && let Some(index) = session.matches().position(session.index()) {
             self.position(ctx, index, session.matches().len(), refresh);
         } else if let Some(label) = refresh {

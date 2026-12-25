@@ -62,6 +62,7 @@ impl SortWorkers {
             active: self.active.clone(),
             repaint: crate::window::Repaint::current(ctx),
             result: Arc::default(),
+            dates: pending.dates.clone(),
         };
         let read = self.modified.clone();
         pending.result = Some(slot.result.clone());
@@ -83,9 +84,14 @@ impl SortWorkers {
             let images = images.clone();
             let removed = removed.0.clone();
             std::thread::spawn(move || {
-                if let Some(mut order) =
-                    Order::build_with(&images, sort, &cancelled, read.as_ref(), false)
-                {
+                if let Some(mut order) = Order::build_with(
+                    &images,
+                    sort,
+                    &cancelled,
+                    read.as_ref(),
+                    false,
+                    Some(&slot.dates),
+                ) {
                     order.hide_removed(removed.into_iter());
                     slot.publish(order);
                 }
@@ -106,6 +112,7 @@ struct SortSlot {
     active: Arc<AtomicUsize>,
     repaint: crate::window::Repaint,
     result: Arc<Mutex<Publication>>,
+    dates: Arc<AtomicUsize>,
 }
 
 impl SortSlot {
@@ -352,7 +359,7 @@ impl Order {
         cancelled: &AtomicBool,
         live: bool,
     ) -> Option<Self> {
-        Self::build_with(images, sort, cancelled, &modified, live)
+        Self::build_with(images, sort, cancelled, &modified, live, None)
     }
 
     fn build_with(
@@ -361,6 +368,7 @@ impl Order {
         cancelled: &AtomicBool,
         read: &Modified,
         live: bool,
+        dates: Option<&AtomicUsize>,
     ) -> Option<Self> {
         if sort == Sort::Original {
             return Some(Self::default());
@@ -372,6 +380,9 @@ impl Order {
                     return None;
                 }
                 times.push(read(path).ok_or(()));
+                if let Some(dates) = dates {
+                    dates.store(times.len(), Ordering::Relaxed);
+                }
             }
         }
         let mut order = Self::extend(sort, &[], Vec::new(), images, &times, &[], cancelled)?;
@@ -607,6 +618,7 @@ fn progressive(
                     } else {
                         time.unwrap_or_else(|| read(&path).ok_or(()))
                     });
+                    slot.dates.store(times.len(), Ordering::Relaxed);
                 }
             }
             let count = names.len().max(times.len());
@@ -651,6 +663,8 @@ pub(super) struct Pending {
     sort: Sort,
     visible_at_request: usize,
     started: Instant,
+    dates: Arc<AtomicUsize>,
+    sample: Option<(f64, usize)>,
     cancelled: Arc<AtomicBool>,
     result: Option<Arc<Mutex<Publication>>>,
     feed: Option<Feed>,
@@ -760,6 +774,35 @@ impl Session {
             .map(|p| p.started)
     }
 
+    pub fn date_progress(&mut self, ctx: &egui::Context) -> Option<(usize, usize)> {
+        let total = self.discovered_len();
+        let pending = self.pending.as_mut()?;
+        if !matches!(pending.sort, Sort::Newest | Sort::Oldest) {
+            return None;
+        }
+        // Sample on the UI clock even when input is driving faster repaints.
+        let now = ctx.input(|i| i.time);
+        let (next, end) = match pending.sample {
+            Some(sample) if now < sample.0 => sample,
+            _ => {
+                let sample = (now + 0.1, pending.dates.load(Ordering::Relaxed));
+                pending.sample = Some(sample);
+                sample
+            }
+        };
+        // Both workers count raw slots, including retired paths and errors.
+        let done = end
+            - self.removed.before(end)
+            - self
+                .unreadable_directories
+                .partition_point(|(source, _)| *source < end);
+        if done >= total {
+            return None;
+        }
+        ctx.request_repaint_after(Duration::from_secs_f64(next - now));
+        Some((done, total))
+    }
+
     pub fn choose_sort(
         &mut self,
         sort: Sort,
@@ -802,6 +845,8 @@ impl Session {
             sort,
             visible_at_request: self.raw_len(),
             started: Instant::now(),
+            dates: Arc::default(),
+            sample: None,
             cancelled: Arc::default(),
             result: None,
             feed: None,
