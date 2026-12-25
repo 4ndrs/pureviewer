@@ -211,6 +211,8 @@ Click a dot to switch or **+** to add a tab. With this setting on,
 the list uses smaller previews. In a short window the strip shows
 a subset of tabs that includes the active tab.
 Controls and File Info take priority if there is no room for even one dot.
+With this setting on, F6 opens the list even when the dots do not fit
+or the gallery search field has focus.
 
 Each row can show up to three small previews from thumbnails the gallery
 has already loaded. Click a preview to switch tabs. Empty spaces are
@@ -225,8 +227,8 @@ For keyboard access, press F6, then use Up
 or Down to move through the rows. Tab and Shift+Tab also work. Page Up
 and Page Down move by a screenful. Home goes to the first tab and End
 goes to **+ New tab**. Press Enter or Space to select, F2 to edit or
-Escape to dismiss the list. Leave the search field with Down or dismiss
-a dialog before using tab shortcuts.
+Escape to dismiss the list. For other tab shortcuts, leave the search
+field with Down or dismiss any open dialog first.
 
 | Action | macOS | Linux |
 | --- | --- | --- |

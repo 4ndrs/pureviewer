@@ -1152,6 +1152,42 @@ fn compact_dots_clear_search_during_open_and_close_without_file_info() {
 }
 
 #[test]
+fn narrow_search_only_reveals_pinned_tabs_over_a_visible_marker_or_with_f6() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "always_show_tab_dots = true").unwrap();
+    for height in [96., 64.] {
+        let size = egui::vec2(180., height);
+        let ctx = egui::Context::default();
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut v = viewer(
+            &ctx,
+            Some(pureviewer::preferences::Store::new(path.clone())),
+        );
+        draw_at(&ctx, &mut v, &[Key::G], size);
+        draw_at(&ctx, &mut v, &[Key::Slash], size);
+        panel_frame(&ctx, &mut v, 1., vec![]);
+        let over_search = panel_frame(
+            &ctx,
+            &mut v,
+            1.1,
+            vec![Event::PointerMoved(egui::pos2(24., 24.))],
+        );
+        assert!(label(&over_search, "New tab").is_none());
+        assert!(ctx.text_edit_focused());
+        if height == 96. {
+            let marker = dots(&over_search)[0].center;
+            let open = panel_frame(&ctx, &mut v, 1.2, vec![Event::PointerMoved(marker)]);
+            assert!(label(&open, "New tab").is_some());
+        } else {
+            assert!(dots(&over_search).is_empty());
+            let open = draw_at(&ctx, &mut v, &[Key::F6], size);
+            assert!(label(&open, "New tab").is_some());
+        }
+    }
+}
+
+#[test]
 fn compact_dots_leave_the_empty_prompt_and_recent_heading_readable() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("preferences.toml");

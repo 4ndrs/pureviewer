@@ -294,9 +294,14 @@ impl Panel {
             *self = Self::default();
             return None;
         }
-        if ctx.text_edit_focused() {
+        let editing_text = ctx.text_edit_focused();
+        if editing_text {
             self.focus = None;
-        } else if !down && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F6)) {
+        }
+        if !down
+            && (!editing_text || viewer.always_show_tab_dots)
+            && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F6))
+        {
             ctx.memory_mut(|m| {
                 if let Some(id) = m.focused() {
                     m.surrender_focus(id);
@@ -308,9 +313,8 @@ impl Panel {
         }
         let edge = pos.is_some_and(|p| {
             if viewer.always_show_tab_dots {
-                p.x <= bounds.left() + 28.
-                    && (bounds.y_range().contains(p.y)
-                        || previous.is_some_and(|rect| rect.contains(p)))
+                // The expanded viewport can cover search even when no strip fits.
+                previous.is_some_and(|rect| rect.contains(p))
             } else {
                 p.x <= ctx.content_rect().left() + 24.
             }

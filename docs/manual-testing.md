@@ -156,7 +156,10 @@ Wayland. Check both a floating window and a tiled window where available.
     tabs, enable File Info and check the dots leave room for the gallery
     count, folder status and image path, including wrapped paths. Turn
     File Info off and open and dismiss search in a narrow gallery. Check
-    the dots clear the moving search bar. In an empty tab check the drop
+    the dots clear the moving search bar. Shrink the window until only the
+    active dot fits, then until no dots fit. Hovering over the search field
+    should leave it open and F6 should still open the list.
+    In an empty tab check the drop
     hint, Open File button and Recent images heading remain readable.
 
 ## Recent images
