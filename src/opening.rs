@@ -1,4 +1,4 @@
-use crate::watch::{Change, Watch, WatchWorkers};
+use crate::watch::{Change, Loss, Watch, WatchWorkers};
 use crate::{
     loading::LoadError,
     session::{DiscoveryProgress, OpenPaths, Roots, SelectionBatch, Session},
@@ -168,10 +168,12 @@ impl Arrivals {
             self.dirty.extend(dirty);
             requested
         } else {
-            let lost = self.watch.take_rescan();
-            // The shallow stream reports loss for the entire subscription.
-            self.all_roots |= lost;
-            lost
+            match self.watch.take_loss() {
+                Loss::None => return false,
+                Loss::Roots(roots) => self.interrupted.extend(roots),
+                Loss::All => self.all_roots = true,
+            }
+            true
         }
     }
 }
@@ -1825,6 +1827,42 @@ mod tests {
         assert!(opening.refresh_requested.is_some());
         finish_refresh(&ctx, &mut opening, &mut session);
         assert_eq!(session.unwrap().unwrap().current(), silent);
+    }
+
+    #[test]
+    fn shallow_root_change_checks_only_the_affected_directory() {
+        let ctx = egui::Context::default();
+        let moved = tempfile::tempdir().unwrap();
+        let quiet = tempfile::tempdir().unwrap();
+        let roots: Roots = Arc::new([(0, moved.path().into()), (1, quiet.path().into())].into());
+        let mut opening = Opening::default();
+        opening.silent_folders(roots.clone(), Some(Sort::Original));
+        let path = moved.path().join("moved.png");
+        std::fs::write(&path, []).unwrap();
+        std::fs::write(quiet.path().join("silent.png"), []).unwrap();
+        let arrivals = opening.arrivals.as_mut().unwrap();
+        arrivals.watch = opening
+            .watch_workers
+            .start_many_with(
+                &roots.paths(),
+                &roots.devices,
+                crate::window::Repaint::current(&ctx),
+                &AtomicBool::new(false),
+                |_, mut event| {
+                    event(Ok(notify::Event::new(notify::EventKind::Other)
+                        .set_info("root changed")
+                        .add_path(moved.path().canonicalize().unwrap())));
+                    Some(())
+                },
+                std::path::Path::metadata,
+            )
+            .unwrap();
+        let mut session = Ok(None);
+        opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+        finish_refresh(&ctx, &mut opening, &mut session);
+        let session = session.unwrap().unwrap();
+        assert_eq!(session.len(), 1);
+        assert_eq!(session.current(), path);
     }
 
     #[test]

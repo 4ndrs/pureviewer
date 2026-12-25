@@ -62,13 +62,12 @@ impl Routes {
                     EventKind::Remove(_) | EventKind::Modify(ModifyKind::Name(RenameMode::From))
                 ) && let Some(path) = event.paths.first()
                 {
-                    let direct = self.subscribers.get(path);
                     let lost = self
                         .subscribers
                         .range(path.clone()..)
                         .take_while(|(root, _)| root.starts_with(path))
+                        .filter(|(root, _)| *root != path)
                         .flat_map(|(_, subscribed)| subscribed.iter().copied())
-                        .filter(|id| !direct.is_some_and(|ids| ids.contains(id)))
                         .collect::<HashSet<_>>();
                     for id in lost {
                         self.handlers.get_mut(&id).unwrap()(Ok(Event::new(EventKind::Other)
@@ -111,9 +110,13 @@ impl Default for State {
 }
 
 impl Shared {
-    fn acquire(&self) -> Option<Native> {
+    fn acquire(&self, contended: bool) -> Option<Native> {
         // Allow concurrently refreshed roots to finish ordinary registrations.
         // On contention the caller keeps the listing as a Snapshot.
+        if contended {
+            // A large selection pays the contention timeout once.
+            return self.state.lock().unwrap().native.take();
+        }
         let (mut state, _) = self
             .ready
             .wait_timeout_while(
@@ -245,6 +248,7 @@ pub(super) struct Subscription {
     shared: Arc<Shared>,
     id: usize,
     paths: HashSet<PathBuf>,
+    contended: bool,
 }
 
 impl Subscription {
@@ -257,15 +261,17 @@ impl Subscription {
             shared: shared.clone(),
             id,
             paths: HashSet::new(),
+            contended: false,
         }
     }
 
     pub(super) fn watch(&mut self, path: &Path) -> notify::Result<()> {
         let identity = directory_identity(path).ok_or_else(notify::Error::path_not_found)?;
-        let mut native = self
-            .shared
-            .acquire()
-            .ok_or_else(|| notify::Error::generic("Folder registration busy"))?;
+        let Some(mut native) = self.shared.acquire(self.contended) else {
+            self.contended = true;
+            return Err(notify::Error::generic("Folder registration busy"));
+        };
+        self.contended = false;
         let result = native.add(&self.shared.routes, self.id, path, identity);
         self.shared.release(native);
         if result.is_ok() {

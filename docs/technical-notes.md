@@ -524,6 +524,10 @@ routes to shared canonical directories. Depth zero installs no watches.
 
 On Linux, tabs in one window share a `notify` inotify instance and
 non-recursive marks. Removing one subscription leaves the others in place.
+The inotify event loop also handles registration. A stalled registration can
+delay notifications throughout that window. Other collections wait up to
+25 ms for registration access, then keep browsing as snapshots. Further
+inputs skip that wait while registration stays busy. Refresh retries it.
 A second process-wide ceiling conservatively counts up to 4,096 recursive
 mark reservations, including those shared across tabs. If a bind mount
 presents a watched inode under another canonical path, the additional
@@ -543,16 +547,20 @@ root’s reservations. Both Refresh actions retry coverage before listing.
 The status panel reports coverage by input when file information is shown.
 
 A window shares two file-check workers and one teardown worker across
-its tabs. Pending names in an inactive tab wait until the tab resumes.
-A check already in progress can finish. When one check stalls, the other
+its tabs. Discovery registers folders before listing but holds path checks
+until the active viewer accepts the subscription. Pending names in an
+inactive tab wait until the tab resumes. A check already in progress can
+finish. When one check stalls, the other
 worker can still handle an independent directory. If both workers stall,
 updates can wait. Initial discovery can also wait for directory metadata.
 
 A paired shallow move can preserve the occurrence if the source is gone
 and the destination qualifies. Recursive sessions check individual file
 names incrementally. A change to a watched directory or an incoming
-subtree triggers reconciliation of the affected roots. A native loss
-signal or an overflowing queue can require checking all covered roots.
+subtree triggers reconciliation of the affected roots. When a shallow
+subscription is replaced, the viewer drains completed checks and rechecks
+folders with unfinished work. A loss signal without a location or an
+overflowing queue can require checking all covered roots.
 There is no polling or focus scan. Remote changes can go unreported. Separate notifications, including the usual
 macOS rename events, cannot establish identity. The worker checks those
 names independently. On case-insensitive macOS volumes, when both

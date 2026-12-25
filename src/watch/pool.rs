@@ -187,7 +187,7 @@ impl Schedule {
                     if let Some(inbox) = &delivery.recursive {
                         inbox.overflow();
                     } else {
-                        delivery.rescan.request(&delivery.repaint);
+                        delivery.rescan.request(&delivery.repaint, Loss::All);
                     }
                 }
                 None => match due {

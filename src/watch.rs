@@ -10,7 +10,7 @@ use notify::{
 #[cfg(any(test, target_os = "linux"))]
 mod inotify;
 use std::{
-    collections::{BTreeSet, HashMap},
+    collections::{BTreeSet, HashMap, HashSet},
     os::unix::fs::MetadataExt,
     path::{Path, PathBuf},
     sync::{
@@ -61,6 +61,7 @@ struct Pending {
     // Reclaim a retry slot without scanning a full queue in the callback.
     retrying: BTreeSet<PathBuf>,
     missed: bool,
+    changed_roots: HashSet<PathBuf>,
 }
 
 impl Pending {
@@ -77,7 +78,14 @@ impl Pending {
         self.missed |= event.need_rescan();
         // Native self-removal / move and FSEvents mount notifications may
         // invalidate the stream even if an inode is reused on reconnection.
-        if matches!(event.info(), Some("mount" | "root changed")) {
+        if event.info() == Some("root changed") && !event.paths.is_empty() {
+            self.invalid.store(true, Ordering::Release);
+            for (directory, roots) in aliases {
+                if event.paths.iter().any(|path| directory.starts_with(path)) {
+                    self.changed_roots.extend(roots.iter().cloned());
+                }
+            }
+        } else if matches!(event.info(), Some("mount" | "root changed")) {
             self.invalid.store(true, Ordering::Release);
             self.missed = true;
         }
@@ -108,10 +116,14 @@ impl Pending {
                 for root in roots {
                     if removed {
                         self.invalid.store(true, Ordering::Release);
-                        self.missed |= self.detached.insert(root.clone(), None) != Some(None);
+                        if self.detached.insert(root.clone(), None) != Some(None) {
+                            self.changed_roots.insert(root.clone());
+                        }
                     } else if created {
                         // FSEvents can report the initial creation too.
-                        self.missed |= self.detached.remove(root).is_some();
+                        if self.detached.remove(root).is_some() {
+                            self.changed_roots.insert(root.clone());
+                        }
                     }
                 }
             }
@@ -287,11 +299,27 @@ impl From<&str> for Change {
 }
 
 #[derive(Default)]
-struct Rescan(AtomicBool);
+pub enum Loss {
+    #[default]
+    None,
+    Roots(HashSet<PathBuf>),
+    All,
+}
+
+#[derive(Default)]
+struct Rescan(Mutex<Loss>);
 
 impl Rescan {
-    fn request(&self, repaint: &Repaint) {
-        if !self.0.swap(true, Ordering::Release) {
+    fn request(&self, repaint: &Repaint, loss: Loss) {
+        let mut pending = self.0.lock().unwrap();
+        let wake = matches!(*pending, Loss::None);
+        match (&mut *pending, loss) {
+            (Loss::All, _) => return,
+            (Loss::Roots(current), Loss::Roots(more)) => current.extend(more),
+            (current, loss) => *current = loss,
+        }
+        drop(pending);
+        if wake {
             repaint.request();
         }
     }
@@ -355,12 +383,12 @@ impl Watch {
     // drain of the old one. A completed check has either sent its reply
     // or still holds its physical folder in busy, including both ends
     // of an in-flight move.
-    pub fn unfinished_roots(&self) -> std::collections::HashSet<PathBuf> {
+    pub fn unfinished_roots(&self) -> HashSet<PathBuf> {
         let Some(lease) = &self.lease else {
             return Default::default();
         };
         let queue = lease.delivery.pending.lock().unwrap();
-        let mut roots: std::collections::HashSet<_> = queue
+        let mut roots: HashSet<_> = queue
             .paths
             .keys()
             .filter_map(|path| path.parent().map(Path::to_owned))
@@ -413,11 +441,16 @@ impl Watch {
 
     #[cfg(test)]
     pub fn request_rescan(&self) {
-        self.rescan.0.store(true, Ordering::Relaxed);
+        *self.rescan.0.lock().unwrap() = Loss::All;
     }
 
-    pub fn take_rescan(&mut self) -> bool {
-        self.rescan.0.swap(false, Ordering::Acquire)
+    #[cfg(test)]
+    fn take_rescan(&mut self) -> bool {
+        !matches!(self.take_loss(), Loss::None)
+    }
+
+    pub fn take_loss(&mut self) -> Loss {
+        std::mem::take(&mut *self.rescan.0.lock().unwrap())
     }
 
     pub fn try_recv(&mut self) -> Option<(Change, Option<Arc<recursive::Scope>>)> {
@@ -505,7 +538,7 @@ impl WatchWorkers {
         )
     }
 
-    fn start_many_with<W: Send + 'static>(
+    pub(crate) fn start_many_with<W: Send + 'static>(
         &self,
         roots: &[PathBuf],
         devices: &HashMap<PathBuf, u64>,
@@ -580,9 +613,12 @@ impl WatchWorkers {
                     }
                 };
                 let missed = queue.take_missed();
+                let changed = std::mem::take(&mut queue.changed_roots);
                 drop(queue);
                 if missed {
-                    rescan.request(&notify_loss);
+                    rescan.request(&notify_loss, Loss::All);
+                } else if !changed.is_empty() {
+                    rescan.request(&notify_loss, Loss::Roots(changed));
                 }
                 if scheduled {
                     wake.notify_all();
@@ -677,7 +713,8 @@ impl Delivery {
         };
         drop(queue);
         if changed {
-            self.rescan.request(&self.repaint);
+            self.rescan
+                .request(&self.repaint, Loss::Roots(HashSet::from([root.to_owned()])));
         }
         attached
     }
@@ -751,7 +788,7 @@ impl Delivery {
         drop(queue);
         match send.try_send(change) {
             Ok(()) => repaint.request(),
-            Err(mpsc::TrySendError::Full(_)) => self.rescan.request(repaint),
+            Err(mpsc::TrySendError::Full(_)) => self.rescan.request(repaint, Loss::All),
             Err(mpsc::TrySendError::Disconnected(_)) => {}
         }
     }
