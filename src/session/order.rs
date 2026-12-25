@@ -662,7 +662,8 @@ pub enum SortUpdate {
 pub(super) struct Pending {
     sort: Sort,
     visible_at_request: usize,
-    started: Instant,
+    // A feed may outlive the manual request that started it.
+    started: Option<Instant>,
     dates: Arc<AtomicUsize>,
     sample: Option<(f64, usize)>,
     cancelled: Arc<AtomicBool>,
@@ -768,10 +769,7 @@ impl Session {
     }
 
     pub fn pending_since(&self) -> Option<Instant> {
-        self.pending
-            .as_ref()
-            .filter(|p| p.sort != self.order.sort || p.sort == Sort::Shuffle)
-            .map(|p| p.started)
+        self.pending.as_ref().and_then(|p| p.started)
     }
 
     pub fn date_progress(&mut self, ctx: &egui::Context) -> Option<(usize, usize)> {
@@ -820,7 +818,7 @@ impl Session {
     pub fn start_progressive(&mut self, sort: Sort) {
         // A singleton is already ordered, even if its metadata or the next
         // directory entry stalls. Include it when computing subsequent ranks.
-        self.request_sort(sort);
+        self.queue_sort(sort, (sort == Sort::Shuffle).then(Instant::now));
         self.order = Order {
             sort,
             known_times: Vec::new(),
@@ -841,10 +839,14 @@ impl Session {
             self.pending = None;
             return;
         }
+        self.queue_sort(sort, Some(Instant::now()));
+    }
+
+    pub(super) fn queue_sort(&mut self, sort: Sort, started: Option<Instant>) {
         self.pending = Some(Pending {
             sort,
             visible_at_request: self.raw_len(),
-            started: Instant::now(),
+            started,
             dates: Arc::default(),
             sample: None,
             cancelled: Arc::default(),
@@ -931,7 +933,10 @@ impl Session {
             );
             if !discovering && !live && feed.sent == self.images.len() {
                 pending.feed = None;
-                if visible == self.images.len() && pending.sort == self.order.sort {
+                if visible == self.images.len()
+                    && pending.sort == self.order.sort
+                    && pending.started.is_none()
+                {
                     self.pending = None;
                     return false;
                 }
@@ -942,6 +947,7 @@ impl Session {
             // The watcher will wake the viewer for the next arrival.
             if !live
                 || pending.sort != self.order.sort
+                || pending.started.is_some()
                 || visible < self.images.len()
                 || pending
                     .feed
@@ -1027,6 +1033,8 @@ impl Session {
             || !discovering && !live && order.sources.len() == self.images.len()
         {
             self.pending = None;
+        } else if let Some(pending) = &mut self.pending {
+            pending.started = None;
         }
         self.order = order;
         self.reorder_matches();

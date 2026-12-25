@@ -471,6 +471,7 @@ impl Gallery {
 
     pub fn showing_sort_progress(&self, ctx: &egui::Context, session: &Session) -> bool {
         session.extending()
+            && session.pending_since().is_none()
             && self
                 .arrival_progress_at
                 .is_none_or(|at| ctx.input(|i| i.time) >= at)
@@ -1054,7 +1055,7 @@ impl Gallery {
 
     fn show_progress(&self, ctx: &egui::Context, session: &Session, receiving: bool) {
         let now = ctx.input(|i| i.time);
-        if receiving || (session.extending() && session.pending_since().is_some()) {
+        if receiving {
             let cue = session
                 .pending_since()
                 .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
@@ -1064,7 +1065,7 @@ impl Gallery {
             && now < at
         {
             ctx.request_repaint_after(Duration::from_secs_f64(at - now));
-        } else if session.extending() {
+        } else if self.showing_sort_progress(ctx, session) {
             self.overlay(
                 ctx,
                 format!(

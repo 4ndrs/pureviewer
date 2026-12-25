@@ -183,7 +183,11 @@ empty window for each selection.
    and accepts clicks through to the grid. Repeat with Info off and verify
    the cue clears without a position. Try **Newest first** on a large
    loaded collection. Check for immediate feedback and an advancing
-   **Reading dates…** count on slow reads. Switch to **Name** and check
+   **Reading dates…** count on slow reads. Add a file to a watched
+   folder during the wait and check that the cue remains. Once Newest
+   is displayed, choose Oldest and switch back to Newest before Oldest
+   finishes. Check that the new request has its own cue until it finishes.
+   Switch to **Name** during a date sort and check
    that the count disappears. Scroll a repeated image partly out of
    view during the wait. Verify one change of order, the same occurrence
    at the same height where bounds allow and a separate highlight.

@@ -1572,3 +1572,65 @@ fn resort_after_home_does_not_restore_the_previous_scroll() {
     let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
     assert!(ctx.content_rect().intersects(outline(&frame)));
 }
+
+#[test]
+fn live_arrival_keeps_the_loaded_gallery_date_cue() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::first_arrival(
+        "slow.png".into(),
+        Sort::Original,
+    )));
+    let send = v.opening.synthetic_arrivals();
+    let release = pause_sort_reads(&mut v);
+    gallery_frame(&ctx, &mut v);
+    v.session
+        .as_mut()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .request_sort(Sort::Newest);
+    assert!(shows_position(
+        &gallery_frame(&ctx, &mut v),
+        "Reading dates… 0 / 1"
+    ));
+    send.send("later.png".into()).unwrap();
+    let frame = gallery_frame(&ctx, &mut v);
+    assert!(shows_position(&frame, "Reading dates… 0 / 2"));
+    assert_eq!(discovery_label(&frame), None);
+    release.send(()).unwrap();
+    wait_for_cells(&ctx, &mut v, 2);
+}
+
+#[test]
+fn returning_to_the_displayed_date_order_shows_the_new_request_until_publication() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.show_file_info = true;
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        ["slow.png", "next.png"].map(PathBuf::from).into_iter(),
+    )));
+    gallery_sort(&ctx, &mut v, 2);
+    assert_eq!(gallery_session(&v).sort(), Sort::Newest);
+    let release = pause_sort_reads(&mut v);
+    for sort in [Sort::Oldest, Sort::Newest] {
+        v.session
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .request_sort(sort);
+        assert!(shows_position(
+            &gallery_frame(&ctx, &mut v),
+            "Reading dates… 0 / 2"
+        ));
+    }
+    release.send(()).unwrap();
+    release.send(()).unwrap();
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while !shows_position(&gallery_frame(&ctx, &mut v), "1 of 2") {
+        assert!(Instant::now() < deadline);
+    }
+}
