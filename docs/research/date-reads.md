@@ -13,7 +13,7 @@ or a larger pool of potentially blocked readers.
 **Test bounded parallel reads further on slow shares.** After a pause on
 one SMB share, four readers finished in 2.56–2.57 s versus 9.92–17.05 s
 sequentially. Both published the first sorted pair in about 0.33 s.
-In the rotating trials, four readers reduced median time to final order
+In the original warmed trials, four readers reduced median time to final order
 from 6.95 to 5.57 ms, used 66% more CPU time and showed little change
 in time to 32 decoded images. The small sample and uncontrolled workload
 limit how far these results generalize.
@@ -121,17 +121,90 @@ entry. Before changing the worker budget, repeat these trials under
 controlled load with concurrent thumbnail decodes and cancellation
 after the first batch.
 
+## Bounded reads under thumbnail load
+
+A follow-up used the same copied progressive worker and 2,048 synthetic
+320 × 240 PNGs. The APFS fixture used sixteen generated tiles and the date
+schedule above. The probe fed the first two paths and then batches of 128.
+Four thumbnail threads opened and decoded the first 1,024 discoveries.
+Each row combines eight sequential/four-reader pairs in each date direction,
+with reader order alternating. The probe checked every date and final source
+index against the fixture schedule and stable source order.
+
+| Requested delay per date read | Thumbnail threads | Readers | Entry (ms) | Pair (ms) | Final (ms) | 32 decoded (ms) | 1,024 decoded (ms) | CPU (ms) | RSS (MiB) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| None | 0 | 1 | 0.13 | 0.15 | 5.22 | | | 6.51 | 2.71 |
+| | 0 | 4 | 0.14 | 0.18 | 2.82 | | | 11.27 | 2.91 |
+| | 4 | 1 | 0.16 | 0.19 | 6.29 | 0.93 | 15.52 | 68.32 | 7.22 |
+| | 4 | 4 | 0.15 | 0.27 | 4.90 | 0.90 | 15.63 | 80.64 | 7.45 |
+| 250 µs | 0 | 1 | 0.19 | 0.86 | 714.74 | | | 69.95 | 2.98 |
+| | 0 | 4 | 0.29 | 0.69 | 170.96 | | | 41.77 | 2.91 |
+| | 4 | 1 | 0.16 | 0.84 | 686.60 | 0.90 | 169.52 | 127.75 | 7.24 |
+| | 4 | 4 | 0.18 | 0.61 | 167.95 | 0.96 | 44.04 | 95.20 | 7.27 |
+
+These are medians. Injecting a sleep before every date lookup made four
+readers finish about four times as fast under the decode workload. The
+first 32 decodes took about 1 ms with either reader count. Later thumbnail
+jobs in this probe depend on discovery feeding a bounded sort queue,
+so faster reads also let the probe enqueue those jobs sooner. The sleep
+models a serial wait per call. Filesystem latency, cache behavior and the
+app's thumbnail scheduling can differ.
+
+A callback barrier on synthetic local files verified cancellation after the
+first pair and after every reader had entered another lookup. With the
+barrier held for a requested 25 ms, neither reader count exited until
+release. Both retained the two-image prefix, published nothing further and
+skipped queued lookups. With one stalled member later in a batch, sequential
+reads published four occurrences while the four-reader probe was still
+showing two. Both produced the same final sort after release.
+
+In a separate Newest → Oldest → Newest sequence, the probe modelled the
+app's two active sort request slots. It held two callbacks with one reader
+per request and eight with four readers per request. Releasing the first
+slot let the latest request finish while the other cancelled request was
+still blocked. Its final order kept the stable ties, both occurrences of a
+repeated path and the missing date last. Neither superseded worker published
+a larger prefix. This checked the standalone workers and separate
+publication sinks. The app's session, GUI, resize and thumbnail cache were
+outside the probe.
+
+### Fresh SMB fixture with concurrent decodes
+
+Four decoder threads opened the first 32 discoveries on a fresh synthetic
+SMB control without AppleDouble sidecars. The Newest first trials used the
+same date schedule and verified every final key and source index against it
+without a second filesystem pass. Each row gives the **62-second pause /
+immediate repeat** result. The pair order was sequential then four,
+followed by four then sequential. The pauses left cache state and server
+workload uncontrolled.
+
+| Pair | Readers | Entry (ms) | Pair (ms) | Final (ms) | 32 decoded (ms) | CPU (ms) | RSS (MiB) |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 1 | 185.40 / 9.10 | 195.16 / 9.22 | 9,932.97 / 37.74 | 334.17 / 124.22 | 301.23 / 48.47 | 4.73 / 5.45 |
+| 1 | 4 | 188.57 / 9.39 | 198.79 / 9.74 | 2,476.24 / 28.81 | 383.24 / 133.70 | 293.11 / 53.55 | 5.19 / 4.44 |
+| 2 | 4 | 185.27 / 5.69 | 198.88 / 5.87 | 2,440.29 / 31.06 | 377.29 / 119.40 | 264.42 / 61.56 | 5.77 / 4.97 |
+| 2 | 1 | 190.97 / 9.30 | 201.78 / 9.38 | 9,780.52 / 34.23 | 339.87 / 114.64 | 292.69 / 44.45 | 6.02 / 6.42 |
+
+After a pause, four readers finished in 2.44–2.48 s versus 9.78–9.93 s
+sequentially. The first pair appeared in 195–202 ms across both methods.
+Four readers took 11–15% longer to finish the 32 decodes in the two
+comparisons. The results come from one share and two runs per method.
+An earlier attempt stopped when several listed paths returned
+`ENOENT` on thumbnail open. The table contains the eight completed
+trials from the retry. Network requests and cancellation inside an SMB
+system call remain unmeasured.
+
 ## Correctness and limits
 
 - All four methods matched the directory sequence on both flat APFS fixtures.
-  Timed runs used Newest first. In separate APFS checks on 2,048 images, the
+  The original timed runs used Newest first. In separate APFS checks on 2,048 images, the
   progressive worker matched the complete sort's keys and source indexes
   in both directions. On 80,000 images, the probe checked progressive
   Newest first and used `Order::extend` on the captured keys to check
   Oldest first, including ties and nanosecond differences.
 - On SMB, all four parity passes matched the directory sequence and the
   complete sort for progressive Newest first and for Oldest first using
-  captured keys. All 50 full SMB sorts had the same checksum of paths,
+  captured keys. All 50 original full SMB sorts had the same checksum of paths,
   keys and Newest first source indexes. Checksums include full paths and
   only compare runs on the same root.
 - On the recursive APFS tree, sequential, bulk and four matched the complete
@@ -163,4 +236,8 @@ the same enumeration order. Replacing the walk can change ties and Original
 even when every date matches. Do not mix directory APIs on one descriptor
 or restart after publishing a prefix without reconciling occurrences.
 Keep the [two-worker limit](../technical-notes.md#selection-discovery) across superseded requests.
-Four readers per request could leave eight blocked reads in one window.
+The callback trials reproduced eight blocked reads with four per request.
+Before adopting parallel reads, use a window-wide read budget and verify
+that it leaves capacity for the latest request. Forward ready source-order
+prefixes without waiting for the whole batch. Recheck both properties at
+the app's Session boundary.
