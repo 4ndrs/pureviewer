@@ -1,5 +1,3 @@
-mod fonts;
-
 use crate::{clipboard::CopyImage, loading::ImageMetadata};
 use eframe::egui::{self, Color32, Context, Event, PointerButton, Sense};
 
@@ -46,7 +44,6 @@ impl FileInfo<'_> {
 
 #[derive(Default)]
 pub struct Hud {
-    fonts: fonts::Fallback,
     capture_primary: bool,
     dismissing_with_pointer: bool,
 }
@@ -106,7 +103,6 @@ impl Hud {
                         let font = egui::FontId::proportional(11.);
                         let inline = path.is_some_and(|path| {
                             let path = path.to_string_lossy();
-                            self.fonts.ensure(ctx, &path);
                             let Some(details) = &details else {
                                 return false;
                             };

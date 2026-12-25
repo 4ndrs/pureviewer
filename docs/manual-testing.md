@@ -120,6 +120,20 @@ Wayland. Check both a floating window and a tiled window where available.
    Escape again to dismiss the list before leaving the underlying view.
    Close an inactive tab from **…** and check the active view stays put.
 
+9. Browse landscape and portrait thumbnails, then open a fresh tab. Check
+   that the previous row keeps up to three centered square crops and the
+   empty row stays blank. On standard and high-density displays check
+   fine details and diagonal edges, and confirm the larger previews
+   leave room for names, counts and the edit button.
+   Click a crop to switch. Replace the collection
+   and check that its old crops disappear. Shrink the window until the
+   strip hides and confirm the name and edit button remain usable.
+10. Repeat with 40 tabs and a low image memory limit. Scroll and reopen
+    the list over a slow collection. Check for responsive input and no
+    additional file activity on hover. Missing crops are expected.
+    Change a pictured file and check that its old crop disappears after
+    the viewer processes the change.
+
 ## Recent images
 
 1. Open a collection with several valid files and a broken file. View two
@@ -823,6 +837,21 @@ no extension. See [search controls](usage.md#search-the-gallery).
 4. Switch between floating and tiled without reopening PureViewer. Try
    matching the floating and tiled dimensions. Ordinary drags should move
    the floating window immediately and stop moving it when tiled again.
+
+## Mixed-script text
+
+1. With [CJK fonts installed](install.md#text-fonts) and File Info off,
+   launch a fresh process with a file named `étéやる気猫简體한.png`.
+   Press F6 and wait for any initial boxes to clear without further input.
+   Check the filename, then press F2, enter `City東京汉字한국` and save.
+   Check the editor, saved name and gallery search for readable text.
+2. Open `简汉骨.png` before `骨あ.png` and repeat in reverse order after
+   restarting. Check that 骨 keeps its Japanese form alongside kana.
+   Repeat in a second window on macOS and check the menu symbols.
+3. On Linux with CJK coverage, run
+   `PUREVIEWER_REQUIRE_CJK_FONT=1 cargo test --bin pureviewer gallery_tests::tabs`.
+   Without matching fonts, check that missing characters leave the
+   surrounding text and controls usable.
 
 ## File information
 

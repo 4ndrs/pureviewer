@@ -75,6 +75,7 @@ impl Tabs {
 }
 
 struct Row {
+    previews: Vec<egui::TextureId>,
     name: String,
     count: String,
     color: egui::Color32,
@@ -111,6 +112,9 @@ impl Viewer {
             images => gallery::grouped_count(images),
         };
         Row {
+            previews: session
+                .map(|s| self.gallery.filmstrip(s))
+                .unwrap_or_default(),
             name,
             count,
             color: appearance.color.unwrap_or(editor::COLORS[0].1),
@@ -190,7 +194,8 @@ impl Viewer {
                 if index == tabs.active {
                     return self.apply_tab_command(ctx, Command::Close);
                 }
-                tabs.inactive.remove(tabs.inactive_slot(index));
+                let removed = tabs.inactive.remove(tabs.inactive_slot(index));
+                self.gallery.forget_filmstrip(ctx, &removed.session);
                 tabs.active -= usize::from(index < tabs.active);
                 tabs.panel.selected(tabs.active);
                 return false;
@@ -247,7 +252,9 @@ impl Viewer {
             session: std::mem::replace(&mut self.session, next.session),
             gallery: self.gallery.switch(ctx, next.gallery),
         };
-        if command != Command::Close {
+        if command == Command::Close {
+            self.gallery.forget_filmstrip(ctx, &current.session);
+        } else {
             tabs.inactive
                 .insert(tabs.active - usize::from(index < tabs.active), current);
         }

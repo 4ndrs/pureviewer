@@ -204,6 +204,11 @@ active tab. Rings mark the others. Click a dot or name to switch, or
 tabs. The count includes images outside the current search. Narrow windows
 may hide counts and shorten names.
 
+Each row can show up to three small previews from thumbnails the gallery
+has already loaded. Click a preview to switch tabs. Empty spaces are
+normal for images you have not browsed, during refresh or when memory
+is tight. Small windows hide the previews.
+
 Click **…** or right-click a row to edit its name, choose a color or
 **Close tab**. Press Enter in the name field to save, or Escape to cancel.
 Closing an inactive tab keeps your current view.
@@ -639,9 +644,8 @@ path, even for a missing file. Press `i` on the error placeholder to
 toggle the same saved preference.
 
 The panel is off by default. PureViewer saves its visibility as
-`show_file_info` in the preferences file. For Japanese and other CJK
-characters, PureViewer can use the installed system fallback described
-in [installation](install.md#path-fonts).
+`show_file_info` in the preferences file. Tabs, search, File Info and other
+text share the same [font fallback](technical-notes.md#text-rendering).
 
 ## Preferences
 
