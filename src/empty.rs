@@ -429,6 +429,27 @@ mod tests {
     }
 
     #[test]
+    fn new_tab_discards_a_late_picker_reply() {
+        let ctx = egui::Context::default();
+        let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::File);
+        let mut new_tab = shortcut(Modifiers::COMMAND);
+        if let Event::Key { key, .. } = &mut new_tab {
+            *key = Key::T;
+        }
+        ctx.test_ui(
+            RawInput {
+                events: vec![new_tab],
+                ..Default::default()
+            },
+            |ui| viewer.draw(ui, None),
+        );
+        selection.send("late.png".into()).unwrap();
+        ctx.test_ui(Default::default(), |ui| viewer.draw(ui, None));
+        assert!(!viewer.picker.is_open());
+        assert!(matches!(viewer.session, Ok(None)));
+    }
+
+    #[test]
     fn closing_the_window_discards_a_recursive_picker_reply() {
         let ctx = egui::Context::default();
         let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::RecursiveFolder);

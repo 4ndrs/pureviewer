@@ -24,6 +24,7 @@ mod rotation;
 mod session;
 mod settings;
 mod startup;
+mod tabs;
 #[cfg(test)]
 mod test_ui;
 mod view;
@@ -460,6 +461,7 @@ impl ViewerConfig {
             restore_focus: None,
             preference_notice_until: 0.,
             copy: clipboard::CopyImage::new(self.budget.clone()),
+            tabs: Default::default(),
             session: Ok(None),
             startup: None,
             stdin: None,
@@ -490,6 +492,7 @@ impl ViewerConfig {
 }
 
 struct Viewer {
+    tabs: tabs::Tabs,
     copy: clipboard::CopyImage,
     startup: Option<OpenPaths>,
     // Drop the gallery's Wayland pointer queue before the listener's display handle.
@@ -702,6 +705,10 @@ impl Viewer {
         if !self.requested_size && self.first_window_origin.is_none() {
             self.first_window_origin = origin();
         }
+        self.update_inactive(ctx);
+        if self.tab_input(ctx) {
+            return;
+        }
         if self.gallery.panel_input(ctx, self.opening.refreshing()) {
             self.opening.request_refresh(ctx);
         }
@@ -732,14 +739,6 @@ impl Viewer {
             && self.opening.started_at().is_none()
             && self.stdin.is_none();
         self.recent.update(ctx, empty);
-        // Command-W belongs to the window even when a popover consumes keys.
-        #[cfg(target_os = "macos")]
-        if ctx.input(|i| i.events.iter().any(window::command_w)) {
-            self.copy.cancel();
-            self.picker.supersede(ctx);
-            self.recent.close_window(ctx);
-            return;
-        }
         // Holding Escape must not dismiss successive layers of the viewer.
         ctx.input_mut(|input| {
             input.events.retain(|event| {
@@ -1146,8 +1145,7 @@ impl Viewer {
         let session = match &mut self.session {
             Ok(Some(session)) => session,
             Ok(None) => {
-                // Only a bare launch can be empty, and its picker belongs to the root frame.
-                let Some(frame) = frame else { return };
+                self.loader.poll(ctx, Instant::now());
                 let menu_active = menu_was_open || self.menu.is_open();
                 let choice = self
                     .recent
@@ -1158,7 +1156,11 @@ impl Viewer {
                     })
                     .or_else(|| {
                         self.picker.show(ui, menu_active, tiled, |action| {
-                            action.pick(rfd::AsyncFileDialog::new().set_parent(frame))
+                            let dialog = rfd::AsyncFileDialog::new();
+                            action.pick(match frame.as_deref() {
+                                Some(frame) => dialog.set_parent(frame),
+                                None => dialog,
+                            })
                         })
                     });
                 if let Some((action, path)) = choice {

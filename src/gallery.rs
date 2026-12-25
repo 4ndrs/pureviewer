@@ -97,6 +97,16 @@ struct CellPress {
     time: f64,
 }
 
+#[derive(Default)]
+pub struct Position {
+    search: Option<search::Bar>,
+    pub visible: bool,
+    offset: f32,
+    follow_top: bool,
+    anchor: Option<Anchor>,
+    viewport: Vec2,
+}
+
 pub struct Gallery {
     pub snapshot: bool,
     progress_label: Option<String>,
@@ -369,6 +379,27 @@ impl Gallery {
         }
         painter.add(frame.paint(rect));
         painter.galley(rect.min, label, Color32::WHITE);
+    }
+
+    pub fn switch(&mut self, ctx: &egui::Context, next: Position) -> Position {
+        let saved = Position {
+            search: self.search.take(),
+            visible: self.visible,
+            offset: self.offset,
+            follow_top: self.follow_top,
+            anchor: self.anchor,
+            viewport: self.viewport,
+        };
+        self.hide_snapshot(ctx);
+        self.clear_preview(ctx);
+        self.close(ctx);
+        self.search = next.search;
+        self.visible = next.visible;
+        self.offset = next.offset;
+        self.follow_top = next.follow_top;
+        self.anchor = next.anchor;
+        self.viewport = next.viewport;
+        saved
     }
 
     pub fn close(&mut self, ctx: &egui::Context) {

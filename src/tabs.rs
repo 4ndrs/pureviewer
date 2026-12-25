@@ -1,0 +1,152 @@
+use crate::{Viewer, gallery, loading::LoadError, session::Session};
+use eframe::egui::{self, Event, Key, Modifiers};
+
+#[derive(Debug, PartialEq)]
+pub enum Command {
+    New,
+    Next,
+    Previous,
+    Close,
+}
+
+pub fn command(event: &Event) -> Option<Command> {
+    let Event::Key {
+        key,
+        modifiers,
+        pressed: true,
+        repeat: false,
+        ..
+    } = event
+    else {
+        return None;
+    };
+    if modifiers.mac_cmd && modifiers.ctrl {
+        return None;
+    }
+    match key {
+        Key::T if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::New),
+        Key::W if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::Close),
+        Key::Tab if modifiers.ctrl && !modifiers.mac_cmd && !modifiers.alt => {
+            Some(if modifiers.shift {
+                Command::Previous
+            } else {
+                Command::Next
+            })
+        }
+        _ => None,
+    }
+}
+
+struct Tab {
+    opening: crate::opening::Opening,
+    startup: Option<crate::OpenPaths>,
+    stdin: Option<crate::path_stream::PathStream>,
+    session: Result<Option<Session>, LoadError>,
+    gallery: gallery::Position,
+}
+
+// The active collection lives on Viewer. Its position is the gap in this list.
+#[derive(Default)]
+pub struct Tabs {
+    inactive: Vec<Tab>,
+    active: usize,
+}
+
+impl Viewer {
+    pub(super) fn update_inactive(&mut self, ctx: &egui::Context) {
+        for tab in &mut self.tabs.inactive {
+            if tab.opening.started_at().is_some() {
+                let update = tab.opening.update(ctx, &mut tab.session);
+                tab.gallery.visible |= update.folder;
+            }
+            if let Some(stream) = &mut tab.stdin {
+                stream.update(
+                    ctx,
+                    &mut tab.session,
+                    &self.sort_workers,
+                    tab.gallery.visible,
+                );
+                if stream.finished() {
+                    tab.stdin = None;
+                }
+            }
+        }
+    }
+
+    pub(super) fn tab_input(&mut self, ctx: &egui::Context) -> bool {
+        let Some(command) = ctx.input(|i| i.events.iter().find_map(command)) else {
+            return false;
+        };
+        if self.settings.is_some()
+            || self.menu.is_open()
+            || (self.background.editing() && command != Command::Close)
+            || ctx.text_edit_focused()
+            || ctx.memory(|m| m.top_modal_layer().is_some())
+            || egui::Popup::is_any_open(ctx)
+            || ctx.input(|i| {
+                !i.focused
+                    || i.viewport().focused == Some(false)
+                    || i.events.contains(&Event::WindowFocused(false))
+            })
+        {
+            return false;
+        }
+        let tabs = &mut self.tabs;
+        let count = tabs.inactive.len() + 1;
+        let index = match command {
+            Command::New => count,
+            Command::Previous => (tabs.active + count - 1) % count,
+            Command::Next => (tabs.active + 1) % count,
+            Command::Close if count == 1 => {
+                self.copy.cancel();
+                self.picker.supersede(ctx);
+                self.recent.close_window(ctx);
+                return true;
+            }
+            Command::Close => tabs.active.min(count - 2),
+        };
+        let next = match command {
+            Command::New => Tab {
+                opening: self.opening.new_tab(),
+                startup: None,
+                stdin: None,
+                session: Ok(None),
+                gallery: Default::default(),
+            },
+            Command::Close => tabs.inactive.remove(index),
+            _ if index == tabs.active => return false,
+            _ => tabs
+                .inactive
+                .remove(index - usize::from(index > tabs.active)),
+        };
+        ctx.memory_mut(|m| {
+            m.stop_text_input();
+            m.move_focus(egui::FocusDirection::None);
+        });
+        self.background.dismiss();
+        self.picker.supersede(ctx);
+        self.copy.cancel();
+        self.loader.clear(ctx);
+        self.recent.no_current_image();
+        self.initial_load = true;
+        self.requested_size = true;
+        if let Ok(Some(session)) = &mut self.session {
+            session.view.cancel_pan();
+        }
+        self.opening.suspend();
+        let current = Tab {
+            opening: std::mem::replace(&mut self.opening, next.opening),
+            startup: std::mem::replace(&mut self.startup, next.startup),
+            stdin: std::mem::replace(&mut self.stdin, next.stdin),
+            session: std::mem::replace(&mut self.session, next.session),
+            gallery: self.gallery.switch(ctx, next.gallery),
+        };
+        if command != Command::Close {
+            tabs.inactive
+                .insert(tabs.active - usize::from(index < tabs.active), current);
+        }
+        self.opening.resume(ctx);
+        tabs.active = index;
+        false
+    }
+}

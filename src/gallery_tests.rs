@@ -2348,3 +2348,5 @@ fn narrow_gallery_drag_targets_match_the_painted_edge_at_fractional_scale() {
         );
     }
 }
+
+mod tabs;
