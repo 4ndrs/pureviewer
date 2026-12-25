@@ -10,9 +10,10 @@ fn displayed_mesh(out: &egui::FullOutput) -> Option<&egui::Mesh> {
 }
 
 fn loading_cue(out: &egui::FullOutput) -> bool {
-    out.shapes
-        .iter()
-        .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text()=="Loading…"))
+    out.shapes.iter().any(|s| {
+        matches!(&s.shape, egui::Shape::Text(t) if t.galley.text()=="Loading…")
+            || matches!(&s.shape, egui::Shape::Circle(c) if c.radius == 4.5)
+    })
 }
 
 #[test]
@@ -52,7 +53,7 @@ fn preview_keeps_zoom_and_pan_through_a_reduced_final_image() {
         },
         |ui| v.draw(ui, None),
     );
-    assert!(loading_cue(&before));
+    assert!(!loading_cue(&before));
     let target = displayed_mesh(&before).unwrap().calc_bounds();
     assert_eq!(target.size(), egui::vec2(960., 480.));
     assert_eq!(target.center(), egui::pos2(276., 138.));
@@ -419,7 +420,7 @@ fn gif_playback_waits_for_preview_memory_without_a_second_decode() {
     std::thread::sleep(std::time::Duration::from_millis(155));
     let retiring = gallery_page(&ctx, &mut v, 0.);
     assert_eq!(displayed_mesh(&retiring).unwrap().texture_id, id);
-    assert!(loading_cue(&retiring));
+    assert!(!loading_cue(&retiring));
     assert!(retiring.textures_delta.free.contains(&id));
     let admitted = gallery_page(&ctx, &mut v, 0.);
     assert!(requests.try_recv().is_err(), "foreground GIF was reopened");
@@ -487,4 +488,36 @@ fn first_image_does_not_enlarge_to_fill_the_temporary_loading_window() {
         drop(v);
         assert_eq!(store.read().unwrap().gallery_window_size, Some([1100, 700]));
     }
+}
+
+#[test]
+fn empty_image_wait_shows_three_dots_then_clears_on_navigation() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let (loader, _requests) = loader::controlled();
+    v.loader = loader;
+    let size = egui::vec2(512., 256.);
+    let dots = |frame: &egui::FullOutput| {
+        frame
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Circle(c) if c.radius == 4.5 => Some(c.center),
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    assert!(dots(&draw_at(&ctx, &mut v, &[], size)).is_empty());
+    std::thread::sleep(std::time::Duration::from_millis(155));
+    let frame = draw_at(&ctx, &mut v, &[], size);
+    let wave = dots(&frame);
+    assert_eq!(wave.len(), 3);
+    assert_eq!(wave[1].x, 256.);
+    assert!(wave.iter().all(|p| (118. ..=128.).contains(&p.y)));
+    ctx.global_style_mut(|style| style.animation_time = 0.);
+    let reduced = draw_at(&ctx, &mut v, &[], size);
+    assert!(dots(&reduced).is_empty());
+    assert!(loading_cue(&reduced));
+    ctx.global_style_mut(|style| style.animation_time = 0.1);
+    assert!(dots(&draw_at(&ctx, &mut v, &[Key::ArrowRight], size)).is_empty());
 }

@@ -220,13 +220,25 @@ empty window for each selection.
    Each should work on the first press without opening a cell. After a
    focus-only click, check that arrows and Enter still open the chosen image.
 
+## Slow thumbnail and image loads
+
+1. Open a slow folder in the gallery. Expect gray pending tiles and a
+   delayed three-dot wave on active cells only. Scroll quickly, then stop.
+   Check for no motion while scrolling, two waves at most per job and
+   still dots during longer waits. Check that selection, animation badges,
+   transparent pixels, error crosses and discovery counts remain clear.
+2. Open a pending tile. Expect larger dots at the center after 150 ms.
+   Navigate away and back. Check that stale dots disappear on navigation,
+   failure and completion. Repeat with Reduce Motion on macOS. Expect still
+   tiles without dots and a static “Loading…” in the empty image view.
+
 ## Gallery preview handoff
 
 1. Open a slow, large portrait or landscape with `pview -g`. Wait for a
    sharp thumbnail, then press Enter. Check the full framing, EXIF orientation
-   and a small top-left loading cue after 150 ms. Pan and zoom before the
+   and absence of loading cues even after 150 ms. Pan and zoom before the
    image sharpens. Repeat in fit mode and with a reduced final image.
-   Check that the view stays put and the cue disappears.
+   Check that the view stays put.
 2. Repeat with a small file and an unavailable file. Check for immediate
    completion or an error without lingering preview pixels. Navigate quickly
    between duplicates and drop a new selection during a load. Check that
@@ -699,8 +711,8 @@ closes both menus.
 ## Loading, errors, and photo orientation
 
 1. Open a small image on fast storage. Check that the image appears
-   without a loading message. Open a large image within the budget on
-   slow storage and check that “Loading…” appears during the wait and
+   without a loading cue. Open a large image within the budget on slow
+   storage. Check that the [cue](#slow-thumbnail-and-image-loads) appears and
    disappears when the image arrives. Try moving and quitting the viewer
    during a slow load. The loader's timing can also be exercised with
    `cargo test --locked loader::tests`.

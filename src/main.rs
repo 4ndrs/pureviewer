@@ -1175,20 +1175,20 @@ impl Viewer {
                 return show_error(error);
             }
             Content::Waiting(delay) => {
-                ctx.request_repaint_after(*delay);
                 let Some(preview) = preview else {
+                    ctx.request_repaint_after(*delay);
                     return placeholder::drag_window(ctx, tiled);
                 };
                 preview
             }
-            Content::Loading => {
+            Content::Idle => return placeholder::drag_window(ctx, tiled),
+            Content::Loading(elapsed) => {
                 let Some(preview) = preview else {
-                    return placeholder::loading(ctx, tiled);
+                    return placeholder::image_wait(ctx, tiled, *elapsed);
                 };
                 preview
             }
         };
-        let refining = matches!(content, Content::Loading);
         let scale = ctx.pixels_per_point();
         let window = ctx.content_rect();
         let mut image_bounds = window;
@@ -1230,20 +1230,6 @@ impl Viewer {
         }
         ctx.layer_painter(egui::LayerId::background())
             .add(rotation.mesh(texture_id, target));
-        if refining {
-            let cue = egui::Rect::from_min_size(
-                window.left_top() + egui::Vec2::splat(8.),
-                egui::vec2(88., 26.),
-            );
-            painter.rect_filled(cue, 4., Color32::from_black_alpha(180));
-            painter.text(
-                cue.center(),
-                egui::Align2::CENTER_CENTER,
-                "Loading…",
-                egui::FontId::proportional(14.),
-                Color32::WHITE,
-            );
-        }
         if target.is_positive()
             && window.intersects(target)
             && let Some(info) = self.loader.file_info()

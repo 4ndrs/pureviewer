@@ -29,7 +29,7 @@ pub fn waiting(ctx: &egui::Context, started_at: std::time::Instant, tiled: bool)
     }
 }
 
-pub fn loading(ctx: &egui::Context, tiled: bool) {
+fn loading(ctx: &egui::Context, tiled: bool) {
     drag_window(ctx, tiled);
     ctx.layer_painter(egui::LayerId::background()).text(
         ctx.content_rect().center(),
@@ -154,4 +154,85 @@ pub fn status(ctx: &egui::Context, label: &str) {
     let rect = egui::Align2::RIGHT_TOP.anchor_size(position, galley.size());
     painter.rect_filled(rect.expand(5.), 4., Color32::from_black_alpha(180));
     painter.galley(rect.min, galley, Color32::WHITE);
+}
+
+pub fn image_wait(ctx: &egui::Context, tiled: bool, elapsed: std::time::Duration) {
+    if reduced_motion(ctx) {
+        return loading(ctx, tiled);
+    }
+    drag_window(ctx, tiled);
+    wave(
+        &ctx.layer_painter(egui::LayerId::background()),
+        ctx.content_rect().center(),
+        elapsed.as_secs_f32(),
+        9.,
+        10.,
+        Color32::from_rgb(228, 228, 231),
+    );
+}
+
+fn wave(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    elapsed: f32,
+    diameter: f32,
+    lift: f32,
+    color: Color32,
+) {
+    const PERIOD: f32 = 0.9;
+    const STAGGER: f32 = 0.11;
+    const RISE: f32 = PERIOD * 0.28;
+    const LAST_LANDING: f32 = 2. * STAGGER + 2. * RISE;
+    for i in 0..3 {
+        let age = elapsed - i as f32 * STAGGER;
+        let progress = if (0. ..2. * PERIOD).contains(&age) {
+            let time = (age % PERIOD).min(2. * RISE);
+            (1. - (std::f32::consts::PI * time / RISE).cos()) / 2.
+        } else {
+            0.
+        };
+        let offset = vec2((i as f32 - 1.) * 2. * diameter, -lift * progress);
+        painter.circle_filled(
+            center + offset,
+            diameter / 2.,
+            color.gamma_multiply(0.72 + 0.28 * progress),
+        );
+    }
+    // Sleep through the gap between waves and stop after the final landing.
+    if (LAST_LANDING..PERIOD).contains(&elapsed) {
+        painter
+            .ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f32(PERIOD - elapsed));
+    } else if elapsed < PERIOD + LAST_LANDING {
+        painter.ctx().request_repaint();
+    }
+}
+
+pub fn thumbnail_wait(painter: &egui::Painter, rect: Rect, started: f64, settle: f64) {
+    if reduced_motion(painter.ctx()) {
+        return;
+    }
+    let now = painter.ctx().input(|i| i.time);
+    let due = started + 0.35;
+    if now < due.max(settle) {
+        painter
+            .ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(due.max(settle) - now));
+        return;
+    }
+    wave(
+        &painter.with_clip_rect(rect),
+        rect.center(),
+        (now - due) as f32,
+        6.,
+        6.,
+        Color32::from_rgb(195, 195, 198),
+    );
+}
+
+fn reduced_motion(ctx: &egui::Context) -> bool {
+    let reduce = ctx.global_style().animation_time <= 0.;
+    #[cfg(target_os = "macos")]
+    let reduce = reduce || crate::macos::reduce_motion();
+    reduce
 }

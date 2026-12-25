@@ -2,6 +2,14 @@ use crate::{Viewer, ViewerConfig, finder};
 use eframe::egui::{self, ViewportCommand, ViewportId};
 use std::sync::{Arc, Mutex};
 
+pub fn reduce_motion() -> bool {
+    unsafe extern "C" {
+        fn pureviewer_reduce_motion() -> bool;
+    }
+    // SAFETY: AppKit checks the main thread and returns a scalar only.
+    unsafe { pureviewer_reduce_motion() }
+}
+
 pub fn take_live_resize(ctx: &egui::Context) -> bool {
     unsafe extern "C" {
         fn pureviewer_take_live_resize() -> bool;
