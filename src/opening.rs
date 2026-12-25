@@ -693,9 +693,39 @@ mod tests {
         assert_eq!(current.current(), replacement);
     }
 
+    fn with_unreadable_path(path: &std::path::Path, check: impl FnOnce()) {
+        use std::{
+            fs,
+            os::unix::fs::{PermissionsExt, symlink},
+        };
+        let metadata = fs::metadata(path).unwrap();
+        let readable = || {
+            if metadata.is_dir() {
+                fs::read_dir(path).is_ok()
+            } else {
+                fs::File::open(path).is_ok()
+            }
+        };
+        fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
+        let bypassed = readable();
+        let hidden = path.with_file_name(".saved");
+        if bypassed {
+            // Privileged runs can bypass mode bits. Force a real lookup error.
+            fs::rename(path, &hidden).unwrap();
+            symlink(path, path).unwrap();
+            assert!(!readable());
+        }
+        check();
+        if bypassed {
+            fs::remove_file(path).unwrap();
+            fs::rename(hidden, path).unwrap();
+        }
+        fs::set_permissions(path, metadata.permissions()).unwrap();
+    }
+
     #[test]
     fn recursive_refresh_does_not_remove_an_extensionless_image_on_probe_failure() {
-        use std::{fs, os::unix::fs::PermissionsExt};
+        use std::fs;
         let dir = tempfile::tempdir().unwrap();
         let image = dir.path().join("child/photo");
         fs::create_dir(dir.path().join("child")).unwrap();
@@ -712,11 +742,11 @@ mod tests {
             &ctx,
         );
         finish_discovery(&ctx, &mut opening, &mut session);
-        let permissions = fs::metadata(&image).unwrap().permissions();
-        fs::set_permissions(&image, fs::Permissions::from_mode(0o000)).unwrap();
-        opening.request_refresh(&ctx);
-        finish_refresh(&ctx, &mut opening, &mut session);
-        fs::set_permissions(&image, permissions).unwrap();
+        with_unreadable_path(&image, || {
+            opening.request_refresh(&ctx);
+            finish_refresh(&ctx, &mut opening, &mut session);
+        });
+        assert!(opening.refresh_failed());
         assert_eq!(session.as_ref().unwrap().as_ref().unwrap().current(), image);
         fs::write(&image, b"text").unwrap();
         opening.request_refresh(&ctx);
@@ -817,7 +847,7 @@ mod tests {
 
     #[test]
     fn recursive_refresh_keeps_a_failed_subtree_until_a_successful_retry() {
-        use std::{fs, os::unix::fs::PermissionsExt};
+        use std::fs;
         let dir = tempfile::tempdir().unwrap();
         let blocked = dir.path().join("blocked");
         let photo = blocked.join("day/photo.png");
@@ -844,13 +874,11 @@ mod tests {
             .current_occurrence();
         fs::write(&sibling, []).unwrap();
         fs::remove_file(&photo).unwrap();
-        let permissions = fs::metadata(&blocked).unwrap().permissions();
-        fs::set_permissions(&blocked, fs::Permissions::from_mode(0o000)).unwrap();
-        let unreadable = fs::read_dir(&blocked).is_err();
-        opening.request_refresh(&ctx);
-        finish_refresh(&ctx, &mut opening, &mut session);
-        fs::set_permissions(&blocked, permissions).unwrap();
-        if unreadable {
+        with_unreadable_path(&blocked, || {
+            opening.request_refresh(&ctx);
+            finish_refresh(&ctx, &mut opening, &mut session);
+        });
+        {
             let current = session.as_ref().unwrap().as_ref().unwrap();
             assert_eq!(current.current_occurrence(), selected);
             assert_eq!(current.image(1), sibling);

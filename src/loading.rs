@@ -84,7 +84,7 @@ fn detect(path: &Path, cancelled: &AtomicBool) -> std::io::Result<Option<Format>
     }
     if bytes.get(4..8) == Some(b"ftyp") {
         file.seek(SeekFrom::Start(0))?;
-        if heic::check_brand(&mut file, path).is_ok() {
+        if heic::check_brand(&mut file)? == heic::Brand::Heic {
             return Ok(Some(Format::Heic));
         }
     }

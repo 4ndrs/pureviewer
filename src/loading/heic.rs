@@ -39,24 +39,62 @@ impl Drop for Source {
 }
 
 // HEIF also carries AV1 and video. Only accept still-image HEVC brands.
-pub(super) fn check_brand(file: &mut impl Read, path: &Path) -> Result<(), LoadError> {
-    let invalid = || LoadError::new(path, "Invalid or corrupt image");
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum Brand {
+    Heic,
+    Unsupported,
+    Invalid,
+}
+
+pub(super) fn check_brand(file: &mut impl Read) -> std::io::Result<Brand> {
+    match read_brand(file) {
+        Err(error) if error.kind() == ErrorKind::UnexpectedEof => Ok(Brand::Invalid),
+        result => result,
+    }
+}
+
+fn read_brand(file: &mut impl Read) -> std::io::Result<Brand> {
     let mut header = [0; 16];
-    file.read_exact(&mut header).map_err(|_| invalid())?;
+    file.read_exact(&mut header)?;
     let size = u32::from_be_bytes(header[..4].try_into().unwrap());
     if &header[4..8] != b"ftyp" || !(16..=4096).contains(&size) || !size.is_multiple_of(4) {
-        return Err(invalid());
+        return Ok(Brand::Invalid);
     }
     let mut brands = vec![0; size as usize - 16];
-    file.read_exact(&mut brands).map_err(|_| invalid())?;
+    file.read_exact(&mut brands)?;
     let hevc = |brand: &[u8]| matches!(brand, b"heic" | b"heix");
     if hevc(&header[8..12])
         || (&header[8..12] == b"mif1" && brands.as_chunks::<4>().0.iter().any(|brand| hevc(brand)))
     {
-        Ok(())
+        Ok(Brand::Heic)
     } else {
-        Err(LoadError::new(path, "Unsupported image format"))
+        Ok(Brand::Unsupported)
     }
+}
+
+#[test]
+fn brand_probe_distinguishes_a_failed_read_from_truncated_or_unsupported_data() {
+    struct Denied;
+    impl Read for Denied {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(ErrorKind::PermissionDenied.into())
+        }
+    }
+    let bytes = b"\0\0\0\x14ftypmif1\0\0\0\0heic";
+    for n in [8, 16, 18] {
+        assert_eq!(
+            check_brand(&mut bytes[..n].chain(Denied))
+                .unwrap_err()
+                .kind(),
+            ErrorKind::PermissionDenied
+        );
+        assert_eq!(check_brand(&mut &bytes[..n]).unwrap(), Brand::Invalid);
+    }
+    assert_eq!(check_brand(&mut &bytes[..]).unwrap(), Brand::Heic);
+    assert_eq!(
+        check_brand(&mut &b"\0\0\0\x10ftypavif\0\0\0\0"[..]).unwrap(),
+        Brand::Unsupported
+    );
 }
 
 impl Source {
@@ -82,7 +120,11 @@ impl Source {
             )
         })?;
         let mut file = super::CancelableFile { file, cancelled };
-        check_brand(&mut file, path)?;
+        match check_brand(&mut file) {
+            Ok(Brand::Heic) => {}
+            Ok(Brand::Unsupported) => return Err(LoadError::new(path, "Unsupported image format")),
+            Ok(Brand::Invalid) | Err(_) => return Err(invalid()),
+        }
         let (exif, mut estimate) = metadata::inspect(&mut file, path, max_side, budget.limit())?;
         check()?;
         let mut reservation = reserve(path, budget, estimate)?;
