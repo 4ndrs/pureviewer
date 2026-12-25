@@ -188,8 +188,23 @@ drop uses the order supplied by your file manager.
 
 ## Collection tabs
 
-Use the keyboard to keep several collections open in one window. Leave
-the search field with Down or dismiss a dialog before using tab shortcuts.
+Move the pointer to the left edge in the gallery, image view or an empty
+window. The list floats over the current view. A filled dot marks the
+active tab. Rings mark the others. Click a dot or name to switch, or
+**+ New tab** to start with an empty tab. Scroll over the list to see more
+tabs. The count includes images outside the current search. Narrow windows
+may hide counts and shorten names.
+
+Click **…** or right-click a row to edit its name, choose a color or
+**Close tab**. Press Enter in the name field to save, or Escape to cancel.
+Closing an inactive tab keeps your current view.
+
+Move away to hide the list. For keyboard access, press F6, then use Up
+or Down to move through the rows. Tab and Shift+Tab also work. Page Up
+and Page Down move by a screenful. Home goes to the first tab and End
+goes to **+ New tab**. Press Enter or Space to select, F2 to edit or
+Escape to dismiss the list. Leave the search field with Down or dismiss
+a dialog before using tab shortcuts.
 
 | Action | macOS | Linux |
 | --- | --- | --- |

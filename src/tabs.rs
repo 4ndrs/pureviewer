@@ -66,7 +66,58 @@ pub struct Tabs {
     active: usize,
 }
 
+impl Tabs {
+    // The active tab is the gap in the inactive list.
+    fn inactive_slot(&self, index: usize) -> usize {
+        debug_assert_ne!(index, self.active);
+        index - usize::from(index > self.active)
+    }
+}
+
+struct Row {
+    name: String,
+    count: String,
+    color: egui::Color32,
+    active: bool,
+}
+
 impl Viewer {
+    fn tab_row(&self, index: usize) -> Row {
+        let active = index == self.tabs.active;
+        let (opening, session, appearance) = if active {
+            (&self.opening, &self.session, &self.tabs.appearance)
+        } else {
+            let tab = &self.tabs.inactive[self.tabs.inactive_slot(index)];
+            (&tab.opening, &tab.session, &tab.appearance)
+        };
+        let session = session.as_ref().ok().and_then(Option::as_ref);
+        let name = appearance
+            .name
+            .as_ref()
+            .or(opening.name.as_ref())
+            .cloned()
+            .unwrap_or_else(|| match session {
+                None => "Untitled".into(),
+                Some(s) if s.len() == 1 => s
+                    .current()
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                Some(_) => "Selection".into(),
+            });
+        let count = match session.map_or(0, Session::discovered_len) {
+            0 => "Empty".into(),
+            images => gallery::grouped_count(images),
+        };
+        Row {
+            name,
+            count,
+            color: appearance.color.unwrap_or(editor::COLORS[0].1),
+            active,
+        }
+    }
+
     pub(super) fn update_inactive(&mut self, ctx: &egui::Context) {
         for tab in &mut self.tabs.inactive {
             if tab.opening.started_at().is_some() {
@@ -128,7 +179,8 @@ impl Viewer {
                 let appearance = if index == tabs.active {
                     &mut tabs.appearance
                 } else {
-                    &mut tabs.inactive[index - usize::from(index > tabs.active)].appearance
+                    let slot = tabs.inactive_slot(index);
+                    &mut tabs.inactive[slot].appearance
                 };
                 appearance.name = Some(name);
                 appearance.color = Some(color);
@@ -138,8 +190,7 @@ impl Viewer {
                 if index == tabs.active {
                     return self.apply_tab_command(ctx, Command::Close);
                 }
-                tabs.inactive
-                    .remove(index - usize::from(index > tabs.active));
+                tabs.inactive.remove(tabs.inactive_slot(index));
                 tabs.active -= usize::from(index < tabs.active);
                 tabs.panel.selected(tabs.active);
                 return false;
@@ -170,9 +221,7 @@ impl Viewer {
             },
             Command::Close => tabs.inactive.remove(index),
             _ if index == tabs.active => return false,
-            _ => tabs
-                .inactive
-                .remove(index - usize::from(index > tabs.active)),
+            _ => tabs.inactive.remove(tabs.inactive_slot(index)),
         };
         ctx.memory_mut(|m| {
             m.stop_text_input();

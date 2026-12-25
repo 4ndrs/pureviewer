@@ -695,11 +695,14 @@ fn keyboard_panel_keeps_the_plus_and_focused_row_visible_with_forty_tabs() {
     for _ in 1..40 {
         shortcut(&ctx, &mut v, command(), Key::T);
     }
-    let shown = draw_at(&ctx, &mut v, &[Key::F6], size);
+    draw_at(&ctx, &mut v, &[Key::F6], egui::vec2(512., 300.));
+    let shown = draw_at(&ctx, &mut v, &[], size);
     assert!(
         ctx.content_rect()
             .contains_rect(label(&shown, "Empty").unwrap())
     );
+    assert!(shown.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c)
+        if c.radius==4.5 && c.fill != Color32::TRANSPARENT && ctx.content_rect().contains(c.center))));
     assert!(label(&shown, "Selection").is_none());
     let first = draw_at(&ctx, &mut v, &[Key::Home], size);
     let row = label(&first, "Selection").unwrap();
@@ -798,7 +801,8 @@ fn narrow_panel_truncates_long_names_before_the_count_and_edit_control() {
     v.session = Ok(Some(session::Session::synthetic_paths(
         (0..1234).map(|i| format!("frame-{i}.png").into()),
     )));
-    draw(&ctx, &mut v, &[Key::G, Key::F6, Key::F2]);
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::F6, Key::F2]);
     draw(&ctx, &mut v, &[]);
     let long = "Study for the full gallery title with a long ending";
     type_text(&ctx, &mut v, long);
@@ -900,4 +904,87 @@ fn image_pan_suppresses_tabs_and_zoom_over_the_panel_leaves_the_image_alone() {
         preview::displayed_mesh(&zoom).unwrap().calc_bounds()
     );
     assert!(!v.gallery.visible);
+}
+
+#[test]
+fn starting_a_search_returns_arrow_keys_to_the_gallery() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::F6]);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    type_text(&ctx, &mut v, "one");
+    assert!(ctx.text_edit_focused());
+    draw(&ctx, &mut v, &[Key::ArrowDown]);
+    assert!(!ctx.text_edit_focused());
+    draw(&ctx, &mut v, &[Key::ArrowRight, Key::Enter]);
+    assert!(!v.gallery.visible);
+    assert_eq!(current(&v).index(), 3);
+}
+
+#[test]
+fn pan_starting_beside_tabs_owns_the_release_inside_the_previous_panel() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.png");
+    image::RgbImage::new(768, 640).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::single_file(path)));
+    wait_until(&ctx, &mut v, |v| v.loader.showing_image());
+    draw(&ctx, &mut v, &[Key::Num1]);
+    let start = ctx.input(|i| i.time);
+    let mut frame = |time, events| panel_frame(&ctx, &mut v, start + time, events);
+    let gutter = egui::pos2(5., 128.);
+    let shown = frame(0.1, vec![Event::PointerMoved(gutter)]);
+    let row = label(&shown, "photo.png").unwrap().center();
+    frame(0.2, vec![mouse(gutter, true)]);
+    let released = frame(0.3, vec![Event::PointerMoved(row), mouse(row, false)]);
+    let hover = frame(0.4, vec![Event::PointerMoved(egui::pos2(310., 100.))]);
+    assert_eq!(
+        preview::displayed_mesh(&released).unwrap().calc_bounds(),
+        preview::displayed_mesh(&hover).unwrap().calc_bounds()
+    );
+    assert!(label(&released, "New tab").is_none());
+}
+
+#[test]
+fn keyboard_panel_navigation_never_advances_or_opens_the_gallery() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G, Key::F6]);
+    for key in [Key::ArrowRight, Key::PageDown, Key::ArrowLeft, Key::PageUp] {
+        draw(&ctx, &mut v, &[key]);
+        assert_eq!(current(&v).index(), 0);
+    }
+    draw(&ctx, &mut v, &[Key::Tab]);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    assert!(matches!(v.session, Ok(None)));
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    assert!(v.gallery.visible);
+}
+
+#[test]
+fn holding_escape_cancels_the_edit_without_dismissing_the_list() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::F6, Key::F2]);
+    draw(&ctx, &mut v, &[]);
+    type_text(&ctx, &mut v, "discard");
+    let escape = Event::Key {
+        key: Key::Escape,
+        physical_key: None,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+        pressed: true,
+    };
+    panel_frame(&ctx, &mut v, 1., vec![escape.clone()]);
+    let held = panel_frame(&ctx, &mut v, 1.3, vec![escape]);
+    assert!(label(&held, "Selection").is_some());
+    assert!(label(&held, "Edit tab").is_none());
+    assert!(v.gallery.visible);
 }

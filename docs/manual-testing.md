@@ -94,6 +94,22 @@ Wayland. Check both a floating window and a tiled window where available.
    the last one. Try lowercase `q` with several tabs and confirm it closes
    that window. On macOS check Finder opens a separate window and
    Command+Q quits all windows. Relaunch and check tabs are gone.
+6. Approach the left edge from a corner in the gallery, image view and
+   empty window. Move diagonally into the list. Check the slide and fade,
+   colored rings, filled active dot, names and image counts. No thumbnail
+   should move. Leave the list and check it disappears completely. Repeat
+   with Reduce Motion on macOS and check the transition is immediate.
+7. Pan a zoomed image and drag a file across the edge. The list should
+   stay hidden. Check that clicking and scrolling over a visible list
+   leaves the gallery, image zoom, search and empty-window buttons alone.
+   After dismissal click a thumbnail where the list was.
+8. Add enough tabs to overflow a short window. Scroll the list, switch
+   with the keyboard and check **+ New tab** stays visible. Use F6, Home
+   and F2 to rename an inactive tab, choose a color and save. Give two
+   tabs the same color and check the active one stays distinct. Try a
+   long name in a narrow window. Cancel an edit with Escape and press
+   Escape again to dismiss the list before leaving the underlying view.
+   Close an inactive tab from **…** and check the active view stays put.
 
 ## Recent images
 
