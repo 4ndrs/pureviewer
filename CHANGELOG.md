@@ -4,6 +4,24 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.11.0]
+
+- Open a new collection tab with **Command+T** on macOS or **Ctrl+T** on
+  Linux. Switch with **Ctrl+Tab**. Each tab keeps its search, scroll
+  position and zoom until you close it.
+- Move to the left edge or press **F6** to see your tabs. Rename them,
+  choose colors and use Filmstrips to recognize collections by up to
+  three thumbnails you’ve already browsed.
+- Colored tab dots stay visible in the gallery and empty tabs by default.
+  Choose **Always** or **Auto-hide** under **Window → Tab dots** to
+  change when they appear.
+- PureViewer keeps watching folders in inactive tabs and checks changed
+  files when you return.
+- Choose how far to look before opening a folder recursively. Include
+  one or two levels of subfolders, set a custom depth or include them all.
+- PureViewer now uses system fonts across windows to display multilingual
+  labels and filenames.
+
 ## [0.10.0]
 
 - Choose **Open → Open Folder Recursively…** from the right-click menu
