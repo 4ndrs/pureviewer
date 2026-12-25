@@ -61,7 +61,7 @@ mod search;
 mod status;
 pub use status::status_focused;
 
-mod filmstrip;
+pub(crate) mod filmstrip;
 type Occurrence = (u64, usize);
 
 #[derive(Clone, Copy)]
@@ -175,7 +175,7 @@ impl Gallery {
             arrival_progress_at: None,
             preview: None,
             tiles: Tiles {
-                filmstrips: Default::default(),
+                filmstrips: budget.filmstrips().register(),
                 budget,
                 edge: 0,
                 order: None,
@@ -339,8 +339,18 @@ impl Gallery {
             .then_some((preview.texture.id(), preview.original?))
     }
 
-    pub fn take_preview_reservation(&mut self) -> Option<Reservation> {
-        self.preview.take().map(|(_, preview)| preview.hold)
+    pub fn release_for_playback(&mut self, ctx: &egui::Context, shortfall: u64) -> bool {
+        self.clear_preview(ctx);
+        let retiring: u64 = self
+            .tiles
+            .retired
+            .iter()
+            .map(|(_, hold)| hold.bytes())
+            .sum();
+        if retiring < shortfall {
+            self.evict_filmstrips(ctx);
+        }
+        self.tiles.retiring() > 0
     }
 
     pub fn cancel_pending(&mut self, ctx: &egui::Context) {
@@ -351,8 +361,10 @@ impl Gallery {
     }
 
     pub fn clear_preview(&mut self, ctx: &egui::Context) {
-        if let Some(hold) = self.take_preview_reservation() {
-            self.tiles.retired.push((ctx.cumulative_frame_nr(), hold));
+        if let Some((_, preview)) = self.preview.take() {
+            self.tiles
+                .retired
+                .push((ctx.cumulative_frame_nr(), preview.hold));
             ctx.request_repaint();
         }
     }
@@ -1685,7 +1697,7 @@ impl Tiles {
                 Some(Tile::Retry(_))
             )
         }) {
-            self.filmstrips.remove(ctx, |_| true);
+            self.filmstrips.evict(ctx, &self.budget);
             self.trim(ctx, Some(session), 0);
         }
         if self.active.len() >= MAX_THUMBNAIL_JOBS || self.retiring() > 0 {

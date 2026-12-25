@@ -1333,9 +1333,11 @@ impl Viewer {
         // Texture frees run after paint, so the preview remains usable on
         // the frame that releases its reservation for playback.
         let preview = self.gallery.preview(session);
-        let content = self.loader.poll_with_preview(ctx, Instant::now(), || {
-            self.gallery.take_preview_reservation()
-        });
+        let content = self
+            .loader
+            .poll_with_preview(ctx, Instant::now(), |shortfall| {
+                self.gallery.release_for_playback(ctx, shortfall)
+            });
         if matches!(content, Content::Image(_) | Content::Error(_)) {
             self.gallery.clear_preview(ctx);
         }
@@ -1352,6 +1354,8 @@ impl Viewer {
                 return;
             }
             Content::Error(error) => {
+                self.gallery
+                    .check_filmstrip(ctx, session.current_occurrence(), None);
                 if !error.hard_limit
                     && error.budget_shortfall.is_none()
                     && self.gallery.retry_open(ctx, session)
@@ -1375,6 +1379,10 @@ impl Viewer {
                 preview
             }
         };
+        if let Some(info) = self.loader.file_info() {
+            self.gallery
+                .check_filmstrip(ctx, session.current_occurrence(), info.source.version);
+        }
         let scale = ctx.pixels_per_point();
         let window = ctx.content_rect();
         painter.set(base, self.background.paint(ctx));

@@ -1184,3 +1184,58 @@ fn filmstrip_center_crops_three_of_four_loaded_thumbnails() {
     assert_eq!(strip.len(), 3);
     assert_eq!(strip[2].1.right() - strip[0].1.left(), 94.);
 }
+
+#[test]
+fn restored_image_invalidates_the_filmstrip_on_change_or_failure() {
+    for deleted in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("photo.bmp");
+        image::RgbImage::new(47, 47).save(&path).unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.session = Ok(Some(session::Session::single_file(path.clone())));
+        v.gallery.visible = true;
+        wait_for_gallery_texture(&ctx, &mut v, 47);
+        draw(&ctx, &mut v, &[Key::Enter]);
+        wait_until(&ctx, &mut v, |v| v.loader.showing_image());
+        assert_eq!(v.gallery.filmstrip(current(&v)).len(), 1);
+        shortcut(&ctx, &mut v, command(), Key::T);
+        if deleted {
+            std::fs::remove_file(&path).unwrap();
+        } else {
+            image::RgbImage::new(48, 48).save(&path).unwrap();
+        }
+        shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+        wait_until(&ctx, &mut v, |v| {
+            v.loader.showing_image() || v.loader.showing_error()
+        });
+        assert!(v.gallery.filmstrip(current(&v)).is_empty());
+    }
+}
+
+#[test]
+fn visible_gallery_can_reclaim_another_windows_inactive_filmstrip() {
+    let dir = tempfile::tempdir().unwrap();
+    let small = dir.path().join("small.bmp");
+    let large = dir.path().join("large.bmp");
+    image::RgbImage::new(47, 47).save(&small).unwrap();
+    image::RgbaImage::new(256, 256).save(&large).unwrap();
+    let ctx = egui::Context::default();
+    let config = ViewerConfig {
+        budget: memory::Budget::new(1 << 20),
+        store: None,
+        alpha: false,
+        prefetch: [0; 2],
+    };
+    let mut a = config.viewer(&ctx, egui::ViewportId::ROOT);
+    a.session = Ok(Some(session::Session::single_file(small)));
+    a.gallery.visible = true;
+    wait_for_gallery_texture(&ctx, &mut a, 47);
+    shortcut(&ctx, &mut a, command(), Key::T);
+    draw(&ctx, &mut a, &[]);
+    assert!(config.budget.reserve(1 << 20).is_none());
+    let mut b = config.viewer(&ctx, egui::ViewportId::ROOT);
+    b.session = Ok(Some(session::Session::single_file(large)));
+    b.gallery.visible = true;
+    wait_for_gallery_texture(&ctx, &mut b, 256);
+}

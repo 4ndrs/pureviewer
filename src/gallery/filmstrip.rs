@@ -1,29 +1,89 @@
 use super::*;
+use std::sync::{Mutex, Weak};
 
 const SIDE: usize = 30;
 const BYTES: u64 = (SIDE * SIDE * 8) as u64;
 
 struct Frame {
+    viewport: egui::ViewportId,
     occurrence: Occurrence,
     version: Option<crate::loading::SourceVersion>,
     texture: egui::TextureHandle,
     hold: [Reservation; 2],
 }
 
-#[derive(Default)]
+type Frames = Mutex<Vec<Frame>>;
+
+// Windows share a renderer and image budget. Keep weak registrations so
+// a pressure miss can retire idle windows' samples in the requesting paint.
+pub(crate) struct Pool {
+    allowance: Budget,
+    windows: Mutex<Vec<Weak<Frames>>>,
+}
+
+impl Pool {
+    pub(crate) fn new(limit: u64) -> Self {
+        Self {
+            allowance: Budget::new((limit / 64).min(1 << 20)),
+            windows: Default::default(),
+        }
+    }
+
+    pub(super) fn register(&self) -> Filmstrips {
+        let frames = Arc::new(Mutex::new(Vec::new()));
+        let mut windows = self.windows.lock().unwrap();
+        windows.retain(|w| w.strong_count() > 0);
+        windows.push(Arc::downgrade(&frames));
+        Filmstrips {
+            frames,
+            retired: Vec::new(),
+        }
+    }
+}
+
 pub(super) struct Filmstrips {
-    frames: Vec<Frame>,
+    frames: Arc<Frames>,
     pub(super) retired: Vec<(u64, [Reservation; 2])>,
 }
 
 impl Filmstrips {
     pub(super) fn remove(&mut self, ctx: &egui::Context, discard: impl Fn(Occurrence) -> bool) {
-        for frame in self
-            .frames
-            .extract_if(.., |frame| discard(frame.occurrence))
-        {
+        let mut frames = self.frames.lock().unwrap();
+        for frame in frames.extract_if(.., |frame| discard(frame.occurrence)) {
             self.retired.push((ctx.cumulative_frame_nr(), frame.hold));
             ctx.request_repaint();
+        }
+    }
+
+    pub(super) fn evict(&mut self, ctx: &egui::Context, budget: &Budget) -> bool {
+        let windows = budget.filmstrips().windows.lock().unwrap();
+        for frames in windows.iter().filter_map(Weak::upgrade) {
+            for frame in frames.lock().unwrap().drain(..) {
+                ctx.request_repaint_of(frame.viewport);
+                self.retired.push((ctx.cumulative_frame_nr(), frame.hold));
+            }
+        }
+        if self.retired.is_empty() {
+            return false;
+        }
+        ctx.request_repaint();
+        true
+    }
+
+    fn check(
+        &mut self,
+        ctx: &egui::Context,
+        occurrence: Occurrence,
+        version: Option<crate::loading::SourceVersion>,
+    ) {
+        if self
+            .frames
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|f| f.occurrence == occurrence && (version.is_none() || version != f.version))
+        {
+            self.remove(ctx, |id| id == occurrence);
         }
     }
 
@@ -35,16 +95,12 @@ impl Filmstrips {
         thumbnail: &Thumbnail,
     ) {
         let source = &thumbnail.image;
-        if self.frames.iter().any(|f| {
-            f.occurrence == occurrence && (f.version.is_none() || f.version != thumbnail.version)
-        }) {
-            self.remove(ctx, |id| id == occurrence);
-        }
+        self.check(ctx, occurrence, thumbnail.version);
         if ctx.input(|i| i.max_texture_side) < SIDE {
             return;
         }
         let mut count = 0;
-        for frame in &self.frames {
+        for frame in self.frames.lock().unwrap().iter() {
             if frame.occurrence == occurrence {
                 return;
             }
@@ -55,7 +111,10 @@ impl Filmstrips {
                 }
             }
         }
-        let Some(hold) = budget.reserve_filmstrip(BYTES) else {
+        let Ok(quota) = budget.filmstrips().allowance.try_reserve(BYTES) else {
+            return;
+        };
+        let Ok(hold) = budget.try_reserve(BYTES) else {
             return;
         };
         let (w, h) = (source.width(), source.height());
@@ -67,17 +126,27 @@ impl Filmstrips {
                 crop[(x, y)] = source[((w - edge) / 2 + sample(x), (h - edge) / 2 + sample(y))];
             }
         }
-        self.frames.push(Frame {
+        self.frames.lock().unwrap().push(Frame {
+            viewport: ctx.viewport_id(),
             occurrence,
             version: thumbnail.version,
             texture: ctx.load_texture("filmstrip", crop, egui::TextureOptions::LINEAR),
-            hold,
+            hold: [quota, hold],
         });
         ctx.request_repaint();
     }
 }
 
 impl Gallery {
+    pub fn check_filmstrip(
+        &mut self,
+        ctx: &egui::Context,
+        occurrence: Occurrence,
+        version: Option<crate::loading::SourceVersion>,
+    ) {
+        self.tiles.filmstrips.check(ctx, occurrence, version);
+    }
+
     // A folder reconciliation only verifies files already needed by the viewer.
     // Drop detached samples instead of adding metadata reads for this overlay.
     pub fn refresh_filmstrip(&mut self, ctx: &egui::Context, session: &Session) {
@@ -88,9 +157,7 @@ impl Gallery {
     }
 
     pub fn evict_filmstrips(&mut self, ctx: &egui::Context) -> bool {
-        let had_frames = !self.tiles.filmstrips.frames.is_empty();
-        self.tiles.filmstrips.remove(ctx, |_| true);
-        had_frames
+        self.tiles.filmstrips.evict(ctx, &self.tiles.budget)
     }
 
     pub fn forget_filmstrip(
@@ -107,6 +174,8 @@ impl Gallery {
         self.tiles
             .filmstrips
             .frames
+            .lock()
+            .unwrap()
             .iter()
             .filter(|f| f.occurrence.0 == session.session_id)
             .map(|f| f.texture.id())

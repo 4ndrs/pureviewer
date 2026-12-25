@@ -432,7 +432,10 @@ All tabs and windows sharing an image budget share a filmstrip allowance
 of 1/64 of that budget, capped at 1 MiB. Each sample reserves 7,200 bytes
 within both limits for upload and texture storage through its last paint.
 A visible thumbnail or image that runs short of memory can evict the
-window’s samples before retrying.
+samples across all windows before retrying. If animation playback needs
+that space, the loader keeps its decoded first frame until the textures
+retire. Returning to image view drops a stale crop when the foreground
+load reports a new file version or fails.
 
 The window continues draining an incoming pipe and any running discovery.
 Each tab receives only its own results. Inactive folders release native
