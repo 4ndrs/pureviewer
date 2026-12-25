@@ -299,7 +299,7 @@ impl Run {
                 let uncovered = depth == pureviewer::discovery::Depth::Shallow
                     && !installed
                     && (force || !previous.covers(std::slice::from_ref(&root)));
-                let Some((changes, partial)) = reconcile(
+                let Some(scan) = reconcile(
                     &root,
                     &cancelled,
                     input,
@@ -310,9 +310,13 @@ impl Run {
                 ) else {
                     return;
                 };
-                let mut changes = changes.into_iter();
-                while changes.len() != 0 {
-                    let page = changes.by_ref().take(CHANGE_LIMIT).collect();
+                let partial = !scan.incomplete.is_empty();
+                let mut changes = scan.changes(&root, &cancelled);
+                loop {
+                    let page: Vec<_> = changes.by_ref().take(CHANGE_LIMIT).collect();
+                    if page.is_empty() {
+                        break;
+                    }
                     if output.send(Output::Changes(page)).is_err() {
                         return;
                     }
@@ -401,6 +405,38 @@ impl Run {
     }
 }
 
+struct Scan {
+    removals: Vec<(usize, OsString)>,
+    upserts: Vec<PathBuf>,
+    incomplete: HashSet<PathBuf>,
+}
+
+impl Scan {
+    fn changes(self, root: &Path, cancelled: &AtomicBool) -> impl Iterator<Item = Change> {
+        // Remove first to choose a surviving neighbor before admitting new images.
+        // Expand relative paths only as the UI drains each page.
+        let verified = move |path: &Path| {
+            self.incomplete.is_empty()
+                || !path
+                    .ancestors()
+                    .any(|ancestor| self.incomplete.contains(ancestor))
+        };
+        self.removals
+            .into_iter()
+            .map(|(_, name)| (root.join(name), false))
+            .chain(self.upserts.into_iter().map(|path| (path, true)))
+            .take_while(|_| !cancelled.load(Ordering::Relaxed))
+            .filter(move |(path, _)| verified(path))
+            .map(|(path, added)| {
+                if added {
+                    Change::Upsert(path)
+                } else {
+                    Change::Remove(path)
+                }
+            })
+    }
+}
+
 fn reconcile(
     root: &Path,
     cancelled: &AtomicBool,
@@ -409,14 +445,17 @@ fn reconcile(
     cached: &Cached,
     (before, depth): ((u64, u64), pureviewer::discovery::Depth),
     force: bool,
-) -> Option<(Vec<Change>, bool)> {
+) -> Option<Scan> {
     let mut previous = HashMap::new();
     loop {
         let page = input.recv().ok()?;
         if page.is_empty() {
             break;
         }
-        previous.extend(page.into_iter().map(|entry| (entry.name, entry.time)));
+        previous.extend(
+            page.into_iter()
+                .map(|entry| (entry.name, (entry.source, entry.time))),
+        );
         slot.repaint.request();
     }
     if force {
@@ -431,25 +470,25 @@ fn reconcile(
             {
                 previous
                     .entry(relative.as_os_str().to_owned())
-                    .or_insert(None);
+                    .or_insert((usize::MAX, None));
             }
         }
     }
-    let mut changes = Vec::new();
+    let mut upserts = Vec::new();
     let incomplete = pureviewer::discovery::revisit_directory_images(
         root,
         depth,
         cancelled,
-        |path| crate::loading::is_candidate(path, cancelled),
+        |path| crate::loading::check_candidate(path, cancelled),
         |path| {
             let old = previous.remove(path.strip_prefix(root).unwrap().as_os_str());
             if old.is_none()
                 || cached.changed(&path, force)
-                || old.flatten().is_some_and(|time| {
+                || old.and_then(|(_, time)| time).is_some_and(|time| {
                     path.metadata().and_then(|m| m.modified()).map_err(|_| ()) != time
                 })
             {
-                changes.push(Change::Upsert(path));
+                upserts.push(path);
             }
         },
     )
@@ -457,25 +496,19 @@ fn reconcile(
     if directory_identity(root)? != before || cancelled.load(Ordering::Relaxed) {
         return None;
     }
-    // Choose a surviving neighbor in the previous order before appending
-    // new files, even when the selection was the last image.
-    let upserts = changes.len();
-    changes.extend(
-        previous
-            .into_keys()
-            .map(|name| Change::Remove(root.join(name))),
-    );
-    changes.rotate_left(upserts);
-    if !incomplete.is_empty() {
-        changes.retain(|change| {
-            let path = match change {
-                Change::Upsert(path) | Change::Remove(path) => path,
-                Change::Rename { .. } => unreachable!(),
-            };
-            !path
-                .ancestors()
-                .any(|ancestor| incomplete.contains(ancestor))
-        });
+    // The session keeps a sorted vector of removed source slots. Emit
+    // ascending slots so deleting a large subtree usually appends to it.
+    let mut removals = Vec::with_capacity(previous.len());
+    for (name, (source, _)) in previous {
+        if cancelled.load(Ordering::Relaxed) {
+            return None;
+        }
+        removals.push((source, name));
     }
-    Some((changes, !incomplete.is_empty()))
+    removals.sort_unstable_by_key(|(source, _)| *source);
+    Some(Scan {
+        removals,
+        upserts,
+        incomplete,
+    })
 }

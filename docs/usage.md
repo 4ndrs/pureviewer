@@ -89,11 +89,13 @@ use snapshots of the directories they expand.
 
 Press **F5** or choose **Refresh** from the right-click menu in the
 gallery or image view to check explicitly opened folders for missed
-changes. Recursive browsing uses the same depth and exclusions as
-when you opened the collection. A limit of zero leaves no folders to
-refresh. Standard-input browsing has no folder refresh. This includes empty folders and folders that become
+changes. This includes empty folders and folders that become
 unavailable after opening. A path already missing when opened is
 handled as an unavailable input.
+
+Recursive browsing uses the same depth and exclusions as when you
+opened the collection. A limit of zero leaves no folders to refresh.
+Standard-input browsing has no folder refresh.
 
 The check runs in the background. You can keep browsing the last
 usable grid. A surviving occurrence stays highlighted unless the

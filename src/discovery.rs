@@ -122,7 +122,7 @@ pub fn visit_directory_images(
         root,
         depth,
         cancelled,
-        is_candidate,
+        |path| Ok(is_candidate(path)),
         visit,
         |path| fs::read_dir(path),
         None,
@@ -142,7 +142,7 @@ pub fn revisit_directory_images(
     root: &Path,
     depth: Depth,
     cancelled: &AtomicBool,
-    is_candidate: impl Fn(&Path) -> bool,
+    is_candidate: impl Fn(&Path) -> io::Result<bool>,
     visit: impl FnMut(PathBuf),
 ) -> io::Result<HashSet<PathBuf>> {
     let mut coverage = Coverage::default();
@@ -170,7 +170,7 @@ fn walk(
     root: &Path,
     depth: Depth,
     cancelled: &AtomicBool,
-    is_candidate: impl Fn(&Path) -> bool,
+    is_candidate: impl Fn(&Path) -> io::Result<bool>,
     mut visit: impl FnMut(PathBuf),
     mut read_dir: impl FnMut(&Path) -> io::Result<fs::ReadDir>,
     mut coverage: Option<&mut Coverage>,
@@ -205,6 +205,12 @@ fn walk(
         check_cancelled(cancelled)?;
         let path = entry.path();
         let kind = entry.file_type().ok();
+        if kind.is_none()
+            && let Some(report) = coverage.as_deref_mut()
+        {
+            report.incomplete.insert(path);
+            continue;
+        }
         if kind.is_some_and(|kind| kind.is_dir()) {
             // The directory may have been replaced by a symlink since enumeration.
             if !depth.lists_directory(directories.len()) {
@@ -239,9 +245,21 @@ fn walk(
                 }
             },
         };
-        if regular && is_candidate(&path) {
-            check_cancelled(cancelled)?;
-            visit(path);
+        if regular {
+            match is_candidate(&path) {
+                Ok(true) => {
+                    check_cancelled(cancelled)?;
+                    visit(path);
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    check_cancelled(cancelled)?;
+                    let Some(report) = coverage.as_deref_mut() else {
+                        return Err(error);
+                    };
+                    report.incomplete.insert(path);
+                }
+            }
         }
     }
     Ok(())
@@ -280,7 +298,7 @@ mod tests {
                         root,
                         Depth::Limited(limit),
                         &AtomicBool::new(false),
-                        |_| true,
+                        |_| Ok(true),
                         |image| images.push(image),
                         |path| {
                             opened.send(path.to_owned()).unwrap();

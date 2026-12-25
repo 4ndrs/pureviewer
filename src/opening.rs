@@ -655,6 +655,76 @@ mod tests {
     }
 
     #[test]
+    fn replacing_a_recursive_collection_discards_held_and_queued_refresh_pages() {
+        use pureviewer::discovery::Depth;
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("old");
+        let nested = root.join("child");
+        std::fs::create_dir_all(&nested).unwrap();
+        std::fs::write(root.join("original.png"), []).unwrap();
+        let replacement = dir.path().join("new.png");
+        std::fs::write(&replacement, []).unwrap();
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        let mut session = Ok(None);
+        opening.submit(OpenPaths::new(root, vec![], Depth::Recursive), &ctx);
+        finish_discovery(&ctx, &mut opening, &mut session);
+        for i in 0..1024 {
+            std::fs::write(nested.join(format!("{i}.png")), []).unwrap();
+        }
+        opening.request_refresh(&ctx);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !opening.changes_full() {
+            opening.receive_arrivals(&ctx, &mut session, true, |_, _, _| {});
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(session.as_ref().unwrap().as_ref().unwrap().len(), 1);
+        session = Ok(None);
+        opening.submit(
+            OpenPaths::new(replacement.clone(), vec![], Depth::Recursive),
+            &ctx,
+        );
+        finish_discovery(&ctx, &mut opening, &mut session);
+        opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| panic!("stale update"));
+        assert!(!opening.refreshing());
+        let current = session.unwrap().unwrap();
+        assert_eq!(current.len(), 1);
+        assert_eq!(current.current(), replacement);
+    }
+
+    #[test]
+    fn recursive_refresh_does_not_remove_an_extensionless_image_on_probe_failure() {
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let dir = tempfile::tempdir().unwrap();
+        let image = dir.path().join("child/photo");
+        fs::create_dir(dir.path().join("child")).unwrap();
+        fs::copy("tests/images/red.png", &image).unwrap();
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        let mut session = Ok(None);
+        opening.submit(
+            OpenPaths::new(
+                dir.path().into(),
+                vec![],
+                pureviewer::discovery::Depth::Recursive,
+            ),
+            &ctx,
+        );
+        finish_discovery(&ctx, &mut opening, &mut session);
+        let permissions = fs::metadata(&image).unwrap().permissions();
+        fs::set_permissions(&image, fs::Permissions::from_mode(0o000)).unwrap();
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        fs::set_permissions(&image, permissions).unwrap();
+        assert_eq!(session.as_ref().unwrap().as_ref().unwrap().current(), image);
+        fs::write(&image, b"text").unwrap();
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert!(session.is_err());
+    }
+
+    #[test]
     fn refresh_preserves_relative_and_absolute_routes_from_an_empty_gallery() {
         use pureviewer::discovery::Depth;
         for depth in [Depth::Shallow, Depth::Recursive, Depth::Limited(2)] {

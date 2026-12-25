@@ -16,9 +16,16 @@ fn heic_extension(path: &Path) -> bool {
 
 // Keep files with known extensions navigable even if corrupt or unreadable.
 pub fn is_candidate(path: &Path, cancelled: &AtomicBool) -> bool {
-    heic_extension(path)
+    check_candidate(path, cancelled).unwrap_or(false)
+}
+
+pub fn check_candidate(path: &Path, cancelled: &AtomicBool) -> std::io::Result<bool> {
+    if heic_extension(path)
         || image::ImageFormat::from_path(path).is_ok_and(|format| format.reading_enabled())
-        || matches!(detect(path, cancelled), Ok(Some(_)))
+    {
+        return Ok(true);
+    }
+    detect(path, cancelled).map(|format| format.is_some())
 }
 
 enum Format {

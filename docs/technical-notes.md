@@ -567,10 +567,13 @@ version. A follow-up listing covers changes during registration and
 uses ordinary version checks. Explicit files outside the traversal depth
 reload without listing their parent directories.
 
-If a folder path now resolves to a different device, Refresh treats it
+If a supplied root now resolves to a different device, Refresh treats it
 as unavailable. This keeps the previous entries when a mount disappears
 and reveals the local mountpoint underneath. Reopen the folder to adopt
-an intended mount with a different device ID.
+an intended mount with a different device ID. This check spans refreshes
+only for the supplied roots. If a nested mount disappears between walks,
+the next scan can see the directory underneath and remove prior entries.
+Open the mount itself as a root to keep its original device check.
 
 There are no periodic scans or scans on window focus.
 Native notifications can omit changes silently, especially writes

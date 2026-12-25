@@ -42,6 +42,7 @@ pub struct Removal {
 pub type Roots = Arc<RootSet>;
 
 pub struct KnownImage {
+    pub source: usize,
     pub name: OsString,
     pub time: Option<Result<std::time::SystemTime, ()>>,
 }
@@ -656,6 +657,7 @@ impl Session {
             .range::<OsString, _>((after.map_or(Unbounded, Excluded), Unbounded))
             .take(limit)
             .map(|(name, &source)| KnownImage {
+                source,
                 name: name.clone(),
                 time: self.order.known_times.get(source).copied().flatten(),
             })
