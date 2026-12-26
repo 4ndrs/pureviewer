@@ -98,6 +98,28 @@ Record any step you cannot observe as unverified.
    stale results and verify [recursive refresh](#refresh-recursive-folders)
    behavior, including the warning when coverage is partial.
 
+## Remember picker locations
+
+Use a fresh profile on macOS and Linux. Record the portal backend and
+whether the native dialog honors each starting folder. The platform may
+keep its own history even after PureViewer clears both paths.
+
+1. In **Settings → Folders**, check that **Remember picker locations**
+   starts off. Enable it and save. Use the empty prompt to open a file
+   in A, then the recursive menu to open a different folder B.
+2. Restart and try both shortcuts. Expect A for files and B for folders.
+   Navigate elsewhere and cancel, then drop a file from C. The next
+   suggestions should still be A and B. Try multiple folders and compare
+   the next suggestion with the first folder in the returned selection.
+3. Rename B or disconnect a test share. Check that the viewer responds
+   while opening the folder dialog and the platform default is usable.
+4. Choose **Clear both locations**, then **Cancel**. Check that A remains.
+   Repeat with **Save**. Both stored paths should disappear and the
+   checkbox should stay on. If a picker in another window was open
+   during the clear, accepting its result should leave both paths empty.
+   Make new selections, turn the feature off
+   and save. Check that neither stored path returns on restart.
+
 ## Multiple selections in Open dialogs
 
 Repeat on macOS and Linux. Record the Linux portal backend or Zenity

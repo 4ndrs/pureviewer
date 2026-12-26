@@ -42,6 +42,18 @@ Choosing or dropping paths replaces only the [active tab](#collection-tabs).
 Cancel to keep your current image, zoom, gallery position and
 search. Leave the search field before using the shortcuts.
 
+To suggest a starting folder across launches, enable **Settings → Folders →
+Remember picker locations** and choose **Save**. This is off by default.
+All windows share two directory paths in [preferences.toml](#preferences-file).
+**Open File** remembers the directory containing the first file returned.
+**Open Folder** and all recursive options share the first folder returned.
+Canceling, dropping files or launching with paths leaves both unchanged.
+The native dialog can ignore the suggestion or remember its own location.
+
+Choose **Clear both locations** and **Save** to forget both paths while
+keeping the feature on. Turning it off and saving also erases both paths.
+Recent images and tab recovery have separate controls.
+
 An empty tab shows recent images below the prompt. Scroll the row for
 more entries. Click an entry to open that file in single-image mode. The
 list keeps up to 20 distinct file paths, newest viewed first. A file on an

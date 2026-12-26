@@ -544,7 +544,7 @@ impl ViewerConfig {
             show_file_info,
             tab_dots,
             file_info_hud: Default::default(),
-            picker: Default::default(),
+            picker: empty::Picker::new(self.store.clone()),
             recent: recent::Recent::new(ctx, viewport, self.budget.clone(), self.store.clone()),
             initial_load: true,
             retry_after_gallery: false,
@@ -1127,8 +1127,11 @@ impl Viewer {
         if ctx.input(|i| i.viewport().close_requested()) {
             self.picker.supersede(ctx);
         }
-        let pick_paths = |action: empty::Action| {
-            let dialog = rfd::AsyncFileDialog::new();
+        let pick_paths = |(action, directory): (empty::Action, Option<PathBuf>)| {
+            let mut dialog = rfd::AsyncFileDialog::new();
+            if let Some(directory) = directory {
+                dialog = dialog.set_directory(directory);
+            }
             // Finder viewports have no Frame. rfd uses AppKit's main window.
             action.pick(match frame.as_deref() {
                 Some(frame) => dialog.set_parent(frame),

@@ -1079,3 +1079,44 @@ fn previous_tabs_setting_is_staged_and_recovery_only_uses_an_empty_tab_once() {
         std::path::Path::new("one")
     );
 }
+
+#[test]
+fn picker_locations_clear_only_on_save_and_old_dialogs_cannot_refill_them() {
+    use pureviewer::preferences::PickerKind::{File, Folder};
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    let mut edit = |action, button| {
+        draw(shortcut());
+        draw(vec![]);
+        let out = draw(vec![]);
+        draw(click(label(&out, "Folders").center()));
+        let out = draw(vec![]);
+        draw(click(label(&out, action).center()));
+        draw(click(label(&out, button).center()));
+        draw(vec![]);
+    };
+    edit("Remember picker locations", "Save");
+    let generation = store.picker_location(File).unwrap().unwrap().0;
+    for kind in [File, Folder] {
+        store
+            .record_picker_location(kind, generation, dir.path(), &mut None)
+            .unwrap();
+    }
+    edit("Clear both locations", "Cancel");
+    for kind in [File, Folder] {
+        assert_eq!(
+            store.picker_location(kind).unwrap(),
+            Some((generation, Some(dir.path().into())))
+        );
+    }
+    edit("Clear both locations", "Save");
+    for kind in [File, Folder] {
+        store
+            .record_picker_location(kind, generation, dir.path(), &mut None)
+            .unwrap();
+        assert_eq!(store.picker_location(kind).unwrap().unwrap().1, None);
+    }
+}
