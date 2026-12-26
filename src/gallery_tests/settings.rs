@@ -1027,3 +1027,55 @@ fn appearance_changes_file_info_without_tinting_the_image_or_canvas() {
         assert_eq!(store.read().unwrap().background, Background::White);
     }
 }
+
+#[test]
+fn previous_tabs_setting_is_staged_and_recovery_only_uses_an_empty_tab_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    draw(shortcut());
+    draw(vec![]);
+    let out = draw(vec![]);
+    draw(click(label(&out, "Window").center()));
+    let out = draw(vec![]);
+    draw(click(label(&out, "Restore previous tabs").center()));
+    assert!(!store.read().unwrap().restore_previous_tabs);
+    draw(click(label(&out, "Save").center()));
+    assert!(store.read().unwrap().restore_previous_tabs);
+    draw(vec![]);
+    let new_tab = || key(Key::T, Modifiers::COMMAND);
+    for path in ["tests/images/red.png", "tests/images/corners-rotate.png"] {
+        frame(&ctx, &mut v, LARGE, new_tab());
+        v.replace_collection(&ctx, OpenPaths::new(path.into(), vec![], Depth::Shallow));
+        let start = Instant::now();
+        while v.opening.started_at().is_some() {
+            frame(&ctx, &mut v, LARGE, vec![]);
+            assert!(start.elapsed().as_secs() < 5);
+        }
+    }
+    v.save_recovery();
+    let mut explicit = viewer(&ctx, Some(store));
+    let mut draw = |events| frame(&ctx, &mut explicit, LARGE, events);
+    draw(new_tab());
+    let out = draw(vec![]);
+    draw(click(label(&out, "Restore previous tabs").center()));
+    draw(vec![]);
+    draw(new_tab());
+    let out = draw(vec![]);
+    assert!(!out.shapes.iter().any(
+        |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Restore previous tabs")
+    ));
+    draw(key(Key::Tab, Modifiers::CTRL));
+    assert_eq!(
+        explicit
+            .session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .current(),
+        std::path::Path::new("one")
+    );
+}

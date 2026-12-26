@@ -516,6 +516,29 @@ checks every input. [Date sorts](#selection-discovery) can continue
 while the tab is hidden. The gallery applies the latest result on return
 so it can update the selection and scroll position together.
 
+### Recovery storage
+
+[Restore previous tabs](usage.md#restore-previous-tabs) saves one
+`previous-tabs.json` beside the preferences file. The 1 MiB limit applies
+to reads and writes. The viewer keeps the ordered absolute paths supplied
+to each tab before expanding directories. The record excludes image data,
+thumbnails, expanded folder listings and stdin. The file is unencrypted.
+Malformed or oversized records are ignored.
+
+A private temporary file replaces the record atomically under the same
+lock used by Settings. Separate processes serialize their exits and the
+last successful eligible write wins. The viewer retries a busy lock for
+up to 100 ms. A timeout or failed replacement leaves the old record intact. Disabling recovery removes the file and changes a generation
+value to reject stale exit writes.
+
+The active restored tab gets the first of two discovery slots. When there
+is a saved selection, the worker builds the order and locates the saved
+occurrence before publishing the collection. Tabs closed while opening
+can reopen from their original inputs before a selection has been made.
+This can delay a tab’s first image on slow storage. Two stalled filesystem
+calls can delay further discoveries in that window. Switching or closing
+tabs remains available. A missing path is never searched for elsewhere.
+
 ### Native Open dialogs
 
 PureViewer uses separate file and directory requests through `rfd`.

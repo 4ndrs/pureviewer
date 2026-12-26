@@ -1,7 +1,7 @@
 use super::Session;
 use std::path::Path;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum FileType {
     Jpeg,
     Png,
@@ -36,7 +36,7 @@ impl FileType {
     }
 }
 
-#[derive(Default, Clone, PartialEq, Eq)]
+#[derive(Default, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Filter {
     pub text: String,
     pub types: Vec<FileType>,
@@ -145,6 +145,12 @@ impl Session {
             by_source: Vec::new(),
         });
     }
+    pub fn keep_search_selection(&mut self) {
+        if let Some(search) = &mut self.search {
+            search.reordering = true;
+        }
+    }
+
     pub fn cancel_pending_step(&mut self) {
         if let Some(search) = &mut self.search {
             search.pending_step = None;

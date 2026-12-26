@@ -256,8 +256,7 @@ Open a file, choose a recent image or drop a folder into the empty tab.
 Each tab keeps its order, search filters, scroll position, highlighted
 occurrence, view, rotations, zoom and pan. Switching keeps the window
 size and pin setting. Closing a tab selects the next tab, or the previous
-one at the end. Closing the final tab closes the window. Tabs last only
-until you close them or the window.
+one at the end. Closing the final tab closes the window.
 
 PureViewer tries to keep every folder tab watched. On return it checks
 the names that changed while you were away. Quiet, fully watched folders
@@ -270,6 +269,37 @@ On return, the gallery checks visible files and can reuse recently seen
 thumbnails. Slow storage can delay these checks. If memory is tight, older
 thumbnails may need to load again. Animations stop when you leave and start
 over on return. A pipeline keeps delivering paths while you browse other tabs.
+
+### Restore previous tabs
+
+Turn on **Settings → Window → Restore previous tabs** and choose **Save**.
+This is off by default. Close a window containing at least two reusable
+collections, then launch PureViewer without paths to reopen them.
+Closing a single collection, an empty window or all tabs one by one
+keeps the previous record. When quitting several windows together on
+macOS, the most recently focused eligible window wins.
+
+A file, folder, Finder request or pipeline opens on its own. To bring back
+the previous tabs alongside it, open a new tab and click **Restore previous
+tabs**. The first collection uses that empty tab and the rest go at the end.
+The button stays hidden while a tab from that restore remains open.
+
+PureViewer remembers tab order, active tab, names, colors, searches, sort
+order, folder depth, the original paths and the current image. Folder
+contents are read again and Shuffle creates a fresh order. When paths
+repeat and folder contents change, the same image may be highlighted at
+a different occurrence. If a highlighted folder image has disappeared,
+the first available image takes its place. A missing
+explicit path may show an error. Reconnect unavailable storage and reopen
+the affected path. Zoom, pan and rotations start fresh. The viewer reports
+how many tabs it skipped, including empty tabs, pipelines and collections
+with paths that cannot be represented as UTF-8.
+
+These details stay in a private local file alongside
+[preferences.toml](#preferences-file). They can include sensitive filenames
+and search text. Turn the setting off and **Save** to remove the record.
+Recent images have [separate controls](#open-files-and-directories).
+See [recovery storage](technical-notes.md#recovery-storage) for limits.
 
 ## Animation controls
 
@@ -752,6 +782,7 @@ for Settings, enlarge it to continue editing or press Escape to cancel.
 - **Folders** sets the [sort order](#sort-a-collection) for the next single
   folder. Your current collection keeps its order. An explicit `--sort`
   still takes priority.
+- **Window → Restore previous tabs** enables [recovery](#restore-previous-tabs).
 - **Window → Tab dots** controls the [collection tab strip](#collection-tabs).
   **Gallery and empty tabs** is the default. Choose **Always** to keep
   the strip in image view too, or **Auto-hide** to hide it in all views

@@ -1,0 +1,231 @@
+use super::{Appearance, Command, Viewer};
+use crate::{OpenPaths, opening::Opening, session::Session};
+use eframe::egui;
+use pureviewer::preferences::Store;
+use serde::{Deserialize, Serialize};
+use std::path::{Path, PathBuf};
+
+#[derive(Serialize, Deserialize)]
+struct Collection {
+    inputs: OpenPaths,
+    selected: Option<(usize, PathBuf)>,
+    name: Option<String>,
+    filter: Option<crate::session::Filter>,
+    color: Option<[u8; 3]>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PreviousTabs {
+    id: u64,
+    active: usize,
+    skipped: usize,
+    tabs: Vec<Collection>,
+}
+
+impl PreviousTabs {
+    fn load(store: &Store) -> Option<Self> {
+        let bytes = store.previous_tabs().ok()??;
+        let record: Self = serde_json::from_slice(&bytes).ok()?;
+        (record.tabs.len() >= 2
+            && record.active < record.tabs.len()
+            && record.tabs.iter().all(|tab| {
+                tab.inputs.absolute_paths()
+                    && tab
+                        .selected
+                        .as_ref()
+                        .is_none_or(|(_, path)| path.is_absolute())
+            }))
+        .then_some(record)
+    }
+}
+
+fn describe(
+    base: &Path,
+    opening: &Opening,
+    session: Option<&Session>,
+    appearance: &Appearance,
+    gallery: bool,
+    filter: Option<crate::session::Filter>,
+) -> Option<Collection> {
+    let inputs = opening.inputs.as_ref()?.absolute(base).for_gallery(gallery);
+    let (inputs, selected) = if let Some(session) = session {
+        (
+            inputs.sorted(Some(session.sort())),
+            Some((session.current_occurrence().1, base.join(session.current()))),
+        )
+    } else {
+        if opening.started_at().is_none() && opening.restored.is_none() {
+            return None;
+        }
+        (inputs, opening.selection.clone())
+    };
+    Some(Collection {
+        inputs,
+        selected,
+        name: appearance.name.clone(),
+        filter,
+        color: appearance
+            .color
+            .map(|color| color.to_srgba_unmultiplied()[..3].try_into().unwrap()),
+    })
+}
+
+impl Viewer {
+    fn previous_tabs(&self) -> Option<PreviousTabs> {
+        if self.tabs.inactive.is_empty() || self.recovery_generation.is_none() {
+            return None;
+        }
+        let base = std::env::current_dir().ok()?;
+        let mut tabs = vec![];
+        let mut active = 0;
+        let mut id = None;
+        for i in 0..=self.tabs.inactive.len() {
+            let (opening, session, appearance, gallery, filter) = if i == self.tabs.active {
+                active = tabs.len();
+                (
+                    &self.opening,
+                    &self.session,
+                    &self.tabs.appearance,
+                    self.gallery.visible,
+                    self.gallery.saved_filter(),
+                )
+            } else {
+                let t = &self.tabs.inactive[self.tabs.inactive_slot(i)];
+                (
+                    &t.opening,
+                    &t.session,
+                    &t.appearance,
+                    t.gallery.visible,
+                    t.gallery.saved_filter(),
+                )
+            };
+            if let Some(item) = describe(
+                &base,
+                opening,
+                session.as_ref().ok().and_then(Option::as_ref),
+                appearance,
+                gallery,
+                filter,
+            ) && item.inputs.utf8_paths()
+                && item
+                    .selected
+                    .as_ref()
+                    .is_none_or(|(_, path)| path.to_str().is_some())
+            {
+                // Only retained collections participate in the group identity.
+                // Keep it when another window closes a copy of the same group.
+                if tabs.is_empty() {
+                    id = opening.restored;
+                } else if id != opening.restored {
+                    id = None;
+                }
+                tabs.push(item);
+            }
+        }
+        if tabs.len() < 2 {
+            return None;
+        }
+        Some(PreviousTabs {
+            id: id.unwrap_or_else(|| fastrand::u64(..)),
+            active: active.min(tabs.len() - 1),
+            skipped: self.tabs.inactive.len() + 1 - tabs.len(),
+            tabs,
+        })
+    }
+
+    pub(crate) fn save_recovery(&self) -> bool {
+        let Some(record) = self.previous_tabs() else {
+            return false;
+        };
+        if let (Some(store), Some(generation)) = (&self.store, self.recovery_generation)
+            && serde_json::to_vec(&record)
+                .map_err(std::io::Error::other)
+                .and_then(|bytes| store.save_previous_tabs(generation, &bytes))
+                .is_err()
+        {
+            eprintln!("Cannot save previous tabs");
+        }
+        true
+    }
+
+    pub(crate) fn recovery_button(&mut self, ui: &mut egui::Ui, blocked: bool) -> bool {
+        if ui.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
+            self.tabs.recovery_available = None;
+        }
+        if self.recovery_generation.is_none() {
+            return false;
+        }
+        let available = *self.tabs.recovery_available.get_or_insert_with(|| {
+            self.store
+                .as_ref()
+                .and_then(PreviousTabs::load)
+                .is_some_and(|record| {
+                    !self
+                        .tabs
+                        .inactive
+                        .iter()
+                        .any(|t| t.opening.restored == Some(record.id))
+                })
+        });
+        if !available {
+            return false;
+        }
+        egui::Panel::bottom("restore tabs")
+            .exact_size(32.)
+            .frame(egui::Frame::NONE)
+            .show(ui, |ui| {
+                ui.vertical_centered(|ui| {
+                    ui.add_enabled(!blocked, egui::Button::new("Restore previous tabs"))
+                        .clicked()
+                })
+                .inner
+            })
+            .inner
+    }
+
+    pub(crate) fn restore_previous_tabs(&mut self, ctx: &egui::Context) {
+        if self.recovery_generation.is_none() || !self.empty_prompt() || self.startup.is_some() {
+            return;
+        }
+        let Some(record) = self.store.as_ref().and_then(PreviousTabs::load) else {
+            return;
+        };
+        if self
+            .tabs
+            .inactive
+            .iter()
+            .any(|t| t.opening.restored == Some(record.id))
+        {
+            return;
+        }
+        if record.skipped > 0 {
+            self.tabs.skipped = Some((ctx.input(|i| i.time) + 4., record.skipped));
+        }
+        let first = self.tabs.active;
+        let append = self.tabs.inactive.len() + 1;
+        for (i, item) in record.tabs.into_iter().enumerate() {
+            if i > 0 {
+                self.apply_tab_command(ctx, Command::New);
+            }
+            self.tabs.appearance = Appearance {
+                name: item.name,
+                color: item.color.map(|[r, g, b]| egui::Color32::from_rgb(r, g, b)),
+            };
+            self.gallery.visible = item.inputs.gallery;
+            self.gallery.restore_filter(item.filter);
+            self.opening.reopen(item.inputs, record.id, item.selected);
+        }
+        self.apply_tab_command(
+            ctx,
+            Command::Select(if record.active == 0 {
+                first
+            } else {
+                append + record.active - 1
+            }),
+        );
+        // Give the visible collection a slot before any slow inactive folders.
+        self.opening
+            .start_latest(crate::window::Repaint::current(ctx));
+        ctx.request_repaint();
+    }
+}

@@ -145,6 +145,25 @@ fn wrap_filter_focus(ctx: &egui::Context, field: egui::Id) {
 }
 
 impl Bar {
+    fn new() -> Self {
+        Self {
+            started_at: 0.,
+            bounds: Rect::NOTHING,
+            filter_bounds: Rect::NOTHING,
+            previous: None,
+            session: None,
+            filter: Default::default(),
+            focused: false,
+            opening_press: false,
+            dirty: false,
+            editing_at_press: false,
+            refocus_after_click: false,
+            after_click: Vec::new(),
+            activate: None,
+            pending_move: None,
+        }
+    }
+
     fn progress(&self, now: f64, closing: bool) -> f64 {
         let elapsed = now - self.started_at;
         if closing {
@@ -458,14 +477,8 @@ impl Gallery {
                 }),
                 session: session.as_ref().map(|s| s.session_id),
                 filter: Default::default(),
-                focused: false,
                 opening_press: ctx.input(|i| i.pointer.primary_down()),
-                dirty: false,
-                editing_at_press: false,
-                refocus_after_click: false,
-                after_click: Vec::new(),
-                activate: None,
-                pending_move: None,
+                ..Bar::new()
             });
             ctx.memory_mut(|m| m.request_focus(field));
         }
@@ -613,7 +626,11 @@ impl Gallery {
             session.set_filter(bar.filter.clone());
             self.anchor = None;
             self.offset = 0.;
-            self.follow_top = true;
+            if first && !self.follow_top {
+                session.keep_search_selection();
+            } else {
+                self.follow_top = true;
+            }
         }
         if !changed && !session.searching() {
             return false;
@@ -630,5 +647,26 @@ impl Gallery {
             self.restore_anchor(session);
         }
         true
+    }
+}
+
+impl Position {
+    pub fn saved_filter(&self) -> Option<Filter> {
+        self.search.as_ref().map(|bar| bar.filter.clone())
+    }
+}
+
+impl Gallery {
+    pub fn saved_filter(&self) -> Option<Filter> {
+        self.search.as_ref().map(|bar| bar.filter.clone())
+    }
+
+    pub fn restore_filter(&mut self, filter: Option<Filter>) {
+        self.search = filter.map(|filter| Bar {
+            filter,
+            ..Bar::new()
+        });
+        self.preserve_selection();
+        self.reveal();
     }
 }

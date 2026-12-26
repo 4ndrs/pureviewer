@@ -1,5 +1,6 @@
 mod editor;
 mod panel;
+mod recovery;
 use crate::{Viewer, gallery, loading::LoadError, session::Session};
 use eframe::egui::{self, Event, Key, Modifiers};
 
@@ -61,6 +62,8 @@ struct Tab {
 #[derive(Default)]
 pub struct Tabs {
     panel: panel::Panel,
+    skipped: Option<(f64, usize)>,
+    pub(super) recovery_available: Option<bool>,
     appearance: Appearance,
     inactive: Vec<Tab>,
     active: usize,
@@ -132,6 +135,15 @@ impl Viewer {
     }
 
     pub(super) fn update_inactive(&mut self, ctx: &egui::Context) {
+        if let Some((until, n)) = self.tabs.skipped {
+            let left = until - ctx.input(|i| i.time);
+            if left > 0. {
+                crate::placeholder::status(ctx, &format!("Restored previous tabs · Skipped {n}"));
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
+            } else {
+                self.tabs.skipped = None;
+            }
+        }
         let workers = self.sort_workers.background();
         for tab in &mut self.tabs.inactive {
             if tab.opening.started_at().is_some() {
@@ -188,6 +200,7 @@ impl Viewer {
 
     fn apply_tab_command(&mut self, ctx: &egui::Context, command: Command) -> bool {
         let tabs = &mut self.tabs;
+        tabs.recovery_available = None;
         let count = tabs.inactive.len() + 1;
         let index = match command {
             Command::Customize(index, name, color) => {
@@ -284,5 +297,231 @@ impl Viewer {
         tabs.panel.selected(index);
         ctx.request_repaint();
         false
+    }
+}
+
+#[cfg(test)]
+mod recovery_tests {
+    use super::*;
+    use crate::{Depth, OpenPaths, Sort, ViewerConfig, memory, test_ui::TestContext};
+    use pureviewer::preferences::{Settings, Store};
+    use std::{fs, path::PathBuf, time::Instant};
+
+    fn config(store: Store) -> ViewerConfig {
+        let off = store.read().unwrap().settings();
+        store
+            .save_settings(
+                off,
+                Settings {
+                    restore_previous_tabs: true,
+                    ..off
+                },
+            )
+            .unwrap();
+        ViewerConfig {
+            store: Some(store),
+            budget: memory::Budget::new(32 << 20),
+            prefetch: [0; 2],
+            alpha: false,
+        }
+    }
+
+    fn settle(ctx: &egui::Context, v: &mut Viewer) {
+        let start = Instant::now();
+        loop {
+            ctx.test_ui(Default::default(), |ui| v.draw(ui, None));
+            if v.opening.started_at().is_none()
+                && v.stdin.is_none()
+                && !matches!(&v.session,Ok(Some(s)) if s.pending_since().is_some() || s.len()!=s.discovered_len())
+            {
+                break;
+            }
+            assert!(start.elapsed().as_secs() < 5);
+        }
+    }
+
+    #[test]
+    fn restart_reopens_current_inputs_in_order_and_keeps_the_selected_image() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path().join("preferences.toml"));
+        let config = config(store.clone());
+        let ctx = egui::Context::default();
+        let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+        let folder = temp.path().join("album");
+        fs::create_dir_all(folder.join("nested")).unwrap();
+        let selected = folder.join("nested/b.png");
+        let add = |path: &PathBuf| {
+            fs::copy("tests/images/red.png", path).unwrap();
+        };
+        add(&selected);
+        let fixed = temp.path().join("c.png");
+        add(&fixed);
+        v.replace_collection(
+            &ctx,
+            OpenPaths::new(
+                folder.clone(),
+                vec![fixed.clone(), fixed.clone()],
+                Depth::Limited(2),
+            )
+            .sorted(Some(Sort::Name))
+            .for_gallery(true),
+        );
+        settle(&ctx, &mut v);
+        for events in [
+            vec![Event::Key {
+                key: Key::F,
+                pressed: true,
+                modifiers: Modifiers::COMMAND,
+                repeat: false,
+                physical_key: None,
+            }],
+            vec![Event::Text(".png".into())],
+        ] {
+            ctx.test_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| v.draw(ui, None),
+            );
+        }
+        v.apply_tab_command(
+            &ctx,
+            Command::Customize(0, "Album".into(), egui::Color32::RED),
+        );
+        v.apply_tab_command(&ctx, Command::New);
+        v.replace_collection(&ctx, OpenPaths::new(fixed.clone(), vec![], Depth::Shallow));
+        settle(&ctx, &mut v);
+        v.apply_tab_command(&ctx, Command::New);
+        v.stdin = Some(crate::path_stream::PathStream::start(&ctx, b'\n', || {
+            &b"private-pipe.png\n"[..]
+        }));
+        settle(&ctx, &mut v);
+        v.apply_tab_command(&ctx, Command::New);
+        v.apply_tab_command(&ctx, Command::Select(0));
+        v.save_recovery();
+        let saved = String::from_utf8(store.previous_tabs().unwrap().unwrap()).unwrap();
+        assert!(!saved.contains("private-pipe"));
+        assert!(saved.contains("Album"));
+        let added = folder.join("a.png");
+        add(&added);
+        add(&folder.join("extra.jpg"));
+        let mut reopened = config.viewer(&ctx, egui::ViewportId::ROOT);
+        reopened.restore_previous_tabs(&ctx);
+        settle(&ctx, &mut reopened);
+        assert_eq!(reopened.tabs.inactive.len(), 1);
+        assert_eq!(reopened.tab_row(0).name, "Album");
+        assert_eq!(reopened.tab_row(0).color, egui::Color32::RED);
+        let session = reopened.session.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!(session.len(), 5);
+        assert_eq!(session.matches().len(), 4);
+        assert_eq!(session.image(0), added);
+        assert_eq!(session.current(), selected);
+        assert_eq!(session.sort(), Sort::Name);
+        reopened.apply_tab_command(&ctx, Command::Close);
+        reopened.save_recovery();
+        let mut again = config.viewer(&ctx, egui::ViewportId::ROOT);
+        again.restore_previous_tabs(&ctx);
+        assert_eq!(again.tabs.inactive.len(), 1);
+        let mut other = config.viewer(&ctx, egui::ViewportId::ROOT);
+        other.restore_previous_tabs(&ctx);
+        settle(&ctx, &mut other);
+        let empty = temp.path().join("empty");
+        fs::create_dir(&empty).unwrap();
+        other.apply_tab_command(&ctx, Command::New);
+        other.replace_collection(&ctx, OpenPaths::new(empty, vec![], Depth::Shallow));
+        settle(&ctx, &mut other);
+        other.save_recovery();
+        again.apply_tab_command(&ctx, Command::New);
+        again.restore_previous_tabs(&ctx);
+        assert!(again.empty_prompt());
+    }
+
+    #[test]
+    fn restored_folder_in_image_view_keeps_its_view_and_a_missing_selection_falls_back() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path().join("preferences.toml"));
+        let config = config(store);
+        let ctx = egui::Context::default();
+        let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+        let first = temp.path().join("a.png");
+        let second = temp.path().join("b.png");
+        for path in [&first, &second] {
+            fs::copy("tests/images/red.png", path).unwrap();
+        }
+        v.replace_collection(&ctx, OpenPaths::new(first.clone(), vec![], Depth::Shallow));
+        settle(&ctx, &mut v);
+        v.apply_tab_command(&ctx, Command::New);
+        v.replace_collection(
+            &ctx,
+            OpenPaths::new(temp.path().into(), vec![], Depth::Shallow).sorted(Some(Sort::Name)),
+        );
+        settle(&ctx, &mut v);
+        let album = v.session.as_mut().unwrap().as_mut().unwrap();
+        let index = (0..album.len())
+            .find(|&index| album.image(index) == second)
+            .unwrap();
+        album.select(index);
+        assert_eq!(album.current(), second);
+        v.gallery.visible = false;
+        v.save_recovery();
+        fs::remove_file(&second).unwrap();
+        let mut reopened = config.viewer(&ctx, egui::ViewportId::ROOT);
+        reopened.restore_previous_tabs(&ctx);
+        settle(&ctx, &mut reopened);
+        assert_eq!(reopened.tabs.active, 1);
+        assert!(!reopened.gallery.visible);
+        assert_eq!(
+            reopened
+                .session
+                .as_ref()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .current(),
+            first
+        );
+    }
+
+    #[test]
+    fn closing_during_discovery_preserves_reusable_inputs_without_waiting_for_images() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = config(Store::new(temp.path().join("preferences.toml")));
+        let ctx = egui::Context::default();
+        let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+        let folder = temp.path().join("offline");
+        fs::create_dir(&folder).unwrap();
+        v.replace_collection(
+            &ctx,
+            OpenPaths::new("tests/images/red.png".into(), vec![], Depth::Shallow),
+        );
+        settle(&ctx, &mut v);
+        v.apply_tab_command(&ctx, Command::New);
+        let pause = v.opening.pause_after_folder();
+        v.replace_collection(
+            &ctx,
+            OpenPaths::new(folder.clone(), vec![], Depth::Recursive),
+        );
+        v.save_recovery();
+        drop(pause);
+        let nested = folder.join("sub");
+        fs::create_dir(&nested).unwrap();
+        let image = nested.join("arrival.png");
+        fs::copy("tests/images/red.png", &image).unwrap();
+        let mut reopened = config.viewer(&ctx, egui::ViewportId::ROOT);
+        reopened.restore_previous_tabs(&ctx);
+        settle(&ctx, &mut reopened);
+        assert_eq!(reopened.tabs.active, 1);
+        assert!(reopened.gallery.visible);
+        assert_eq!(
+            reopened
+                .session
+                .as_ref()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .current(),
+            image
+        );
     }
 }

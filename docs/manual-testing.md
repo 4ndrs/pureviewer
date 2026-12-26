@@ -189,6 +189,29 @@ Wayland. Check both a floating window and a tiled window where available.
     low memory limit. Older pages may reload. Verify scrolling and opening
     a large image still work after closing an inactive tab.
 
+## Restore previous tabs
+
+Use an isolated preferences directory and disposable images.
+
+1. With recovery off, close a window with several tabs and launch without
+   paths. Confirm an empty window. Enable [recovery](usage.md#restore-previous-tabs).
+2. Open a recursive gallery and an explicit file selection. Customize a tab,
+   sort and filter the gallery, select a later image, and leave an empty
+   tab alongside them. Close the window with the gallery active. Add a
+   matching image, launch without paths and check the new contents, order,
+   search, highlight, active tab, name, color and skipped count.
+3. Close the tabs individually. Open a single file, folder or pipe and
+   check only that input appears. Repeat with a cold Finder open. Create an
+   empty tab, restore, then open another empty tab. Check the original work
+   remains and there is no second restore button.
+4. Close two eligible windows separately. Confirm the last one reopens.
+   On macOS quit several windows together with Command+Q. Expect the most
+   recently focused eligible window, even if a single file had focus last.
+5. Rename a folder and remove a selected file before reopening. Check
+   errors or fallback selection and switch tabs while a share is slow.
+   Disable recovery and save. Check the record is gone and the next
+   launch without paths is empty.
+
 ## Recent images
 
 1. Open a collection with several valid files and a broken file. View two
