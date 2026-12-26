@@ -1,0 +1,464 @@
+<!doctype html>
+<!-- Throwaway #334. Which top-edge controls keep loading visible? Open directly with ?variant=A, B, C or D. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PureViewer · Top edge prototype</title>
+<style>
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+  margin: 0; min-height: 100vh; min-height: 100dvh;
+  display: flex; flex-direction: column; user-select: none;
+  font: 14px/1.35 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --text: #fff; --quiet: #e1eaf2; --line: #ffffff33; --surface: #17253499;
+  --selected: #ffffff30; --accent: #6ac1ff; --inactive: #ffffff66;
+  color: var(--text); color-scheme: dark;
+  background: radial-gradient(ellipse at 82% 55%, #698396 0%, transparent 65%),
+    linear-gradient(130deg, #1d3448, #3b586e 45%, #1b2537) fixed;
+}
+body.light {
+  --text: #162433; --quiet: #33475b; --line: #0002; --surface: #ffffff80;
+  --selected: white; --accent: #0078f5; --inactive: #9cabb8;
+  color-scheme: light;
+  background: radial-gradient(ellipse at 70% 40%, #fff2df, transparent 59%),
+    linear-gradient(132deg, #c0d8e6, #dde8ed 45%, #9db6cc) fixed;
+}
+#wallpaper { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1 }
+button {
+  font: inherit; color: inherit; background: transparent; padding: 0; border: 0;
+  appearance: none; -webkit-appearance: none; cursor: pointer; white-space: nowrap;
+}
+button:disabled, #pin:disabled { opacity: .46; cursor: default }
+button:focus-visible {
+  outline: 3px solid var(--text); outline-offset: 3px;
+}
+header, .brand, .tools, .group, nav, #switcher {
+  display: flex; align-items: center;
+}
+header {
+  margin: 22px clamp(16px, 2.8vw, 55px) 0; gap: 16px;
+  justify-content: space-between; flex-wrap: wrap; position: relative; z-index: 4;
+}
+.brand { gap: 10px }
+h1 { margin: 0; font-size: 18px; font-weight: 630; letter-spacing: -.45px }
+small { font-size: 12px; color: var(--quiet) }
+.tools, .group, nav, #switcher { gap: 4px; font-size: 13px; font-weight: 510 }
+.tools { gap: 10px; flex-wrap: wrap; justify-content: center }
+.group, nav {
+  border-radius: 13px; padding: 4px; background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line), 0 2px 6px #0001;
+}
+.tools button, nav button {
+  padding: 0 13px; height: 31px; border-radius: 9px;
+}
+.tools button:hover, nav button:hover { background: var(--line) }
+.group [aria-pressed=true] {
+  background: var(--selected); box-shadow: 0 1px 3px #0002;
+}
+
+main { flex: 1; position: relative; min-height: 270px; margin: 15px 0 }
+#viewer {
+  position: absolute; container-type: inline-size; overflow: hidden;
+  --panel: #252528f5; --solid: #28282aff; --shade: inset 0 0 0 1px #fff2, 0 1px 5px #0003;
+  --ink: #f7f7f8; --subtle: #ffffff19; --handle: #c6c6ca;
+  color: var(--ink); background: #000; border-radius: 15px;
+}
+.light #viewer {
+  --panel: #fafafbf5; --solid: #f5f5f7; --shade: inset 0 0 0 1px #0002, 0 1px 5px #0003;
+  --ink: #1c1c1e; --subtle: #0001; --handle: #626267;
+}
+#viewer:not(.image)::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+#viewer.image { background: transparent; border-radius: 0 }
+#viewer.image #gallery, #viewer:not(.image) .picture { display: none }
+#viewer button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+#reopen {
+  position: absolute; top: 50%; left: 50%; transform: translate(-50%,-50%);
+  background: var(--surface); padding: 10px 20px; border-radius: 22px;
+}
+#resize {
+  position: absolute; right: 0; bottom: 0; width: 22px; height: 22px;
+  cursor: nwse-resize; touch-action: none;
+}
+#edge {
+  position: absolute; inset: 0 0 auto; height: 23px;
+  --shown: 0; --lift: -10px; --events: none;
+}
+#edge:is(.pinned, :hover, .moving, :has(:focus-visible)) {
+  height: 53px; --shown: 1; --lift: 0px; --events: auto;
+}
+.reveal {
+  opacity: var(--shown); transform: translateY(var(--lift)); pointer-events: var(--events);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .reveal { transition: transform .18s cubic-bezier(.16,.8,.25,1), opacity .14s ease }
+}
+#status, .rail, .lights { position: absolute; display: flex; align-items: center }
+#status {
+  top: 8px; left: 8px; border-radius: 6px; background: var(--panel); box-shadow: var(--shade);
+  line-height: 18px; font-size: 14px; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+#label { padding: 5px 8px }
+#label:empty { display: none }
+#viewer .move { cursor: grab; touch-action: none }
+#viewer .move:active { cursor: grabbing }
+.rail { top: 0; right: 0; height: 44px; padding-right: 8px }
+.rail .move { flex: 1; height: 100%; display: grid; place-items: center }
+.line::after {
+  content: ''; height: 4px; background: var(--handle); width: min(52%, 54px); border-radius: 5px;
+}
+.line:hover::after { background: var(--ink) }
+.close {
+  width: 28px; height: 28px; display: grid; place-items: center; background: var(--subtle);
+  border-radius: 50%; flex-shrink: 0;
+}
+.close svg { width: 15px; height: 15px }
+.close:hover { background: #dc423c; color: white }
+#edge:not(.D) .lights, #edge:not(.C) #status .move, .D .close, .C .rail .move { display: none }
+
+/* A. The bar arrives behind the fixed status. Its drag region starts after the label. */
+.A .rail { width: 100%; background: var(--solid); box-shadow: 0 1px 4px #0003 }
+.A .rail .move { margin-left: var(--space) }
+.A .line::after { position: absolute; left: calc(50% - 27px) }
+.A:is(.pinned, :hover, .moving, :has(:focus-visible)) #status { background: none; box-shadow: none }
+
+/* B. The right capsule has an independent drag affordance. */
+.B .rail {
+  top: 6px; right: 8px; height: 32px; border-radius: 18px; padding: 3px;
+  width: min(148px, 100% - var(--space) - 13px); background: var(--panel); box-shadow: var(--shade);
+}
+.B .close { width: 26px; height: 26px }
+
+/* C. A dedicated grip on the status leaves its text available for future actions. */
+.C #status { border-radius: 17px; min-height: 30px }
+.C #label { padding-left: 1px; padding-right: 12px }
+.C #status .move { height: 30px; width: 30px; display: grid; place-items: center; border-radius: 15px }
+.C #status .move::before {
+  content: ''; width: 10px; height: 15px; background: radial-gradient(circle, var(--handle) 1.15px, transparent 1.3px) 0 0 / 5px 5px;
+}
+.C #status .move:hover { background: var(--subtle) }
+.C.off #status .move { width: 42px }
+.C .close { background: var(--panel); box-shadow: var(--shade) }
+.C .close:hover { background: #dc423c }
+
+/* D. App-drawn traffic lights on the artwork. The free strip is draggable. */
+.D .rail { width: 100%; height: 40px; padding: 0 }
+.D .line::after { display: none }
+.D #status { left: 78px }
+.lights { left: 10px; top: 12px }
+.lights button {
+  position: relative; width: 21px; height: 20px; display: grid; place-items: center;
+  font-size: 11px; color: transparent; font-weight: 720; line-height: 1;
+}
+.lights button::before {
+  content: ''; width: 13px; height: 13px; border-radius: 50%; background: var(--color);
+  box-shadow: inset 0 0 0 .6px #0002, 0 0 0 .6px #0002, 0 1px 3px #0002;
+}
+.lights button span { position: absolute }
+.lights:is(:hover, :focus-within) button { color: #0009 }
+@container (max-width: 470px) {
+  .A .line::after { position: static }
+}
+@container (max-width: 350px) {
+  #status { font-size: 13px }
+  .B .line::after { width: min(56%, 34px) }
+}
+@container (max-width: 275px) {
+  #status { font-size: 11px }
+  #label { padding: 5px }
+  .D #status { left: 71px }
+  .lights { left: 5px }
+}
+.picture {
+  position: absolute; inset: 0; margin: auto; aspect-ratio: 16/9;
+  width: min(100%, var(--fit)); height: var(--fit-height);
+  background: url(../assets/autumn-still.webp) 50% 35.66% /117.526% 128.751%;
+}
+.grid { display: grid; position: absolute; inset: 0; gap: 4px; align-content: start }
+.grid i {
+  aspect-ratio: 1; background: url(../assets/gallery-still.webp) no-repeat;
+  background-size: 812.903% 606.452%;
+}
+.grid i:nth-child(3) { box-shadow: inset 0 0 0 2px lightgray, inset 0 0 0 3px black }
+.light .grid i:nth-child(3) { box-shadow: inset 0 0 0 2px black, inset 0 0 0 3px white }
+.tabs {
+  position: absolute; top: 50%; left: 10px; transform: translateY(-50%);
+  display: grid; justify-items: center; align-items: center; grid-auto-rows: 44px;
+  background: #1b1b1bed; width: 28px; padding: 6px 0; border-radius: 16px;
+  border: 1px solid #494949; color: white;
+}
+.light .tabs { background: #fafafaed; color: black; border-color: #bababa }
+.tabs i { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid #9bd8ff }
+.tabs i:first-child { background: #ffb18a; border-color: #ffb18a }
+.light .tabs i { border-color: #54758a }
+.light .tabs i:first-child { background: #8a604b; border-color: #8a604b }
+.tabs span { font-size: 21px; line-height: 1 }
+footer { text-align: center; padding: 0 14px 90px; color: var(--quiet); font-size: 13px }
+nav {
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+  border-radius: 24px; padding: 7px; background: #14171df5; color: #fff;
+  box-shadow: inset 0 0 0 1px #ffffff38, 0 6px 24px #0003; z-index: 3;
+  --line: #ffffff21; --text: #fff;
+}
+nav .group { padding: 0; background: none; box-shadow: none }
+nav button { height: 36px; border-radius: 17px }
+nav .group [aria-pressed=true] { background: #f5f6f9; color: #17191f }
+#switcher { text-align: center; margin-right: 5px }
+#switcher button { font-size: 19px; line-height: 1; padding: 0; width: 36px }
+#name { min-width: 135px; font-weight: 580 }
+#pin { display: flex; align-items: center; gap: 7px; color: #eee; background: #ffffff19 }
+#pin[aria-pressed=true] { color: #172534; background: #d7edff }
+#pin svg { width: 15px; height: 15px }
+#pin[aria-pressed=true] svg { fill: currentColor }
+#home { width: 37px; display: grid; place-items: center; padding: 0 }
+#hint { min-height: 18px }
+@media (max-width: 930px) {
+  header { margin: 12px; justify-content: center; gap: 10px }
+  .tools { gap: 6px }
+  .tools button { padding: 0 9px }
+}
+@media (max-width: 520px) {
+  #name { min-width: 118px }
+  #pin { padding: 0 10px }
+  nav { position: static; transform: none; align-self: center; margin-bottom: 10px }
+  footer { padding-bottom: 10px }
+  #home { display: none }
+}
+@media (max-width: 360px) {
+  #pin svg { display: none }
+  #pin { font-size: 12px; padding: 0 8px }
+  #switcher { margin-right: 0 }
+  #switcher button { width: 28px }
+}
+</style>
+<body>
+<svg id="wallpaper" viewBox="0 0 1440 900" preserveAspectRatio="none" aria-hidden="true">
+  <defs>
+    <linearGradient id="wash" x1="0" x2="0.8" y1="0.15" y2="0.6">
+      <stop stop-color="#90d5db" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#c1cfff" stop-opacity=".03"/>
+    </linearGradient>
+  </defs>
+  <path d="M0 590 C520 610 660 -70 1440 135 L1440 900 H0Z" fill="url(#wash)"/>
+  <path d="M0 420 C530 900 1060 230 1440 420 L1440 900 H0Z" fill="#18486e" opacity=".12"/>
+  <path d="M0 770 C470 410 1080 970 1440 530 L1440 900 H0Z" fill="#0b293f" opacity=".1"/>
+</svg>
+<header>
+  <div class="brand">
+    <img src="../pureviewer.png" width="44" height="44" alt="PureViewer">
+    <div><h1>Gallery edge</h1><small>PureViewer · Simulated desktop</small></div>
+  </div>
+  <div class="tools">
+    <div class="group" id="view" role="group" aria-label="View">
+      <button aria-pressed="true">Gallery</button><button aria-pressed="false">Image</button>
+    </div>
+    <div class="group" id="statusMode" role="group" aria-label="Gallery status">
+      <button aria-pressed="true">Loading</button><button aria-pressed="false">Count</button><button aria-pressed="false">Off</button>
+    </div>
+    <div class="group" id="theme" role="group" aria-label="Appearance">
+      <button aria-pressed="true">Dark</button><button aria-pressed="false">Light</button>
+    </div>
+    <div class="group"><button id="small" aria-pressed="false">Small</button></div>
+  </div>
+</header>
+<main>
+  <div id="viewer" role="group" aria-label="PureViewer preview">
+    <div id="gallery">
+      <div class="grid"></div>
+      <div class="tabs" aria-hidden="true"><i></i><i></i><span>+</span></div>
+      <div id="edge" class="A pinned">
+        <div class="rail reveal">
+          <div class="move line" title="Drag to move"></div>
+          <button class="close" title="Close gallery" aria-label="Close gallery">
+            <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round">
+              <path d="M3.5 3.5l9 9m0-9l-9 9"/>
+            </svg>
+          </button>
+        </div>
+        <div class="lights reveal">
+          <button style="--color:#ff5f57" id="red" aria-label="Close gallery" title="Close gallery"><span>×</span></button>
+          <button style="--color:#febc2e" id="yellow" aria-label="Minimize" title="Minimize"><span>−</span></button>
+          <button style="--color:#28c840" id="green" aria-label="Zoom" title="Zoom"><span>+</span></button>
+        </div>
+        <div id="status">
+          <div class="move" title="Drag to move"></div>
+          <span id="label">Loading… 4,780 images</span>
+        </div>
+      </div>
+    </div>
+    <div class="picture move"></div>
+    <div id="resize" title="Drag to resize"></div>
+  </div>
+  <button id="reopen" hidden>Reopen gallery</button>
+</main>
+<footer><div id="hint"></div></footer>
+<nav aria-label="Prototype controls">
+  <div id="switcher">
+    <button id="prev" title="Previous variant (←)" aria-label="Previous variant">←</button>
+    <span id="name" aria-live="polite"></span>
+    <button id="next" title="Next variant (→)" aria-label="Next variant">→</button>
+  </div>
+  <button id="pin" aria-pressed="true">
+    <svg viewBox="0 0 18 18" stroke="currentColor" stroke-width="1.6" fill="none" stroke-linejoin="round" stroke-linecap="round">
+      <path d="M10 2l6 6-2 1-3 3-.5 3L3 7.5 6 7l3-3zM6.5 11.5l-4.2 4.2"/>
+    </svg>Pin preview
+  </button>
+  <button id="home" title="Reset size and position" aria-label="Reset size and position">
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M2 6a6 6 0 1 1 1 6M2 2v4h4"/>
+    </svg>
+  </button>
+</nav>
+<script>
+const $ = selector => document.querySelector(selector);
+const viewer = $('#viewer'), stage = $('main'), edge = $('#edge'), grid = $('.grid');
+const keys = ['A','B','C','D'], names = ['Full width', 'Capsule', 'Status grip', 'Traffic lights'];
+const handles = ['Drag the bar', 'Drag the capsule', 'Drag the dotted grip', 'Drag the free top edge'];
+const url = new URL(location.href);
+let variant = Math.max(0, keys.indexOf(new URLSearchParams(url.hash.slice(1)).get('variant') || url.searchParams.get('variant')));
+let statusMode = 0, image = false, small = false, saved;
+function hint() {
+  $('#hint').textContent = viewer.hidden ? 'The gallery is closed.' : image ? 'Transparent image view · Drag the image to move'
+    : handles[variant] + ' · ' + (edge.classList.contains('pinned') ? 'Unpin to try the hover reveal' : 'Move to the top edge to reveal controls') + ' · ← → switch variants';
+}
+function render() {
+  $('#name').textContent = keys[variant] + ' · ' + names[variant];
+  for (const key of keys) edge.classList.toggle(key, key === keys[variant]);
+  edge.classList.toggle('off', statusMode === 2);
+  $('#label').textContent = ['Loading… 4,780 images', '3 of 4,780', ''][statusMode];
+  viewer.classList.toggle('image', image);
+  for (const control of document.querySelectorAll('#statusMode button, #pin')) control.disabled = image;
+  edge.style.setProperty('--space', (statusMode === 2 ? 0 : $('#status').offsetWidth + 14) + 'px');
+  hint();
+}
+function choose(delta) {
+  variant = (variant + delta + 4) % 4;
+  url.searchParams.set('variant', keys[variant]);
+  url.hash = '';
+  try { history.replaceState(null, '', url.href) }
+  catch { location.replace('#variant=' + keys[variant]) }
+  reopen();
+  if (image) $('#view button').click();
+  render();
+}
+$('#prev').onclick = () => choose(-1);
+$('#next').onclick = () => choose(1);
+function group(id, onChange) {
+  const buttons = [...$(id).children];
+  buttons.forEach((button, index) => {
+    button.onclick = () => {
+      for (const b of buttons) b.setAttribute('aria-pressed', b === button);
+      onChange(index);
+      render();
+    };
+  });
+}
+group('#theme', i => document.body.classList.toggle('light', i === 1));
+group('#statusMode', i => statusMode = i);
+group('#view', i => { image = i === 1; reopen() });
+$('#pin').onclick = () => {
+  $('#pin').setAttribute('aria-pressed', edge.classList.toggle('pinned'));
+  hint();
+};
+$('#small').onclick = () => {
+  small = !small;
+  $('#small').setAttribute('aria-pressed', small);
+  arrange();
+};
+$('#home').onclick = () => { reopen(); arrange() };
+
+function dismiss(minimized) {
+  viewer.hidden = true;
+  $('#reopen').hidden = false;
+  $('#reopen').textContent = minimized ? 'Restore gallery' : 'Reopen gallery';
+  $('#reopen').focus({preventScroll:true});
+  hint();
+}
+function reopen() {
+  viewer.hidden = false;
+  $('#reopen').hidden = true;
+  render();
+}
+$('#reopen').onclick = reopen;
+$('.close').onclick = $('#red').onclick = () => dismiss(false);
+$('#yellow').onclick = () => dismiss(true);
+$('#green').onclick = () => {
+  if (saved) {
+    place(...saved);
+    saved = null;
+  } else {
+    saved = [viewer.offsetLeft, viewer.offsetTop, viewer.offsetWidth, viewer.offsetHeight];
+    place(8, 8, stage.clientWidth - 16, stage.clientHeight - 16);
+  }
+};
+
+function move(x,y) {
+  viewer.style.left = Math.max(6, Math.min(x, stage.clientWidth - viewer.offsetWidth - 6)) + 'px';
+  viewer.style.top = Math.max(0, Math.min(y, stage.clientHeight - viewer.offsetHeight)) + 'px';
+}
+function place(x,y,w,h) {
+  viewer.style.width = w + 'px';
+  viewer.style.height = h + 'px';
+  move(x,y);
+  viewer.style.setProperty('--fit', h * 16/9 + 'px');
+  viewer.style.setProperty('--fit-height', Math.min(h, w * 9/16) + 'px');
+  $('.tabs i:nth-child(2)').hidden = h < 290;
+  $('.tabs span').hidden = h < 215;
+  // Keep the 4-point internal gaps. If a gap would meet the bottom, extend the last column beyond the clip.
+  const cols = Math.max(2, Math.round(w / 144));
+  const rows = Math.ceil(h * cols / (w + 4));
+  grid.style.gridTemplateColumns = 'repeat(' + cols + ', 1fr)';
+  grid.style.right = -Math.max(0, Math.ceil((h + 4) * cols / rows) - w - 4) + 'px';
+  if (grid.childElementCount !== rows * cols) {
+    grid.replaceChildren();
+    for (let i=0; i<rows*cols; i++) {
+      const tile = document.createElement('i'), n = i % 35;
+      tile.style.backgroundPosition = (116 + n%7 * 256)/17.68 + '% ' + (80 + Math.floor(n/7)*256)/12.56 + '%';
+      grid.append(tile);
+    }
+  }
+  render();
+}
+function arrange() {
+  saved = null;
+  const width = stage.clientWidth, height = stage.clientHeight;
+  const w = Math.min(width - (width < 700 ? 24 : 88), small ? 304 : 960, Math.round(height * 1.77));
+  const h = Math.min(height - 36, small ? 196 : Math.max(236, Math.round(w * .648)));
+  place(Math.floor((width-w)/2), Math.floor((height-h)/2), w, h);
+}
+viewer.onpointerdown = e => {
+  if (!e.isPrimary || e.button !== 0) return;
+  const resize = e.target === $('#resize');
+  if (!resize && !e.target.closest('.move')) return;
+  const {offsetLeft:x, offsetTop:y, offsetWidth:w, offsetHeight:h} = viewer;
+  viewer.setPointerCapture(e.pointerId);
+  if (!resize) edge.classList.add('moving');
+  viewer.onpointermove = event => {
+    const dx = event.clientX-e.clientX, dy = event.clientY-e.clientY;
+    if (resize) place(x,y, Math.min(stage.clientWidth-x-6, Math.max(260,w+dx)), Math.min(stage.clientHeight-y, Math.max(170,h+dy)));
+    else move(x+dx,y+dy);
+  };
+  viewer.onlostpointercapture = () => {
+    edge.classList.remove('moving');
+    viewer.onpointermove = null;
+  };
+};
+document.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input,textarea,select,[contenteditable]')) return;
+  if (e.shiftKey && e.key.startsWith('Arrow')) {
+    e.preventDefault();
+    move(viewer.offsetLeft + (e.key==='ArrowRight')*12 - (e.key==='ArrowLeft')*12,
+      viewer.offsetTop + (e.key==='ArrowDown')*12 - (e.key==='ArrowUp')*12);
+  } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    choose(e.key === 'ArrowLeft' ? -1 : 1);
+  }
+});
+arrange();
+addEventListener('resize', arrange);
+</script>
+</body>
+</html>

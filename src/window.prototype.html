@@ -1,0 +1,402 @@
+<!doctype html>
+<!-- Throwaway #334. Should the inset outline appear nowhere (A), in both views (B),
+     or only in the gallery (C)? Open this file directly, optionally with ?variant=A, B or C. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PureViewer · Window frame prototype</title>
+<style>
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+body {
+  margin: 0; min-height: 100vh; min-height: 100dvh;
+  display: flex; flex-direction: column; user-select: none;
+  font: 14px/1.35 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+  --text: #fff; --quiet: #e1eaf2; --line: #ffffff33; --surface: #17253499;
+  --selected: #ffffff30; --accent: #6ac1ff; --inactive: #ffffff66;
+  color: var(--text); color-scheme: dark;
+  background: radial-gradient(ellipse at 82% 55%, #698396 0%, transparent 65%),
+    linear-gradient(130deg, #1d3448, #3b586e 45%, #1b2537) fixed;
+}
+body.light {
+  --text: #162433; --quiet: #33475b; --line: #0002; --surface: #ffffff80;
+  --selected: white; --accent: #0078f5; --inactive: #9cabb8;
+  color-scheme: light;
+  background: radial-gradient(ellipse at 70% 40%, #fff2df, transparent 59%),
+    linear-gradient(132deg, #c0d8e6, #dde8ed 45%, #9db6cc) fixed;
+}
+#wallpaper { position: fixed; inset: 0; width: 100%; height: 100%; z-index: -1 }
+button, select, summary {
+  font: inherit; color: inherit; background: transparent; padding: 0; border: 0;
+  appearance: none; -webkit-appearance: none; cursor: pointer; white-space: nowrap;
+}
+button:focus-visible, summary:focus-visible, select:focus-visible {
+  outline: 3px solid var(--text); outline-offset: 3px;
+}
+header, .brand, .tools, .group, nav, #switcher, .caption, label {
+  display: flex; align-items: center;
+}
+header {
+  margin: 22px clamp(16px, 2.8vw, 55px) 0; gap: 16px;
+  justify-content: space-between; flex-wrap: wrap; position: relative; z-index: 4;
+}
+.brand { gap: 10px }
+h1 { margin: 0; font-size: 18px; font-weight: 630; letter-spacing: -.45px }
+small { font-size: 12px; color: var(--quiet) }
+.tools, .group, nav, #switcher, .caption { gap: 4px; font-size: 13px; font-weight: 510 }
+.tools { gap: 10px; flex-wrap: wrap; justify-content: center }
+.group, details, .popover, nav {
+  border-radius: 13px; padding: 4px; background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--line), 0 2px 6px #0001;
+}
+.tools button, select, summary, nav button {
+  padding: 0 13px; height: 31px; border-radius: 9px;
+}
+.tools button:hover, summary:hover, nav button:hover, select:hover { background: var(--line) }
+.group [aria-pressed=true], details[open] summary {
+  background: var(--selected); box-shadow: 0 1px 3px #0002;
+}
+.pick { position: relative }
+.pick::after {
+  content: ''; pointer-events: none; position: absolute; right: 16px; top: 15px;
+  width: 6px; height: 6px; border: solid currentColor; border-width: 0 1.5px 1.5px 0;
+  transform: rotate(45deg);
+}
+.pick select { padding-right: 28px }
+details { position: relative }
+summary { display: flex; align-items: center; gap: 7px; list-style: none }
+summary::-webkit-details-marker { display: none }
+.popover {
+  position: absolute; top: 47px; right: 0; width: min(278px, 100vw - 24px); padding: 11px 16px;
+  overflow: auto; max-height: calc(100dvh - 92px);
+  background: #192635; box-shadow: 0 8px 26px #0003, inset 0 0 0 1px var(--line);
+  font-weight: 450;
+}
+.light .popover { background: #fafbfd }
+label { min-height: 36px; gap: 9px; cursor: pointer }
+label input { margin: 0; width: 16px; height: 16px; accent-color: #1082ef }
+label select { margin-left: auto; min-width: 80px; background: var(--line) }
+.popover small { display: block; margin: 5px 0 9px; line-height: 1.5 }
+#reset { width: 100%; background: var(--line) }
+
+/* Only the pixels inside .viewer represent PureViewer. The rest is the test desktop. */
+main { flex: 1; position: relative; min-height: 320px; margin: 15px 0 }
+article { position: absolute; --radius: 0px }
+article.active { z-index: 1 }
+.viewer {
+  display: block; position: absolute; inset: 0; width: 100%; height: 100%; overflow: hidden;
+  border-radius: var(--radius); background: #000; color: white; touch-action: manipulation;
+}
+.clear .image { background: transparent }
+.mac .floating article { --radius: 13px }
+.mac .floating .viewer { box-shadow: 0 0 0 1px #0005, 0 10px 24px -8px #0004 }
+.mac .floating .active .viewer { box-shadow: 0 0 0 1px #0006, 0 18px 42px -7px #0007 }
+.compositor main:not(.fullscreen) .viewer { box-shadow: 0 0 0 3px #728498 }
+.compositor main:not(.fullscreen) .active .viewer { box-shadow: 0 0 0 3px #f6b377 }
+.compositor .floating article { --radius: 13px }
+.compositor .floating article .viewer { filter: drop-shadow(0 7px 12px #0004) }
+.floating:not(.compare) .viewer { cursor: grab; touch-action: none }
+.floating:not(.compare) .viewer:active { cursor: grabbing }
+.floating:not(.compare) .grip {
+  position: absolute; bottom: 0; right: 0; width: 22px; height: 22px; z-index: 2;
+  cursor: nwse-resize;
+}
+.floating article.styled { --radius: 13px }
+.styled { --ink: var(--inactive) }
+.styled.active { --ink: var(--accent) }
+main:not(.fullscreen) .styled .viewer::after {
+  content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+  box-shadow: inset 0 0 0 var(--stroke, 1px) var(--ink);
+}
+.picture {
+  position: absolute; inset: 0; margin: auto; aspect-ratio: 16/9;
+  width: min(100%, var(--fit)); height: var(--fit-height);
+  background: url(../assets/autumn-still.webp) 50% 35.66% /117.526% 128.751%;
+}
+.grid { display: grid; position: absolute; inset: 0; gap: 4px; padding: 2px; align-content: start }
+.grid i {
+  aspect-ratio: 1; background: url(../assets/gallery-still.webp) no-repeat;
+  background-size: 812.903% 606.452%;
+}
+.grid i:nth-child(2) { box-shadow: inset 0 0 0 2px lightgray, inset 0 0 0 3px black }
+.light .grid i:nth-child(2) { box-shadow: inset 0 0 0 2px black, inset 0 0 0 3px white }
+.tabs {
+  position: absolute; top: 50%; left: 10px; transform: translateY(-50%);
+  display: grid; justify-items: center; align-items: center; grid-auto-rows: 44px;
+  background: #1b1b1bed; width: 28px; padding: 6px 0; border-radius: 16px;
+  border: 1px solid #494949; color: white;
+}
+.light .tabs { background: #fafafaed; color: black; border-color: #bababa }
+.tabs i { width: 10px; height: 10px; border-radius: 50%; border: 1.5px solid #9bd8ff }
+.tabs i:first-child { background: #ffb18a; border-color: #ffb18a }
+.light .tabs i { border-color: #54758a }
+.light .tabs i:first-child { background: #8a604b; border-color: #8a604b }
+.tabs span { font-size: 21px; line-height: 1 }
+.caption {
+  position: absolute; top: calc(100% + 17px); width: 100%; justify-content: center;
+  font-weight: 600; gap: 10px; pointer-events: none;
+}
+.caption small { display: inline-flex; gap: 6px; align-items: center; font-weight: 440 }
+.caption small::before { content: ''; width: 6px; height: 6px; border: 1px solid; border-radius: 50% }
+.active .caption small::before { background: currentColor }
+footer { text-align: center; padding: 0 14px 90px; color: var(--quiet); font-size: 13px }
+nav {
+  position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+  border-radius: 24px; padding: 7px; background: #14171df5; color: #fff;
+  box-shadow: inset 0 0 0 1px #ffffff38, 0 6px 24px #0003; z-index: 3;
+  --line: #ffffff21; --text: #fff;
+}
+nav .group { padding: 0; background: none; box-shadow: none }
+nav button { height: 36px; border-radius: 17px }
+nav .group [aria-pressed=true] { background: #f5f6f9; color: #17191f }
+#switcher { text-align: center; margin-right: 5px }
+#switcher button { font-size: 19px; line-height: 1; padding: 0; width: 36px }
+#name { min-width: 108px; font-weight: 580 }
+@media(max-width: 850px) {
+  header { justify-content: center; margin: 12px; gap: 10px }
+  .tools { gap: 5px }
+  .tools button, summary { padding: 0 9px }
+  .popover {
+    --top: min(115px, 28dvh);
+    position: fixed; top: var(--top); right: 12px; max-height: calc(100dvh - var(--top) - 12px);
+  }
+}
+@media(max-width: 680px) {
+  main { min-height: 440px }
+  main.compare { min-height: 710px }
+  .caption { top: calc(100% + 10px) }
+  nav { position: static; transform: none; align-self: center; flex-direction: column; margin-bottom: 9px; border-radius: 21px }
+  nav button { padding: 0 10px }
+  footer { padding-bottom: 12px }
+  .popover { --top: min(155px, 28dvh) }
+  .floating:not(.compare) .viewer { touch-action: pan-y; cursor: pointer }
+}
+</style>
+<body class="mac">
+<svg id="wallpaper" viewBox="0 0 1440 900" preserveAspectRatio="none" aria-hidden="true">
+  <defs>
+    <linearGradient id="wash" x1="0" x2="0.8" y1="0.15" y2="0.6">
+      <stop stop-color="#90d5db" stop-opacity=".3"/>
+      <stop offset="1" stop-color="#c1cfff" stop-opacity=".03"/>
+    </linearGradient>
+  </defs>
+  <path d="M0 590 C520 610 660 -70 1440 135 L1440 900 H0Z" fill="url(#wash)"/>
+  <path d="M0 420 C530 900 1060 230 1440 420 L1440 900 H0Z" fill="#18486e" opacity=".12"/>
+  <path d="M0 770 C470 410 1080 970 1440 530 L1440 900 H0Z" fill="#0b293f" opacity=".1"/>
+</svg>
+<header>
+  <div class="brand">
+    <img src="../pureviewer.png" width="44" height="44" alt="PureViewer">
+    <div><h1>Window frames</h1><small>PureViewer · Simulated desktop</small></div>
+  </div>
+  <div class="tools">
+    <div class="group" id="platform" role="group" aria-label="Platform">
+      <button aria-pressed="true">macOS</button><button aria-pressed="false">Wayland</button>
+    </div>
+    <div class="group" id="theme" role="group" aria-label="Appearance">
+      <button aria-pressed="false">Light</button><button aria-pressed="true">Dark</button>
+    </div>
+    <div class="group pick">
+      <select id="layout" aria-label="Window layout">
+        <option>Floating</option><option>Small</option><option>Tiled</option><option>Fullscreen</option>
+      </select>
+    </div>
+    <details>
+      <summary>
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3" aria-hidden="true">
+          <path d="M1 4h3m4 0h7M1 12h7m4 0h3"/><circle cx="6" cy="4" r="2"/><circle cx="10" cy="12" r="2"/>
+        </svg>Options
+      </summary>
+      <div class="popover">
+        <label><input id="clear" type="checkbox">Transparent image background</label>
+        <label><input id="outer" type="checkbox">Wayland border and shadow</label>
+        <label>Inset line
+          <select id="thickness">
+            <option value="1">1 px</option><option value="2">2 px</option>
+          </select>
+        </label>
+        <label>Display scale
+          <select id="scale">
+            <option value="1">1×</option><option value="2">2×</option>
+          </select>
+        </label>
+        <small><output id="points">1 pt</output> simulated inset. Fullscreen hides all frames.</small>
+        <button id="reset">Reset window positions and sizes</button>
+      </div>
+    </details>
+  </div>
+</header>
+<main aria-label="Preview windows"></main>
+<footer id="hint"></footer>
+<nav aria-label="Prototype controls">
+  <div id="switcher">
+    <button id="prev" aria-label="Previous variant" title="Previous variant (←)">←</button>
+    <span id="name" aria-live="polite"></span>
+    <button id="next" aria-label="Next variant" title="Next variant (→)">→</button>
+  </div>
+  <div class="group" id="mode" role="group" aria-label="Comparison">
+    <button aria-pressed="true">Pair</button>
+    <button aria-pressed="false">Compare gallery</button>
+    <button aria-pressed="false">Compare image</button>
+  </div>
+</nav>
+<script>
+const $ = selector => document.querySelector(selector);
+const stage = $('main'), layout = $('#layout'), options = $('details');
+const keys = ['A','B','C'], names = ['Minimal','Styled','Gallery only'];
+const url = new URL(location.href);
+let variant = keys.indexOf(new URLSearchParams(url.hash.slice(1)).get('variant') || url.searchParams.get('variant'));
+if (variant < 0) variant = 1;
+let mode = 0, focusIndex = 0;
+const narrow = matchMedia('(max-width: 680px)');
+const label = i => keys[i] + ' · ' + names[i];
+function group(id, index) {
+  [...$(id).children].forEach((button, i) => button.setAttribute('aria-pressed', i === index));
+}
+function choose(delta) {
+  variant = (variant + delta + 3) % 3;
+  url.searchParams.set('variant', keys[variant]);
+  url.hash = '';
+  try { history.replaceState(null, '', url.href) }
+  catch { location.replace('#variant=' + keys[variant]) }
+  if (mode) show(0);
+  else paint();
+}
+$('#prev').onclick = () => choose(-1);
+$('#next').onclick = () => choose(1);
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && options.open) {
+    options.open = false;
+    $('summary').focus();
+    return;
+  }
+  if (e.metaKey || e.ctrlKey || e.altKey || e.target.closest('input,textarea,select,[contenteditable]')) return;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    choose(e.key === 'ArrowLeft' ? -1 : 1);
+  }
+});
+document.addEventListener('pointerdown', e => { if (!options.contains(e.target)) options.open = false });
+function platform(index) {
+  group('#platform', index);
+  document.body.classList.toggle('mac', !index);
+  document.body.classList.toggle('compositor', index === 1 && $('#outer').checked);
+}
+$('#platform').onclick = e => { if (e.target.matches('button')) platform(e.target.textContent === 'macOS' ? 0 : 1) };
+$('#theme').onclick = e => {
+  if (!e.target.matches('button')) return;
+  const light = e.target.textContent === 'Light';
+  group('#theme', light ? 0 : 1);
+  document.body.classList.toggle('light', light);
+};
+$('#clear').onchange = e => document.body.classList.toggle('clear', e.target.checked);
+$('#outer').onchange = () => platform(1);
+$('#scale').onchange = $('#thickness').onchange = () => {
+  const points = $('#thickness').value / $('#scale').value;
+  stage.style.setProperty('--stroke', points + 'px');
+  $('#points').value = points + ' pt';
+};
+$('#reset').onclick = () => { arrange(); options.open = false };
+layout.onchange = arrange;
+$('#mode').onclick = e => {
+  if (e.target.matches('button')) show([...$('#mode').children].indexOf(e.target));
+};
+
+function show(index) {
+  mode = index;
+  group('#mode', mode);
+  focusIndex = mode ? -1 : 0;
+  stage.replaceChildren();
+  const views = mode ? Array(3).fill(mode === 1 ? 'gallery' : 'image') : ['gallery','image'];
+  views.forEach((view, i) => {
+    const sample = document.createElement('article');
+    const gallery = '<span class="grid"></span><span class="tabs"><i></i><i></i><span>+</span></span>';
+    sample.innerHTML = '<button class="viewer ' + view + '">' +
+      (view === 'gallery' ? gallery : '<span class="picture"></span>') +
+      '<span class="grip"></span></button><div class="caption"></div>';
+    stage.append(sample);
+    const frame = sample.firstElementChild;
+    const activate = () => {
+      focusIndex = mode && i === focusIndex ? -1 : i;
+      paint();
+    };
+    frame.onclick = e => { if (e.detail === 0) activate() };
+    frame.onpointerdown = e => {
+      if (e.button !== 0 || !e.isPrimary) return;
+      activate();
+      if (mode || !stage.classList.contains('floating') || narrow.matches) return;
+      const resize = e.target.matches('.grip');
+      const {offsetLeft:x, offsetTop:y, offsetWidth:w, offsetHeight:h} = sample;
+      frame.setPointerCapture(e.pointerId);
+      frame.onpointermove = move => {
+        const dx = move.clientX - e.clientX, dy = move.clientY - e.clientY;
+        const right = stage.clientWidth - 10, bottom = stage.clientHeight - 42;
+        if (resize) place(sample, x, y, Math.min(right-x, Math.max(164,w+dx)), Math.min(bottom-y, Math.max(110,h+dy)));
+        else place(sample, Math.max(10, Math.min(right-w,x+dx)), Math.max(0, Math.min(bottom-h,y+dy)), w, h);
+      };
+      frame.onlostpointercapture = () => frame.onpointermove = null;
+    };
+  });
+  arrange();
+  paint();
+}
+
+function paint() {
+  $('#name').textContent = label(variant);
+  [...stage.children].forEach((sample, i) => {
+    const v = mode ? i : variant, frame = sample.firstElementChild;
+    const gallery = frame.classList.contains('gallery');
+    const active = focusIndex === -1 || focusIndex === i;
+    const view = gallery ? 'Gallery' : 'Image', state = active ? 'Focused' : 'Inactive';
+    sample.classList.toggle('active', active);
+    sample.classList.toggle('styled', v === 1 || (v === 2 && gallery));
+    sample.lastElementChild.innerHTML = (mode ? label(i) : view) + '<small>' + state + '</small>';
+    frame.setAttribute('aria-label', label(v) + ', ' + view + ', ' + state);
+    frame.setAttribute('aria-pressed', active);
+  });
+}
+
+// Draw the same square crops at every focus level. The window stroke takes no layout space.
+function place(sample, x, y, w, h) {
+  Object.assign(sample.style, {left:x+'px', top:y+'px', width:w+'px', height:h+'px'});
+  sample.style.setProperty('--fit', h * 16/9 + 'px');
+  sample.style.setProperty('--fit-height', Math.min(h, w * 9/16) + 'px');
+  const grid = sample.querySelector('.grid');
+  if (!grid) return;
+  const cols = Math.max(1, Math.round(w / 128));
+  const count = cols * Math.ceil(h * cols / w);
+  grid.style.gridTemplateColumns = 'repeat(' + cols + ', 1fr)';
+  sample.querySelector('.tabs i:nth-child(2)').hidden = h < 290;
+  if (grid.childElementCount === count) return;
+  grid.replaceChildren();
+  for (let i=0; i<count; i++) {
+    const tile = document.createElement('i'), n = i % 35;
+    tile.style.backgroundPosition = (116 + n%7 * 256)/17.68 + '% ' + (80 + Math.floor(n/7)*256)/12.56 + '%';
+    grid.append(tile);
+  }
+}
+
+function arrange() {
+  const count = stage.childElementCount, stack = narrow.matches;
+  const floating = layout.selectedIndex < 2, small = layout.value === 'Small', tiled = layout.value === 'Tiled';
+  stage.className = (floating ? 'floating' : layout.value.toLowerCase()) + (mode ? ' compare' : '');
+  const width = stage.clientWidth, height = stage.clientHeight;
+  const gap = tiled ? 6 : stack ? 15 : 36;
+  const limitW = Math.floor((width - (stack ? 36 : 80 + (count-1)*gap)) / (stack ? 1 : count));
+  const limitH = Math.floor((height - 24 - (stack ? (count-1)*gap : 0)) / (stack ? count : 1)) - 44;
+  const w = Math.min(limitW, small ? 252 : floating ? 740 : Infinity);
+  const h = Math.min(limitH, small ? 168 : floating ? Math.round(w * .72) : Infinity);
+  const startX = Math.floor((width - w - (stack ? 0 : (count-1)*(w+gap))) / 2);
+  const startY = Math.floor((height - h - 44 - (stack ? (count-1)*(h+44+gap) : 0)) / 2);
+  [...stage.children].forEach((sample,i) =>
+    place(sample, startX + (stack ? 0 : i*(w+gap)), startY + (stack ? i*(h+44+gap) : 0), w, h));
+  $('#hint').textContent = mode
+    ? 'Click a window to isolate focus. Click it again to focus all. Arrows return to the pair.'
+    : 'Click a window to focus' + (floating && !stack ? ' · Drag to move · Resize from the bottom right' : '') +
+      ' · Use ← → to switch frames';
+}
+show(0);
+addEventListener('resize', arrange);
+</script>
+</body>
+</html>
