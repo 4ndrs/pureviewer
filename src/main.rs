@@ -1441,6 +1441,7 @@ impl Viewer {
         }
         // Keep the position above the image, including while its texture loads.
         let image_layer = painter.add(egui::Shape::Noop);
+        self.gallery.show_progress(ctx, session, receiving);
         self.gallery.status(
             ctx,
             session,

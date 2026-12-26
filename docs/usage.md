@@ -477,15 +477,17 @@ image view, Escape also opens the gallery, even for a single file or an
 image that is still loading or failed to open. If a path appears more
 than once, the grid highlights the occurrence you were viewing.
 
-While the gallery discovers paths, the top-left overlay shows
+During discovery, the top-left overlay in both gallery and image view shows
 **Loading… 42 images**. The count includes repeated paths and updates
 independently of thumbnail loading. When you open a single folder and
 the count stays at zero for half a second, **Waiting for folder…**
 appears until discovery finds an image or finishes. If progressive sorting is still
 catching up after discovery, the overlay shows **Sorting… 56 / 80**,
 with the number of images in the sorted grid followed by the total
-discovered. You can click or scroll through the overlay. It disappears
-when the grid catches up, and replacing the selection clears it.
+discovered. Opening a thumbnail keeps the count visible over the image,
+even with **Show File Info** off. You can click or scroll through the
+overlay. When the grid catches up, the count gives way to the position
+if File Info is on. Replacing the collection clears the count.
 
 Once the grid has caught up, new files can appear without flashing the
 sorting count. The count appears only if sorting those arrivals takes

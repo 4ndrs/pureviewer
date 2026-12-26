@@ -522,8 +522,10 @@ Wayland, including a narrow window and light and dark appearance.
    expect about 1285 × 782 and five columns by three full rows at 256 points.
    On macOS check for even margins within the usable screen, including
    with the Dock on the left or right. All four edges should be visible.
-2. Move or resize during discovery, open a thumbnail and press `g`. Check
-   the window keeps your position and size. Open a file directly and verify
+2. Move or resize during discovery and open a thumbnail. Check that the
+   top-left loading count keeps advancing over the image even with File Info
+   off. With File Info on, expect the position once sorting catches up.
+   Press `g` and check the window keeps your position and size. Open a file directly and verify
    image sizing.
 3. On macOS open another folder from Finder and verify the new gallery
    centers on its own screen while the first window stays unchanged.

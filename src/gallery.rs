@@ -1237,7 +1237,7 @@ impl Gallery {
         self.show_progress(ctx, session, receiving);
     }
 
-    fn show_progress(&mut self, ctx: &egui::Context, session: &Session, receiving: bool) {
+    pub fn show_progress(&mut self, ctx: &egui::Context, session: &Session, receiving: bool) {
         let now = ctx.input(|i| i.time);
         if receiving {
             let cue = session
