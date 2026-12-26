@@ -170,7 +170,12 @@ impl Panel {
             Some(Action::Activate(index)) => return Some(Command::Select(index)),
             Some(Action::Edit(index)) => {
                 let row = viewer.tab_row(index);
-                self.editor = Some(editor::Editor::new(index, row.name, row.color));
+                self.editor = Some(editor::Editor::new(
+                    index,
+                    row.name,
+                    row.color,
+                    viewer.save_options(index),
+                ));
                 ctx.request_repaint();
             }
             None => {}

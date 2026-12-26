@@ -189,6 +189,7 @@ impl Arrivals {
 pub struct Opening {
     pub inputs: Option<OpenPaths>,
     pub restored: Option<u64>,
+    pub restore_image_view: bool,
     pub selection: Option<(usize, std::path::PathBuf)>,
     pub name: Option<String>,
     inactive: bool,
@@ -387,6 +388,7 @@ impl Opening {
         selection: Option<(usize, std::path::PathBuf)>,
     ) {
         self.inputs = Some(paths.clone());
+        self.restore_image_view = false;
         self.restored = restored;
         self.selection = selection;
         self.resume_at = None;
@@ -423,6 +425,7 @@ impl Opening {
         let (sender, result) = mpsc::sync_channel(16);
         let first = paths.first.clone();
         let selection = self.selection.clone();
+        let open_gallery = (selection.is_none() && !self.restore_image_view) || paths.gallery;
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let watch_workers = self.watch_workers.for_discovery();
@@ -442,12 +445,11 @@ impl Opening {
             let mut watch_repaint = Some(watch_repaint);
             // Resolve a saved occurrence on the worker, before publishing a
             // different image or adding that temporary selection to Recent.
-            let open_gallery = selection.is_none() || paths.gallery;
             let mut batch = |entries| send(Message::Batch(entries));
             let mut opened = paths.discover_watched(
                 &worker_cancelled,
                 store.as_ref(),
-                if selection.is_none() {
+                if selection.is_none() && open_gallery {
                     Some(&mut batch)
                 } else {
                     None

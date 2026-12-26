@@ -57,6 +57,7 @@ pub(super) struct Bar {
     focused: bool,
     opening_press: bool,
     dirty: bool,
+    restoring_image: bool,
     pub(super) editing_at_press: bool,
     pub(super) refocus_after_click: bool,
     pub(super) after_click: Vec<Event>,
@@ -156,6 +157,7 @@ impl Bar {
             focused: false,
             opening_press: false,
             dirty: false,
+            restoring_image: false,
             editing_at_press: false,
             refocus_after_click: false,
             after_click: Vec::new(),
@@ -639,12 +641,23 @@ impl Gallery {
         if session.searching() {
             ctx.request_repaint();
         }
-        if self.visible {
+        // Resolve the initial image once. A later rename may intentionally
+        // leave the open image outside the results.
+        if self.visible || bar.restoring_image {
             let hits = session.matches();
+            if bar.restoring_image {
+                if hits.len() == 0 && session.searching() {
+                    return true;
+                }
+                bar.restoring_image = false;
+                self.visible = hits.len() == 0;
+            }
             if hits.len() > 0 && (self.follow_top || hits.position(session.index()).is_none()) {
                 session.select(hits.session_index(0));
             }
-            self.restore_anchor(session);
+            if self.visible {
+                self.restore_anchor(session);
+            }
         }
         true
     }
@@ -661,12 +674,17 @@ impl Gallery {
         self.search.as_ref().map(|bar| bar.filter.clone())
     }
 
+    pub fn restoring_image(&self) -> bool {
+        self.search.as_ref().is_some_and(|bar| bar.restoring_image)
+    }
+
     pub fn restore_filter(&mut self, filter: Option<Filter>) {
         self.search = filter.map(|filter| Bar {
             filter,
+            restoring_image: !self.visible,
             ..Bar::new()
         });
-        self.preserve_selection();
+        self.follow_top = self.visible;
         self.reveal();
     }
 }

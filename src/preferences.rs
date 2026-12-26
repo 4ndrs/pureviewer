@@ -449,6 +449,10 @@ impl Store {
     }
 
     fn lock_file(&self) -> io::Result<std::fs::File> {
+        self.open_lock(".preferences.lock")
+    }
+
+    fn open_lock(&self, name: &str) -> io::Result<std::fs::File> {
         use std::fs;
         let dir = self
             .0
@@ -458,7 +462,7 @@ impl Store {
         fs::File::options()
             .create(true)
             .append(true)
-            .open(dir.join(".preferences.lock"))
+            .open(dir.join(name))
     }
 
     fn lock(&self) -> io::Result<std::fs::File> {
@@ -512,7 +516,7 @@ fn previous_tabs_are_private_opt_in_atomic_and_cleared_on_disable() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path().join("preferences.toml"));
     let saved = dir.path().join("previous-tabs.json");
-    let named = dir.path().join("saved-tabs.json");
+    let named = dir.path().join("saved-galleries.json");
     fs::write(&named, "named").unwrap();
     let off = store.read().unwrap().settings();
     assert!(!off.restore_previous_tabs);
@@ -555,30 +559,59 @@ fn previous_tabs_are_private_opt_in_atomic_and_cleared_on_disable() {
     assert_eq!(fs::read(named).unwrap(), b"named");
 }
 
+const MAX_GALLERIES_BYTES: usize = 8 << 20;
 const MAX_PREVIOUS_TABS_BYTES: usize = 1024 * 1024;
 impl Store {
     pub fn previous_tabs(&self) -> io::Result<Option<Vec<u8>>> {
-        use std::io::Read;
         if !self.read()?.restore_previous_tabs {
             return Ok(None);
         }
+        self.read_tabs("previous-tabs.json", MAX_PREVIOUS_TABS_BYTES)
+    }
+
+    pub fn saved_galleries(&self) -> io::Result<Vec<u8>> {
+        Ok(self
+            .read_tabs("saved-galleries.json", MAX_GALLERIES_BYTES)?
+            .unwrap_or_else(|| b"[]".to_vec()))
+    }
+
+    pub fn save_galleries(&self, original: &[u8], bytes: &[u8]) -> io::Result<()> {
+        use std::io::Write;
+        if bytes.len() > MAX_GALLERIES_BYTES {
+            return Err(io::Error::other("Saved galleries exceed 8 MiB"));
+        }
+        // Background history writes must not interrupt an explicit user save.
+        let lock = self.open_lock(".saved-galleries.lock")?;
+        lock.try_lock().map_err(io::Error::from)?;
+        if self.saved_galleries()? != original {
+            return Err(io::Error::other(
+                "Saved galleries changed. Reopen Saved galleries and try again.",
+            ));
+        }
+        let mut tmp = tempfile::NamedTempFile::new_in(self.0.parent().unwrap())?;
+        tmp.write_all(bytes)?;
+        tmp.persist(self.0.with_file_name("saved-galleries.json"))?;
+        Ok(())
+    }
+
+    fn read_tabs(&self, name: &str, limit: usize) -> io::Result<Option<Vec<u8>>> {
+        use std::io::Read;
         use std::os::unix::fs::OpenOptionsExt;
         let file = match std::fs::File::options()
             .read(true)
             .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-            .open(self.0.with_file_name("previous-tabs.json"))
+            .open(self.0.with_file_name(name))
         {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             other => other?,
         };
         if !file.metadata()?.is_file() {
-            return Err(io::Error::other("Expected a regular recovery file"));
+            return Err(io::Error::other("Expected a regular file"));
         }
         let mut bytes = vec![];
-        file.take(MAX_PREVIOUS_TABS_BYTES as u64 + 1)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() > MAX_PREVIOUS_TABS_BYTES {
-            return Err(io::Error::other("Recovery file too large"));
+        file.take(limit as u64 + 1).read_to_end(&mut bytes)?;
+        if bytes.len() > limit {
+            return Err(io::Error::other("Tab data too large"));
         }
         Ok(Some(bytes))
     }
@@ -685,4 +718,32 @@ fn busy_preferences_cannot_stall_exit_or_replace_previous_tabs() {
         })
         .unwrap();
     assert_eq!(store.previous_tabs().unwrap().unwrap(), b"good");
+}
+
+#[test]
+fn saved_galleries_reject_stale_windows_and_failed_writes_without_losing_data() {
+    use std::os::unix::fs::PermissionsExt;
+    let temp = tempfile::tempdir().unwrap();
+    let first = Store::new(temp.path().join("preferences.toml"));
+    let other = first.clone();
+    let empty = first.saved_galleries().unwrap();
+    let history_write = other.lock().unwrap();
+    first.save_galleries(&empty, b"one").unwrap();
+    drop(history_write);
+    let original = other.saved_galleries().unwrap();
+    first.save_galleries(&original, b"two").unwrap();
+    assert!(other.save_galleries(&original, b"stale").is_err());
+    assert!(first.save_galleries(b"two", &vec![0; 16 << 20]).is_err());
+    assert_eq!(other.saved_galleries().unwrap(), b"two");
+    assert!(first.previous_tabs().unwrap().is_none());
+    assert_eq!(
+        temp.path()
+            .join("saved-galleries.json")
+            .metadata()
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o077,
+        0
+    );
 }

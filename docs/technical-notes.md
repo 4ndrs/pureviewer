@@ -539,6 +539,21 @@ This can delay a tab’s first image on slow storage. Two stalled filesystem
 calls can delay further discoveries in that window. Switching or closing
 tabs remains available. A missing path is never searched for elsewhere.
 
+### Saved galleries storage
+
+[Saved galleries](usage.md#saved-galleries) are stored in the private
+local `saved-galleries.json` file beside the preferences file. The
+library has an 8 MiB read and write limit. The file is unencrypted and
+can contain absolute paths, tab names and search text. Folder inputs
+are stored as paths with their discovery depth.
+
+A write holds a separate library lock and checks that the file still
+matches the copy Quick search loaded. The viewer reports a conflict if
+another window changed it. Reopen Saved galleries to load the latest
+copy before retrying. Atomic replacement keeps the old library intact
+if a write fails. Opening uses the same discovery queue as
+[recovery](#recovery-storage).
+
 ### Native Open dialogs
 
 PureViewer uses separate file and directory requests through `rfd`.

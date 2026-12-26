@@ -837,9 +837,11 @@ impl Viewer {
                 )
             });
         });
+        let saved_was_open = self.saved_open();
         if self.tab_input(ctx) {
             return;
         }
+        let saved_active = saved_was_open || self.saved_open();
         if self.gallery.panel_input(ctx, self.opening.refreshing()) {
             self.opening.request_refresh(ctx);
         }
@@ -871,13 +873,15 @@ impl Viewer {
         let previous_prefetch = self.prefetch;
         let pending = self.sync_preferences(ctx);
         self.background.interact(ctx);
-        let menu_was_open = self.menu.is_open() || self.settings.is_some();
+        let menu_was_open = saved_active || self.menu.is_open() || self.settings.is_some();
+        if (saved_active || self.settings.is_some())
+            && let Ok(Some(session)) = &mut self.session
+        {
+            session
+                .view
+                .suspend_pan(ctx.input(|i| i.pointer.latest_pos()));
+        }
         if let Some(dialog) = &mut self.settings {
-            if let Ok(Some(session)) = &mut self.session {
-                session
-                    .view
-                    .suspend_pan(ctx.input(|i| i.pointer.latest_pos()));
-            }
             let outcome = dialog.show(ctx, self.store.as_ref(), pending);
             if !matches!(outcome, settings::Outcome::Open) {
                 self.restore_focus = dialog.previous_focus;
@@ -1269,6 +1273,7 @@ impl Viewer {
                 self.loader.poll(ctx, Instant::now());
                 let menu_active = menu_was_open || self.menu.is_open();
                 let recent = self.recent.show(ui, menu_active);
+                self.saved_button(ui, menu_active || self.picker.is_open());
                 if self.recovery_button(ui, menu_active || self.picker.is_open()) {
                     self.restore_previous_tabs(ui.ctx());
                     return;
@@ -1332,6 +1337,9 @@ impl Viewer {
             appended = true;
         }
         appended |= self.gallery.update_search(ctx, session, hold);
+        if self.gallery.restoring_image() {
+            return placeholder::drag_window(ctx, tiled);
+        }
         self.gallery
             .update_arrival_progress(ctx, session, arrived && !was_extending);
         let discovering = receiving || self.gallery.showing_sort_progress(ctx, session);

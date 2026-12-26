@@ -385,6 +385,10 @@ impl OpenPaths {
         .for_gallery(self.gallery)
     }
 
+    pub fn input_paths(&self) -> impl Iterator<Item = &PathBuf> {
+        std::iter::once(&self.first).chain(&self.remaining)
+    }
+
     pub fn utf8_paths(&self) -> bool {
         self.first.to_str().is_some() && self.remaining.iter().all(|p| p.to_str().is_some())
     }

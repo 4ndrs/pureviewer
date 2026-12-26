@@ -1,11 +1,14 @@
 mod editor;
 mod panel;
 mod recovery;
+mod saved;
 use crate::{Viewer, gallery, loading::LoadError, session::Session};
 use eframe::egui::{self, Event, Key, Modifiers};
 
 #[derive(Debug, PartialEq)]
 pub enum Command {
+    Saved(Option<usize>),
+    Save(Option<usize>),
     New,
     Select(usize),
     Customize(usize, String, egui::Color32),
@@ -30,6 +33,7 @@ pub fn command(event: &Event) -> Option<Command> {
         return None;
     }
     match key {
+        Key::K if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::Saved(None)),
         Key::T if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::New),
         Key::W if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::Close),
         Key::Tab if modifiers.ctrl && !modifiers.mac_cmd && !modifiers.alt => {
@@ -62,6 +66,8 @@ struct Tab {
 #[derive(Default)]
 pub struct Tabs {
     panel: panel::Panel,
+    saved: Option<saved::Dialog>,
+    suppress_return: bool,
     skipped: Option<(f64, usize)>,
     pub(super) recovery_available: Option<bool>,
     appearance: Appearance,
@@ -166,6 +172,32 @@ impl Viewer {
     }
 
     pub(super) fn tab_input(&mut self, ctx: &egui::Context) -> bool {
+        if let Some(mut dialog) = self.tabs.saved.take() {
+            if dialog.show(ctx, self) {
+                self.tabs.saved = Some(dialog);
+            } else {
+                self.tabs.suppress_return = ctx.input(|i| i.key_down(Key::Enter));
+            }
+            return false;
+        }
+        if self.tabs.suppress_return {
+            ctx.input_mut(|input| {
+                input.events.retain(|event| {
+                    if let Event::Key {
+                        key: Key::Enter,
+                        repeat,
+                        ..
+                    } = event
+                    {
+                        if *repeat && self.tabs.suppress_return {
+                            return false;
+                        }
+                        self.tabs.suppress_return = false;
+                    }
+                    true
+                });
+            });
+        }
         let mut panel = std::mem::take(&mut self.tabs.panel);
         let action = panel.show(ctx, self);
         self.tabs.panel = panel;
@@ -191,8 +223,14 @@ impl Viewer {
             if self.background.editing() && command != Command::Close {
                 continue;
             }
+            if matches!(command, Command::Saved(_)) && self.picker.is_open() {
+                continue;
+            }
             if self.apply_tab_command(ctx, command) {
                 return true;
+            }
+            if self.tabs.saved.is_some() {
+                break;
             }
         }
         false
@@ -203,6 +241,10 @@ impl Viewer {
         tabs.recovery_available = None;
         let count = tabs.inactive.len() + 1;
         let index = match command {
+            Command::Saved(_) | Command::Save(_) => {
+                self.open_saved(ctx, command);
+                return false;
+            }
             Command::Customize(index, name, color) => {
                 let appearance = if index == tabs.active {
                     &mut tabs.appearance
@@ -338,6 +380,285 @@ mod recovery_tests {
             }
             assert!(start.elapsed().as_secs() < 5);
         }
+    }
+
+    #[test]
+    fn compact_empty_view_keeps_both_reopening_actions_and_the_open_prompt_visible() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("preferences.toml"));
+        let ctx = egui::Context::default();
+        let config = config(store);
+        let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+        for i in 0..2 {
+            if i > 0 {
+                v.apply_tab_command(&ctx, Command::New);
+            }
+            v.replace_collection(
+                &ctx,
+                OpenPaths::new("tests/images/red.png".into(), vec![], Depth::Shallow),
+            );
+            settle(&ctx, &mut v);
+        }
+        v.save_recovery();
+        let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+        for size in [egui::vec2(320., 160.), egui::vec2(240., 140.)] {
+            let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
+            let draw = |viewer: &mut Viewer| {
+                ctx.test_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        ..Default::default()
+                    },
+                    |ui| viewer.draw(ui, None),
+                )
+            };
+            draw(&mut v);
+            let out = draw(&mut v);
+            for label in [
+                "Saved galleries…",
+                "Restore previous tabs",
+                "Drop images or folders",
+            ] {
+                let (clip, text) = out
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == label => {
+                            Some((s.clip_rect, t.visual_bounding_rect()))
+                        }
+                        _ => None,
+                    })
+                    .unwrap_or_else(|| panic!("missing {label}"));
+                assert!(
+                    bounds.contains_rect(text) && clip.contains_rect(text),
+                    "{label} {text:?} {clip:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn quick_search_saves_filters_and_dismisses_without_leaking_keys() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("preferences.toml"));
+        let ctx = egui::Context::default();
+        let mut v = config(store).viewer(&ctx, egui::ViewportId::ROOT);
+        v.show_file_info = false;
+        let photo = dir.path().join("weekend.png");
+        fs::copy("tests/images/red.png", &photo).unwrap();
+        v.replace_collection(&ctx, OpenPaths::new(photo, vec![], Depth::Shallow));
+        settle(&ctx, &mut v);
+        let key = |key, modifiers| Event::Key {
+            key,
+            modifiers,
+            pressed: true,
+            repeat: false,
+            physical_key: None,
+        };
+        let quick = || key(Key::K, Modifiers::COMMAND);
+        let enter = || key(Key::Enter, Modifiers::NONE);
+        let frame = |v: &mut Viewer, events| {
+            ctx.test_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| v.draw(ui, None),
+            );
+            let releases = [Key::K, Key::Enter, Key::ArrowDown, Key::Escape]
+                .into_iter()
+                .map(|key| Event::Key {
+                    key,
+                    modifiers: Modifiers::NONE,
+                    pressed: false,
+                    repeat: false,
+                    physical_key: None,
+                })
+                .collect();
+            let out = ctx.test_ui(
+                egui::RawInput {
+                    events: releases,
+                    ..Default::default()
+                },
+                |ui| v.draw(ui, None),
+            );
+            out.shapes
+                .iter()
+                .filter_map(|s| {
+                    if let egui::Shape::Text(t) = &s.shape {
+                        Some(t.galley.text())
+                    } else {
+                        None
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("|")
+        };
+        assert!(frame(&mut v, vec![quick()]).contains("Save gallery"));
+        assert!(ctx.text_edit_focused());
+        assert!(frame(&mut v, vec![enter()]).contains("Remember current image"));
+        frame(&mut v, vec![Event::Text("Favorites".into())]);
+        frame(&mut v, vec![enter()]);
+        frame(&mut v, vec![quick()]);
+        assert!(frame(&mut v, vec![Event::Text("weekend".into())]).contains("Favorites"));
+        assert!(frame(&mut v, vec![Event::Text("xyz".into())]).contains("No matches"));
+        frame(
+            &mut v,
+            vec![
+                key(Key::I, Modifiers::NONE),
+                key(Key::T, Modifiers::COMMAND),
+                key(Key::Escape, Modifiers::NONE),
+            ],
+        );
+        assert!(!v.show_file_info);
+        assert!(!ctx.text_edit_focused());
+        assert!(v.tabs.inactive.is_empty());
+        frame(&mut v, vec![quick()]);
+        frame(&mut v, vec![key(Key::ArrowDown, Modifiers::NONE)]);
+        frame(&mut v, vec![enter()]);
+        assert!(frame(&mut v, vec![]).contains("Rename"));
+    }
+
+    #[test]
+    fn held_return_after_saving_does_not_advance_the_image() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path().join("preferences.toml"));
+        let ctx = egui::Context::default();
+        let mut v = config(store).viewer(&ctx, egui::ViewportId::ROOT);
+        let a = temp.path().join("a.png");
+        let b = temp.path().join("b.png");
+        for path in [&a, &b] {
+            fs::copy("tests/images/red.png", path).unwrap();
+        }
+        v.replace_collection(
+            &ctx,
+            OpenPaths::new(a.clone(), vec![b.clone()], Depth::Shallow).sorted(Some(Sort::Name)),
+        );
+        settle(&ctx, &mut v);
+        v.gallery.visible = false;
+        v.apply_tab_command(&ctx, Command::Save(Some(0)));
+        let mut draw = |events| {
+            ctx.test_ui(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ui| v.draw(ui, None),
+            );
+            v.session
+                .as_ref()
+                .unwrap()
+                .as_ref()
+                .unwrap()
+                .current()
+                .to_owned()
+        };
+        let enter = |pressed| Event::Key {
+            key: Key::Enter,
+            modifiers: Modifiers::NONE,
+            pressed,
+            repeat: false,
+            physical_key: None,
+        };
+        draw(vec![]);
+        draw(vec![enter(true)]);
+        draw(vec![]);
+        assert_eq!(draw(vec![enter(true)]), a);
+        draw(vec![enter(false)]);
+        assert_eq!(draw(vec![enter(true)]), b);
+    }
+
+    #[test]
+    fn forgetting_the_image_follows_the_first_sorted_gallery_result() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path().join("preferences.toml"));
+        let ctx = egui::Context::default();
+        let mut v = config(store).viewer(&ctx, egui::ViewportId::ROOT);
+        let a = temp.path().join("a.png");
+        let z = temp.path().join("z.png");
+        for path in [&a, &z] {
+            fs::copy("tests/images/red.png", path).unwrap();
+        }
+        let mut paths = vec![z.clone(); 256];
+        paths.push(a.clone());
+        v.replace_collection(
+            &ctx,
+            OpenPaths::new(z, paths, Depth::Shallow)
+                .sorted(Some(Sort::Name))
+                .for_gallery(true),
+        );
+        settle(&ctx, &mut v);
+        v.gallery.visible = true;
+        let mut group = v.describe_tabs(None).unwrap();
+        group.tabs[0].selected = None;
+        v.add_saved(&ctx, group);
+        settle(&ctx, &mut v);
+        assert!(v.gallery.visible);
+        assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().current(), a);
+    }
+
+    #[test]
+    fn named_sets_reuse_only_an_active_empty_tab_and_read_new_folder_contents() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path().join("preferences.toml"));
+        let ctx = egui::Context::default();
+        let mut v = config(store).viewer(&ctx, egui::ViewportId::ROOT);
+        v.recovery_generation = None;
+        let folder = temp.path().join("photos");
+        fs::create_dir(&folder).unwrap();
+        let first = folder.join("b.png");
+        fs::copy("tests/images/red.png", &first).unwrap();
+        for path in [first.clone(), folder.clone()] {
+            v.replace_collection(
+                &ctx,
+                OpenPaths::new(path, vec![], Depth::Shallow).sorted(Some(Sort::Name)),
+            );
+            settle(&ctx, &mut v);
+            v.apply_tab_command(&ctx, Command::New);
+        }
+        v.apply_tab_command(&ctx, Command::Select(1));
+        let group = v.describe_tabs(None).unwrap();
+        assert_eq!(group.skipped, 1);
+        let single = v.describe_tabs(Some(0)).unwrap();
+        fs::copy("tests/images/red.png", folder.join("a.png")).unwrap();
+        v.add_saved(&ctx, group);
+        settle(&ctx, &mut v);
+        assert_eq!(v.tabs.active, 4);
+        assert_eq!(v.tabs.inactive.len(), 4);
+        let album = v.session.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!(album.len(), 2);
+        assert_eq!(album.current(), first);
+        v.apply_tab_command(&ctx, Command::Select(2));
+        v.add_saved(&ctx, single);
+        settle(&ctx, &mut v);
+        assert_eq!(v.tabs.active, 2);
+        assert_eq!(v.tabs.inactive.len(), 4);
+        assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().len(), 1);
+        v.apply_tab_command(&ctx, Command::Select(0));
+        assert_eq!(
+            v.session.as_ref().unwrap().as_ref().unwrap().current(),
+            first
+        );
+    }
+
+    #[test]
+    fn forgetting_the_image_preserves_a_saved_folders_image_view() {
+        let temp = tempfile::tempdir().unwrap();
+        let store = Store::new(temp.path().join("preferences.toml"));
+        let ctx = egui::Context::default();
+        let mut v = config(store).viewer(&ctx, egui::ViewportId::ROOT);
+        fs::copy("tests/images/red.png", temp.path().join("photo.png")).unwrap();
+        v.replace_collection(
+            &ctx,
+            OpenPaths::new(temp.path().into(), vec![], Depth::Shallow),
+        );
+        settle(&ctx, &mut v);
+        v.gallery.visible = false;
+        let mut group = v.describe_tabs(None).unwrap();
+        group.tabs[0].selected = None;
+        v.add_saved(&ctx, group);
+        settle(&ctx, &mut v);
+        assert!(!v.gallery.visible);
     }
 
     #[test]
