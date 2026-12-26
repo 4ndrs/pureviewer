@@ -2586,3 +2586,255 @@ fn pending_picker_pauses_tab_commands_only_in_its_window() {
         assert_eq!(dots(&resumed).len(), 2);
     }
 }
+
+#[test]
+fn moving_an_inactive_tab_keeps_the_current_collection_and_changes_the_cycle() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.tab_dots = pureviewer::preferences::TabDots::AutoHide;
+    shortcut(&ctx, &mut v, command(), Key::T);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    let shown = draw_at(&ctx, &mut v, &[Key::F6], egui::vec2(512., 320.));
+    let from = label(&shown, "Selection").unwrap().center();
+    let to = dots(&shown)[2].center;
+    panel_frame(
+        &ctx,
+        &mut v,
+        1.,
+        vec![Event::PointerMoved(from), mouse(from, true)],
+    );
+    panel_frame(&ctx, &mut v, 1.1, vec![Event::PointerMoved(to)]);
+    // A later pointer move in the same frame must not change the drop.
+    panel_frame(
+        &ctx,
+        &mut v,
+        1.2,
+        vec![mouse(to, false), Event::PointerMoved(from)],
+    );
+    assert!(matches!(v.session, Ok(None)));
+    let dropped = panel_frame(&ctx, &mut v, 1.3, vec![]);
+    assert!(
+        label(&dropped, "Selection").unwrap().center().y
+            > label(&dropped, "Untitled").unwrap().center().y
+    );
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    assert_eq!(current(&v).len(), 4);
+}
+
+#[test]
+fn dragging_a_dot_preserves_the_grab_point_and_opens_a_gap_before_release() {
+    for reduced in [false, true] {
+        let ctx = egui::Context::default();
+        if reduced {
+            ctx.global_style_mut(|s| s.animation_time = 0.);
+        }
+        let mut v = viewer(&ctx, None);
+        shortcut(&ctx, &mut v, command(), Key::T);
+        let resting = draw_at(&ctx, &mut v, &[], egui::vec2(512., 360.));
+        let top = dots(&resting)[0].center;
+        let bottom = dots(&resting)[1].center;
+        let from = bottom + egui::vec2(0., 3.);
+        let to = top + egui::vec2(0., 11.);
+        panel_frame(
+            &ctx,
+            &mut v,
+            1.,
+            vec![Event::PointerMoved(from), mouse(from, true)],
+        );
+        let lift = panel_frame(&ctx, &mut v, 1.01, vec![Event::PointerMoved(to)]);
+        assert!(
+            dots(&lift)
+                .iter()
+                .any(|dot| (dot.center.y - top.y - 8.).abs() < 0.1)
+        );
+        let preview = panel_frame(&ctx, &mut v, 1.08, vec![]);
+        let neighbor = label(&preview, "Selection").unwrap().center().y;
+        if reduced {
+            assert!((neighbor - bottom.y).abs() < 2.);
+        } else {
+            assert!(neighbor > top.y && neighbor < bottom.y + 6.);
+        }
+        panel_frame(&ctx, &mut v, 1.4, vec![mouse(to, false)]);
+        let settled = panel_frame(&ctx, &mut v, 1.8, vec![]);
+        assert!((label(&settled, "Selection").unwrap().center().y - bottom.y).abs() < 2.);
+        assert!(matches!(v.session, Ok(None)));
+    }
+}
+
+#[test]
+fn edge_scrolling_reaches_both_ends_with_one_visible_tab() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.tab_dots = pureviewer::preferences::TabDots::AutoHide;
+    for _ in 0..4 {
+        shortcut(&ctx, &mut v, command(), Key::T);
+    }
+    let size = egui::vec2(180., 96.);
+    let shown = draw_at(&ctx, &mut v, &[Key::F6, Key::Home], size);
+    let from = label(&shown, "Selection").unwrap().center();
+    let down = from + egui::vec2(0., 15.);
+    panel_frame(
+        &ctx,
+        &mut v,
+        1.,
+        vec![Event::PointerMoved(from), mouse(from, true)],
+    );
+    for step in 0..20 {
+        panel_frame(
+            &ctx,
+            &mut v,
+            1.1 + step as f64 * 0.1,
+            vec![Event::PointerMoved(down)],
+        );
+    }
+    panel_frame(&ctx, &mut v, 3.2, vec![mouse(down, false)]);
+    let last = draw_at(&ctx, &mut v, &[Key::F6, Key::End, Key::ArrowUp], size);
+    assert!(label(&last, "Selection").is_some());
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    assert_eq!(current(&v).len(), 4);
+    let shown = draw_at(&ctx, &mut v, &[], size);
+    let from = label(&shown, "Selection").unwrap().center();
+    let up = from - egui::vec2(0., 15.);
+    panel_frame(
+        &ctx,
+        &mut v,
+        4.,
+        vec![Event::PointerMoved(from), mouse(from, true)],
+    );
+    for step in 0..20 {
+        panel_frame(
+            &ctx,
+            &mut v,
+            4.1 + step as f64 * 0.1,
+            vec![Event::PointerMoved(up)],
+        );
+    }
+    panel_frame(&ctx, &mut v, 6.2, vec![mouse(up, false)]);
+    draw_at(&ctx, &mut v, &[Key::F6], size);
+    assert!(label(&draw_at(&ctx, &mut v, &[Key::Home], size), "Selection").is_some());
+}
+
+#[test]
+fn cancelling_a_tab_drag_restores_the_original_order() {
+    for cancel in [
+        Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Modifiers::NONE,
+        },
+        Event::PointerGone,
+        Event::WindowFocused(false),
+        Event::PointerMoved(egui::pos2(480., 100.)),
+    ] {
+        let ctx = egui::Context::default();
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut v = viewer(&ctx, None);
+        v.tab_dots = pureviewer::preferences::TabDots::Always;
+        shortcut(&ctx, &mut v, command(), Key::T);
+        let size = egui::vec2(512., 360.);
+        let shown = draw_at(&ctx, &mut v, &[Key::F6], size);
+        let from = dots(&shown)[0].center;
+        let to = dots(&shown)[1].center;
+        panel_frame(
+            &ctx,
+            &mut v,
+            1.,
+            vec![Event::PointerMoved(from), mouse(from, true)],
+        );
+        panel_frame(&ctx, &mut v, 1.1, vec![Event::PointerMoved(to)]);
+        let release = if let Event::PointerMoved(p) = cancel {
+            p
+        } else {
+            to
+        };
+        panel_frame(&ctx, &mut v, 1.2, vec![cancel.clone()]);
+        panel_frame(
+            &ctx,
+            &mut v,
+            1.3,
+            vec![Event::PointerMoved(release), mouse(release, false)],
+        );
+        let shown = draw_at(&ctx, &mut v, &[Key::F6], size);
+        assert!(
+            label(&shown, "Selection").unwrap().center().y
+                < label(&shown, "Untitled").unwrap().center().y,
+            "{cancel:?}"
+        );
+        assert!(matches!(v.session, Ok(None)));
+    }
+}
+
+#[test]
+fn release_outside_the_expanding_tab_strip_cancels_the_drag() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    let resting = draw_at(&ctx, &mut v, &[], egui::vec2(512., 300.));
+    let from = dots(&resting)[0].center;
+    let to = egui::pos2(240., dots(&resting)[1].center.y);
+    panel_frame(
+        &ctx,
+        &mut v,
+        1.,
+        vec![Event::PointerMoved(from), mouse(from, true)],
+    );
+    panel_frame(&ctx, &mut v, 1.02, vec![Event::PointerMoved(to)]);
+    let release = panel_frame(&ctx, &mut v, 1.04, vec![mouse(to, false)]);
+    assert!(release.shapes.iter().any(
+        |s| matches!(&s.shape,egui::Shape::Circle(c) if c.radius==4.5 && s.clip_rect.right()<to.x)
+    ));
+    let settled = panel_frame(&ctx, &mut v, 1.4, vec![]);
+    assert!(
+        label(&settled, "Selection").unwrap().center().y
+            < label(&settled, "Untitled").unwrap().center().y
+    );
+}
+
+#[test]
+fn a_displaced_dot_keeps_clicks_and_drags_during_expansion() {
+    for (hover, movement) in [(false, 8.), (true, 8.), (true, 2.)] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.tab_dots = pureviewer::preferences::TabDots::Always;
+        shortcut(&ctx, &mut v, command(), Key::T);
+        shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+        let size = egui::vec2(180., 96.);
+        draw_at(&ctx, &mut v, &[Key::G], size);
+        draw_at(&ctx, &mut v, &[Key::Slash], size);
+        let resting = panel_frame(&ctx, &mut v, 1., vec![]);
+        let from = dots(&resting)[0].center;
+        if hover {
+            panel_frame(&ctx, &mut v, 1.08, vec![Event::PointerMoved(from)]);
+        }
+        panel_frame(
+            &ctx,
+            &mut v,
+            1.1,
+            vec![Event::PointerMoved(from), mouse(from, true)],
+        );
+        let to = from - egui::vec2(0., movement);
+        if movement == 2. {
+            panel_frame(
+                &ctx,
+                &mut v,
+                1.12,
+                vec![Event::PointerMoved(to), mouse(to, false)],
+            );
+            assert!(
+                v.gallery.visible,
+                "a click on the active dot opened a new tab"
+            );
+            continue;
+        }
+        let lifted = panel_frame(&ctx, &mut v, 1.12, vec![Event::PointerMoved(to)]);
+        assert!(
+            (dots(&lifted)[0].center.y - to.y).abs() < 0.1,
+            "{hover:?} {from:?} {:?}",
+            dots(&lifted)[0].center
+        );
+    }
+}
