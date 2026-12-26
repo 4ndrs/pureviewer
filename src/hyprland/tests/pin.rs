@@ -360,7 +360,9 @@ fn gallery_menu_only_dispatches_a_confirmed_hyprland_action() {
         let hint = bounds("Shift+T").unwrap();
         assert!(!name.intersects(hint));
         assert!(bounds("Remember Recent Images").is_some());
-        Some(name.center())
+        // Narrow menus stack the shortcut below the label. The checkmark
+        // stays centered on the whole row.
+        Some(name.union(hint).center())
     };
     assert!(menu(&mut viewer).is_none());
     frame(&mut viewer, vec![key(Key::Escape)]);
