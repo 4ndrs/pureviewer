@@ -4,6 +4,15 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.20.0]
+
+- Choose **Folder, then Name** or use `--sort folder` to group images by
+  parent folder. Folder and file names sort naturally, so Album 2 comes
+  before Album 10 and page2.jpg comes before page10.jpg.
+- Choose **Saved galleries → … → Update from this window…** to review
+  the tab counts and any skipped tabs. Confirm to replace the saved tabs
+  with all reusable tabs in this window and keep the gallery’s name.
+
 ## [0.19.0]
 
 - The gallery window now has rounded corners and a thin white outline.
