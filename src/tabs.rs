@@ -7,8 +7,8 @@ use eframe::egui::{self, Event, Key, Modifiers};
 
 #[derive(Debug, PartialEq)]
 pub enum Command {
-    Saved(Option<usize>),
-    Save(Option<usize>),
+    Saved,
+    SaveAll,
     New,
     Select(usize),
     Customize(usize, String, egui::Color32),
@@ -33,7 +33,7 @@ pub fn command(event: &Event) -> Option<Command> {
         return None;
     }
     match key {
-        Key::K if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::Saved(None)),
+        Key::K if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::Saved),
         Key::T if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::New),
         Key::W if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::Close),
         Key::Tab if modifiers.ctrl && !modifiers.mac_cmd && !modifiers.alt => {
@@ -223,7 +223,7 @@ impl Viewer {
             if self.background.editing() && command != Command::Close {
                 continue;
             }
-            if matches!(command, Command::Saved(_)) && self.picker.is_open() {
+            if matches!(command, Command::Saved) && self.picker.is_open() {
                 continue;
             }
             if self.apply_tab_command(ctx, command) {
@@ -241,7 +241,7 @@ impl Viewer {
         tabs.recovery_available = None;
         let count = tabs.inactive.len() + 1;
         let index = match command {
-            Command::Saved(_) | Command::Save(_) => {
+            Command::Saved | Command::SaveAll => {
                 self.open_saved(ctx, command);
                 return false;
             }
@@ -429,6 +429,23 @@ mod recovery_tests {
                         _ => None,
                     })
                     .unwrap_or_else(|| panic!("missing {label}"));
+                if label == "Saved galleries…" {
+                    let button = out
+                        .shapes
+                        .iter()
+                        .filter_map(|s| match &s.shape {
+                            egui::Shape::Rect(r) if r.rect.contains(text.center()) => Some(r.rect),
+                            _ => None,
+                        })
+                        .min_by(|a, b| a.area().total_cmp(&b.area()))
+                        .expect("saved galleries button");
+                    let above = button.top() - (bounds.bottom() - 30.);
+                    let below = bounds.bottom() - button.bottom();
+                    assert!(
+                        above > 0. && (above - below).abs() <= 1.,
+                        "button {button:?}, above={above}, below={below}"
+                    );
+                }
                 assert!(
                     bounds.contains_rect(text) && clip.contains_rect(text),
                     "{label} {text:?} {clip:?}"
@@ -494,9 +511,13 @@ mod recovery_tests {
                 .collect::<Vec<_>>()
                 .join("|")
         };
-        assert!(frame(&mut v, vec![quick()]).contains("Save gallery"));
+        let actions = frame(&mut v, vec![quick()]);
+        assert!(actions.contains("Save all tabs…"));
+        assert!(!actions.contains("Save gallery…"));
         assert!(ctx.text_edit_focused());
-        assert!(frame(&mut v, vec![enter()]).contains("Remember current image"));
+        let save = frame(&mut v, vec![enter()]);
+        assert!(save.contains("Save all tabs"));
+        assert!(save.contains("Remember current image"));
         frame(&mut v, vec![Event::Text("Favorites".into())]);
         frame(&mut v, vec![enter()]);
         frame(&mut v, vec![quick()]);
@@ -536,7 +557,7 @@ mod recovery_tests {
         );
         settle(&ctx, &mut v);
         v.gallery.visible = false;
-        v.apply_tab_command(&ctx, Command::Save(Some(0)));
+        v.apply_tab_command(&ctx, Command::SaveAll);
         let mut draw = |events| {
             ctx.test_ui(
                 egui::RawInput {
@@ -589,7 +610,7 @@ mod recovery_tests {
         );
         settle(&ctx, &mut v);
         v.gallery.visible = true;
-        let mut group = v.describe_tabs(None).unwrap();
+        let mut group = v.describe_tabs().unwrap();
         group.tabs[0].selected = None;
         v.add_saved(&ctx, group);
         settle(&ctx, &mut v);
@@ -608,18 +629,22 @@ mod recovery_tests {
         fs::create_dir(&folder).unwrap();
         let first = folder.join("b.png");
         fs::copy("tests/images/red.png", &first).unwrap();
-        for path in [first.clone(), folder.clone()] {
+        let open = |v: &mut Viewer, path: PathBuf| {
             v.replace_collection(
                 &ctx,
                 OpenPaths::new(path, vec![], Depth::Shallow).sorted(Some(Sort::Name)),
             );
-            settle(&ctx, &mut v);
-            v.apply_tab_command(&ctx, Command::New);
-        }
+            settle(&ctx, v);
+        };
+        open(&mut v, first.clone());
+        let single = v.describe_tabs().unwrap();
+        assert_eq!(single.tabs.len(), 1);
+        v.apply_tab_command(&ctx, Command::New);
+        open(&mut v, folder.clone());
+        v.apply_tab_command(&ctx, Command::New);
         v.apply_tab_command(&ctx, Command::Select(1));
-        let group = v.describe_tabs(None).unwrap();
+        let group = v.describe_tabs().unwrap();
         assert_eq!(group.skipped, 1);
-        let single = v.describe_tabs(Some(0)).unwrap();
         fs::copy("tests/images/red.png", folder.join("a.png")).unwrap();
         v.add_saved(&ctx, group);
         settle(&ctx, &mut v);
@@ -654,7 +679,7 @@ mod recovery_tests {
         );
         settle(&ctx, &mut v);
         v.gallery.visible = false;
-        let mut group = v.describe_tabs(None).unwrap();
+        let mut group = v.describe_tabs().unwrap();
         group.tabs[0].selected = None;
         v.add_saved(&ctx, group);
         settle(&ctx, &mut v);

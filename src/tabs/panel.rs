@@ -174,7 +174,7 @@ impl Panel {
                     index,
                     row.name,
                     row.color,
-                    viewer.save_options(index),
+                    viewer.describe_tabs().is_some(),
                 ));
                 ctx.request_repaint();
             }

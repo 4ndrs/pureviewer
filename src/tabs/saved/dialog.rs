@@ -19,7 +19,7 @@ enum Action {
     Manage(usize),
     Rename(usize),
     Delete(usize),
-    Save(bool),
+    SaveAll,
     Submit,
     New,
     Settings,
@@ -28,12 +28,10 @@ enum Action {
 
 pub(in crate::tabs) struct Dialog {
     library: Result<Library, String>,
-    source: usize,
     page: Page,
     query: String,
     results: Results,
-    can_save: [bool; 2],
-    all: bool,
+    can_save: bool,
     tab_count: usize,
     name: String,
     cursor: usize,
@@ -52,11 +50,6 @@ fn consume(ctx: &Context) {
 }
 
 impl Viewer {
-    pub(in crate::tabs) fn save_options(&self, index: usize) -> [bool; 2] {
-        let one = self.describe_tabs(Some(index)).is_some();
-        [one, one || self.describe_tabs(None).is_some()]
-    }
-
     pub(crate) fn saved_open(&self) -> bool {
         self.tabs.saved.is_some()
     }
@@ -64,7 +57,7 @@ impl Viewer {
     pub(crate) fn saved_button(&mut self, ui: &mut Ui, blocked: bool) {
         egui::Panel::bottom("saved galleries")
             .exact_size(30.)
-            .frame(egui::Frame::NONE)
+            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 4)))
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     if ui
@@ -76,7 +69,7 @@ impl Viewer {
                         })
                         .clicked()
                     {
-                        self.open_saved(ui.ctx(), Command::Saved(None));
+                        self.open_saved(ui.ctx(), Command::Saved);
                     }
                 });
             });
@@ -90,16 +83,10 @@ impl Viewer {
             .and_then(|store| {
                 Library::load(store).map_err(|e| format!("Cannot read saved galleries. {e}"))
             });
-        let source = match command {
-            Command::Saved(Some(i)) | Command::Save(Some(i)) => i,
-            _ => self.tabs.active,
-        };
         let mut dialog = Dialog {
             library,
-            source,
-            can_save: self.save_options(source),
+            can_save: self.describe_tabs().is_some(),
             results: Results::default(),
-            all: false,
             tab_count: self.tabs.inactive.len() + 1,
             page: Page::Search,
             query: String::new(),
@@ -110,8 +97,8 @@ impl Viewer {
             error: None,
             previous_focus: ctx.memory(|m| m.focused()),
         };
-        if let Command::Save(index) = command {
-            dialog.save(self, index.is_none());
+        if command == Command::SaveAll {
+            dialog.save_all(self);
         }
         self.tabs.saved = Some(dialog);
         consume(ctx);
@@ -120,20 +107,15 @@ impl Viewer {
 }
 
 impl Dialog {
-    fn save(&mut self, viewer: &Viewer, all: bool) {
+    fn save_all(&mut self, viewer: &Viewer) {
         let Ok(library) = &self.library else { return };
-        let Some(group) = viewer.describe_tabs((!all).then_some(self.source)) else {
+        let Some(group) = viewer.describe_tabs() else {
             self.error = Some(
                 "No reusable tabs. Empty tabs, pipes and unsupported paths are skipped.".into(),
             );
             return;
         };
-        self.all = all;
-        self.name = if all {
-            library.suggest("My tab set")
-        } else {
-            library.suggest(&viewer.tab_row(self.source).name)
-        };
+        self.name = library.suggest("My tab set");
         self.page = Page::Save(group);
     }
 
@@ -215,7 +197,7 @@ impl Dialog {
                 viewer.settings = Some(crate::settings::Dialog::open(ctx, viewer.store.as_ref()));
                 return false;
             }
-            Action::Save(all) => self.save(viewer, all),
+            Action::SaveAll => self.save_all(viewer),
             Action::Manage(i) => self.page = Page::Manage(i),
             Action::Rename(i) => {
                 self.name = self.library.as_ref().unwrap().items[i].name.clone();
@@ -328,8 +310,7 @@ impl Dialog {
         let items = &self.library.as_ref().unwrap().items;
         let mut action = None;
         let title = match self.page {
-            Page::Save(_) if self.all => "Save all tabs",
-            Page::Save(_) => "Save gallery",
+            Page::Save(_) => "Save all tabs",
             Page::Manage(_) => "Saved gallery",
             Page::Rename(_) => "Rename saved gallery",
             Page::Delete(_) => "Delete saved gallery?",
@@ -453,7 +434,7 @@ enum Row {
 }
 
 impl Results {
-    fn filter(library: &Library, query: &str, can_save: [bool; 2]) -> Self {
+    fn filter(library: &Library, query: &str, can_save: bool) -> Self {
         let q = query.trim().to_lowercase();
         let matches = |s: &str| q.is_empty() || s.to_lowercase().contains(&q);
         let mut result = Self::default();
@@ -484,8 +465,7 @@ impl Results {
         }
         let mut first = true;
         for (label, command, enabled) in [
-            ("Save gallery…", Action::Save(false), can_save[0]),
-            ("Save all tabs…", Action::Save(true), can_save[1]),
+            ("Save all tabs…", Action::SaveAll, can_save),
             ("New tab", Action::New, true),
             ("Window settings…", Action::Settings, true),
         ] {
@@ -589,7 +569,7 @@ impl Row {
                     .selected(selected)
                     .frame_when_inactive(selected);
                 ui.add_enabled(enabled, button)
-                    .on_disabled_hover_text(if choice == Action::Save(true) && tab_count > 1 {
+                    .on_disabled_hover_text(if choice == Action::SaveAll && tab_count > 1 {
                         format!("None of the {tab_count} tabs can be saved.")
                     } else {
                         "This tab has no reusable inputs.".to_owned()

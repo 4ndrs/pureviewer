@@ -80,19 +80,15 @@ impl Viewer {
         if self.tabs.inactive.is_empty() || self.recovery_generation.is_none() {
             return None;
         }
-        self.describe_tabs(None)
-            .filter(|record| record.tabs.len() >= 2)
+        self.describe_tabs().filter(|record| record.tabs.len() >= 2)
     }
 
-    pub(super) fn describe_tabs(&self, only: Option<usize>) -> Option<PreviousTabs> {
+    pub(super) fn describe_tabs(&self) -> Option<PreviousTabs> {
         let base = std::env::current_dir().ok()?;
         let mut tabs = vec![];
         let mut active = 0;
         let mut id = None;
         for i in 0..=self.tabs.inactive.len() {
-            if only.is_some_and(|index| index != i) {
-                continue;
-            }
             let (opening, session, appearance, gallery, filter) = if i == self.tabs.active {
                 active = tabs.len();
                 (
@@ -141,11 +137,7 @@ impl Viewer {
         Some(PreviousTabs {
             id: id.unwrap_or_else(|| fastrand::u64(..)),
             active: active.min(tabs.len() - 1),
-            skipped: if only.is_some() {
-                0
-            } else {
-                self.tabs.inactive.len() + 1 - tabs.len()
-            },
+            skipped: self.tabs.inactive.len() + 1 - tabs.len(),
             tabs,
         })
     }

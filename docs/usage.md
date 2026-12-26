@@ -279,9 +279,9 @@ gallery name, custom tab name or original path. Quick search also finds
 commands by name. Use Up and Down to highlight a
 result, Enter to run it and Escape to dismiss Quick search.
 
-Choose **Save gallery…** to save one tab or **Save all tabs…** to save
-the reusable tabs in this window. Save any edits to the tab name or
-color before using these commands from the tab controls. PureViewer
+Choose **Save all tabs…** to save every reusable tab in this window,
+even when only one tab is open. Save any edits to the tab name or
+color before using this command from the tab controls. PureViewer
 suggests an available name, such as **Favorites 2**.
 Names must contain text and be unique regardless of case or surrounding
 spaces. The save form shows how many empty tabs, pipelines and tabs

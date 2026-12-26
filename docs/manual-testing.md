@@ -218,11 +218,12 @@ Use isolated preferences and disposable fixtures. Check the
 [controls](usage.md#saved-galleries) on macOS and Gentoo with native
 Wayland, including a narrow window and light and dark appearance.
 
-1. Open a recursive gallery and an explicit file selection in separate
-   tabs. Name and color the tabs, filter the gallery, select a later
-   image and leave a third tab empty. Open **Save gallery…** from a row
-   and **Save all tabs…** from Quick search. Check the suggested names
-   and skipped count. Save two entries and try a blank or duplicate name.
+1. Open a recursive gallery in a single tab. Choose **Save all tabs…**
+   from its row and save the entry. Open an explicit file selection in a
+   second tab. Name and color the tabs, filter the gallery, select a later
+   image and leave a third tab empty. Choose **Save all tabs…** from Quick
+   search. Check that the form lists both collections and one skipped tab.
+   Try a blank or duplicate name before accepting the suggested name.
 2. Open Quick search with the platform shortcut in the gallery and
    image view, then use **Saved galleries…** from an empty tab. Filter
    by saved name, custom tab name and path. Use the arrow keys and Enter

@@ -32,11 +32,11 @@ pub(super) struct Editor {
     start: bool,
     initial_name: String,
     initial_color: Color32,
-    can_save: [bool; 2],
+    can_save: bool,
 }
 
 impl Editor {
-    pub fn new(index: usize, name: String, color: Color32, can_save: [bool; 2]) -> Self {
+    pub fn new(index: usize, name: String, color: Color32, can_save: bool) -> Self {
         Self {
             index,
             initial_name: name.clone(),
@@ -135,13 +135,8 @@ impl Editor {
                             let dirty =
                                 self.name != self.initial_name || self.color != self.initial_color;
                             for (label, command, enabled) in [
-                                (
-                                    "Save gallery…",
-                                    Command::Save(Some(self.index)),
-                                    self.can_save[0],
-                                ),
-                                ("Save all tabs…", Command::Save(None), self.can_save[1]),
-                                ("Saved galleries…", Command::Saved(Some(self.index)), true),
+                                ("Save all tabs…", Command::SaveAll, self.can_save),
+                                ("Saved galleries…", Command::Saved, true),
                             ] {
                                 if ui
                                     .add_enabled(!dirty && enabled, egui::Button::new(label))
