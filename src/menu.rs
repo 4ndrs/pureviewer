@@ -14,6 +14,7 @@ enum Submenu {
 #[derive(Clone, Copy)]
 enum Entry {
     Run(Action),
+    Disabled,
     Open(Submenu),
 }
 use crate::rotation::Turn;
@@ -27,6 +28,17 @@ pub enum Mode {
     Image(Sort),
     Animated(Sort, bool),
     Collection(Sort, bool),
+    ImageError(Sort),
+}
+
+// Keep the last input method across idle repaints.
+#[derive(Clone, Copy, Default)]
+enum Highlight {
+    #[default]
+    None,
+    // Enter may activate only the last visible, enabled row under the pointer.
+    Pointer(egui::Rect),
+    Keyboard,
 }
 
 #[derive(Default)]
@@ -36,6 +48,9 @@ pub struct Menu {
     pub updates_paused: bool,
     position: Option<egui::Pos2>,
     pub previous_focus: Option<egui::Id>,
+    hover: Option<(usize, f64)>,
+    highlight: Highlight,
+    child_active: bool,
     selected: usize,
     submenu: Option<Submenu>,
     option_selected: usize,
@@ -65,6 +80,7 @@ pub enum Action {
     CopyImage,
     Settings,
     About,
+    AboutClosed,
     Close,
 }
 
@@ -207,7 +223,46 @@ pub fn secondary_press(ctx: &Context) -> Option<egui::Pos2> {
     })
 }
 
+fn next_enabled(current: usize, key: Key, len: usize, enabled: impl Fn(usize) -> bool) -> usize {
+    let step = if key == Key::ArrowUp { len - 1 } else { 1 };
+    (1..=len)
+        .map(|offset| (current + offset * step) % len)
+        .find(|&index| enabled(index))
+        .unwrap_or(current)
+}
+
 impl Menu {
+    fn point_at(
+        &mut self,
+        ctx: &Context,
+        row: usize,
+        item: Entry,
+        clicked: bool,
+        pending: Option<f64>,
+    ) -> Option<Action> {
+        self.selected = row;
+        self.child_active = clicked && matches!(item, Entry::Open(_));
+        self.option_selected = 0;
+        let next = match item {
+            Entry::Open(submenu) => Some(submenu),
+            Entry::Run(command) if clicked => return Some(command),
+            _ => None,
+        };
+        // Give the pointer time to cross adjacent rows on its way to the submenu.
+        if next != self.submenu {
+            let now = ctx.input(|i| i.time);
+            let delay = if self.submenu.is_some() { 0.18 } else { 0.09 };
+            let deadline = pending.unwrap_or(now + delay);
+            if clicked || now >= deadline {
+                self.submenu = next;
+            } else {
+                self.hover = Some((row, deadline));
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(deadline - now));
+            }
+        }
+        None
+    }
+
     pub fn set_pin(&mut self, ctx: &Context, pin: Option<Pin>) {
         // A press on an old checkbox must not activate its replacement.
         // Leave the row disabled until the gesture is over.
@@ -284,86 +339,129 @@ impl Menu {
             return choice;
         }
         if let Some(about) = &self.about {
-            if !about.show(ctx) {
+            let closed = !about.show(ctx);
+            if closed {
                 self.about = None;
                 ctx.request_repaint();
             }
             ctx.input_mut(|i| i.events.retain(pointer_tracking));
-            return None;
+            return closed.then_some(Action::AboutClosed);
         }
         let crate::background::Settings {
             current,
             custom,
             local,
         } = background;
-        let empty = matches!(mode, Mode::Error | Mode::Empty | Mode::Collection(..));
+        let image = matches!(mode, Mode::Image(_) | Mode::Animated(..));
         let sort = match mode {
             Mode::Error | Mode::Empty => Sort::Original,
-            Mode::Animated(sort, _) | Mode::Image(sort) | Mode::Collection(sort, _) => sort,
+            Mode::Animated(sort, _)
+            | Mode::Image(sort)
+            | Mode::Collection(sort, _)
+            | Mode::ImageError(sort) => sort,
         };
-        let items = [
-            (
-                Entry::Run(Action::Animation(Command::Toggle)),
-                if matches!(mode, Mode::Animated(_, true)) {
-                    "Pause"
-                } else {
-                    "Resume"
-                },
-                "Space",
-                true,
-            ),
-            (
-                Entry::Run(Action::Animation(Command::Restart)),
-                "Restart",
-                "Home",
-                false,
-            ),
-            (
-                Entry::Run(Action::Rotate(Turn::Left)),
-                "Rotate Left",
-                "Shift+R",
-                true,
-            ),
-            (
-                Entry::Run(Action::Rotate(Turn::Right)),
-                "Rotate Right",
-                "R",
-                false,
-            ),
-            (Entry::Run(Action::Fit), "Fit to Window", "0", true),
-            (Entry::Run(Action::Actual), "Actual Size", "1", false),
-            (Entry::Run(Action::Fullscreen), "Fullscreen", "F", false),
-            (
-                Entry::Open(Submenu::Background),
-                if local {
-                    "Background (This Window)"
-                } else {
-                    "Background"
-                },
-                "▶",
-                true,
-            ),
-            (Entry::Open(Submenu::Sort), "Sort by", "▶", false),
-            (Entry::Open(Submenu::Options), "Options", "▶", false),
-            (Entry::Run(Action::About), "About PureViewer", "", true),
-            (Entry::Run(Action::Close), "Close", "Q", true),
-        ];
-        let items = match mode {
-            Mode::Animated(..) => &items[..],
-            Mode::Image(_) => &items[2..],
-            Mode::Collection(..) => &items[8..9],
-            Mode::Error | Mode::Empty if can_refresh => &[],
-            Mode::Error | Mode::Empty => &items[9..],
-        };
-
-        let compact_options = matches!(mode, Mode::Collection(..))
-            || matches!(mode, Mode::Empty | Mode::Error) && can_refresh;
         let opening = secondary_press(ctx);
         if self.position.is_none() || opening.is_some() {
             // Reserve the same rows throughout an open menu, including
             // while the compositor rechecks the viewer's eligibility.
             self.pin_row = self.pin.is_some();
         }
+        if let Some(pos) = opening {
+            // Capture the active field before the menu disables the search bar.
+            if self.position.is_none() {
+                self.previous_focus = ctx.memory(|m| m.focused());
+            }
+            // A secondary click can arrive before the window receives focus.
+            if !ctx.input(|i| i.focused) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+            }
+            self.position = Some(pos);
+            self.hover = None;
+            self.highlight = Highlight::None;
+            self.child_active = false;
+            self.selected = 0;
+            self.submenu = None;
+            self.option_selected = 0;
+        }
+        let Some(pos) = self.position else {
+            return (image && shortcut(ctx, Key::I)).then_some(Action::ToggleFileInfo);
+        };
+        let loaded = !matches!(mode, Mode::Empty | Mode::Error);
+        let mut items = vec![(Entry::Open(Submenu::Open), "Open", "", false)];
+        if matches!(mode, Mode::Image(_) | Mode::Collection(..)) {
+            let copy = if matches!(mode, Mode::Collection(_, false)) {
+                Entry::Disabled
+            } else {
+                Entry::Run(Action::CopyImage)
+            };
+            items.push((copy, "Copy Image", "", false));
+        }
+        if let Mode::Animated(_, playing) = mode {
+            items.extend([
+                (
+                    Entry::Run(Action::Animation(Command::Toggle)),
+                    if playing { "Pause" } else { "Resume" },
+                    "Space",
+                    true,
+                ),
+                (
+                    Entry::Run(Action::Animation(Command::Restart)),
+                    "Restart",
+                    "Home",
+                    false,
+                ),
+            ]);
+        }
+        if image {
+            items.extend([
+                (
+                    Entry::Run(Action::Rotate(Turn::Left)),
+                    "Rotate Left",
+                    "Shift+R",
+                    true,
+                ),
+                (
+                    Entry::Run(Action::Rotate(Turn::Right)),
+                    "Rotate Right",
+                    "R",
+                    false,
+                ),
+                (Entry::Run(Action::Fit), "Fit to Window", "0", true),
+                (Entry::Run(Action::Actual), "Actual Size", "1", false),
+                (Entry::Run(Action::Fullscreen), "Fullscreen", "F", false),
+                (
+                    Entry::Open(Submenu::Background),
+                    if local {
+                        "Background (This Window)"
+                    } else {
+                        "Background"
+                    },
+                    "",
+                    true,
+                ),
+            ]);
+        }
+        if loaded {
+            items.push((Entry::Open(Submenu::Sort), "Sort by", "", !image));
+        }
+        if can_refresh {
+            items.push((Entry::Run(Action::Refresh), "Refresh", "F5", !loaded));
+        }
+        items.extend([
+            (Entry::Open(Submenu::Options), "Options", "", true),
+            (
+                Entry::Run(Action::Settings),
+                "Settings…",
+                if cfg!(target_os = "macos") {
+                    "⌘,"
+                } else {
+                    "Ctrl+,"
+                },
+                false,
+            ),
+            (Entry::Run(Action::About), "About PureViewer", "", true),
+            (Entry::Run(Action::Close), "Close", "Q", false),
+        ]);
         let mut options = [
             (
                 Action::ToggleFileInfo,
@@ -391,16 +489,10 @@ impl Menu {
                 self.pin.map(|pin| pin.checked),
             ),
         ];
-        let regular_count = options.len() - 1;
         if self.pin_row {
-            // Keep Pin first in gallery and empty tabs when supported.
-            options[1..].rotate_right(1);
+            options[2..].rotate_right(1);
         }
-        let options = if compact_options {
-            &options[1..2 + usize::from(self.pin_row)]
-        } else {
-            &options[usize::from(empty)..regular_count + usize::from(self.pin_row)]
-        };
+        let options = &options[usize::from(!loaded)..4 + usize::from(self.pin_row)];
         let backgrounds = [
             (
                 Action::SetBackground(Background::Black),
@@ -457,60 +549,6 @@ impl Menu {
             Submenu::Background => &backgrounds[..],
             Submenu::Options => options,
         };
-        if let Some(pos) = opening {
-            // Capture the active field before the menu disables the search bar.
-            if self.position.is_none() {
-                self.previous_focus = ctx.memory(|m| m.focused());
-            }
-            // A secondary click can arrive before the window receives focus.
-            if !ctx.input(|i| i.focused) {
-                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-            }
-            self.position = Some(pos);
-            self.selected = 0;
-            self.submenu = None;
-            self.option_selected = 0;
-        }
-        let Some(pos) = self.position else {
-            return (!empty && shortcut(ctx, Key::I)).then_some(Action::ToggleFileInfo);
-        };
-        let mut items = items.to_vec();
-        let copy = (Entry::Run(Action::CopyImage), "Copy Image", "", true);
-        match mode {
-            Mode::Image(_) => items.insert(8, copy),
-            Mode::Collection(_, true) => items.push(copy),
-            _ => {}
-        }
-        let settings = (
-            Entry::Run(Action::Settings),
-            "Settings…",
-            if cfg!(target_os = "macos") {
-                "⌘,"
-            } else {
-                "Ctrl+,"
-            },
-            false,
-        );
-        let before_about = items
-            .iter()
-            .position(|row| matches!(row.0, Entry::Run(Action::About)));
-        items.insert(before_about.unwrap_or(items.len()), settings);
-        let refresh = (Entry::Run(Action::Refresh), "Refresh", "F5", false);
-        match mode {
-            Mode::Error | Mode::Empty if can_refresh => items.insert(0, refresh),
-            Mode::Collection(..) if can_refresh => items.push(refresh),
-            Mode::Image(_) | Mode::Animated(..) if can_refresh => {
-                let about = items.len() - 2;
-                items.insert(about, refresh);
-            }
-            _ => {}
-        }
-        if compact_options {
-            items.push((Entry::Open(Submenu::Options), "Options", "▶", true));
-        }
-        if !matches!(mode, Mode::Empty) {
-            items.insert(0, (Entry::Open(Submenu::Open), "Open", "▶", false));
-        }
         self.selected = self.selected.min(items.len() - 1);
 
         let mut action = None;
@@ -527,17 +565,25 @@ impl Menu {
                     key, pressed: true, ..
                 } = event
                 {
-                    if let Some(submenu) = self.submenu {
+                    if *key == Key::Enter
+                        && !moved
+                        && let Highlight::Pointer(rect) = self.highlight
+                        && !i.pointer.hover_pos().is_some_and(|pos| rect.contains(pos))
+                    {
+                        continue;
+                    }
+                    if self.child_active
+                        && let Some(submenu) = self.submenu
+                    {
                         let options = choices(submenu);
                         self.option_selected = self.option_selected.min(options.len() - 1);
                         match key {
                             Key::Escape | Key::ArrowLeft => self.submenu = None,
-                            Key::ArrowUp => {
+                            Key::ArrowUp | Key::ArrowDown => {
                                 self.option_selected =
-                                    (self.option_selected + options.len() - 1) % options.len();
-                            }
-                            Key::ArrowDown => {
-                                self.option_selected = (self.option_selected + 1) % options.len();
+                                    next_enabled(self.option_selected, *key, options.len(), |i| {
+                                        options[i].0 != Action::TogglePin || self.pin.is_some()
+                                    });
                             }
                             Key::Enter => action = Some(options[self.option_selected].0),
                             _ => continue,
@@ -546,19 +592,26 @@ impl Menu {
                         break;
                     }
                     match key {
-                        Key::ArrowUp => {
-                            self.selected = (self.selected + items.len() - 1) % items.len()
+                        Key::Escape | Key::ArrowLeft if self.submenu.is_some() => {
+                            self.submenu = None
                         }
-                        Key::ArrowDown => self.selected = (self.selected + 1) % items.len(),
+                        Key::ArrowUp | Key::ArrowDown => {
+                            self.submenu = None;
+                            self.selected = next_enabled(self.selected, *key, items.len(), |i| {
+                                !matches!(items[i].0, Entry::Disabled)
+                            });
+                        }
                         Key::Enter | Key::ArrowRight => {
                             match items[self.selected].0 {
                                 Entry::Open(submenu) => {
                                     self.submenu = Some(submenu);
+                                    self.child_active = true;
                                     self.option_selected = 0;
                                 }
                                 Entry::Run(command) if *key == Key::Enter => action = Some(command),
                                 _ => continue,
                             }
+                            moved = true;
                             break;
                         }
                         _ => continue,
@@ -570,15 +623,39 @@ impl Menu {
             // passing through the press that dismissed the menu.
             i.events.retain(pointer_tracking);
         });
+        if self.submenu.is_none() {
+            self.child_active = false;
+        }
+        if moved {
+            self.hover = None;
+            self.highlight = Highlight::Keyboard;
+        }
+        let pointing = !moved
+            && opening.is_none()
+            && ctx.input(|i| i.events.iter().any(pointer_tracking) || i.pointer.primary_pressed());
+        let pointer_mode = pointing || matches!(self.highlight, Highlight::Pointer(_));
+        if pointer_mode {
+            self.highlight = Highlight::Pointer(egui::Rect::NOTHING);
+        }
+        // egui retains the last interaction position for one frame after PointerGone.
+        let highlight = if pointer_mode && !ctx.input(|i| i.pointer.has_pointer()) {
+            Highlight::None
+        } else {
+            self.highlight
+        };
+        let track_hover = matches!(highlight, Highlight::Pointer(_));
         let size = (ctx.content_rect().size() - egui::Vec2::splat(16.)).max(egui::Vec2::splat(1.));
         let mut anchor = None;
+        let hover = self.hover.take();
         let viewport = ctx.viewport_id();
         let area = egui::Area::new(egui::Id::unique(("viewer menu", viewport)))
             .order(egui::Order::Foreground)
+            .fade_in(false)
             .fixed_pos(pos)
             .show(ctx, |ui| {
-                egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    let menu_width = if local && !empty { 216. } else { 172. };
+                surface(ui, false).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.;
+                    let menu_width = if local && image { 247. } else { 203. };
                     ui.set_width(size.x.min(menu_width));
                     // Area remembers its previous size, even after the window grows.
                     ui.set_max_height(size.y);
@@ -587,50 +664,51 @@ impl Menu {
                         menu_scroll_area = menu_scroll_area.vertical_scroll_offset(0.);
                     }
                     menu_scroll_area.min_scrolled_height(1.).show(ui, |ui| {
-                        for (n, (item, label, shortcut, separator)) in
+                        for (n, (item, label, shortcut, new_group)) in
                             items.iter().copied().enumerate()
                         {
-                            if n > 0 && separator {
-                                ui.separator();
+                            if n > 0 && new_group {
+                                separator(ui);
                             }
                             let selected = n == self.selected;
-                            let size = egui::vec2(ui.available_width(), 22.);
-                            let button = if shortcut.is_empty() {
-                                egui::Button::new(label).wrap()
-                            } else if ui.available_width() < 130.
-                                || (local
-                                    && matches!(item, Entry::Open(Submenu::Background))
-                                    && ui.available_width() < menu_width)
-                            {
-                                egui::Button::new(format!("{label} ({shortcut})")).wrap()
-                            } else {
-                                egui::Button::new(label).shortcut_text(shortcut)
-                            };
-                            let response = ui.add(button.selected(selected).min_size(size));
-                            if response.hovered()
-                                && self.submenu.is_none()
-                                && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO)
-                            {
-                                self.selected = n;
+                            let response = Row {
+                                label,
+                                entry: item,
+                                hint: shortcut,
+                                checked: None,
+                                swatch: None,
                             }
+                            .show(
+                                ui,
+                                !self.child_active && selected,
+                                highlight,
+                            );
                             if moved && selected {
                                 response.scroll_to_me(None);
                             }
-                            if response.clicked() {
-                                match item {
-                                    Entry::Open(submenu) => {
-                                        self.selected = n;
-                                        self.submenu =
-                                            (self.submenu != Some(submenu)).then_some(submenu);
-                                        self.option_selected = 0;
-                                    }
-                                    Entry::Run(command) => action = Some(command),
+                            let deadline = hover
+                                .filter(|(row, _)| *row == n)
+                                .map(|(_, deadline)| deadline);
+                            if track_hover && response.hovered() && !matches!(item, Entry::Disabled)
+                            {
+                                self.highlight = Highlight::Pointer(response.interact_rect);
+                                // Scrolling can change the row without starting a submenu timer.
+                                if !selected {
+                                    self.selected = n;
+                                    self.child_active = false;
                                 }
+                            }
+                            if response.clicked()
+                                || track_hover
+                                    && response.hovered()
+                                    && (pointing || deadline.is_some())
+                            {
+                                action = self.point_at(ctx, n, item, response.clicked(), deadline);
                             }
                             if let Entry::Open(submenu) = item
                                 && self.submenu == Some(submenu)
                             {
-                                anchor = Some(response.rect);
+                                anchor = Some((n, response.rect));
                             }
                         }
                     });
@@ -638,29 +716,27 @@ impl Menu {
             });
         let mut submenu_rect = None;
         if let Some(kind) = self.submenu
-            && let Some(anchor) = anchor
+            && let Some((parent_index, anchor)) = anchor
         {
             let options = choices(kind);
             let parent = area.response.rect;
             let right = ctx.content_rect().right() - parent.right();
             let left = parent.left() - ctx.content_rect().left();
             // Wrap on the roomier side before allowing overlap in tiny windows.
-            let max_width = match kind {
-                Submenu::Options if self.pin_row => 225.,
-                Submenu::Open => 195.,
-                _ => 172.,
-            };
-            let width = size.x.min((right.max(left) - 16.).clamp(130., max_width));
-            let popup_left = if right >= width + 16. || right >= left {
-                parent.right()
+            let width = size.x.min((right.max(left) - 7.).clamp(140., 226.));
+            let overlaps_parent = right.max(left) < width + 7.;
+            let popup_left = if right >= width + 7. || right >= left {
+                parent.right() - 3.
             } else {
-                parent.left() - width - 16.
+                parent.left() - width - 7.
             };
             let submenu = egui::Area::new(egui::Id::unique(("viewer submenu", viewport, kind)))
                 .order(egui::Order::Foreground)
-                .fixed_pos(egui::pos2(popup_left, anchor.top()))
+                .fade_in(false)
+                .fixed_pos(egui::pos2(popup_left, anchor.top() - 5.))
                 .show(ctx, |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| {
+                    surface(ui, overlaps_parent).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.;
                         ui.set_width(width);
                         ui.set_max_height(size.y);
                         egui::ScrollArea::vertical()
@@ -670,13 +746,28 @@ impl Menu {
                                     options.iter().copied().enumerate()
                                 {
                                     let selected = self.option_selected == index;
-                                    let response = choice_row(
-                                        ui, kind, choice, label, check, selected, custom,
+                                    let enabled = choice != Action::TogglePin || self.pin.is_some();
+                                    let response = Row {
+                                        label,
+                                        hint: shortcut_hint(choice),
+                                        entry: if enabled {
+                                            Entry::Run(choice)
+                                        } else {
+                                            Entry::Disabled
+                                        },
+                                        checked: check,
+                                        swatch: (choice == Action::CustomColor).then_some(custom),
+                                    }
+                                    .show(
+                                        ui,
+                                        self.child_active && selected,
+                                        highlight,
                                     );
-                                    if response.hovered()
-                                        && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO)
-                                    {
+                                    if track_hover && response.hovered() && enabled {
+                                        self.highlight = Highlight::Pointer(response.interact_rect);
+                                        self.selected = parent_index;
                                         self.option_selected = index;
+                                        self.child_active = true;
                                     }
                                     if moved && selected {
                                         response.scroll_to_me(None);
@@ -712,113 +803,164 @@ impl Menu {
     }
 }
 
-fn checkbox(
-    ui: &mut egui::Ui,
-    label: &str,
-    state: Option<bool>,
-    selected: bool,
-    pin: bool,
-) -> egui::Response {
-    ui.scope(|ui| {
-        let mut checked = state.unwrap_or(false);
-        if state.is_none() {
-            ui.disable();
-        }
-        if selected {
-            ui.visuals_mut().widgets.inactive.bg_fill = ui.visuals().selection.bg_fill;
-        }
-        let mut atoms = egui::Atoms::new(label);
-        let compact = pin && ui.available_width() < 160.;
-        if !compact {
-            atoms.push_right(egui::Atom::grow());
-        }
-        if pin {
-            let hint = egui::RichText::new("Shift+T").weak();
-            atoms.push_right(if compact { hint.small() } else { hint });
-        }
-        ui.add_sized(
-            [ui.available_width(), 22.],
-            egui::Checkbox::new(&mut checked, atoms).indeterminate(state.is_none()),
-        )
-    })
-    .inner
+fn surface(ui: &egui::Ui, overlaps_parent: bool) -> egui::Frame {
+    let alpha = if overlaps_parent { 255 } else { 241 };
+    let dark = ui.visuals().dark_mode;
+    egui::Frame::new()
+        .inner_margin(4)
+        .corner_radius(12)
+        .fill(if dark {
+            egui::Color32::from_rgba_unmultiplied(41, 41, 44, alpha)
+        } else {
+            egui::Color32::from_rgba_unmultiplied(248, 248, 249, alpha)
+        })
+        .stroke((
+            1.,
+            egui::Color32::from_white_alpha(if dark { 56 } else { 171 }),
+        ))
+        .shadow(egui::epaint::Shadow {
+            offset: [0, 6],
+            blur: 20,
+            spread: 2,
+            color: egui::Color32::from_black_alpha(65),
+        })
 }
 
-fn choice_row(
-    ui: &mut egui::Ui,
-    kind: Submenu,
-    choice: Action,
-    label: &str,
-    check: Option<bool>,
-    selected: bool,
-    custom: [u8; 3],
-) -> egui::Response {
-    if kind == Submenu::Open {
-        let shortcut = match (choice, cfg!(target_os = "macos")) {
-            (Action::Pick(crate::empty::Action::File), true) => "⌘O",
-            (Action::Pick(crate::empty::Action::Folder(_)), true) => "Shift+⌘O",
-            (Action::Pick(crate::empty::Action::File), false) => "Ctrl+O",
-            (Action::Pick(crate::empty::Action::Folder(_)), false) => "Ctrl+Shift+O",
-            _ => "",
-        };
-        let button = if shortcut.is_empty() {
-            egui::Button::new(label).wrap()
-        } else if ui.available_width() < 175. {
-            egui::Button::new(format!("{label} ({shortcut})")).wrap()
-        } else {
-            egui::Button::new(label).shortcut_text(shortcut)
-        };
-        return ui.add(
-            button
-                .selected(selected)
-                .min_size(egui::vec2(ui.available_width(), 22.)),
+fn separator(ui: &mut egui::Ui) {
+    let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 9.));
+    let color = if ui.visuals().dark_mode {
+        egui::Color32::from_white_alpha(48)
+    } else {
+        egui::Color32::from_black_alpha(40)
+    };
+    ui.painter()
+        .hline(rect.shrink(8.).x_range(), rect.center().y, (1., color));
+}
+
+fn shortcut_hint(choice: Action) -> &'static str {
+    match (choice, cfg!(target_os = "macos")) {
+        (Action::Pick(crate::empty::Action::File), true) => "⌘O",
+        (Action::Pick(crate::empty::Action::Folder(_)), true) => "Shift+⌘O",
+        (Action::Pick(crate::empty::Action::File), false) => "Ctrl+O",
+        (Action::Pick(crate::empty::Action::Folder(_)), false) => "Ctrl+Shift+O",
+        (Action::TogglePin, _) => "Shift+T",
+        _ => "",
+    }
+}
+
+struct Row<'a> {
+    label: &'a str,
+    hint: &'a str,
+    entry: Entry,
+    checked: Option<bool>,
+    swatch: Option<[u8; 3]>,
+}
+
+impl Row<'_> {
+    fn show(self, ui: &mut egui::Ui, selected: bool, highlight: Highlight) -> egui::Response {
+        use egui::{Color32, FontId, Role, Shape, WidgetInfo, vec2};
+        let dark = ui.visuals().dark_mode;
+        let width = ui.available_width();
+        let chevron = matches!(self.entry, Entry::Open(_));
+        let enabled = !matches!(self.entry, Entry::Disabled);
+        let hint = ui.painter().layout_no_wrap(
+            self.hint.into(),
+            FontId::proportional(13.),
+            Color32::PLACEHOLDER,
         );
-    }
-    if kind == Submenu::Options && choice != Action::ClearHistory {
-        return checkbox(ui, label, check, selected, choice == Action::TogglePin);
-    }
-    let row = [ui.available_width(), 22.];
-    ui.scope(|ui| {
-        let Some(checked) = check else {
-            let spacer = egui::Atom::custom(
-                egui::IdSalt::new("blank icon"),
-                egui::Vec2::splat(ui.spacing().icon_width),
-            );
-            ui.spacing_mut().button_padding.x = 0.;
-            return ui.add_sized(
-                row,
-                egui::Button::new((spacer, label, egui::Atom::grow()))
-                    .wrap()
-                    .selected(selected),
-            );
+        let right = if chevron || self.swatch.is_some() {
+            20.
+        } else if self.hint.is_empty() {
+            0.
+        } else {
+            hint.size().x + 10.
         };
-        if selected {
-            ui.visuals_mut().widgets.inactive.bg_fill = ui.visuals().selection.bg_fill;
+        let available = (width - 31.).max(1.);
+        let stack = !self.hint.is_empty() && available - right < 85.;
+        let label = ui.painter().layout(
+            self.label.into(),
+            FontId::proportional(14.),
+            Color32::PLACEHOLDER,
+            if stack {
+                available
+            } else {
+                (available - right).max(1.)
+            },
+        );
+        let height = label.size().y + if stack { hint.size().y } else { 0. };
+        let (rect, response) = ui.allocate_exact_size(
+            vec2(width, (height + 4.).max(24.)),
+            if enabled {
+                egui::Sense::click()
+            } else {
+                egui::Sense::hover()
+            },
+        );
+        response.widget_info(|| match self.checked {
+            Some(checked) => {
+                WidgetInfo::selected(Role::MenuItemCheckBox, enabled, checked, self.label)
+            }
+            None => WidgetInfo::labeled(Role::MenuItem, enabled, self.label),
+        });
+        let active = enabled
+            && match highlight {
+                Highlight::None => false,
+                Highlight::Pointer(_) => response.hovered(),
+                Highlight::Keyboard => selected,
+            };
+        let painter = ui.painter();
+        if active {
+            painter.rect_filled(
+                rect,
+                6.,
+                if dark {
+                    Color32::from_rgb(18, 101, 206)
+                } else {
+                    Color32::from_rgb(8, 103, 220)
+                },
+            );
         }
-        let mut atoms = egui::Atoms::new((label, egui::Atom::grow()));
-        if choice == Action::CustomColor {
-            atoms.push_right(egui::Atom::custom(
-                egui::IdSalt::new("swatch"),
-                egui::Vec2::splat(14.),
+        let soft = Color32::from_gray(if dark { 196 } else { 92 });
+        let text = if !enabled {
+            Color32::from_gray(if dark { 151 } else { 128 })
+        } else if active || dark {
+            Color32::WHITE
+        } else {
+            Color32::from_rgb(32, 32, 35)
+        };
+        let top = rect.center().y - height / 2.;
+        let end = rect.right_center() - vec2(11., 0.);
+        painter.galley(egui::pos2(rect.left() + 20., top), label, text);
+        if chevron {
+            painter.add(Shape::line(
+                vec![end - vec2(4., 4.), end, end + vec2(-4., 4.)],
+                (1.5, text),
+            ));
+        } else if let Some([r, g, b]) = self.swatch {
+            let swatch = egui::Rect::from_center_size(end - vec2(7., 0.), egui::Vec2::splat(14.));
+            painter.rect_filled(swatch, 2., Color32::from_rgb(r, g, b));
+            painter.rect_stroke(swatch, 2., (1., soft), egui::StrokeKind::Inside);
+        } else if !self.hint.is_empty() {
+            let y = if stack {
+                top + height - hint.size().y
+            } else {
+                end.y - hint.size().y / 2.
+            };
+            painter.galley(
+                egui::pos2(end.x - hint.size().x, y),
+                hint,
+                if active || !enabled { text } else { soft },
+            );
+        }
+        if self.checked == Some(true) {
+            let start = rect.left_center() + vec2(5., 0.);
+            painter.add(Shape::line(
+                vec![start, start + vec2(3., 3.), start + vec2(9., -4.)],
+                (1.7, text),
             ));
         }
-        let response = ui.add_sized(row, egui::RadioButton::new(checked, atoms));
-        if choice == Action::CustomColor {
-            let [r, g, b] = custom;
-            let center = response.rect.right_center() - egui::vec2(7., 0.);
-            let swatch = egui::Rect::from_center_size(center, egui::Vec2::splat(14.));
-            ui.painter()
-                .rect_filled(swatch, 2., egui::Color32::from_rgb(r, g, b));
-            ui.painter().rect_stroke(
-                swatch,
-                2.,
-                ui.visuals().widgets.inactive.bg_stroke,
-                egui::StrokeKind::Inside,
-            );
-        }
         response
-    })
-    .inner
+    }
 }
 
 #[cfg(test)]
@@ -861,10 +1003,357 @@ mod tests {
     }
 
     #[test]
+    fn gallery_skips_unavailable_copy_with_both_pointer_and_keyboard() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        let mut draw = |events| {
+            let mut action = None;
+            let out = ctx.test_pass(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    action = menu.show_with_history(
+                        ctx,
+                        false,
+                        true,
+                        false,
+                        Mode::Collection(Sort::Original, false),
+                        Default::default(),
+                    );
+                },
+            );
+            (out, action)
+        };
+        draw(vec![open()]);
+        let out = draw(vec![]).0;
+        let pos = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Copy Image" => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert_eq!(
+            draw(
+                [true, false]
+                    .map(|pressed| Event::PointerButton {
+                        pos,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE
+                    })
+                    .to_vec()
+            )
+            .1,
+            None
+        );
+        draw(vec![press(Key::ArrowDown), press(Key::ArrowRight)]);
+        assert_eq!(
+            draw(vec![press(Key::Enter)]).1,
+            Some(Action::Sort(Sort::Original))
+        );
+    }
+
+    fn center(out: &crate::test_ui::TestOutput, label: &str) -> Option<egui::Pos2> {
+        out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == label => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn arrows_skip_a_pin_that_became_unavailable() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        menu.set_pin(&ctx, Some(Pin::default()));
+        frame(&ctx, &mut menu, open());
+        for _ in 0..4 {
+            frame(&ctx, &mut menu, press(Key::ArrowUp));
+        }
+        frame(&ctx, &mut menu, press(Key::ArrowRight));
+        menu.set_pin(&ctx, None);
+        for _ in 0..2 {
+            frame(&ctx, &mut menu, press(Key::ArrowDown));
+        }
+        assert_eq!(
+            frame(&ctx, &mut menu, press(Key::Enter)),
+            Some(Action::ToggleHistory)
+        );
+    }
+
+    #[test]
+    fn clicking_options_again_resets_the_choice_before_enter() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        let mut draw = |events| {
+            let mut action = None;
+            let out = ctx.test_pass(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| action = menu.show(ctx, false),
+            );
+            (out, action)
+        };
+        let click = |pos| {
+            [true, false]
+                .map(|pressed| Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                })
+                .to_vec()
+        };
+        draw(vec![
+            open(),
+            Event::PointerButton {
+                pos: pos2(100., 100.),
+                button: PointerButton::Secondary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+        let options = center(&draw(vec![]).0, "Options").unwrap();
+        draw(click(options));
+        draw(vec![]);
+        let clear = center(&draw(vec![]).0, "Clear Recent Images").unwrap();
+        draw(vec![Event::PointerMoved(clear)]);
+        draw(vec![Event::PointerMoved(options)]);
+        draw(click(options));
+        assert_eq!(
+            draw(vec![press(Key::Enter)]).1,
+            Some(Action::ToggleFileInfo)
+        );
+    }
+
+    #[test]
+    fn enter_activates_settings_while_the_options_submenu_is_still_visible() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        let mut draw = |time, events| {
+            let mut action = None;
+            let out = ctx.test_pass(
+                RawInput {
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| action = menu.show(ctx, false),
+            );
+            (out, action)
+        };
+        draw(
+            0.,
+            vec![
+                open(),
+                Event::PointerButton {
+                    pos: pos2(100., 100.),
+                    button: PointerButton::Secondary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+        let menu = draw(0.01, vec![]).0;
+        let options = center(&menu, "Options").unwrap();
+        let settings = center(&menu, "Settings…").unwrap();
+        draw(0.02, vec![Event::PointerMoved(options)]);
+        draw(0.12, vec![]);
+        draw(0.13, vec![]);
+        let crossing = draw(0.14, vec![Event::PointerMoved(settings)]).0;
+        assert!(center(&crossing, "Show File Info").is_some());
+        assert_eq!(
+            draw(0.15, vec![press(Key::Enter)]).1,
+            Some(Action::Settings)
+        );
+    }
+
+    #[test]
+    fn enter_follows_the_row_scrolled_under_a_stationary_pointer() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        let mut draw = |events| {
+            let mut action = None;
+            let out = ctx.test_pass(
+                RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(600., 180.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| action = menu.show(ctx, false),
+            );
+            (out, action)
+        };
+        draw(vec![
+            open(),
+            Event::PointerButton {
+                pos: pos2(100., 100.),
+                button: PointerButton::Secondary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+        let left = center(&draw(vec![]).0, "Rotate Left").unwrap();
+        draw(vec![Event::PointerMoved(left)]);
+        draw(vec![Event::MouseWheel {
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0., -24.),
+            modifiers: Modifiers::NONE,
+        }]);
+        for _ in 0..30 {
+            draw(vec![]);
+        }
+        let right = center(&draw(vec![]).0, "Rotate Right").unwrap();
+        assert!((right.y - left.y).abs() < 2., "{left:?} {right:?}");
+        assert_eq!(
+            draw(vec![press(Key::Enter)]).1,
+            Some(Action::Rotate(Turn::Right))
+        );
+    }
+
+    #[test]
+    fn menu_highlight_stays_clear_after_pointer_exit() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        let mut draw = |events| {
+            ctx.test_pass(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    assert_eq!(menu.show(ctx, false), None);
+                },
+            )
+        };
+        let blue = |out: &crate::test_ui::TestOutput| {
+            out.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.fill.b().saturating_sub(r.fill.r()) > 100 => {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        draw(vec![
+            open(),
+            Event::PointerButton {
+                pos: pos2(100., 100.),
+                button: PointerButton::Secondary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+        let popup = draw(vec![]);
+        let settings = center(&popup, "Settings…").unwrap();
+        let options = center(&popup, "Options").unwrap();
+        assert_eq!(blue(&draw(vec![Event::PointerMoved(settings)])).len(), 1);
+        let counts = [Some(pos2(40., 40.)), None, Some(pos2(20., 20.)), None]
+            .map(|pos| blue(&draw(pos.map(Event::PointerMoved).into_iter().collect())).len());
+        assert_eq!(counts, [0, 0, 0, 0]);
+        // Keyboard selection stays on Options even with the pointer parked on Settings.
+        draw(vec![Event::PointerMoved(settings)]);
+        draw(vec![press(Key::ArrowUp)]);
+        let selected = blue(&draw(vec![]));
+        assert_eq!(selected.len(), 1);
+        assert!(selected[0].contains(options));
+        draw(vec![press(Key::ArrowRight)]);
+        let clear = center(&draw(vec![]), "Clear Recent Images").unwrap();
+        for exit in [Event::PointerMoved(pos2(20., 20.)), Event::PointerGone] {
+            draw(vec![Event::PointerMoved(clear)]);
+            let selected = blue(&draw(vec![]));
+            assert_eq!(selected.len(), 1);
+            assert!(selected[0].contains(clear));
+            assert!(blue(&draw(vec![exit])).is_empty());
+            assert!(blue(&draw(vec![])).is_empty());
+            draw(vec![press(Key::Enter)]);
+        }
+    }
+
+    #[test]
+    fn hovering_opens_and_switches_submenus_then_keyboard_takes_over() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = Context::default();
+            ctx.set_theme(theme);
+            ctx.global_style_mut(|s| s.animation_time = 0.);
+            let mut menu = Menu::default();
+            let mut draw = |events| {
+                let mut action = None;
+                let out = ctx.test_pass(
+                    RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| action = menu.show(ctx, false),
+                );
+                (out, action)
+            };
+            draw(vec![
+                open(),
+                Event::PointerButton {
+                    pos: pos2(100., 100.),
+                    button: PointerButton::Secondary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+            let menu = draw(vec![]).0;
+            let options = center(&menu, "Options").unwrap();
+            let sort = center(&menu, "Sort by").unwrap();
+            assert!((options.y - sort.y - 33.).abs() <= 1.);
+            menu.assert_contrast(theme, &["Open", "Settings…", "Q"]);
+            draw(vec![Event::PointerMoved(options)]);
+            for _ in 0..7 {
+                draw(vec![]);
+            }
+            let choices = draw(vec![]).0;
+            assert!(center(&choices, "Show File Info").is_some());
+            // Cross the next row en route to a child, then linger to switch.
+            let live = center(&choices, "Live Updates").unwrap();
+            draw(vec![Event::PointerMoved(sort)]);
+            draw(vec![Event::PointerMoved(live)]);
+            for _ in 0..12 {
+                draw(vec![]);
+            }
+            assert!(center(&draw(vec![]).0, "Live Updates").is_some());
+            let crossing = draw(vec![Event::PointerMoved(sort)]).0;
+            assert!(center(&crossing, "Show File Info").is_some());
+            for _ in 0..12 {
+                draw(vec![]);
+            }
+            let choices = draw(vec![]).0;
+            assert!(center(&choices, "Show File Info").is_none());
+            assert!(center(&choices, "Original order").is_some());
+            draw(vec![press(Key::ArrowRight)]);
+            draw(vec![press(Key::ArrowDown)]);
+            assert_eq!(
+                draw(vec![press(Key::Enter)]).1,
+                Some(Action::Sort(Sort::Name))
+            );
+        }
+    }
+
+    #[test]
     fn menu_hints_have_visible_glyphs() {
         use egui::epaint::text::ByteRangeExt;
 
-        // Wide menus right-align hints. Narrow ones wrap them into the label.
+        // Narrow menus place longer hints below the label.
         for width in [640., 140.] {
             let ctx = Context::default();
             let mut menu = Menu::default();
@@ -905,7 +1394,14 @@ mod tests {
                     }
                 }
             }
-            assert_eq!(hints.iter().filter(|s| s.contains('▶')).count(), 4);
+            assert_eq!(
+                output
+                    .shapes
+                    .iter()
+                    .filter(|s| matches!(&s.shape,egui::Shape::Path(p) if p.points.len()==3))
+                    .count(),
+                4
+            );
             if cfg!(target_os = "macos") {
                 assert!(hints.iter().any(|s| s.contains("⌘,")));
                 assert!(!hints.iter().any(|s| s.contains("⌘W")));
@@ -917,6 +1413,13 @@ mod tests {
         }
     }
 
+    fn is_hint(text: &str) -> bool {
+        matches!(
+            text,
+            "Shift+R" | "R" | "0" | "1" | "F" | "Q" | "⌘," | "Ctrl+," | "F5" | "Space" | "Home"
+        )
+    }
+
     #[test]
     fn separators_only_appear_between_visible_command_groups() {
         let sort = Sort::Original;
@@ -924,42 +1427,32 @@ mod tests {
             (
                 Mode::Image(sort),
                 false,
-                &[
-                    "Open",
-                    "|",
-                    "Rotate Left",
-                    "Rotate Right",
-                    "|",
-                    "Fit to Window",
-                ][..],
+                "Open,Copy Image,|,Rotate Left,Rotate Right,|,Fit to Window,Actual Size,Fullscreen,|,Background,Sort by",
             ),
             (
                 Mode::Animated(sort, true),
-                false,
-                &["Open", "|", "Pause", "Restart", "|", "Rotate Left"],
+                true,
+                "Open,|,Pause,Restart,|,Rotate Left,Rotate Right,|,Fit to Window,Actual Size,Fullscreen,|,Background,Sort by,Refresh",
             ),
             (
                 Mode::Animated(sort, false),
                 false,
-                &["Open", "|", "Resume", "Restart", "|", "Rotate Left"],
+                "Open,|,Resume,Restart,|,Rotate Left,Rotate Right,|,Fit to Window,Actual Size,Fullscreen,|,Background,Sort by",
             ),
-            (
-                Mode::Empty,
-                false,
-                &["Options", "Settings…", "|", "About PureViewer"],
-            ),
-            (Mode::Empty, true, &["Refresh", "Settings…"]),
-            (Mode::Error, true, &["Open", "Refresh", "Settings…"]),
-            (Mode::Error, false, &["Open", "Options", "Settings…"]),
+            (Mode::Empty, false, "Open"),
+            (Mode::Empty, true, "Open,|,Refresh"),
+            (Mode::Error, true, "Open,|,Refresh"),
+            (Mode::Error, false, "Open"),
+            (Mode::ImageError(sort), false, "Open,|,Sort by"),
             (
                 Mode::Collection(sort, false),
                 false,
-                &["Open", "Sort by", "Settings…"],
+                "Open,Copy Image,|,Sort by",
             ),
             (
                 Mode::Collection(sort, true),
-                false,
-                &["Open", "Sort by", "|", "Copy Image", "Settings…"],
+                true,
+                "Open,Copy Image,|,Sort by,Refresh",
             ),
         ] {
             let ctx = Context::default();
@@ -983,13 +1476,16 @@ mod tests {
                 .iter()
                 .filter_map(|shape| match &shape.shape {
                     egui::Shape::LineSegment { .. } => Some("|"),
-                    egui::Shape::Text(text) if expected.contains(&text.galley.text()) => {
+                    egui::Shape::Text(text) if !is_hint(text.galley.text()) => {
                         Some(text.galley.text())
                     }
                     _ => None,
                 })
                 .collect::<Vec<_>>();
-            assert!(rows.starts_with(expected), "{rows:?} expected {expected:?}");
+            assert_eq!(
+                rows.join(","),
+                format!("{expected},|,Options,Settings…,|,About PureViewer,Close")
+            );
         }
     }
 
@@ -1040,17 +1536,13 @@ mod tests {
         draw(large, vec![]);
         let visible = draw(large, vec![])
             .into_iter()
-            .filter(|text| {
-                !matches!(
-                    text.as_str(),
-                    "Shift+R" | "R" | "0" | "1" | "F" | "▶" | "Q" | "⌘," | "Ctrl+,"
-                )
-            })
+            .filter(|text| !is_hint(text))
             .collect::<Vec<_>>();
         assert_eq!(
             visible,
             [
                 "Open",
+                "Copy Image",
                 "Rotate Left",
                 "Rotate Right",
                 "Fit to Window",
@@ -1059,7 +1551,6 @@ mod tests {
                 "Background",
                 "Sort by",
                 "Options",
-                "Copy Image",
                 "Settings…",
                 "About PureViewer",
                 "Close",
@@ -1098,12 +1589,12 @@ mod tests {
     #[test]
     fn arrows_and_enter_choose_viewer_actions_without_passing_keys_to_image() {
         for (index, action) in [
-            (1, Action::Rotate(Turn::Left)),
-            (2, Action::Rotate(Turn::Right)),
-            (3, Action::Fit),
-            (4, Action::Actual),
-            (5, Action::Fullscreen),
-            (9, Action::CopyImage),
+            (1, Action::CopyImage),
+            (2, Action::Rotate(Turn::Left)),
+            (3, Action::Rotate(Turn::Right)),
+            (4, Action::Fit),
+            (5, Action::Actual),
+            (6, Action::Fullscreen),
             (10, Action::Settings),
             (11, Action::About),
             (12, Action::Close),
@@ -1123,7 +1614,7 @@ mod tests {
             let ctx = Context::default();
             let mut menu = Menu::default();
             frame(&ctx, &mut menu, open());
-            for _ in 0..6 {
+            for _ in 0..7 {
                 frame(&ctx, &mut menu, press(Key::ArrowDown));
             }
             for key in [enter, back, enter, Key::ArrowDown] {
@@ -1144,7 +1635,7 @@ mod tests {
             let ctx = Context::default();
             let mut menu = Menu::default();
             assert_eq!(frame(&ctx, &mut menu, open()), None);
-            for _ in 0..8 {
+            for _ in 0..9 {
                 assert_eq!(frame(&ctx, &mut menu, press(Key::ArrowDown)), None);
             }
             assert_eq!(frame(&ctx, &mut menu, press(open_key)), None);
@@ -1202,7 +1693,7 @@ mod tests {
                 action
             };
             draw(vec![open()]);
-            draw(vec![press(Key::ArrowDown); 7]);
+            draw(vec![press(Key::ArrowDown); 8]);
             draw(vec![press(Key::ArrowRight)]);
             draw(vec![press(Key::ArrowUp)]);
             assert_eq!(draw(vec![press(Key::Enter)]), Some(expected));
@@ -1534,7 +2025,7 @@ mod tests {
     }
 
     #[test]
-    fn pointer_opens_options_and_clicks_its_checkbox() {
+    fn overlapping_options_cover_the_parent_and_receive_the_click() {
         assert_eq!(
             click_option("Options", "Show File Info", false, true, 146.),
             Some(Action::ToggleFileInfo)
@@ -1741,6 +2232,25 @@ mod tests {
             }
         }
         let target = label_center(output, label).unwrap();
+        if width == 146. {
+            // In a narrow window the submenu covers commands behind the choice.
+            fn covers(shape: &egui::Shape, point: egui::Pos2) -> bool {
+                match shape {
+                    egui::Shape::Vec(shapes) => shapes.iter().any(|s| covers(s, point)),
+                    egui::Shape::Rect(r) => {
+                        r.rect.contains(point) && r.fill.is_opaque() && r.rect.height() > 50.
+                    }
+                    _ => false,
+                }
+            }
+            assert!(
+                draw(vec![])
+                    .0
+                    .shapes
+                    .iter()
+                    .any(|s| covers(&s.shape, target))
+            );
+        }
         draw(vec![Event::PointerMoved(target), button(target, true)]);
         draw(vec![button(target, false)]).1
     }
@@ -1885,7 +2395,10 @@ mod tests {
                     ..Default::default()
                 },
                 |ctx| {
-                    assert_eq!(menu.show(ctx, false), None);
+                    assert!(matches!(
+                        menu.show(ctx, false),
+                        None | Some(Action::AboutClosed)
+                    ));
                     assert!(
                         ctx.input(|i| i.events.iter().all(|e| matches!(e, Event::PointerMoved(_))))
                     );

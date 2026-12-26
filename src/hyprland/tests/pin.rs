@@ -335,7 +335,9 @@ fn gallery_menu_only_dispatches_a_confirmed_hyprland_action() {
         assert!(!shows("Always on Top"));
         assert!(!shows("Pin Across Workspaces"));
         assert!(shows("Options"));
-        frame(v, vec![key(Key::ArrowUp), key(Key::ArrowRight)]);
+        let mut keys = vec![key(Key::ArrowUp); 4];
+        keys.push(key(Key::ArrowRight));
+        frame(v, keys);
         let sub = frame(v, vec![]);
         let bounds = |label| {
             sub.shapes.iter().find_map(|s| match &s.shape {
@@ -357,8 +359,10 @@ fn gallery_menu_only_dispatches_a_confirmed_hyprland_action() {
         let name = bounds("Pin Across Workspaces")?;
         let hint = bounds("Shift+T").unwrap();
         assert!(!name.intersects(hint));
-        assert!(bounds("Remember Recent Images").is_none());
-        Some(name.center())
+        assert!(bounds("Remember Recent Images").is_some());
+        // Narrow menus stack the shortcut below the label. The checkmark
+        // stays centered on the whole row.
+        Some(name.union(hint).center())
     };
     assert!(menu(&mut viewer).is_none());
     frame(&mut viewer, vec![key(Key::Escape)]);
@@ -369,6 +373,8 @@ fn gallery_menu_only_dispatches_a_confirmed_hyprland_action() {
     wait_for(|| server.viewer.pin().is_some());
     viewer.tiling = server.viewer;
     assert!(menu(&mut viewer).is_some());
+    frame(&mut viewer, vec![key(Key::ArrowDown)]);
+    frame(&mut viewer, vec![key(Key::ArrowDown)]);
     let out = frame(&mut viewer, vec![key(Key::Enter)]);
     assert!(
         !out.viewport_output[&ViewportId::ROOT]
@@ -503,7 +509,7 @@ fn fullscreen_rechecks_leave_the_open_menu_in_place_and_cancel_stale_pin_input()
             .map(|pressed| button(pos, PointerButton::Secondary, pressed))
             .to_vec(),
     );
-    frame(&mut viewer, vec![key(Key::ArrowRight)]);
+    frame(&mut viewer, vec![key(Key::ArrowDown), key(Key::ArrowRight)]);
     let opened = frame(&mut viewer, vec![]);
     let pin = label(&opened, "Pin Across Workspaces");
     assert!(pin.y < label(&opened, "Remember Recent Images").y);
@@ -528,9 +534,10 @@ fn fullscreen_rechecks_leave_the_open_menu_in_place_and_cancel_stale_pin_input()
     );
     assert_eq!(label(&frame(&mut viewer, vec![]), "Close"), close);
 
-    // Reopen with the keyboard. Pin is first in the empty window.
+    // Reopen with the keyboard. Pin follows Live Updates.
     frame(&mut viewer, vec![key(Key::ArrowLeft)]);
     frame(&mut viewer, vec![key(Key::ArrowRight)]);
+    frame(&mut viewer, vec![key(Key::ArrowDown)]);
     // While the next query is pending, Enter on the pin row does
     // nothing. Navigation and activation of unrelated rows still work.
     server.events.write_all(b"fullscreen>>0\n").unwrap();
@@ -541,7 +548,10 @@ fn fullscreen_rechecks_leave_the_open_menu_in_place_and_cancel_stale_pin_input()
         pin
     );
     frame(&mut viewer, vec![key(Key::ArrowLeft)]);
-    let out = frame(&mut viewer, vec![key(Key::ArrowUp), key(Key::Enter)]);
+    let out = frame(
+        &mut viewer,
+        vec![key(Key::ArrowUp), key(Key::ArrowUp), key(Key::Enter)],
+    );
     assert!(
         out.viewport_output[&ViewportId::ROOT]
             .commands

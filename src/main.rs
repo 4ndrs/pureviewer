@@ -948,33 +948,34 @@ impl Viewer {
         let mut close = false;
         self.menu.updates_paused = self.opening.updates_paused;
         let can_refresh = self.opening.can_refresh();
-        if empty || self.session.is_err() {
-            match self.menu.show_with_history(
-                ctx,
-                self.show_file_info,
-                self.recent.enabled(),
-                can_refresh,
-                if empty {
-                    menu::Mode::Empty
-                } else {
-                    menu::Mode::Error
-                },
-                self.background.settings(),
-            ) {
-                Some(menu::Action::ToggleLiveUpdates) => self.opening.toggle_live_updates(ctx),
-                Some(menu::Action::TogglePin) => change_pin = true,
-                Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
-                Some(menu::Action::Settings) => open_settings = true,
-                Some(menu::Action::Pick(action)) => pick = Some(action),
-                Some(menu::Action::FolderOptions) => self.menu.folder_options(ctx),
-                Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
-                Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
-                Some(menu::Action::About) => self.menu.open_about(ctx),
-                Some(menu::Action::Close) => close = true,
-                _ => {}
+        let mode = if empty {
+            Some(menu::Mode::Empty)
+        } else {
+            match &self.session {
+                Err(_) => Some(menu::Mode::Error),
+                Ok(Some(session)) if image_menu_active => Some(match self.loader.playing() {
+                    Some(playing) => menu::Mode::Animated(session.sort(), playing),
+                    None => menu::Mode::Image(session.sort()),
+                }),
+                Ok(Some(session))
+                    if !self.gallery.visible
+                        && (self.loader.showing_error()
+                            || session.current_open_error().is_some()) =>
+                {
+                    Some(menu::Mode::ImageError(session.sort()))
+                }
+                Ok(Some(session)) if self.gallery.visible => Some(menu::Mode::Collection(
+                    session.sort(),
+                    self.copy.has_target(session),
+                )),
+                _ => None,
             }
-        } else if image_menu_active && let Ok(Some(session)) = &mut self.session {
-            if ctx.input(|i| i.pointer.secondary_pressed()) {
+        };
+        if let Some(mode) = mode {
+            if image_menu_active
+                && ctx.input(|i| i.pointer.secondary_pressed())
+                && let Ok(Some(session)) = &mut self.session
+            {
                 session.view.cancel_pan();
             }
             let action = self.menu.show_with_history(
@@ -982,15 +983,23 @@ impl Viewer {
                 self.show_file_info,
                 self.recent.enabled(),
                 can_refresh,
-                match self.loader.playing() {
-                    Some(playing) => menu::Mode::Animated(session.sort(), playing),
-                    None => menu::Mode::Image(session.sort()),
-                },
+                mode,
                 self.background.settings(),
             );
-            if self.loader.playing().is_some() {
-                let blocked = menu_was_open || self.menu.is_open() || action.is_some();
-                menu::animation_shortcuts(ctx, blocked, |command| self.loader.command(command));
+            if matches!(mode, menu::Mode::Image(_) | menu::Mode::Animated(..))
+                && let Ok(Some(session)) = &mut self.session
+            {
+                if self.loader.playing().is_some() {
+                    let blocked = menu_was_open || self.menu.is_open() || action.is_some();
+                    menu::animation_shortcuts(ctx, blocked, |command| self.loader.command(command));
+                }
+                match action {
+                    Some(menu::Action::Fit) => session.view.fit_to_window(),
+                    Some(menu::Action::Actual) => session.view.actual_size(),
+                    Some(menu::Action::Rotate(turn)) => session.turn(turn),
+                    None => session.handle_turns(ctx),
+                    _ => {}
+                }
             }
             match action {
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
@@ -1001,9 +1010,11 @@ impl Viewer {
                 Some(menu::Action::SetBackground(choice)) => self.background.apply(ctx, choice),
                 Some(menu::Action::CustomColor) => self.background.open(ctx),
                 Some(menu::Action::Sort(sort)) => chosen_sort = Some(sort),
-                Some(menu::Action::Reshuffle) => session.request_sort(Sort::Shuffle),
-                Some(menu::Action::Fit) => session.view.fit_to_window(),
-                Some(menu::Action::Actual) => session.view.actual_size(),
+                Some(menu::Action::Reshuffle) => {
+                    if let Ok(Some(session)) = &mut self.session {
+                        session.request_sort(Sort::Shuffle);
+                    }
+                }
                 Some(menu::Action::Fullscreen) => {
                     #[cfg(target_os = "macos")]
                     self.always_on_top.set(ctx, false);
@@ -1012,7 +1023,6 @@ impl Viewer {
                 Some(menu::Action::About) => self.menu.open_about(ctx),
                 Some(menu::Action::Close) => close = true,
                 Some(menu::Action::Animation(command)) => self.loader.command(command),
-                Some(menu::Action::Rotate(turn)) => session.turn(turn),
                 Some(menu::Action::CopyImage) => self.copy.start(
                     ctx,
                     #[cfg(target_os = "linux")]
@@ -1024,34 +1034,7 @@ impl Viewer {
                 Some(menu::Action::Settings) => open_settings = true,
                 Some(menu::Action::Pick(action)) => pick = Some(action),
                 Some(menu::Action::FolderOptions) => self.menu.folder_options(ctx),
-                None => session.handle_turns(ctx),
-            }
-        } else if let Ok(Some(session)) = &mut self.session
-            && (self.gallery.visible
-                || self.loader.showing_error()
-                || session.current_open_error().is_some())
-        {
-            match self.menu.show_with_history(
-                ctx,
-                self.show_file_info,
-                self.recent.enabled(),
-                can_refresh,
-                menu::Mode::Collection(session.sort(), self.copy.has_target(session)),
-                self.background.settings(),
-            ) {
-                Some(menu::Action::CopyImage) => self.copy.start(
-                    ctx,
-                    #[cfg(target_os = "linux")]
-                    self.drops.as_ref(),
-                ),
-                Some(menu::Action::Sort(sort)) => chosen_sort = Some(sort),
-                Some(menu::Action::Reshuffle) => session.request_sort(Sort::Shuffle),
-                Some(menu::Action::ToggleLiveUpdates) => self.opening.toggle_live_updates(ctx),
-                Some(menu::Action::TogglePin) => change_pin = true,
-                Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
-                Some(menu::Action::Settings) => open_settings = true,
-                Some(menu::Action::Pick(action)) => pick = Some(action),
-                Some(menu::Action::FolderOptions) => self.menu.folder_options(ctx),
+                Some(menu::Action::AboutClosed) => self.restore_focus = self.menu.previous_focus,
                 _ => {}
             }
         }
