@@ -269,6 +269,8 @@ fn region(ui: &mut Ui, rect: Rect, layout: Layout) -> Ui {
 struct Draft {
     original: Settings,
     appearance: Appearance,
+    remember_picker_locations: bool,
+    clear_picker_locations: bool,
     restore_previous_tabs: bool,
     fit_window_to_image: bool,
     tab_dots: TabDots,
@@ -284,6 +286,8 @@ impl Draft {
     fn new(original: Settings) -> Self {
         Self {
             appearance: original.appearance,
+            remember_picker_locations: original.remember_picker_locations,
+            clear_picker_locations: false,
             restore_previous_tabs: original.restore_previous_tabs,
             fit_window_to_image: original.fit_window_to_image,
             tab_dots: original.tab_dots,
@@ -313,6 +317,11 @@ impl Draft {
         Ok(Settings {
             appearance: self.appearance,
             restore_previous_tabs: self.restore_previous_tabs,
+            remember_picker_locations: self.remember_picker_locations,
+            picker_generation: self
+                .original
+                .picker_generation
+                .wrapping_add(i64::from(self.clear_picker_locations)),
             recovery_generation: self.original.recovery_generation,
             fit_window_to_image: self.fit_window_to_image,
             tab_dots: self.tab_dots,
@@ -418,6 +427,24 @@ impl Draft {
                     },
                 );
                 ui.weak("Applies the next time you open a single folder. An explicit launch order takes priority.");
+                ui.separator();
+                ui.checkbox(
+                    &mut self.remember_picker_locations,
+                    "Remember picker locations",
+                );
+                ui.weak("Save the last Open File and Open Folder directories locally across launches. Turning this off clears both on Save.");
+                if ui
+                    .add_enabled(
+                        self.remember_picker_locations && !self.clear_picker_locations,
+                        egui::Button::new("Clear both locations"),
+                    )
+                    .clicked()
+                {
+                    self.clear_picker_locations = true;
+                }
+                if self.clear_picker_locations {
+                    ui.weak("Both locations will be cleared on Save.");
+                }
             }
         }
     }

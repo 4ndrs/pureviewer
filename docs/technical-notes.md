@@ -564,6 +564,23 @@ XDG portal receives a request for multiple items, with directory mode
 enabled for folders. The installed chooser controls which combinations
 it supports and the order it returns. Click order may differ.
 
+With [picker locations enabled](usage.md#open-files-and-directories),
+PureViewer checks the requested directory on a worker before passing it
+to `rfd` as a hint. A failed check or a wait of 150 ms leaves the dialog
+at its platform default. Each window allows one outstanding check per
+picker kind. A blocked check prevents further hints of that kind until
+the filesystem returns. The XDG portal receives `current_folder`.
+On macOS, `rfd` checks the path again when setting the AppKit panel URL.
+A share that stalls during this native step can still delay the dialog.
+
+The preferences file stores each directory as hexadecimal path bytes.
+Anyone who can read the file can recover these paths. Clearing or turning
+off the feature changes the generation under the preferences lock so an
+older dialog cannot put a path back. If another writer holds the lock,
+PureViewer retries for up to 150 ms, then opens the selection without
+saving the location. Each picker has a separate revision, so a delayed
+retry cannot replace a newer choice made in another window.
+
 If the portal is unavailable, `rfd` can fall back to Zenity with
 `--multiple`. This fallback splits paths on `|`, so use the command line
 for names containing that character. An empty result leaves the active

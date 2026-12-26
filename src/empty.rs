@@ -1,5 +1,7 @@
 use crate::Depth;
 use eframe::egui::{self, emath::GuiRounding};
+use pureviewer::preferences::{PickerKind, Store};
+use std::time::{Duration, Instant};
 use std::{
     path::PathBuf,
     pin::Pin,
@@ -14,6 +16,13 @@ pub enum Action {
 }
 
 impl Action {
+    fn kind(self) -> PickerKind {
+        match self {
+            Self::File => PickerKind::File,
+            Self::Folder(_) => PickerKind::Folder,
+        }
+    }
+
     fn paths(self, paths: Vec<PathBuf>) -> Option<crate::OpenPaths> {
         // rfd can split blank Zenity output into one empty path.
         let mut paths = paths
@@ -43,30 +52,86 @@ impl Action {
     }
 }
 
-type Dialog = Pin<Box<dyn Future<Output = Option<Vec<PathBuf>>> + Send>>;
+type Dialog = Pin<Box<dyn Future<Output = Option<crate::OpenPaths>> + Send>>;
 
 pub struct PromptBounds {
     pub bottom: f32,
     pub controls: egui::Rect,
 }
 
+struct Probe {
+    result: std::sync::mpsc::Receiver<Option<PathBuf>>,
+    deadline: Instant,
+}
+
+impl Probe {
+    fn start(path: PathBuf, slot: &Arc<()>) -> Option<Self> {
+        // A disconnected share can outlive the timeout. Bound stuck workers
+        // to one per picker kind so a bad folder doesn't disable file hints.
+        if Arc::strong_count(slot) > 1 {
+            return None;
+        }
+        let guard = slot.clone();
+        let (send, result) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .spawn(move || {
+                let readable = std::fs::read_dir(path.join(".")).is_ok();
+                drop(guard);
+                let _ = send.send(readable.then_some(path));
+            })
+            .ok()?;
+        Some(Self {
+            result,
+            deadline: Instant::now() + Duration::from_millis(150),
+        })
+    }
+
+    fn poll(&self, ctx: &egui::Context) -> Poll<Option<PathBuf>> {
+        if Instant::now() >= self.deadline {
+            return Poll::Ready(None);
+        }
+        match self.result.try_recv() {
+            Ok(path) => Poll::Ready(path),
+            Err(std::sync::mpsc::TryRecvError::Empty) => {
+                ctx.request_repaint_after(Duration::from_millis(10));
+                Poll::Pending
+            }
+            Err(_) => Poll::Ready(None),
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Picker {
+    store: Option<Store>,
+    generation: Option<i64>,
+    probe: Option<Probe>,
+    slots: [Arc<()>; 2],
     pending: Option<Dialog>,
+    retry_until: Option<Instant>,
+    write_revision: Option<i64>,
     pub prompt_bounds: Option<PromptBounds>,
     action: Option<Action>,
     superseded_frame: Option<u64>,
 }
 
 impl Picker {
+    pub fn new(store: Option<Store>) -> Self {
+        Self {
+            store,
+            ..Default::default()
+        }
+    }
+
     pub fn is_open(&self) -> bool {
-        self.pending.is_some()
+        self.pending.is_some() || self.probe.is_some()
     }
 
     // A native sheet may outlive a drop. Drain it before accepting another request.
     pub fn supersede(&mut self, ctx: &egui::Context) {
         self.superseded_frame = Some(ctx.cumulative_frame_nr());
         self.action = None;
+        self.probe = None;
     }
 
     pub fn show<F>(
@@ -75,7 +140,7 @@ impl Picker {
         menu: &mut crate::menu::Menu,
         menu_active: bool,
         tiled: bool,
-        pick: impl FnOnce(Action) -> F,
+        pick: impl FnOnce((Action, Option<PathBuf>)) -> F,
     ) -> Option<crate::OpenPaths>
     where
         F: Future<Output = Option<Vec<PathBuf>>> + Send + 'static,
@@ -88,17 +153,48 @@ impl Picker {
         &mut self,
         ctx: &egui::Context,
         request: Option<Action>,
-        pick: impl FnOnce(Action) -> F,
+        pick: impl FnOnce((Action, Option<PathBuf>)) -> F,
     ) -> Option<crate::OpenPaths>
     where
         F: Future<Output = Option<Vec<PathBuf>>> + Send + 'static,
     {
-        if self.pending.is_none()
+        if !self.is_open()
             && self.superseded_frame != Some(ctx.cumulative_frame_nr())
             && let Some(action) = request.or_else(|| crate::menu::open_shortcut(ctx))
         {
             self.action = Some(action);
-            self.pending = Some(Box::pin(pick(action)));
+            self.generation = None;
+            if let Some((generation, directory)) = self
+                .store
+                .as_ref()
+                .and_then(|store| store.picker_location(action.kind()).ok().flatten())
+            {
+                self.generation = Some(generation);
+                let slot = &self.slots[action.kind() as usize];
+                self.probe = directory.and_then(|path| Probe::start(path, slot));
+                if self.probe.is_some() {
+                    ctx.request_repaint();
+                    return None;
+                }
+            }
+        }
+        if self.pending.is_none() {
+            let action = self.action?;
+            let directory = match self.probe.as_ref().map(|probe| probe.poll(ctx)) {
+                Some(Poll::Pending) => return None,
+                // Another window may have cleared or replaced the location
+                // while this request waited for a filesystem check.
+                Some(Poll::Ready(directory)) => directory.filter(|path| {
+                    let current = self.store.as_ref().and_then(|store| store.picker_location(action.kind()).ok().flatten());
+                    matches!(current, Some((generation, Some(saved))) if Some(generation) == self.generation && saved == *path)
+                }),
+                None => None,
+            };
+            self.probe = None;
+            let dialog = pick((action, directory));
+            self.retry_until = None;
+            self.write_revision = None;
+            self.pending = Some(Box::pin(async move { action.paths(dialog.await?) }));
         }
         let pending = self.pending.as_mut()?;
         let waker = Waker::from(Arc::new(crate::window::Repaint::current(ctx)));
@@ -109,7 +205,37 @@ impl Picker {
             Poll::Pending => None,
             Poll::Ready(paths) => {
                 self.pending = None;
-                self.action.take()?.paths(paths?)
+                let action = self.action.take()?;
+                let paths = paths?;
+                let directory = match action {
+                    Action::File => paths.first.parent(),
+                    Action::Folder(_) => Some(paths.first.as_path()),
+                };
+                if let (Some(store), Some(generation), Some(directory)) =
+                    (&self.store, self.generation, directory)
+                    && let Err(error) = store.record_picker_location(
+                        action.kind(),
+                        generation,
+                        directory,
+                        &mut self.write_revision,
+                    )
+                {
+                    // A recent-image write can briefly hold the same lock.
+                    // Retry next frame without blocking or reordering replies.
+                    if error.kind() == std::io::ErrorKind::WouldBlock
+                        && Instant::now()
+                            < *self
+                                .retry_until
+                                .get_or_insert_with(|| Instant::now() + Duration::from_millis(150))
+                    {
+                        self.action = Some(action);
+                        self.pending = Some(Box::pin(std::future::ready(Some(paths))));
+                        ctx.request_repaint_after(Duration::from_millis(10));
+                        return None;
+                    }
+                    eprintln!("Cannot save picker location: {error}");
+                }
+                Some(paths)
             }
         }
     }
@@ -513,7 +639,7 @@ mod tests {
                     if let Some(crate::menu::Action::Pick(action)) = menu.show(ui.ctx(), false) {
                         requests.push(action);
                     }
-                    picker.show(ui, &mut menu, active, false, |action| {
+                    picker.show(ui, &mut menu, active, false, |(action, _)| {
                         requests.push(action);
                         std::future::ready(None)
                     });
@@ -548,7 +674,7 @@ mod tests {
                 },
                 |ui| {
                     assert_eq!(
-                        picker.show(ui, &mut Default::default(), false, false, |action| {
+                        picker.show(ui, &mut Default::default(), false, false, |(action, _)| {
                             requests.push(action);
                             std::future::ready(None)
                         }),
@@ -640,6 +766,191 @@ mod tests {
                 Depth::Shallow
             ))
         );
+    }
+
+    #[test]
+    fn picker_locations_follow_first_confirmed_items_across_launches() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+        let off = store.read().unwrap().settings();
+        store
+            .save_settings(
+                off,
+                pureviewer::preferences::Settings {
+                    remember_picker_locations: true,
+                    ..off
+                },
+            )
+            .unwrap();
+        let files = dir.path().join("files");
+        let folder = dir.path().join("folder");
+        std::fs::create_dir(&files).unwrap();
+        std::fs::create_dir(&folder).unwrap();
+        let first = files.join("photo.png");
+        std::fs::write(&first, []).unwrap();
+        let ctx = egui::Context::default();
+        let pick = |action, reply: Option<Vec<PathBuf>>| {
+            let mut picker = Picker::new(Some(store.clone()));
+            let mut hint = None;
+            let deadline = Instant::now() + Duration::from_secs(2);
+            let mut request = Some(action);
+            while hint.is_none() {
+                let _ = ctx.test_pass(Default::default(), |ctx| {
+                    picker.update(ctx, request.take(), |(actual, directory)| {
+                        assert_eq!(action, actual);
+                        hint = Some(directory);
+                        std::future::ready(reply.clone())
+                    });
+                });
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            hint.unwrap()
+        };
+        assert_eq!(
+            pick(
+                Action::File,
+                Some(vec![first, dir.path().join("other.png")])
+            ),
+            None
+        );
+        assert_eq!(
+            pick(
+                Action::Folder(Depth::Recursive),
+                Some(vec![folder.clone(), files.clone()])
+            ),
+            None
+        );
+        assert_eq!(pick(Action::File, None), Some(files.clone()));
+        assert_eq!(
+            pick(Action::Folder(Depth::Shallow), Some(vec![PathBuf::new()])),
+            Some(folder.clone())
+        );
+        assert_eq!(
+            pick(Action::Folder(Depth::Limited(2)), None),
+            Some(folder.clone())
+        );
+        assert_eq!(pick(Action::File, None), Some(files));
+        std::fs::remove_dir(&folder).unwrap();
+        assert_eq!(pick(Action::Folder(Depth::Shallow), None), None);
+    }
+
+    #[test]
+    fn clearing_during_a_directory_check_withholds_the_hint_and_rejects_the_reply() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("preferences.toml"));
+        let off = store.read().unwrap().settings();
+        let on = store
+            .save_settings(
+                off,
+                pureviewer::preferences::Settings {
+                    remember_picker_locations: true,
+                    ..off
+                },
+            )
+            .unwrap();
+        store
+            .record_picker_location(
+                PickerKind::Folder,
+                on.picker_generation,
+                dir.path(),
+                &mut None,
+            )
+            .unwrap();
+        let mut picker = Picker::new(Some(store.clone()));
+        let ctx = egui::Context::default();
+        let _ = ctx.test_pass(Default::default(), |ctx| {
+            picker.update(
+                ctx,
+                Some(Action::Folder(Depth::Shallow)),
+                |_| -> std::future::Ready<Option<Vec<PathBuf>>> {
+                    panic!("dialog opened before directory check")
+                },
+            );
+        });
+        store.save_settings(on, off).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while picker.is_open() {
+            let _ = ctx.test_pass(Default::default(), |ctx| {
+                picker.update(ctx, None, |(_, hint)| {
+                    assert!(hint.is_none());
+                    std::future::ready(Some(vec![dir.path().to_owned()]))
+                });
+            });
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(store.picker_location(PickerKind::Folder).unwrap().is_none());
+    }
+
+    #[test]
+    fn retrying_a_busy_picker_write_preserves_a_newer_choice_of_the_same_kind() {
+        for other in [
+            None,
+            Some(Action::File),
+            Some(Action::Folder(Depth::Recursive)),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::new(dir.path().join("preferences.toml"));
+            let off = store.read().unwrap().settings();
+            store
+                .save_settings(
+                    off,
+                    pureviewer::preferences::Settings {
+                        remember_picker_locations: true,
+                        ..off
+                    },
+                )
+                .unwrap();
+            let mut picker = Picker::new(Some(store.clone()));
+            let ctx = egui::Context::default();
+            let lock = std::fs::File::open(dir.path().join(".preferences.lock")).unwrap();
+            lock.lock().unwrap();
+            let mut opened = None;
+            let _ = ctx.test_pass(Default::default(), |ctx| {
+                opened = picker.update(ctx, Some(Action::Folder(Depth::Shallow)), |_| {
+                    std::future::ready(Some(vec![dir.path().to_owned()]))
+                });
+            });
+            drop(lock);
+            let newer = dir.path().join("newer");
+            std::fs::create_dir(&newer).unwrap();
+            if let Some(action) = other {
+                let mut second = Picker::new(Some(store.clone()));
+                let _ = ctx.test_pass(Default::default(), |ctx| {
+                    let chosen = if action == Action::File {
+                        newer.join("photo.png")
+                    } else {
+                        newer.clone()
+                    };
+                    assert!(
+                        second
+                            .update(ctx, Some(action), |_| std::future::ready(Some(vec![
+                                chosen
+                            ])))
+                            .is_some()
+                    );
+                });
+            }
+            let _ = ctx.test_pass(Default::default(), |ctx| {
+                if opened.is_none() {
+                    opened = picker.update(ctx, None, |_| std::future::ready(None));
+                }
+            });
+            assert_eq!(opened.unwrap().first, dir.path());
+            assert_eq!(
+                store
+                    .picker_location(PickerKind::Folder)
+                    .unwrap()
+                    .unwrap()
+                    .1,
+                Some(if matches!(other, Some(Action::Folder(_))) {
+                    newer
+                } else {
+                    dir.path().to_owned()
+                })
+            );
+        }
     }
 
     fn waiting_viewer(
@@ -811,8 +1122,20 @@ mod tests {
             Action::Folder(Depth::Limited(3)),
         ] {
             let ctx = egui::Context::default();
-            let (mut viewer, selection) = waiting_viewer(&ctx, None, request);
-            let dropped = PathBuf::from("newer.png");
+            let dir = tempfile::tempdir().unwrap();
+            let store = Store::new(dir.path().join("preferences.toml"));
+            let off = store.read().unwrap().settings();
+            let on = store
+                .save_settings(
+                    off,
+                    pureviewer::preferences::Settings {
+                        remember_picker_locations: true,
+                        ..off
+                    },
+                )
+                .unwrap();
+            let (mut viewer, selection) = waiting_viewer(&ctx, Some(store.clone()), request);
+            let dropped = dir.path().join("newer.png");
             let _ = ctx.test_ui(
                 RawInput {
                     dropped_files: vec![crate::session::dropped(dropped.clone())],
@@ -825,13 +1148,22 @@ mod tests {
                 "a second dialog must wait until the first closes"
             );
             selection
-                .send(vec!["late-folder".into(), "another-folder".into()])
+                .send(vec![
+                    dir.path().to_owned(),
+                    dir.path().join("another-folder"),
+                ])
                 .unwrap();
             finish_opening(&ctx, &mut viewer);
             assert_eq!(opened_session(&viewer).current(), dropped);
             let mut frame = eframe::Frame::_new_kittest();
             let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, Some(&mut frame)));
             assert_eq!(opened_session(&viewer).current(), dropped);
+            for kind in [PickerKind::File, PickerKind::Folder] {
+                assert_eq!(
+                    store.picker_location(kind).unwrap(),
+                    Some((on.picker_generation, None))
+                );
+            }
         }
     }
 
@@ -937,7 +1269,7 @@ mod tests {
                             }
                         });
                         assert_eq!(
-                            picker.update(ctx, None, |action| {
+                            picker.update(ctx, None, |(action, _)| {
                                 requests.push(action);
                                 std::future::ready(None)
                             }),

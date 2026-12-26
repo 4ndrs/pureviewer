@@ -50,6 +50,8 @@ impl Appearance {
 }
 
 pub struct Preferences {
+    pub remember_picker_locations: bool,
+    pub picker_generation: i64,
     pub restore_previous_tabs: bool,
     pub recovery_generation: i64,
     pub fit_window_to_image: bool,
@@ -76,6 +78,8 @@ pub struct Settings {
     pub budget_mib: u64,
     pub thumbnail_size: u32,
     pub thumbnail_spacing: u32,
+    pub remember_picker_locations: bool,
+    pub picker_generation: i64,
     pub restore_previous_tabs: bool,
     pub recovery_generation: i64,
     pub fit_window_to_image: bool,
@@ -92,6 +96,8 @@ impl Preferences {
             budget_mib: self.memory_budget_mib,
             thumbnail_size: self.thumbnail_size,
             thumbnail_spacing: self.thumbnail_spacing,
+            remember_picker_locations: self.remember_picker_locations,
+            picker_generation: self.picker_generation,
             restore_previous_tabs: self.restore_previous_tabs,
             recovery_generation: self.recovery_generation,
             fit_window_to_image: self.fit_window_to_image,
@@ -201,7 +207,18 @@ impl Store {
                 .as_bool()
                 .ok_or_else(|| io::Error::other("expected boolean restore_previous_tabs"))?,
         };
+        let remember_picker_locations = match doc.get("remember_picker_locations") {
+            None => false,
+            Some(item) => item
+                .as_bool()
+                .ok_or_else(|| io::Error::other("expected boolean remember_picker_locations"))?,
+        };
         Ok(Preferences {
+            remember_picker_locations,
+            picker_generation: doc
+                .get("picker_generation")
+                .and_then(|v| v.as_integer())
+                .unwrap_or_default(),
             restore_previous_tabs,
             recovery_generation: doc
                 .get("recovery_generation")
@@ -317,6 +334,19 @@ impl Store {
         }
         if draft.directory_sort != original.directory_sort {
             replace("directory_sort", draft.directory_sort.name().into());
+        }
+        if draft.remember_picker_locations != original.remember_picker_locations {
+            replace(
+                "remember_picker_locations",
+                draft.remember_picker_locations.into(),
+            );
+        }
+        if (original.remember_picker_locations && !draft.remember_picker_locations)
+            || draft.picker_generation != original.picker_generation
+        {
+            replace("picker_generation", fastrand::i64(..).into());
+            doc.remove("file_picker_directory");
+            doc.remove("folder_picker_directory");
         }
         let saved = Self::parse(&doc)?.settings();
         self.write_document(&doc)?;
@@ -506,6 +536,9 @@ impl Store {
 
 mod background;
 pub use background::{Background, hex_color, parse_color};
+
+mod picker;
+pub use picker::PickerKind;
 
 mod history;
 pub use history::History;
@@ -746,4 +779,44 @@ fn saved_galleries_reject_stale_windows_and_failed_writes_without_losing_data() 
             & 0o077,
         0
     );
+}
+
+#[test]
+fn picker_locations_require_opt_in_and_disabling_erases_both() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    let off = store.read().unwrap().settings();
+    assert!(!off.remember_picker_locations);
+    assert!(store.picker_location(PickerKind::File).unwrap().is_none());
+    let on = store
+        .save_settings(
+            off,
+            Settings {
+                remember_picker_locations: true,
+                ..off
+            },
+        )
+        .unwrap();
+    for (kind, name) in [(PickerKind::File, "files"), (PickerKind::Folder, "folders")] {
+        let location = dir.path().join(name);
+        store
+            .record_picker_location(kind, on.picker_generation, &location, &mut None)
+            .unwrap();
+    }
+    let reopened = Store::new(path.clone());
+    for (kind, name) in [(PickerKind::File, "files"), (PickerKind::Folder, "folders")] {
+        assert_eq!(
+            reopened.picker_location(kind).unwrap(),
+            Some((on.picker_generation, Some(dir.path().join(name))))
+        );
+    }
+    let disabled = reopened.save_settings(on, off).unwrap();
+    let enabled = reopened.save_settings(disabled, on).unwrap();
+    for kind in [PickerKind::File, PickerKind::Folder] {
+        assert_eq!(
+            store.picker_location(kind).unwrap(),
+            Some((enabled.picker_generation, None))
+        );
+    }
 }

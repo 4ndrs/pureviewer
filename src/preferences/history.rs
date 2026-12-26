@@ -123,10 +123,7 @@ impl Store {
         let directory = destination.parent().expect("lock requires parent");
         let mut text = format!("{}\n", history.generation);
         for path in &history.paths {
-            use std::fmt::Write as _;
-            for byte in path.as_os_str().as_bytes() {
-                write!(text, "{byte:02x}").expect("writing to a string cannot fail");
-            }
+            text.push_str(&encode_path(path));
             text.push('\n');
         }
         if text.len() as u64 > MAX_FILE_BYTES {
@@ -139,7 +136,7 @@ impl Store {
     }
 }
 
-fn decode_path(line: &str) -> Option<PathBuf> {
+pub(super) fn decode_path(line: &str) -> Option<PathBuf> {
     if !line.len().is_multiple_of(2) || !line.is_ascii() {
         return None;
     }
@@ -149,4 +146,13 @@ fn decode_path(line: &str) -> Option<PathBuf> {
         .collect::<Option<Vec<_>>>()?;
     let path = PathBuf::from(OsString::from_vec(bytes));
     (path.is_absolute() && !path.as_os_str().as_bytes().contains(&0)).then_some(path)
+}
+
+pub(super) fn encode_path(path: &Path) -> String {
+    use std::fmt::Write as _;
+    let mut text = String::new();
+    for byte in path.as_os_str().as_bytes() {
+        write!(text, "{byte:02x}").expect("writing to a string cannot fail");
+    }
+    text
 }
