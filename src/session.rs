@@ -1,7 +1,7 @@
 use crate::loading::LoadError;
 use crate::rotation::{Rotation, Turn};
 use eframe::egui::{self, Key};
-use pureviewer::discovery::{Depth, Sort};
+use pureviewer::discovery::{Depth, FolderOptions, Sort};
 use pureviewer::preferences::Store;
 use std::sync::{Arc, Mutex};
 mod order;
@@ -56,7 +56,7 @@ pub struct KnownImage {
 #[derive(Debug, Default, PartialEq)]
 pub struct RootSet {
     pub(crate) devices: HashMap<PathBuf, u64>,
-    pub depth: Depth,
+    pub options: FolderOptions,
     folders: BTreeMap<usize, PathBuf>,
     by_parent: HashMap<PathBuf, Vec<usize>>,
     base: PathBuf,
@@ -70,7 +70,7 @@ impl RootSet {
         }
         Self {
             devices: HashMap::new(),
-            depth: Depth::Shallow,
+            options: FolderOptions::default(),
             folders,
             by_parent,
             base,
@@ -149,7 +149,7 @@ impl Live {
     fn sources(&self, path: &Path) -> Vec<usize> {
         let mut sources = self.fixed_sources(path);
         for (level, root) in path.ancestors().skip(1).enumerate() {
-            if !self.roots.depth.lists_directory(level) {
+            if !self.roots.options.depth.lists_directory(level) {
                 break;
             }
             sources.extend(self.roots.at(root).iter().filter_map(|i| {
@@ -243,7 +243,14 @@ impl Batches {
         check_discovery(&path, cancelled)?;
         let mut add = |entry| self.push(entry, false, None, &mut publish);
         if path.is_dir() {
-            SelectionEntries::visit_directory(path, Depth::Shallow, true, cancelled, None, add)
+            SelectionEntries::visit_directory(
+                path,
+                FolderOptions::default(),
+                true,
+                cancelled,
+                None,
+                add,
+            )
         } else {
             add((path, None));
             Ok(())
@@ -254,7 +261,7 @@ impl Batches {
 impl SelectionEntries {
     fn visit_directory(
         path: PathBuf,
-        depth: Depth,
+        options: FolderOptions,
         keep_directory_errors: bool,
         cancelled: &AtomicBool,
         client: Option<&crate::watch::recursive::Client>,
@@ -264,7 +271,7 @@ impl SelectionEntries {
         let mut pass = client.map(|c| c.begin(&path, cancelled));
         let discovery = pureviewer::discovery::visit_listings(
             &path,
-            depth,
+            options,
             cancelled,
             |file| Ok(crate::loading::is_candidate(file, cancelled)),
             |image| {
@@ -331,7 +338,8 @@ impl SelectionEntries {
 pub struct OpenPaths {
     pub first: PathBuf,
     remaining: Vec<PathBuf>,
-    depth: Depth,
+    #[serde(flatten)]
+    options: FolderOptions,
     sort: Option<Sort>,
     pub gallery: bool,
 }
@@ -365,11 +373,11 @@ pub fn dropped(path: PathBuf) -> egui::DroppedFileHandle {
 }
 
 impl OpenPaths {
-    pub fn new(first: PathBuf, remaining: Vec<PathBuf>, depth: Depth) -> Self {
+    pub fn new(first: PathBuf, remaining: Vec<PathBuf>, options: impl Into<FolderOptions>) -> Self {
         Self {
             first,
             remaining,
-            depth,
+            options: options.into(),
             sort: None,
             gallery: false,
         }
@@ -379,7 +387,7 @@ impl OpenPaths {
         Self::new(
             base.join(&self.first),
             self.remaining.iter().map(|p| base.join(p)).collect(),
-            self.depth,
+            self.options,
         )
         .sorted(self.sort)
         .for_gallery(self.gallery)
@@ -400,7 +408,7 @@ impl OpenPaths {
     pub fn single_path(&self) -> Option<(&Path, Depth)> {
         self.remaining
             .is_empty()
-            .then_some((&self.first, self.depth))
+            .then_some((&self.first, self.options.depth))
     }
 
     pub fn streams_gallery(&self) -> bool {
@@ -491,7 +499,7 @@ impl OpenPaths {
                     sort = prefs.directory_sort;
                 }
             }
-            if directory && self.depth.lists_directory(0) && roots.is_none() {
+            if directory && self.options.depth.lists_directory(0) && roots.is_none() {
                 // Register as a set before the first enumeration. Leading file
                 // arguments have already been published in streaming modes.
                 let mut folders = BTreeMap::from([(index, path.clone())]);
@@ -512,7 +520,7 @@ impl OpenPaths {
                 let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
                 let mut set = RootSet::new(folders, base);
                 set.devices = devices;
-                set.depth = self.depth;
+                set.options = self.options;
                 let folders = Arc::new(set);
                 client = progress(DiscoveryProgress::Watch(folders.clone()));
                 roots = Some(folders);
@@ -549,7 +557,7 @@ impl OpenPaths {
                     let mut names = Vec::new();
                     SelectionEntries::visit_directory(
                         path.clone(),
-                        self.depth,
+                        self.options,
                         selection,
                         cancelled,
                         client.as_ref(),
@@ -565,7 +573,7 @@ impl OpenPaths {
             } else if directory {
                 SelectionEntries::visit_directory(
                     path.clone(),
-                    self.depth,
+                    self.options,
                     selection,
                     cancelled,
                     client.as_ref(),
@@ -1335,6 +1343,54 @@ mod tests {
                 ),
                 Some([4., 4.])
             );
+        }
+    }
+
+    #[test]
+    fn older_saved_inputs_keep_skipping_hidden_descendants() {
+        let dir = Directory::new(&["visible.png", ".hidden.png"]);
+        let paths: OpenPaths = serde_json::from_value(serde_json::json!({
+            "first":dir.0, "remaining":[], "depth":"Recursive", "sort":null, "gallery":true
+        }))
+        .unwrap();
+        let session = paths.open(&Default::default()).unwrap();
+        assert_eq!(session.len(), 1);
+        assert_eq!(session.current(), dir.0.join("visible.png"));
+    }
+
+    #[test]
+    fn include_hidden_respects_each_root_depth_and_image_headers() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir_all(root.join(".cache/.nested")).unwrap();
+        fs::write(root.join(".broken.png"), []).unwrap();
+        fs::write(root.join(".other"), b"plain text").unwrap();
+        for name in [".entry", ".cache/.entry", ".cache/.nested/image"] {
+            fs::copy("tests/images/red.png", root.join(name)).unwrap();
+        }
+        std::os::unix::fs::symlink(root, root.join(".loop")).unwrap();
+        for (depth, count) in [
+            (Depth::Limited(0), 0),
+            (Depth::Shallow, 2),
+            (Depth::Limited(2), 3),
+            (Depth::Recursive, 4),
+        ] {
+            let session = OpenPaths::new(
+                root.into(),
+                vec![root.join(".entry"), root.into()],
+                FolderOptions {
+                    depth,
+                    include_hidden: true,
+                },
+            )
+            .open(&Default::default())
+            .unwrap();
+            assert_eq!(session.len(), count * 2 + 1);
+            assert_eq!(session.image(count), root.join(".entry"));
+            for index in 0..count {
+                assert_ne!(session.image(index), root.join(".other"));
+                assert_eq!(session.image(index), session.image(index + count + 1));
+            }
         }
     }
 

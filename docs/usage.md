@@ -21,11 +21,11 @@ shows **Open File** and **Open Folder** as buttons.
   the saved directory sort order. Multiple folders start in Original
   order, grouped by folder in the order the dialog returns them.
 - Use the arrow beside **Open Folder** in an empty tab, or **Open →
-  Open Folder Recursively…** in the gallery or image view, to choose
+  Open Folder Options…** in the gallery or image view, to choose
   how far to look before selecting folders. Use ↑ and ↓ to highlight
   a choice, Enter to select it and Escape to cancel.
 
-Each chosen folder is level 1. **This folder only** on the arrow menu
+Each chosen folder is level 1. **This folder only**
 opens direct images. **One level down** includes immediate subfolders
 (`--max-depth 2`), and **Two levels down** includes their subfolders too
 (`--max-depth 3`). **All subfolders** has no depth limit (`-r`).
@@ -33,6 +33,20 @@ For **Custom depth…**, enter a maximum level of 2 or more and select
 **Choose Folder…**. The depth applies to every folder in this
 selection. The usual [folder notification limits](technical-notes.md#folder-notifications)
 apply.
+
+To include hidden images, check **Include hidden files and folders**
+before choosing a depth. The choice applies to every selected folder.
+**This folder only** includes direct hidden images. Deeper choices also
+search hidden subfolders within the limit. PureViewer treats a name as
+hidden only when it starts with a dot. The native picker controls which
+names it displays independently of this setting.
+
+On the command line, use `pview --include-hidden photos/` for direct
+images or `pview --include-hidden --max-depth 2 photos/ scans/` for one
+level down. The flag also works with `-r` and requires explicit paths.
+Live updates, Refresh, Hard Refresh, saved galleries and restored tabs
+keep the collection’s choice. Each new folder selection starts with
+hidden items excluded.
 
 Use separate dialogs for files and folders. To mix them, pass paths
 on the command line or drop them together. See
@@ -78,7 +92,7 @@ as independent processes.
 Opening a file directly starts **single-image mode**, even for a hidden
 file. Navigation keys leave that image in place. Opening or dropping one
 directory starts **directory mode** in the [thumbnail gallery](#thumbnail-gallery).
-PureViewer skips dotfiles and, by default, subdirectories. A supported extension or
+By default, PureViewer skips dotfiles and subdirectories. A supported extension or
 recognized image header makes a file eligible. Corrupt files with supported
 extensions keep their place in the sequence.
 
@@ -92,8 +106,8 @@ same image highlighted. A confirmed rename keeps the image open. When
 the system reports the two names separately, PureViewer treats them
 as a removal and an addition.
 
-Deleting the open image, moving it out of the folder or giving it a
-hidden name returns you to the gallery. If the highlighted image
+Deleting the open image or moving it out of the folder returns you to the
+gallery. Giving it a hidden name does the same when hidden items are excluded. If the highlighted image
 disappears, the highlight moves to the next surviving image in the old
 order, or the previous one at the end. An empty folder continues to
 watch for new images.
@@ -188,7 +202,8 @@ Use `pview -r ~/Pictures` or `pview --recursive ~/Pictures` to include nested
 images. A single directory still opens in directory mode. Each directory in a
 selection expands in place. PureViewer follows filesystem order and
 finishes each subdirectory before moving to the next sibling. It skips hidden
-descendants, descendant directory symlinks and unreadable subdirectories. Explicit files and roots keep their normal behavior, so
+descendants by default and always skips descendant directory symlinks and
+unreadable subdirectories. Explicit files and roots keep their normal behavior, so
 `pview -r cats/ "favorite image.jpg" dogs/` still keeps the explicit image between
 the two trees. In Original order, the first eligible image is available as soon as
 PureViewer finds it. New images follow in the order the filesystem returns

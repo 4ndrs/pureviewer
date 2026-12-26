@@ -855,6 +855,57 @@ mod recovery_tests {
     }
 
     #[test]
+    fn saved_and_recovered_tabs_keep_separate_hidden_choices_for_the_same_folder() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = config(Store::new(temp.path().join("preferences.toml")));
+        let ctx = egui::Context::default();
+        let folder = temp.path().join("album");
+        fs::create_dir_all(folder.join(".cache")).unwrap();
+        fs::copy("tests/images/red.png", folder.join("visible.png")).unwrap();
+        let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+        for include_hidden in [false, true] {
+            if include_hidden {
+                v.apply_tab_command(&ctx, Command::New);
+            }
+            v.replace_collection(
+                &ctx,
+                OpenPaths::new(
+                    folder.clone(),
+                    vec![],
+                    crate::FolderOptions {
+                        depth: Depth::Limited(2),
+                        include_hidden,
+                    },
+                ),
+            );
+            settle(&ctx, &mut v);
+        }
+        let saved = serde_json::to_vec(&v.describe_tabs().unwrap()).unwrap();
+        assert!(v.save_recovery());
+        drop(v);
+        fs::copy("tests/images/red.png", folder.join(".cache/.entry")).unwrap();
+        for recover in [true, false] {
+            let mut reopened = config.viewer(&ctx, egui::ViewportId::ROOT);
+            if recover {
+                reopened.restore_previous_tabs(&ctx);
+            } else {
+                reopened.add_saved(&ctx, serde_json::from_slice(&saved).unwrap());
+            }
+            settle(&ctx, &mut reopened);
+            assert_eq!(
+                reopened.session.as_ref().unwrap().as_ref().unwrap().len(),
+                2
+            );
+            reopened.apply_tab_command(&ctx, Command::Select(0));
+            settle(&ctx, &mut reopened);
+            assert_eq!(
+                reopened.session.as_ref().unwrap().as_ref().unwrap().len(),
+                1
+            );
+        }
+    }
+
+    #[test]
     fn restart_reopens_current_inputs_in_order_and_keeps_the_selected_image() {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::new(temp.path().join("preferences.toml"));

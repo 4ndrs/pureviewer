@@ -109,10 +109,10 @@ impl FolderStatus {
         for (input, root) in roots.folder_inputs() {
             let coverage = if registration.recursive.is_some() {
                 Coverage::Checking
-            } else if roots.depth == pureviewer::discovery::Depth::Shallow
+            } else if roots.options.depth == pureviewer::discovery::Depth::Shallow
                 && registration.registered(root)
             {
-                Coverage::Watching(roots.depth)
+                Coverage::Watching(roots.options.depth)
             } else {
                 Coverage::Snapshot("Notifications unavailable")
             };
@@ -489,15 +489,11 @@ impl Opening {
                             }
                         }
                         DiscoveryProgress::Watch(roots) => {
-                            let paths = roots.paths();
-                            let watch = if roots.depth == pureviewer::discovery::Depth::Shallow {
+                            let watch = if roots.options.depth
+                                == pureviewer::discovery::Depth::Shallow
+                            {
                                 watch_workers
-                                    .start(
-                                        &paths,
-                                        &roots.devices,
-                                        watch_repaint.take().unwrap(),
-                                        &worker_cancelled,
-                                    )
+                                    .start(&roots, watch_repaint.take().unwrap(), &worker_cancelled)
                                     .unwrap_or_else(Watch::inactive)
                             } else {
                                 watch_workers
@@ -802,7 +798,7 @@ impl Opening {
             && arrivals.waiting.is_empty()
             && let Some(started) = self.refresh_requested.take()
         {
-            if arrivals.roots.depth != pureviewer::discovery::Depth::Shallow
+            if arrivals.roots.options.depth != pureviewer::discovery::Depth::Shallow
                 && arrivals.watch.trees.is_none()
                 && let Some(watch) = self
                     .watch_workers
@@ -1081,7 +1077,7 @@ mod tests {
         let child = root.join("child");
         std::fs::create_dir(&child).unwrap();
         let mut roots = crate::session::RootSet::from([(0, root.to_owned())]);
-        roots.depth = Depth::Recursive;
+        roots.options.depth = Depth::Recursive;
         let roots = Arc::new(roots);
         let ctx = egui::Context::default();
         let mut opening = Opening::default();
@@ -1290,6 +1286,34 @@ mod tests {
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
         }
+    }
+
+    #[test]
+    fn hidden_cache_discovery_continues_after_watch_capacity_is_exhausted() {
+        let temp = tempfile::tempdir().unwrap();
+        let cache = temp.path().join(".cache");
+        std::fs::create_dir(&cache).unwrap();
+        for i in 0..1024 {
+            std::fs::write(cache.join(format!(".{i}.png")), []).unwrap();
+        }
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        opening.set_watch_budget(1);
+        let mut session = Ok(None);
+        opening.submit(
+            OpenPaths::new(
+                temp.path().into(),
+                vec![],
+                crate::FolderOptions {
+                    depth: crate::Depth::Recursive,
+                    include_hidden: true,
+                },
+            ),
+            &ctx,
+        );
+        finish_discovery(&ctx, &mut opening, &mut session);
+        assert_eq!(session.unwrap().unwrap().len(), 1024);
+        assert_eq!(opening.folder_status().unwrap().affected, 1);
     }
 
     #[test]
@@ -2018,8 +2042,7 @@ mod tests {
         arrivals.watch = opening
             .watch_workers
             .start_many_with(
-                &roots.paths(),
-                &roots.devices,
+                &roots,
                 crate::window::Repaint::current(&ctx),
                 &AtomicBool::new(false),
                 |_, mut event| {

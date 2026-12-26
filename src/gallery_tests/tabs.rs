@@ -751,7 +751,7 @@ fn picking_a_folder_in_a_new_tab_follows_the_first_sorted_arrival() {
     pick_in_tab(
         &ctx,
         &mut v,
-        empty::Action::Folder(Depth::Shallow),
+        empty::Action::Folder(Depth::Shallow.into()),
         vec![dir.path().to_owned()],
     );
     assert_eq!(current(&v).current(), dir.path().join("20.png"));
@@ -1463,7 +1463,7 @@ fn pinned_active_marker_stays_accessible_below_search_and_folder_status() {
     }
     shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
     let mut roots: session::Roots = std::sync::Arc::new([(0, "input".into())].into());
-    std::sync::Arc::get_mut(&mut roots).unwrap().depth = Depth::Limited(1);
+    std::sync::Arc::get_mut(&mut roots).unwrap().options.depth = Depth::Limited(1);
     let _events = v.opening.silent_folders(roots, None);
     v.show_file_info = true;
     v.gallery.visible = true;
@@ -2528,7 +2528,10 @@ fn appearance_keeps_tab_labels_and_editor_actions_legible() {
 
 #[test]
 fn pending_picker_pauses_tab_commands_only_in_its_window() {
-    for action in [empty::Action::File, empty::Action::Folder(Depth::Shallow)] {
+    for action in [
+        empty::Action::File,
+        empty::Action::Folder(Depth::Shallow.into()),
+    ] {
         let ctx = egui::Context::default();
         let mut v = viewer(&ctx, None);
         draw_at(&ctx, &mut v, &[Key::G], egui::vec2(800., 600.));

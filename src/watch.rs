@@ -52,6 +52,7 @@ impl Check {
 
 #[derive(Default)]
 struct Pending {
+    options: pureviewer::discovery::FolderOptions,
     paths: HashMap<PathBuf, Check>,
     probing: HashMap<PathBuf, Check>,
     identities: Arc<HashMap<PathBuf, (u64, u64)>>,
@@ -133,7 +134,7 @@ impl Pending {
             let Some(roots) = path.parent().and_then(|directory| aliases.get(directory)) else {
                 continue;
             };
-            if name.as_encoded_bytes().starts_with(b".") {
+            if !self.options.includes(name) {
                 continue;
             }
             // Within one folder, pair each spelling with itself. Across
@@ -488,14 +489,12 @@ impl WatchWorkers {
     // Register on the discovery thread before the first read_dir.
     pub fn start(
         &self,
-        roots: &[PathBuf],
-        devices: &HashMap<PathBuf, u64>,
+        roots: &crate::session::RootSet,
         repaint: Repaint,
         cancelled: &AtomicBool,
     ) -> Option<Watch> {
         self.start_many_with(
             roots,
-            devices,
             repaint,
             cancelled,
             |directories, events| {
@@ -529,8 +528,7 @@ impl WatchWorkers {
         metadata: impl Fn(&Path) -> std::io::Result<std::fs::Metadata> + Send + Sync + 'static,
     ) -> Option<Watch> {
         self.start_many_with(
-            &[root.to_owned()],
-            &HashMap::new(),
+            &[(0, root.to_owned())].into(),
             repaint,
             &AtomicBool::new(false),
             |directories, events| register(&directories[0], events),
@@ -540,8 +538,7 @@ impl WatchWorkers {
 
     pub(crate) fn start_many_with<W: Send + 'static>(
         &self,
-        roots: &[PathBuf],
-        devices: &HashMap<PathBuf, u64>,
+        roots: &crate::session::RootSet,
         repaint: Repaint,
         cancelled: &AtomicBool,
         register: impl FnOnce(
@@ -555,7 +552,7 @@ impl WatchWorkers {
         let slot = self.slot()?;
         let mut aliases: HashMap<PathBuf, Vec<PathBuf>> = HashMap::new();
         let mut identities = HashMap::new();
-        for root in roots {
+        for (_, root) in roots.folder_inputs() {
             if cancelled.load(Ordering::Relaxed) {
                 return None;
             }
@@ -567,7 +564,8 @@ impl WatchWorkers {
             };
             // A sibling can trigger registration while a detached share
             // exposes a local directory. Check inside the bounded slot.
-            if devices
+            if roots
+                .devices
                 .get(root)
                 .is_some_and(|&device| device != identity.0)
             {
@@ -576,8 +574,8 @@ impl WatchWorkers {
             let Ok(canonical) = root.canonicalize() else {
                 continue;
             };
-            aliases.entry(canonical).or_default().push(root.clone());
-            identities.insert(root.clone(), identity);
+            aliases.entry(canonical).or_default().push(root.to_owned());
+            identities.insert(root.to_owned(), identity);
         }
         if aliases.is_empty() {
             return None;
@@ -590,6 +588,7 @@ impl WatchWorkers {
         let (mut watch, send) = Watch::channel();
         let cancelled = watch.cancelled.clone();
         let pending = Arc::new(Mutex::new(Pending {
+            options: roots.options,
             invalid: watch.registration.invalid.clone(),
             identities: identities.clone(),
             ..Default::default()
@@ -994,11 +993,11 @@ mod tests {
         let sibling = tempfile::tempdir().unwrap();
         let path = mounted.path().to_owned();
         let previous_device = path.metadata().unwrap().dev().wrapping_add(1);
-        let roots = [path.clone(), sibling.path().to_owned()];
-        let devices = HashMap::from([(path, previous_device)]);
+        let mut roots: crate::session::RootSet =
+            [(0, path.clone()), (1, sibling.path().to_owned())].into();
+        roots.devices.insert(path, previous_device);
         let watch = WatchWorkers::default().start_many_with(
             &roots,
-            &devices,
             Repaint::current(&Default::default()),
             &AtomicBool::new(false),
             |paths, _| {
@@ -1019,16 +1018,14 @@ mod tests {
         let workers = WatchWorkers::default();
         let _ancestor = workers
             .start(
-                &[temp.path().to_owned()],
-                &HashMap::new(),
+                &[(0, temp.path().to_owned())].into(),
                 Repaint::current(&Default::default()),
                 &AtomicBool::new(false),
             )
             .unwrap();
         let mut watch = workers
             .start(
-                &[root],
-                &HashMap::new(),
+                &[(0, root)].into(),
                 Repaint::current(&Default::default()),
                 &AtomicBool::new(false),
             )
@@ -1056,8 +1053,7 @@ mod tests {
         let start = || {
             workers
                 .start(
-                    &roots,
-                    &HashMap::new(),
+                    &[(0, a.clone()), (1, b.clone())].into(),
                     Repaint::current(&Default::default()),
                     &AtomicBool::new(false),
                 )
@@ -1085,16 +1081,15 @@ mod tests {
         fs::create_dir(&b).unwrap();
         std::os::unix::fs::symlink(&a, &alias).unwrap();
         let roots = [
-            a.clone(),
-            dir.path().join("missing"),
-            b.clone(),
-            a.clone(),
-            alias.clone(),
+            (0, a.clone()),
+            (1, dir.path().join("missing")),
+            (2, b.clone()),
+            (3, a.clone()),
+            (4, alias.clone()),
         ];
         let watch = WatchWorkers::default()
             .start(
-                &roots,
-                &HashMap::new(),
+                &roots.into(),
                 Repaint::current(&Default::default()),
                 &AtomicBool::new(false),
             )
@@ -1131,8 +1126,7 @@ mod tests {
         fs::copy("tests/images/red.png", &to).unwrap();
         let watch = WatchWorkers::default()
             .start_many_with(
-                &[a.clone(), b.clone()],
-                &HashMap::new(),
+                &[(0, a.clone()), (1, b.clone())].into(),
                 Repaint::current(&Default::default()),
                 &AtomicBool::new(false),
                 |_, mut event| {
@@ -1435,8 +1429,7 @@ mod tests {
         let stalled = Mutex::new(stalled);
         let watch = WatchWorkers::default()
             .start_many_with(
-                &[a.to_owned(), b.to_owned()],
-                &HashMap::new(),
+                &[(0, a.to_owned()), (1, b.to_owned())].into(),
                 Repaint::current(&Default::default()),
                 &AtomicBool::new(false),
                 |_, event| events.send(event).ok(),
@@ -1554,8 +1547,7 @@ mod tests {
         assert!(
             workers
                 .start(
-                    &[root.path().to_owned()],
-                    &HashMap::new(),
+                    &[(0, root.path().to_owned())].into(),
                     repaint(),
                     &AtomicBool::new(false)
                 )
@@ -1565,8 +1557,7 @@ mod tests {
         let deadline = Instant::now() + Duration::from_secs(2);
         while workers
             .start(
-                &[root.path().to_owned()],
-                &HashMap::new(),
+                &[(0, root.path().to_owned())].into(),
                 repaint(),
                 &AtomicBool::new(false),
             )
@@ -1588,8 +1579,7 @@ mod tests {
         std::os::unix::fs::symlink(&gallery, &root).unwrap();
         let watch = WatchWorkers::default()
             .start(
-                std::slice::from_ref(&root),
-                &HashMap::new(),
+                &[(0, root.clone())].into(),
                 Repaint::current(&Default::default()),
                 &AtomicBool::new(false),
             )
@@ -1692,8 +1682,7 @@ mod tests {
         let root = dir.path();
         let watch = WatchWorkers::default()
             .start(
-                &[root.to_owned()],
-                &HashMap::new(),
+                &[(0, root.to_owned())].into(),
                 Repaint::current(&Default::default()),
                 &AtomicBool::new(false),
             )

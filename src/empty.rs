@@ -12,7 +12,7 @@ use std::{
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     File,
-    Folder(Depth),
+    Folder(crate::FolderOptions),
 }
 
 impl Action {
@@ -28,12 +28,12 @@ impl Action {
         let mut paths = paths
             .into_iter()
             .filter(|path| !path.as_os_str().is_empty());
-        let depth = match self {
-            Self::File => Depth::Shallow,
-            Self::Folder(depth) => depth,
+        let options = match self {
+            Self::File => Default::default(),
+            Self::Folder(options) => options,
         };
         Some(
-            crate::OpenPaths::new(paths.next()?, paths.collect(), depth)
+            crate::OpenPaths::new(paths.next()?, paths.collect(), options)
                 .for_gallery(matches!(self, Self::Folder(_))),
         )
     }
@@ -320,7 +320,7 @@ fn prompt(
             for (action, label, rect, corners) in [
                 (Some(Action::File), "Open File", file, round),
                 (
-                    Some(Action::Folder(Depth::Shallow)),
+                    Some(Action::Folder(Depth::Shallow.into())),
                     "Open Folder",
                     folder,
                     egui::CornerRadius {
@@ -376,7 +376,7 @@ fn prompt(
                 }
                 if response.clicked() && !menu_active {
                     if action.is_none() {
-                        menu.folder_options(ui.ctx(), true);
+                        menu.folder_options(ui.ctx());
                     }
                     open = action;
                 }
@@ -579,6 +579,7 @@ mod tests {
         draw(vec![]);
         let options = draw(vec![]);
         for name in [
+            "Include hidden files and folders",
             "This folder only",
             "All subfolders",
             "One level down",
@@ -615,6 +616,7 @@ mod tests {
             None,
             Some(Key::ArrowUp),
             Some(Key::ArrowUp),
+            Some(Key::ArrowUp),
             Some(Key::Enter),
         ] {
             let events = key
@@ -646,7 +648,7 @@ mod tests {
                 },
             );
         }
-        assert_eq!(requests, [Action::Folder(Depth::Limited(3))]);
+        assert_eq!(requests, [Action::Folder(Depth::Limited(3).into())]);
     }
 
     fn shortcut(modifiers: Modifiers) -> Event {
@@ -705,9 +707,9 @@ mod tests {
             requests,
             [
                 Action::File,
-                Action::Folder(Depth::Shallow),
+                Action::Folder(Depth::Shallow.into()),
                 Action::File,
-                Action::Folder(Depth::Shallow)
+                Action::Folder(Depth::Shallow.into())
             ]
         );
     }
@@ -816,23 +818,29 @@ mod tests {
         );
         assert_eq!(
             pick(
-                Action::Folder(Depth::Recursive),
+                Action::Folder(crate::FolderOptions {
+                    depth: Depth::Recursive,
+                    include_hidden: true
+                }),
                 Some(vec![folder.clone(), files.clone()])
             ),
             None
         );
         assert_eq!(pick(Action::File, None), Some(files.clone()));
         assert_eq!(
-            pick(Action::Folder(Depth::Shallow), Some(vec![PathBuf::new()])),
+            pick(
+                Action::Folder(Depth::Shallow.into()),
+                Some(vec![PathBuf::new()])
+            ),
             Some(folder.clone())
         );
         assert_eq!(
-            pick(Action::Folder(Depth::Limited(2)), None),
+            pick(Action::Folder(Depth::Limited(2).into()), None),
             Some(folder.clone())
         );
         assert_eq!(pick(Action::File, None), Some(files));
         std::fs::remove_dir(&folder).unwrap();
-        assert_eq!(pick(Action::Folder(Depth::Shallow), None), None);
+        assert_eq!(pick(Action::Folder(Depth::Shallow.into()), None), None);
     }
 
     #[test]
@@ -862,7 +870,7 @@ mod tests {
         let _ = ctx.test_pass(Default::default(), |ctx| {
             picker.update(
                 ctx,
-                Some(Action::Folder(Depth::Shallow)),
+                Some(Action::Folder(Depth::Shallow.into())),
                 |_| -> std::future::Ready<Option<Vec<PathBuf>>> {
                     panic!("dialog opened before directory check")
                 },
@@ -888,7 +896,7 @@ mod tests {
         for other in [
             None,
             Some(Action::File),
-            Some(Action::Folder(Depth::Recursive)),
+            Some(Action::Folder(Depth::Recursive.into())),
         ] {
             let dir = tempfile::tempdir().unwrap();
             let store = Store::new(dir.path().join("preferences.toml"));
@@ -908,7 +916,7 @@ mod tests {
             lock.lock().unwrap();
             let mut opened = None;
             let _ = ctx.test_pass(Default::default(), |ctx| {
-                opened = picker.update(ctx, Some(Action::Folder(Depth::Shallow)), |_| {
+                opened = picker.update(ctx, Some(Action::Folder(Depth::Shallow.into())), |_| {
                     std::future::ready(Some(vec![dir.path().to_owned()]))
                 });
             });
@@ -1000,7 +1008,8 @@ mod tests {
             let ctx = egui::Context::default();
             let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
             store.set_directory_sort(crate::Sort::Name).unwrap();
-            let (mut viewer, selection) = waiting_viewer(&ctx, Some(store), Action::Folder(depth));
+            let (mut viewer, selection) =
+                waiting_viewer(&ctx, Some(store), Action::Folder(depth.into()));
             if count > 1 {
                 viewer.session = Ok(Some(crate::session::Session::single_file(
                     "original.png".into(),
@@ -1031,7 +1040,7 @@ mod tests {
         }
         let ctx = egui::Context::default();
         let (mut viewer, selection) =
-            waiting_viewer(&ctx, Some(store), Action::Folder(Depth::Shallow));
+            waiting_viewer(&ctx, Some(store), Action::Folder(Depth::Shallow.into()));
         selection.send(vec![dir.path().into()]).unwrap();
         finish_opening(&ctx, &mut viewer);
         let session = opened_session(&viewer);
@@ -1056,7 +1065,7 @@ mod tests {
         }
         let ctx = egui::Context::default();
         let (mut viewer, selection) =
-            waiting_viewer(&ctx, Some(store), Action::Folder(Depth::Recursive));
+            waiting_viewer(&ctx, Some(store), Action::Folder(Depth::Recursive.into()));
         viewer.session = Ok(Some(crate::session::Session::single_file(
             "original.png".into(),
         )));
@@ -1082,7 +1091,8 @@ mod tests {
             std::fs::write(dir.path().join(path), []).unwrap();
         }
         let ctx = egui::Context::default();
-        let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::Folder(Depth::Limited(2)));
+        let (mut viewer, selection) =
+            waiting_viewer(&ctx, None, Action::Folder(Depth::Limited(2).into()));
         viewer.session = Ok(Some(crate::session::Session::single_file(
             "original.png".into(),
         )));
@@ -1117,9 +1127,9 @@ mod tests {
     #[test]
     fn dropping_a_file_discards_a_late_folder_result() {
         for request in [
-            Action::Folder(Depth::Shallow),
-            Action::Folder(Depth::Recursive),
-            Action::Folder(Depth::Limited(3)),
+            Action::Folder(Depth::Shallow.into()),
+            Action::Folder(Depth::Recursive.into()),
+            Action::Folder(Depth::Limited(3).into()),
         ] {
             let ctx = egui::Context::default();
             let dir = tempfile::tempdir().unwrap();
@@ -1193,7 +1203,8 @@ mod tests {
     #[test]
     fn closing_the_window_discards_a_recursive_picker_reply() {
         let ctx = egui::Context::default();
-        let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::Folder(Depth::Recursive));
+        let (mut viewer, selection) =
+            waiting_viewer(&ctx, None, Action::Folder(Depth::Recursive.into()));
         viewer.session = Ok(Some(crate::session::Session::single_file(
             "original.png".into(),
         )));
@@ -1239,7 +1250,7 @@ mod tests {
             (Modifiers::COMMAND, Action::File),
             (
                 Modifiers::COMMAND | Modifiers::SHIFT,
-                Action::Folder(Depth::Shallow),
+                Action::Folder(Depth::Shallow.into()),
             ),
         ] {
             let ctx = egui::Context::default();
@@ -1289,11 +1300,14 @@ mod tests {
             (Action::File, None),
             (Action::File, Some(vec![])),
             (Action::File, Some(vec![PathBuf::new()])),
-            (Action::Folder(Depth::Shallow), None),
-            (Action::Folder(Depth::Recursive), None),
-            (Action::Folder(Depth::Limited(3)), None),
-            (Action::Folder(Depth::Limited(4)), Some(vec![])),
-            (Action::Folder(Depth::Shallow), Some(vec![PathBuf::new()])),
+            (Action::Folder(Depth::Shallow.into()), None),
+            (Action::Folder(Depth::Recursive.into()), None),
+            (Action::Folder(Depth::Limited(3).into()), None),
+            (Action::Folder(Depth::Limited(4).into()), Some(vec![])),
+            (
+                Action::Folder(Depth::Shallow.into()),
+                Some(vec![PathBuf::new()]),
+            ),
         ] {
             let ctx = egui::Context::default();
             let (mut viewer, selection) = waiting_viewer(&ctx, None, request);

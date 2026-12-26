@@ -14,6 +14,28 @@ pub enum Depth {
     Limited(u32),
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FolderOptions {
+    pub depth: Depth,
+    #[serde(default)]
+    pub include_hidden: bool,
+}
+
+impl From<Depth> for FolderOptions {
+    fn from(depth: Depth) -> Self {
+        Self {
+            depth,
+            include_hidden: false,
+        }
+    }
+}
+
+impl FolderOptions {
+    pub fn includes(self, name: &std::ffi::OsStr) -> bool {
+        self.include_hidden || !name.as_encoded_bytes().starts_with(b".")
+    }
+}
+
 impl Depth {
     /// Each supplied root is at level zero. Its entries are one step deeper.
     pub fn lists_directory(self, level: usize) -> bool {
@@ -120,7 +142,7 @@ pub fn visit_directory_images(
 ) -> io::Result<()> {
     walk(
         root,
-        depth,
+        depth.into(),
         cancelled,
         |path| Ok(is_candidate(path)),
         visit,
@@ -155,7 +177,7 @@ pub fn revisit_directory_images(
 /// interpreting absent names as removals.
 pub fn visit_listings(
     root: &Path,
-    depth: Depth,
+    options: impl Into<FolderOptions>,
     cancelled: &AtomicBool,
     is_candidate: impl Fn(&Path) -> io::Result<bool>,
     visit: impl FnMut(PathBuf),
@@ -168,7 +190,7 @@ pub fn visit_listings(
     };
     walk(
         root,
-        depth,
+        options.into(),
         cancelled,
         is_candidate,
         visit,
@@ -200,7 +222,7 @@ pub fn visit_listings(
 
 fn walk(
     root: &Path,
-    depth: Depth,
+    options: FolderOptions,
     cancelled: &AtomicBool,
     is_candidate: impl Fn(&Path) -> io::Result<bool>,
     mut visit: impl FnMut(PathBuf),
@@ -208,7 +230,7 @@ fn walk(
     mut coverage: Option<&mut Coverage>,
 ) -> io::Result<()> {
     check_cancelled(cancelled)?;
-    if !depth.lists_directory(0) {
+    if !options.depth.lists_directory(0) {
         return Ok(());
     }
     let mut directories = vec![(root.to_owned(), read_dir(root, None)?)];
@@ -231,7 +253,7 @@ fn walk(
                 continue;
             }
         };
-        if entry.file_name().as_encoded_bytes().starts_with(b".") {
+        if !options.includes(&entry.file_name()) {
             continue;
         }
         check_cancelled(cancelled)?;
@@ -245,7 +267,7 @@ fn walk(
         }
         if kind.is_some_and(|kind| kind.is_dir()) {
             // The directory may have been replaced by a symlink since enumeration.
-            if !depth.lists_directory(directories.len()) {
+            if !options.depth.lists_directory(directories.len()) {
                 continue;
             }
             if let Ok(metadata) = fs::symlink_metadata(&path)
@@ -391,7 +413,7 @@ mod tests {
                     let mut images = Vec::new();
                     walk(
                         root,
-                        Depth::Limited(limit),
+                        Depth::Limited(limit).into(),
                         &AtomicBool::new(false),
                         |_| Ok(true),
                         |image| images.push(image),
@@ -471,6 +493,31 @@ mod tests {
             }
         }
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn cancellation_stops_probing_hidden_cache_entries_before_delivery() {
+        let temp = tempfile::tempdir().unwrap();
+        let cache = temp.path().join(".cache");
+        fs::create_dir(&cache).unwrap();
+        fs::write(cache.join(".entry"), []).unwrap();
+        let cancelled = AtomicBool::new(false);
+        let result = visit_listings(
+            temp.path(),
+            FolderOptions {
+                depth: Depth::Recursive,
+                include_hidden: true,
+            },
+            &cancelled,
+            |_| {
+                cancelled.store(true, Ordering::Relaxed);
+                Ok(true)
+            },
+            |_| panic!("published a cancelled image"),
+            |_, _| {},
+            false,
+        );
+        assert_eq!(result.unwrap_err().kind(), io::ErrorKind::Interrupted);
     }
 
     #[test]

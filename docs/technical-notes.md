@@ -713,7 +713,9 @@ FSEvents streams cover up to 64 distinct canonical roots per collection.
 A shallow selection uses one stream for all its roots. Streams share a
 serial dispatch queue, so adding a tab leaves existing streams running.
 Additional roots beyond capacity open as snapshots. Events are matched against the
-directories reached by the walk, excluding hidden descendants, directory
+directories reached by the walk. Discovery and live events use the same
+per-collection rule for dot-prefixed names. Platform-specific hidden
+attributes do not affect eligibility. The walk skips descendant directory
 symlinks and folders outside the requested depth.
 
 A failed subscription, incomplete walk or exhausted budget retires the

@@ -630,3 +630,54 @@ fn hiding_and_moving_out_files_remove_their_cells_in_a_watched_gallery() {
     }
     assert!(matches!(&v.session, Err(e) if e.reason == "No supported images in directory"));
 }
+
+#[test]
+fn include_hidden_follows_new_cache_entries_and_renames_in_both_directions() {
+    for depth in [Depth::Shallow, Depth::Limited(2), Depth::Recursive] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let folder = if depth == Depth::Shallow {
+            root.to_owned()
+        } else {
+            root.join(".cache")
+        };
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::copy("tests/images/red.png", root.join("first.png")).unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.session = Ok(None);
+        v.startup = Some(OpenPaths::new(
+            root.into(),
+            vec![],
+            FolderOptions {
+                depth,
+                include_hidden: true,
+            },
+        ));
+        wait_for(&ctx, &mut v, 1);
+        // A streamed batch can arrive before the first listing has finished.
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while v.opening.started_at().is_some() {
+            gallery_page(&ctx, &mut v, 0.);
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        let hidden = folder.join(".entry");
+        let visible = folder.join("visible");
+        std::fs::copy("tests/images/red.png", &hidden).unwrap();
+        wait_for(&ctx, &mut v, 2);
+        for (from, to) in [(&hidden, &visible), (&visible, &hidden)] {
+            std::fs::rename(from, to).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(5);
+            loop {
+                gallery_page(&ctx, &mut v, 0.);
+                let session = v.session.as_ref().unwrap().as_ref().unwrap();
+                if session.len() == 2 && (0..2).any(|i| session.image(i) == to) {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "rename with {depth:?}");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+}

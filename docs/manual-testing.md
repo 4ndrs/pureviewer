@@ -69,6 +69,25 @@ values and paths. If present, check whether the portal backend associated
 the dialog with the parent before attributing stacking to the compositor.
 Record any step you cannot observe as unverified.
 
+## Hidden images and folders
+
+1. Prepare two synthetic folders, each with a visible image, a hidden
+   image named `.photo.png`, a PNG named `.entry`, a plain text file
+   named `.other`, and an image at `.cache/.nested.png`.
+2. From the empty window arrow and **Open → Open Folder Options…**, check
+   **Include hidden files and folders** and choose **This folder only**.
+   Select both folders and expect six images. Repeat with **One level
+   down**, **Custom depth…** set to 2 and **All subfolders**. Expect eight
+   each time. Compare with `pview -g --include-hidden --max-depth 2 A B`.
+3. Rename a hidden image to a visible name and back. Verify one occurrence
+   after each change. Add an extensionless PNG under `.cache` and check
+   live updates where available, then Refresh and Hard Refresh. Verify
+   the same images after reopening a saved gallery and restoring tabs.
+4. Cancel the options dialog or picker and reopen it. The checkbox should
+   start clear. Quick **Open Folder** should show only the two visible
+   images. Try a large synthetic hidden tree and switch collections while
+   it opens. Check that the replacement stays free of late arrivals.
+
 ## Replace a collection
 
 1. Zoom an image. Right-click and check **Open** is first, even in a short
@@ -85,7 +104,7 @@ Record any step you cannot observe as unverified.
 4. On macOS open another viewer through Finder. Check that its dialog and
    selection belong to that window. Where possible, close the window with
    a pending picker and check that other viewers remain unchanged.
-5. Check that **Open Folder Recursively…** comes third under **Open**.
+5. Check that **Open Folder Options…** comes third under **Open**.
    Cancel the depth menu, custom entry and native picker separately from a
    filtered gallery. Verify the query, highlight and scroll. Repeat from
    a zoomed image and verify the zoom. Choose **All subfolders**, then

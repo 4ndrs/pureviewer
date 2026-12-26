@@ -119,7 +119,7 @@ impl Registration {
                 if let Some(wait) = delay {
                     return wait.recv().ok();
                 }
-                workers.start(&roots.paths(), &roots.devices, changes, &cancelled)
+                workers.start(&roots, changes, &cancelled)
             };
             let _ = send.send(register());
             registered.request();
@@ -226,7 +226,7 @@ impl Run {
                     .ancestors()
                     .skip(1)
                     .enumerate()
-                    .take_while(|(level, _)| roots.depth.lists_directory(*level))
+                    .take_while(|(level, _)| roots.options.depth.lists_directory(*level))
                     .any(|(_, p)| parents.contains(p))
                 {
                     ready.push_back(Change::Upsert(path.clone()));
@@ -353,7 +353,7 @@ impl Run {
             let cancelled = self.cancelled.clone();
             let cached = self.cached.clone();
             let previous = self.registration.previous.clone();
-            let depth = self.registration.roots.depth;
+            let options = self.registration.roots.options;
             let installed = self.registration.installed;
             let device = self
                 .registration
@@ -383,7 +383,7 @@ impl Run {
                     }
                     return;
                 };
-                let uncovered = depth == pureviewer::discovery::Depth::Shallow
+                let uncovered = options.depth == pureviewer::discovery::Depth::Shallow
                     && !installed
                     && (force || !previous.covers(std::slice::from_ref(&root)));
                 let scan = reconcile(
@@ -392,7 +392,7 @@ impl Run {
                     input,
                     slot,
                     &cached,
-                    (before, depth, pass.as_mut(), &checked),
+                    (before, options, pass.as_mut(), &checked),
                     force,
                 );
                 let coverage = pass
@@ -443,12 +443,12 @@ impl Run {
                         &job.root,
                         if partial {
                             Coverage::Snapshot("Some items could not be checked")
-                        } else if self.registration.roots.depth
+                        } else if self.registration.roots.options.depth
                             == pureviewer::discovery::Depth::Shallow
                             && (!uncovered || self.registration.installed)
                             && self.registration.previous.registered(&job.root)
                         {
-                            Coverage::Watching(self.registration.roots.depth)
+                            Coverage::Watching(self.registration.roots.options.depth)
                         } else {
                             coverage
                         },
@@ -530,7 +530,8 @@ impl Run {
     }
 
     pub fn next(&mut self) -> Option<(Change, Option<Arc<Path>>)> {
-        let key = if self.registration.roots.depth == pureviewer::discovery::Depth::Shallow {
+        let key = if self.registration.roots.options.depth == pureviewer::discovery::Depth::Shallow
+        {
             None
         } else {
             self.ready_root.clone()
@@ -585,9 +586,9 @@ fn reconcile(
     input: mpsc::Receiver<Vec<KnownImage>>,
     slot: &Slot,
     cached: &Cached,
-    (before, depth, mut pass, checked): (
+    (before, options, mut pass, checked): (
         (u64, u64),
-        pureviewer::discovery::Depth,
+        pureviewer::discovery::FolderOptions,
         Option<&mut crate::watch::recursive::Pass>,
         &AtomicUsize,
     ),
@@ -613,7 +614,9 @@ fn reconcile(
         for path in cached.versions.keys() {
             if let Ok(relative) = path.strip_prefix(&parent)
                 && let Some(directory) = relative.parent()
-                && depth.lists_directory(directory.components().count())
+                && options
+                    .depth
+                    .lists_directory(directory.components().count())
             {
                 previous
                     .entry(relative.as_os_str().to_owned())
@@ -624,7 +627,7 @@ fn reconcile(
     let mut upserts = Vec::new();
     let incomplete = pureviewer::discovery::visit_listings(
         root,
-        depth,
+        options,
         cancelled,
         |path| {
             let result = crate::loading::check_candidate(path, cancelled);
