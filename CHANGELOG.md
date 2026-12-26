@@ -4,6 +4,15 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.17.0]
+
+- Drag a tab dot or row up or down to reorder tabs in the current window.
+  Press Escape to cancel the drag.
+- Uncheck **Options → Live Updates** to pause automatic folder updates
+  for one tab, even before opening a folder. Saved galleries and restored
+  tabs keep this choice. **Refresh** and **Hard Refresh** still work while
+  paused. Check **Live Updates** again to catch up and resume watching.
+
 ## [0.16.0]
 
 - Check **Include hidden files and folders** in **Open Folder Options…**
