@@ -129,7 +129,12 @@ impl Outbound {
         self.dragging.lock().unwrap().is_some()
     }
 
-    pub fn start(&mut self, token: u64, path: &Path, preview: Option<&egui::ColorImage>) -> bool {
+    pub fn start(
+        &mut self,
+        token: u64,
+        path: &Path,
+        preview: Option<crate::file_drag::Preview<'_>>,
+    ) -> bool {
         if self.queue.dispatch_pending(&mut self.pointer).is_err() {
             return false;
         }
@@ -146,7 +151,9 @@ impl Outbound {
             return false;
         };
         self.pointer.press = None;
-        let icon = preview.and_then(|image| self.icons.as_ref()?.create(image, &self.transfers));
+        let preview = preview.zip(self.icons.as_ref());
+        let icon = preview.map(|(_, factory)| factory.create(&self.transfers));
+        let icon_surface = icon.as_ref().map(|icon| icon.surface.clone());
         // A late cancellation must only retire its own drag. The UI also
         // releases the icon on replacement or shutdown without a callback.
         self.dragging = Arc::new(Mutex::new(Some(Drag { icon })));
@@ -158,12 +165,22 @@ impl Outbound {
         source.offer(MIME.to_owned());
         source.offer(marker());
         source.set_actions(DndAction::Copy);
-        let drag = self.dragging.lock().unwrap();
-        let icon = drag.as_ref().and_then(|drag| drag.icon.as_ref());
         self.device
-            .start_drag(Some(&source), surface, icon.map(|i| &i.surface), serial);
-        if let Some(icon) = icon {
-            icon.show();
+            .start_drag(Some(&source), surface, icon_surface.as_ref(), serial);
+        if let Some((preview, factory)) = preview {
+            // Send the grab while the serial is still valid. The transfer
+            // worker can retire a quick drop or cancellation during scaling.
+            let _ = self.queue.flush();
+            if let Some(pixels) = crate::file_drag::Icon::new(preview)
+                && let Some(icon) = self
+                    .dragging
+                    .lock()
+                    .unwrap()
+                    .as_mut()
+                    .and_then(|d| d.icon.as_mut())
+            {
+                factory.show(icon, pixels, &self.transfers);
+            }
         }
         true
     }

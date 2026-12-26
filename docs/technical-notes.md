@@ -331,8 +331,10 @@ offers. A missing or mismatched native press cancels the gesture.
 If the pointer and window event queues disagree, dragging out resumes
 on the first new press after their counts match again. Losing focus clears
 unmatched presses. Touch input cannot start a Wayland file drag.
-The drag icon uses the pressed cell’s cached pixels in a shared memory
-buffer at twice the surface resolution, up to 96 logical units per side.
+The drag icon uses a square center crop of the cached thumbnail. The
+painted edge and offset from the original press round to whole surface
+units. The shared memory buffer uses two pixels per unit, including at
+fractional display scales, with a maximum of 1,536 × 1,536 pixels (9 MiB).
 A missing thumbnail or unavailable icon surface leaves the file offer
 intact. The icon is released on drop or cancellation, even if the
 destination requests the URI later. The compositor and destination
@@ -341,7 +343,7 @@ determine cursor feedback.
 The gallery rounds the logical window width divided by the preferred
 cell size to the nearest whole column count, with a minimum of one.
 Columns share the full width under the overlay scrollbar. Each square
-cell has a two-point inset. To reuse textures through small resizes,
+cell has an inset of half the chosen spacing. To reuse textures through small resizes,
 the requested crop edge rounds up to a multiple of 32 physical pixels,
 capped at 1,024 pixels and the renderer limit.
 
