@@ -73,7 +73,7 @@ fn live_folders_keep_repeated_segments_and_the_selected_explicit_file() {
         ],
     );
 
-    gallery_sort(&ctx, &mut v, 1);
+    gallery_sort(&ctx, &mut v, Sort::Name);
     wait_for_position(&ctx, &mut v, "7 of 7");
     assert_order(
         &v,

@@ -160,12 +160,12 @@ explanation.
 PureViewer watches the direct children of each explicitly opened
 directory in a shallow selection. In Original order, new images go at
 the end of their directory’s group, including each group for a repeated
-directory. Name and date sorts place changes across the whole selection,
-with ties in source order. Shuffle appends new images and keeps the
-relative order of existing ones. Explicit file entries keep their
-places in the source order through folder changes, even when a file
-also appears in a directory’s group. Passing a file on its own adds
-only that file to the session. Standard-input browsing takes a snapshot
+directory. **Name**, **Folder, then Name** and the date sorts place changes
+across the whole selection, with ties in source order. Shuffle appends
+new images and keeps the relative order of existing ones. Explicit file
+entries keep their places in the source order through folder changes,
+even when a file also appears in a directory’s group. Passing a file on its
+own adds only that file to the session. Standard-input browsing takes a snapshot
 of each directory it expands.
 
 With `-r` or a positive `--max-depth`, PureViewer watches for changes
@@ -453,28 +453,43 @@ and pipelines default to Original order.
 | --- | --- |
 | `original` | Keep argument or pipe order and expand folders in filesystem order. |
 | `name` | Compare filenames across the whole collection by byte, treating digit runs as numbers so `photo2` comes before `photo10`. |
+| `folder` | Group images by parent folder, then sort filenames naturally within each folder. |
 | `newest` | Use most recently modified files first. |
 | `oldest` | Use least recently modified files first. |
 | `shuffle` | Choose one random sequence for this session. Navigation wraps through that same sequence. |
 
+**Folder, then Name** compares parent paths component by component across
+the whole collection. It shows a folder’s direct images first, then visits
+each child folder and its descendants before the next sibling. The same
+numeric comparison as **Name** applies to both folder and file names.
+Explicitly opened files join their parent folder’s group.
+This sort compares the collection’s paths without consulting the filesystem
+to resolve symlinks.
+
+For example, `pview -rg --sort folder collection/` gives this order in a
+collection with a cover and two numbered albums.
+
+1. `cover.jpg`
+2. `Album 2/page2.jpg`
+3. `Album 2/page10.jpg`
+4. `Album 2/Extras 3/page1.jpg`
+5. `Album 10/page2.jpg`
+6. `Album 10/page10.jpg`
+
 Time comes from the filesystem, independent of EXIF. Ties keep their
 source order. Missing keys come last, also in source order. Failed images
-and duplicate paths remain separate entries. In the gallery, Name,
-Newest first and Oldest first show sorted batches while discovery
-continues. With a sorted launch directly into image view, PureViewer
-waits for the full collection before opening the first image. Shuffle
-also waits for the full collection in the gallery, including EOF for
-pipes. Original displays entries as they arrive.
+and duplicate paths remain separate entries. In the gallery, **Name**,
+**Folder, then Name**, **Newest first** and **Oldest first** show sorted
+batches while discovery continues. With a sorted launch directly into
+image view, PureViewer waits for the full collection before opening the
+first image. Shuffle also waits for the full collection in the gallery,
+including EOF for pipes. Original displays entries as they arrive.
 
 Right-click an image, a gallery cell or an error placeholder in the
 collection and open **Sort by**. Switching methods keeps the current
 occurrence selected, including when a path appears more than once.
 Choose **Original order** to return to the exact source sequence without
 rescanning folders or reading stdin again.
-
-![The Sort by submenu in the gallery, showing Original order, Name, Newest first, Oldest first, and Shuffle](../assets/Sort.webp)
-
-_Open **Sort by** from a gallery cell or the current image._
 
 Choosing **Shuffle** while browsing puts the current occurrence first.
 Choose **Reshuffle** in the same submenu for a fresh sequence with the
@@ -582,9 +597,9 @@ sorting count. The count appears only if sorting those arrivals takes
 150 ms or longer. With **Show File Info** on, the position stays visible
 until the count appears.
 
-In **Name**, **Newest first**, and **Oldest first**, the gallery follows
-the top during discovery and as new images arrive. The first cell stays
-highlighted until you scroll, navigate, open an image or change the
+With **Name**, **Folder, then Name** or either date order, the gallery
+follows the top during discovery and as new images arrive. The first cell
+stays highlighted until you scroll, navigate, open an image or change the
 sort. Scrolling stops following even at the top. Hovering keeps the
 current behavior. Press Home to follow the top again. Later sorted batches preserve your
 place and the selected occurrence, including repeated paths. The grid

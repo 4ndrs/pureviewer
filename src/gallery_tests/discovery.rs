@@ -483,10 +483,6 @@ fn arriving_paths_preserve_gallery_scroll_and_the_open_image() {
     assert_eq!(session.current(), std::path::Path::new("two.png"));
 }
 
-fn gallery_session(v: &Viewer) -> &session::Session {
-    v.session.as_ref().unwrap().as_ref().unwrap()
-}
-
 fn wait_for_cells(ctx: &egui::Context, v: &mut Viewer, count: usize) {
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
     loop {
@@ -1147,7 +1143,7 @@ fn gallery_position_tracks_the_highlighted_occurrence() {
         egui::vec2(512., 256.),
     );
     assert!(shows_position(&frame, "4 of 4"));
-    gallery_sort(&ctx, &mut v, 4); // Shuffle puts the highlighted occurrence first.
+    gallery_sort(&ctx, &mut v, Sort::Shuffle); // Shuffle puts the highlighted occurrence first.
     assert!(shows_position(&gallery_frame(&ctx, &mut v), "1 of 4"));
     let frame = draw_at(&ctx, &mut v, &[Key::I], egui::vec2(512., 256.));
     assert!(!shows_position(&frame, "1 of 4"));
@@ -1249,6 +1245,7 @@ fn populated_gallery_sort_cues_replace_position_until_cancelled() {
         .unwrap();
     for (sort, cue) in [
         (Sort::Name, "Sorting names… 0 / 2,048"),
+        (Sort::Folder, "Sorting names… 0 / 2,048"),
         (Sort::Shuffle, "Shuffling… 2,048 images"),
     ] {
         v.session
@@ -1675,7 +1672,7 @@ fn resort_after_home_does_not_restore_the_previous_scroll() {
     gallery_frame(&ctx, &mut v);
     gallery_page(&ctx, &mut v, -2.);
     draw(&ctx, &mut v, &[Key::Home]);
-    gallery_sort(&ctx, &mut v, 1);
+    gallery_sort(&ctx, &mut v, Sort::Name);
     assert_eq!(gallery_session(&v).index(), 5);
     let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
     assert!(ctx.content_rect().intersects(outline(&frame)));
@@ -1722,7 +1719,7 @@ fn returning_to_the_displayed_date_order_shows_the_new_request_until_publication
     v.session = Ok(Some(session::Session::synthetic_paths(
         ["slow.png", "next.png"].map(PathBuf::from).into_iter(),
     )));
-    gallery_sort(&ctx, &mut v, 2);
+    gallery_sort(&ctx, &mut v, Sort::Newest);
     assert_eq!(gallery_session(&v).sort(), Sort::Newest);
     let release = pause_sort_reads(&mut v);
     for sort in [Sort::Oldest, Sort::Newest] {
@@ -1767,7 +1764,7 @@ fn home_follows_fresh_dates_and_pixels_when_returning_to_the_displayed_order() {
     v.session = Ok(Some(session::Session::synthetic_paths(
         [first.clone(), second.clone()].into_iter(),
     )));
-    gallery_sort(&ctx, &mut v, 2);
+    gallery_sort(&ctx, &mut v, Sort::Newest);
     assert_eq!(gallery_session(&v).current(), first);
     let deadline = Instant::now() + Duration::from_secs(3);
     let draw_grid = |v: &mut Viewer, keys: &[Key]| {

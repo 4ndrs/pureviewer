@@ -25,7 +25,7 @@ fn explicit_help_prints_usage_and_exits() {
     assert!(help.contains("--background black|white|checkerboard|transparent|'#RRGGBB'"));
     assert!(help.contains("pureviewer --version"));
     assert!(help.contains("NUL separators"));
-    assert!(help.contains("--sort original|name|newest|oldest|shuffle"));
+    assert!(help.contains("--sort original|name|folder|newest|oldest|shuffle"));
     assert!(help.contains("filesystem order"));
     assert!(help.contains("sorted batches"));
     assert!(help.contains("image view"));

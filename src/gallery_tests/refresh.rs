@@ -156,13 +156,13 @@ fn image_file_info_follows_local_modification_times_in_both_date_orders_and_on_r
     };
     let older = "Modified 2026-01-18 07:02:09";
     let newer = "Modified 2026-04-18 17:42:09";
-    for (row, first, second) in [(2, newer, older), (3, older, newer)] {
+    for (sort, first, second) in [(Sort::Newest, newer, older), (Sort::Oldest, older, newer)] {
         save("red.png", "202601180702.09");
         save("red.gif", "202604181742.09");
         let ctx = egui::Context::default();
         let mut v = silent_gallery(&ctx, dir.path());
         v.prefetch = [1, 1];
-        gallery_sort(&ctx, &mut v, row);
+        gallery_sort(&ctx, &mut v, sort);
         draw(&ctx, &mut v, &[Key::Home]);
         draw(&ctx, &mut v, &[Key::Enter]);
         wait_for_image(&ctx, &mut v);
@@ -179,7 +179,7 @@ fn image_file_info_follows_local_modification_times_in_both_date_orders_and_on_r
                 }
                 assert!(
                     Instant::now() < deadline,
-                    "missing {expected} for order {row}"
+                    "missing {expected} for order {sort:?}"
                 );
                 std::thread::sleep(Duration::from_millis(2));
             }
@@ -188,7 +188,11 @@ fn image_file_info_follows_local_modification_times_in_both_date_orders_and_on_r
         draw(&ctx, &mut v, &[Key::ArrowRight]);
         check(&mut v, second);
         save(
-            if row == 2 { "red.png" } else { "red.gif" },
+            if sort == Sort::Newest {
+                "red.png"
+            } else {
+                "red.gif"
+            },
             "202607010903.07",
         );
         draw(&ctx, &mut v, &[Key::F5]);
@@ -267,6 +271,33 @@ fn unavailable_folder_keeps_the_gallery_and_a_refresh_retry_clears_the_warning()
 }
 
 #[test]
+fn folder_order_inserts_a_missed_page_on_refresh_without_moving_the_highlight() {
+    let dir = tempfile::tempdir().unwrap();
+    let save = |name| {
+        std::fs::copy("tests/images/red.png", dir.path().join(name)).unwrap();
+    };
+    save("page10.png");
+    save("page1.png");
+    let ctx = egui::Context::default();
+    let mut v = silent_gallery(&ctx, dir.path());
+    gallery_sort(&ctx, &mut v, Sort::Folder);
+    draw(&ctx, &mut v, &[Key::End]);
+    save("page2.png");
+    draw(&ctx, &mut v, &[Key::F5]);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while gallery_session(&v).len() != 3 {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    let session = v.session.unwrap().unwrap();
+    assert_eq!(session.image(0), dir.path().join("page1.png"));
+    assert_eq!(session.image(1), dir.path().join("page2.png"));
+    assert_eq!(session.index(), 2);
+    assert_eq!(session.current(), dir.path().join("page10.png"));
+}
+
+#[test]
 fn refresh_keeps_navigation_available_and_preserves_the_new_highlight_after_sorting() {
     let dir = tempfile::tempdir().unwrap();
     let save = |name| {
@@ -278,7 +309,7 @@ fn refresh_keeps_navigation_available_and_preserves_the_new_highlight_after_sort
     let mut v = silent_gallery(&ctx, dir.path());
     v.show_file_info = true;
     gallery_page(&ctx, &mut v, 0.);
-    gallery_sort(&ctx, &mut v, 1);
+    gallery_sort(&ctx, &mut v, Sort::Name);
     save("a.png");
     let size = egui::vec2(1024., 768.);
     let first = draw_at(&ctx, &mut v, &[Key::F5, Key::End], size);

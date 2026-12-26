@@ -339,13 +339,13 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
     );
     view.group = "Sort By";
     let order = session.filter(|s| s.len() > 1 || refresh).map(|s| s.sort());
-    for (name, sort) in [
-        ("Original Order", Sort::Original),
-        ("Name", Sort::Name),
-        ("Newest First", Sort::Newest),
-        ("Oldest First", Sort::Oldest),
-        ("Shuffle", Sort::Shuffle),
-    ] {
+    for sort in crate::menu::SORTS {
+        let name = match sort {
+            Sort::Original => "Original Order",
+            Sort::Newest => "Newest First",
+            Sort::Oldest => "Oldest First",
+            _ => crate::menu::sort_label(sort),
+        };
         view.add(
             name,
             "",
