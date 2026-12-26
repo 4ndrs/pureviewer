@@ -881,7 +881,13 @@ fn appearance_keeps_menu_settings_and_about_legible() {
         draw(popup.to_vec());
         draw(vec![]);
         let menu = draw(vec![]);
-        menu.assert_contrast(theme, &["Settings…", "Options"]);
+        // The gallery only offers Options on windows that support pinning.
+        menu.assert_contrast(theme, &["Open", "Sort by", "Settings…"]);
+        draw(click(label(&menu, "Sort by").center()));
+        draw(vec![]);
+        let submenu = draw(vec![]);
+        submenu.assert_contrast(theme, &["Original order", "Name", "Newest first"]);
+        draw(key(Key::ArrowLeft, Modifiers::NONE));
         draw(click(label(&menu, "Settings…").center()));
         draw(vec![]);
         let settings = draw(vec![]);

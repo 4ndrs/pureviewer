@@ -8,6 +8,22 @@ impl TestOutput {
     /// Check both extremes behind translucent controls, including over image pixels.
     pub fn assert_contrast(&self, theme: egui::Theme, labels: &[&str]) {
         use egui::{Color32, Shape, Theme};
+        // egui groups a popup with its shadow in a nested shape list.
+        fn composite(shape: &Shape, center: egui::Pos2, surface: &mut Color32) -> bool {
+            match shape {
+                Shape::Vec(group) => group.iter().rev().any(|s| composite(s, center, surface)),
+                Shape::Rect(r) if r.rect.contains(center) => {
+                    if r.brush.is_some() {
+                        return true;
+                    }
+                    *surface = r.fill.blend(*surface);
+                    surface.is_opaque()
+                }
+                Shape::Mesh(mesh) => mesh.calc_bounds().contains(center),
+                _ => false,
+            }
+        }
+
         for &label in labels {
             let (index, text) = self
                 .shapes
@@ -32,21 +48,9 @@ impl TestOutput {
             // content or the canvas so we can vary the pixels beneath it.
             let mut surface = Color32::TRANSPARENT;
             for shape in self.shapes[..index].iter().rev() {
-                if !shape.clip_rect.contains(center) {
-                    continue;
-                }
-                match &shape.shape {
-                    Shape::Rect(r) if r.rect.contains(center) => {
-                        if r.brush.is_some() {
-                            break;
-                        }
-                        surface = r.fill.blend(surface);
-                        if surface.is_opaque() {
-                            break;
-                        }
-                    }
-                    Shape::Mesh(mesh) if mesh.calc_bounds().contains(center) => break,
-                    _ => {}
+                if shape.clip_rect.contains(center) && composite(&shape.shape, center, &mut surface)
+                {
+                    break;
                 }
             }
             for background in [Color32::WHITE, Color32::BLACK] {
