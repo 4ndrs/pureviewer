@@ -669,6 +669,11 @@ a narrow window abbreviates the directories. Hover to see the full path.
 you copy from the path-only panel on an error placeholder. Clipboard
 copy requires a UTF-8 path.
 
+When available, **Modified** shows the filesystem modification time used by
+**Newest first** and **Oldest first**. It appears in every sort order in
+your local time zone, down to the second (for example, **Modified
+2026-04-18 17:42:09**). It can differ from the date the photo was taken.
+
 ![File Info at the lower left showing the path, dimensions, size and PNG format](../assets/File-info.webp)
 
 If an image fails to open, the panel shows only its requested absolute

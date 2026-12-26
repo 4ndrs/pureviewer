@@ -47,6 +47,7 @@ fn metadata(
     }
     ImageMetadata {
         version: None,
+        modified_local: None,
         absolute_path: std::path::absolute(path).ok(),
         format: Some(format),
         bytes,

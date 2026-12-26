@@ -110,6 +110,68 @@ fn silent_gallery(ctx: &egui::Context, root: &std::path::Path) -> Viewer {
 }
 
 #[test]
+fn image_file_info_follows_local_modification_times_in_both_date_orders_and_on_refresh() {
+    let dir = tempfile::tempdir().unwrap();
+    let save = |name: &str, time: &str| {
+        let path = dir.path().join(name);
+        std::fs::copy(PathBuf::from("tests/images").join(name), &path).unwrap();
+        // touch interprets the fixture time in the local zone, including DST.
+        assert!(
+            std::process::Command::new("touch")
+                .args(["-t", time])
+                .arg(path)
+                .status()
+                .unwrap()
+                .success()
+        );
+    };
+    let older = "Modified 2026-01-18 07:02:09";
+    let newer = "Modified 2026-04-18 17:42:09";
+    for (row, first, second) in [(2, newer, older), (3, older, newer)] {
+        save("red.png", "202601180702.09");
+        save("red.gif", "202604181742.09");
+        let ctx = egui::Context::default();
+        let mut v = silent_gallery(&ctx, dir.path());
+        v.prefetch = [1, 1];
+        gallery_sort(&ctx, &mut v, row);
+        draw(&ctx, &mut v, &[Key::Home]);
+        draw(&ctx, &mut v, &[Key::Enter]);
+        wait_for_image(&ctx, &mut v);
+        draw(&ctx, &mut v, &[Key::I]);
+        let check = |v: &mut Viewer, expected: &str| {
+            let deadline = Instant::now() + Duration::from_secs(3);
+            loop {
+                let frame = draw_at(&ctx, v, &[], egui::vec2(320., 256.));
+                if frame.shapes.iter().any(|s| {
+                    matches!(&s.shape,
+                    egui::Shape::Text(t) if t.galley.text().contains(expected))
+                }) {
+                    break;
+                }
+                assert!(
+                    Instant::now() < deadline,
+                    "missing {expected} for order {row}"
+                );
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        };
+        check(&mut v, first);
+        draw(&ctx, &mut v, &[Key::ArrowRight]);
+        check(&mut v, second);
+        save(
+            if row == 2 { "red.png" } else { "red.gif" },
+            "202607010903.07",
+        );
+        draw(&ctx, &mut v, &[Key::F5]);
+        check(&mut v, "Modified 2026-07-01 09:03:07");
+        draw(&ctx, &mut v, &[Key::I]);
+        let frame = draw_at(&ctx, &mut v, &[], egui::vec2(320., 256.));
+        assert!(!frame.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Text(t) if t.galley.text().contains("Modified"))));
+    }
+}
+
+#[test]
 fn f5_reloads_silently_replaced_gallery_pixels() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("photo.png");
