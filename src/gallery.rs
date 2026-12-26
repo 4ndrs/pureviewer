@@ -346,7 +346,7 @@ impl Gallery {
         {
             self.preview = Some((occurrence, preview));
         }
-        self.close(ctx);
+        self.hide_grid(ctx);
         self.follow_top = false;
     }
 
@@ -495,13 +495,17 @@ impl Gallery {
     }
 
     pub fn close(&mut self, ctx: &egui::Context) {
+        self.arrival_progress_at = None;
+        self.hide_grid(ctx);
+    }
+
+    fn hide_grid(&mut self, ctx: &egui::Context) {
         self.closing_search = None;
         search::hide_filters(ctx);
         if let Some(bar) = &mut self.search {
             bar.filter_bounds = Rect::NOTHING;
             bar.pending_move = None;
         }
-        self.arrival_progress_at = None;
         self.follow_top = true;
         self.anchor = None;
         self.scrollbar = ScrollState::default();

@@ -601,6 +601,23 @@ fn fast_arrivals_skip_sort_progress_and_leave_no_repaint_timer() {
 }
 
 #[test]
+fn opening_a_thumbnail_keeps_the_live_sort_delay() {
+    let ctx = egui::Context::default();
+    let (mut v, send, release) = live_date_gallery(&ctx);
+    v.show_file_info = true;
+    send.send("slow.png".into()).unwrap();
+    gallery_frame_at(&ctx, &mut v, Some(2.));
+    click(&ctx, &mut v, 100.);
+    assert!(!v.gallery.visible);
+    let frame = gallery_frame_at(&ctx, &mut v, Some(2.149));
+    assert!(shows_position(&frame, "1 of 1"));
+    assert!(!shows_position(&frame, "Sorting… 1 / 2"));
+    let frame = gallery_frame_at(&ctx, &mut v, Some(2.150));
+    assert!(shows_position(&frame, "Sorting… 1 / 2"));
+    release.send(()).unwrap();
+}
+
+#[test]
 fn live_arrivals_keep_the_position_until_the_first_wait_reaches_150_ms() {
     let ctx = egui::Context::default();
     let (mut v, send, release) = live_date_gallery(&ctx);
