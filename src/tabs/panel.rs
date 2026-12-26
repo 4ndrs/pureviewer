@@ -1,15 +1,18 @@
+mod reorder;
 use super::*;
 use egui::{Color32, Context, Rect, vec2};
 
 #[derive(Default)]
 pub(super) struct Panel {
     editor: Option<editor::Editor>,
+    reorder: reorder::Reorder,
     focus: Option<usize>,
     first: usize,
     wheel: f32,
     reveal: bool,
     previous_bounds: Option<Rect>,
     resting: Option<Rect>,
+    single_dot: Option<(usize, Rect)>,
     entered: Option<f64>,
     leave_at: Option<f64>,
     dismissed: bool,
@@ -85,6 +88,8 @@ impl Layout {
 
 impl Panel {
     pub(super) fn selected(&mut self, index: usize) {
+        self.reorder = Default::default();
+        self.single_dot = None;
         self.reveal = true;
         if self.focus.is_some() {
             self.focus = Some(index);
@@ -109,6 +114,12 @@ impl Panel {
             self.motion(ctx, viewer, layout.bounds, previous)
         };
         let progress = progress?;
+        // A hover event can arrive just before a press on a displaced dot.
+        // Keep its original hit area until the expansion finishes.
+        let single_dot = self.single_dot;
+        if progress >= 1. {
+            self.single_dot = None;
+        }
         let width = layout.bounds.width();
         if pinned {
             layout
@@ -119,6 +130,17 @@ impl Panel {
         }
         self.previous_bounds = Some(layout.bounds);
         self.first = self.first.min(count - rows);
+        let visible = layout.bounds;
+        layout.bounds.set_width(width);
+        let released = !editing
+            && self
+                .reorder
+                .update(ctx, &layout, &mut self.first, previous, single_dot, visible);
+        layout.bounds = visible;
+        if self.reorder.dragging() {
+            self.focus = None;
+            self.reveal = false;
+        }
         let mut action = if editing {
             None
         } else {
@@ -130,7 +152,6 @@ impl Panel {
                 self.first = self.first.clamp((target + 1).saturating_sub(rows), target);
             }
         }
-        let visible = layout.bounds;
         layout.bounds.set_width(width);
         tab_area()
             .order(egui::Order::Foreground)
@@ -150,6 +171,11 @@ impl Panel {
                     ui.set_opacity(progress);
                 }
                 backdrop(ui.painter(), visible, pinned);
+                if self.reorder.animating() {
+                    row_button(ui, layout.row(rows), count, None, false, pinned);
+                    self.reorder.paint(ui, &layout, self.first, viewer, pinned);
+                    return;
+                }
                 for (slot, index) in (self.first..self.first + rows).chain([count]).enumerate() {
                     let tab = (index < count).then(|| viewer.tab_row(index));
                     if let Some(clicked) = row_button(
@@ -165,6 +191,9 @@ impl Panel {
                     }
                 }
             });
+        if released {
+            return self.reorder.finish(ctx, self.first);
+        }
         match action {
             Some(Action::Activate(index)) if index == count => return Some(Command::New),
             Some(Action::Activate(index)) => return Some(Command::Select(index)),
@@ -241,6 +270,7 @@ impl Panel {
                     self.reveal = true;
                     false
                 }
+                Event::MouseWheel { .. } if self.reorder.held() => false,
                 Event::MouseWheel { unit, delta, .. } if over => {
                     self.focus = None;
                     self.reveal = false;
@@ -360,6 +390,11 @@ impl Panel {
             self.entered = Some(now);
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::Escape)) {
+            if self.reorder.held() {
+                self.reorder.cancel(ctx, self.first);
+                ctx.request_repaint();
+                return Some(1.);
+            }
             self.dismissed = true;
             self.focus = None;
             self.entered = None;
@@ -389,7 +424,7 @@ impl Panel {
         } else {
             ((now - self.entered?) / duration).clamp(0., 1.)
         };
-        if nearby || self.focus.is_some() {
+        if nearby || self.focus.is_some() || self.reorder.held() {
             if let Some(at) = self.leave_at.take()
                 && pinned
                 && !reduced
@@ -439,6 +474,7 @@ impl Viewer {
             return;
         }
         self.tabs.panel.resting = None;
+        self.tabs.panel.single_dot = None;
         if !self.dots_pinned() {
             return;
         }
@@ -496,6 +532,7 @@ impl Viewer {
         if single {
             // There is room only for the active dot. On reveal the
             // full list can use the viewport above the other controls.
+            tabs.panel.single_dot = Some((tabs.active, strip));
             dot(painter, strip.center(), tabs.color(tabs.active), true);
             return;
         }
@@ -560,6 +597,14 @@ fn dot(painter: &egui::Painter, center: egui::Pos2, color: Color32, active: bool
     );
 }
 
+fn pick_rect(row: Rect, tab: bool) -> Rect {
+    if tab && row.width() > 57. {
+        row.with_max_x(row.right() - 30.)
+    } else {
+        row
+    }
+}
+
 fn row_button(
     ui: &egui::Ui,
     row: Rect,
@@ -572,12 +617,8 @@ fn row_button(
     let visuals = ui.visuals();
     let center = row.left_center() + vec2(if pinned { 9. } else { 13. }, 0.);
     let start = center + vec2(18., 0.);
-    let can_edit = tab.is_some() && row.width() > 57.;
-    let pick = if can_edit {
-        row.with_max_x(row.right() - 30.)
-    } else {
-        row
-    };
+    let pick = pick_rect(row, tab.is_some());
+    let can_edit = pick != row;
     // F6 and the arrow keys manage focus as one list, including offscreen rows.
     let response = ui
         .interact(pick, ui.scope_id().with(index), egui::Sense::CLICK)

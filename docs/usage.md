@@ -278,6 +278,12 @@ has already loaded. Click a preview to switch tabs. Empty spaces are
 normal for images you have not browsed, during refresh or when memory
 is tight. Small windows hide the previews.
 
+Drag a dot, name or preview up or down to reorder tabs in this window.
+The other rows move aside to show where the tab will land. Hold near the
+top or bottom of the tab list to scroll. Press Escape or release outside
+the list to cancel. Moving a tab keeps the same collection active.
+Ctrl+Tab, saved tab sets and restored tabs follow the new order.
+
 Click **…** or right-click a row to edit its name, choose a color or
 **Close tab**. Press Enter in the name field to save, or Escape to cancel.
 Closing an inactive tab keeps your current view.

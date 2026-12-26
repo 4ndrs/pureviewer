@@ -261,6 +261,21 @@ Wayland. Check both a floating window and a tiled window where available.
     low memory limit. Older pages may reload. Verify scrolling and opening
     a large image still work after closing an inactive tab.
 
+### Reorder collection tabs
+
+1. Give three tabs distinct names and colors. Drag the active row to the
+   top, then drag an inactive row past it. Check the grabbed row follows
+   the pointer, neighbors move aside and the active collection stays put.
+   Verify Ctrl+Tab, Save all tabs and recovery follow the new order.
+2. Repeat from a collapsed dot and a preview. Check small movements still
+   click, **…** edits, **+** adds and dragging an image out still works.
+   Cancel with Escape, release outside the list and switch windows during
+   a drag. Check the original order survives each cancellation.
+3. Try each Tab dots setting, a narrow window and enough tabs to scroll.
+   Hold at either edge to reach the first and last positions. Check search,
+   selection, scroll, zoom, pan and folder updates stay with their tabs.
+   With reduced motion on, the gap should update without a spring effect.
+
 ## Restore previous tabs
 
 Use an isolated preferences directory and disposable images.

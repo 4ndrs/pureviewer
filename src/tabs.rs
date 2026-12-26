@@ -11,6 +11,7 @@ pub enum Command {
     SaveAll,
     New,
     Select(usize),
+    Move(usize, usize),
     Customize(usize, String, egui::Color32),
     Next,
     Previous,
@@ -252,6 +253,18 @@ impl Viewer {
                 };
                 appearance.name = Some(name);
                 appearance.color = Some(color);
+                return false;
+            }
+            Command::Move(from, to) => {
+                if from == tabs.active {
+                    tabs.active = to;
+                } else {
+                    let tab = tabs.inactive.remove(tabs.inactive_slot(from));
+                    tabs.active -= usize::from(from < tabs.active);
+                    tabs.active += usize::from(to <= tabs.active);
+                    tabs.inactive.insert(tabs.inactive_slot(to), tab);
+                }
+                ctx.request_repaint();
                 return false;
             }
             Command::CloseAt(index) => {
@@ -853,6 +866,52 @@ mod recovery_tests {
         v.add_saved(&ctx, group);
         settle(&ctx, &mut v);
         assert!(!v.gallery.visible);
+    }
+
+    #[test]
+    fn saved_and_recovered_tabs_follow_the_drop_order_and_keep_the_active_tab() {
+        let temp = tempfile::tempdir().unwrap();
+        let config = config(Store::new(temp.path().join("preferences.toml")));
+        let ctx = egui::Context::default();
+        let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+        for (index, name) in ["A", "B", "C", "D"].into_iter().enumerate() {
+            if index > 0 {
+                v.apply_tab_command(&ctx, Command::New);
+            }
+            v.replace_collection(
+                &ctx,
+                OpenPaths::new("tests/images/red.png".into(), vec![], Depth::Shallow),
+            );
+            settle(&ctx, &mut v);
+            v.apply_tab_command(
+                &ctx,
+                Command::Customize(index, name.into(), egui::Color32::RED),
+            );
+        }
+        v.apply_tab_command(&ctx, Command::Move(3, 1));
+        v.apply_tab_command(&ctx, Command::Move(3, 0));
+        let saved = v.describe_tabs().unwrap();
+        assert!(v.save_recovery());
+        drop(v);
+        for recover in [true, false] {
+            let mut reopened = config.viewer(&ctx, egui::ViewportId::ROOT);
+            if recover {
+                reopened.restore_previous_tabs(&ctx);
+            } else {
+                reopened.add_saved(&ctx, saved.clone());
+            }
+            settle(&ctx, &mut reopened);
+            let record = reopened.describe_tabs().unwrap();
+            assert_eq!(record.active, 2);
+            assert_eq!(
+                record
+                    .tabs
+                    .iter()
+                    .map(|tab| tab.name.as_deref().unwrap())
+                    .collect::<Vec<_>>(),
+                ["C", "A", "D", "B"]
+            );
+        }
     }
 
     #[test]
