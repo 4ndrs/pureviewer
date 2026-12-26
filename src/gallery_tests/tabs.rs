@@ -120,7 +120,7 @@ fn editor_owns_tab_commands_and_the_filter_stays_with_its_gallery() {
 
 use std::time::Duration;
 
-fn wait_until(ctx: &egui::Context, v: &mut Viewer, ready: impl Fn(&Viewer) -> bool) {
+fn wait_until(ctx: &egui::Context, v: &mut Viewer, mut ready: impl FnMut(&Viewer) -> bool) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !ready(v) {
         draw(ctx, v, &[]);
@@ -231,6 +231,117 @@ fn inactive_pipe_drains_beyond_the_channel_capacity_and_keeps_its_order() {
     let session = v.session.unwrap().unwrap();
     assert_eq!(session.len(), 16385);
     assert_eq!(session.image(16384), std::path::Path::new("last.png"));
+}
+
+#[test]
+fn inactive_date_sort_finishes_later_pipe_batches_before_returning_to_the_tab() {
+    use std::{
+        io::{BufReader, Write},
+        os::unix::net::UnixStream,
+        sync::mpsc,
+        time::UNIX_EPOCH,
+    };
+    let (reader, mut writer) = UnixStream::pair().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(None);
+    v.gallery.visible = true;
+    v.stdin = Some(
+        path_stream::PathStream::start(&ctx, 0, move || BufReader::new(reader))
+            .sorted(Sort::Newest),
+    );
+    let (entered, calls) = mpsc::channel();
+    v.sort_workers = session::SortWorkers::new(move |path| {
+        entered.send(path.to_owned()).unwrap();
+        Some(UNIX_EPOCH)
+    });
+    writer.write_all(b"one.png\0two.png\0").unwrap();
+    wait_until(
+        &ctx,
+        &mut v,
+        |v| matches!(&v.session, Ok(Some(s)) if s.len() == 2),
+    );
+    shortcut(&ctx, &mut v, command(), Key::T);
+    writer.write_all(b"one.png\0last.png\0").unwrap();
+    drop(writer);
+    let mut paths = Vec::new();
+    wait_until(&ctx, &mut v, |_| {
+        paths.extend(calls.try_iter());
+        paths.len() >= 4
+    });
+    assert!(matches!(v.session, Ok(None)));
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    wait_until(&ctx, &mut v, |v| current(v).len() == 4);
+    paths.extend(calls.try_iter());
+    assert_eq!(
+        paths,
+        ["one.png", "two.png", "one.png", "last.png"].map(PathBuf::from)
+    );
+    assert_ne!(current(&v).occurrence(0), current(&v).occurrence(2));
+}
+
+#[test]
+fn returning_to_a_stalled_manual_sort_keeps_the_count_and_selected_cell() {
+    use std::{
+        sync::{Mutex, mpsc},
+        time::UNIX_EPOCH,
+    };
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let mut first = session::Session::first_arrival("one.png".into(), Sort::Original);
+    first.arrive("two.png".into());
+    first.arrive("three.png".into());
+    v.session = Ok(Some(first));
+    v.gallery.visible = true;
+    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    let first = v.session.as_mut().unwrap().as_mut().unwrap();
+    let selected = first.current_occurrence();
+    first.request_sort(Sort::Newest);
+    let (release, stalled) = mpsc::channel();
+    let stalled = Mutex::new(stalled);
+    let (entered, calls) = mpsc::channel();
+    v.sort_workers = session::SortWorkers::new(move |path| {
+        entered.send(path.to_owned()).unwrap();
+        if path.ends_with("three.png") {
+            stalled
+                .lock()
+                .unwrap()
+                .recv_timeout(Duration::from_secs(8))
+                .ok()?;
+        }
+        Some(UNIX_EPOCH)
+    });
+    let size = egui::vec2(512., 256.);
+    let original = draw_at(&ctx, &mut v, &[], size);
+    for name in ["one.png", "two.png", "three.png"] {
+        assert_eq!(
+            calls.recv_timeout(Duration::from_secs(2)).unwrap(),
+            PathBuf::from(name)
+        );
+    }
+    shortcut(&ctx, &mut v, command(), Key::T);
+    v.session = Ok(Some(session::Session::single_file(
+        "tests/images/corners-rotate.png".into(),
+    )));
+    v.gallery.visible = true;
+    wait_for_gallery_texture(&ctx, &mut v, 2);
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    let resumed = ctx.test_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            time: Some(ctx.input(|i| i.time) + 1.),
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    assert!(resumed.shapes.iter().any(
+        |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Reading dates… 2 / 3")
+    ));
+    assert_eq!(outline(&original), outline(&resumed));
+    release.send(()).unwrap();
+    wait_until(&ctx, &mut v, |v| current(v).pending_since().is_none());
+    assert_eq!(current(&v).current_occurrence(), selected);
+    assert!(calls.try_recv().is_err());
 }
 
 fn current(v: &Viewer) -> &session::Session {
@@ -354,6 +465,82 @@ fn shared_folders_deliver_changes_while_away_and_survive_closing_one_tab() {
         assert!(!v.opening.refreshing());
         current(v).len() == 2
     });
+}
+
+#[test]
+fn snapshot_return_rechecks_silent_edits_during_a_manual_date_sort() {
+    use std::{
+        sync::{Arc, Mutex, mpsc},
+        time::UNIX_EPOCH,
+    };
+    for finish_while_hidden in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = |i| dir.path().join(format!("{i}.png"));
+        let touch = |i, seconds| {
+            std::fs::File::open(path(i))
+                .unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+                .unwrap();
+        };
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        let mut first = session::Session::first_arrival(path(0), Sort::Original);
+        for i in 0..32 {
+            std::fs::copy("tests/images/red.png", path(i)).unwrap();
+            touch(i, i + 1);
+            if i > 0 {
+                first.arrive(path(i));
+            }
+        }
+        v.opening
+            .silent_folders(Arc::new([(0, dir.path().to_owned())].into()), None);
+        v.opening
+            .set_coverage(0, opening::Coverage::Snapshot("Notifications unavailable"));
+        let (release, stalled) = mpsc::channel();
+        let stalled = Mutex::new(Some(stalled));
+        let (entered, waiting) = mpsc::channel();
+        let (read, calls) = mpsc::channel();
+        let (last, finished) = mpsc::channel();
+        v.sort_workers = session::SortWorkers::new(move |path| {
+            let date = path.metadata().unwrap().modified().unwrap();
+            read.send(path.to_owned()).unwrap();
+            if path.ends_with("31.png") {
+                last.send(()).unwrap();
+            }
+            if path.ends_with("24.png")
+                && let Some(gate) = stalled.lock().unwrap().take()
+            {
+                entered.send(()).unwrap();
+                gate.recv_timeout(Duration::from_secs(8)).unwrap();
+            }
+            Some(date)
+        });
+        first.request_sort(Sort::Newest);
+        v.gallery.visible = true;
+        v.session = Ok(Some(first));
+        draw(&ctx, &mut v, &[]);
+        waiting.recv_timeout(Duration::from_secs(3)).unwrap();
+        shortcut(&ctx, &mut v, command(), Key::T);
+        if finish_while_hidden {
+            release.send(()).unwrap();
+            finished.recv_timeout(Duration::from_secs(3)).unwrap();
+        }
+        // These offscreen dates span a published prefix, the next batch
+        // and a call that may still be in flight when the scan starts.
+        touch(12, 100);
+        touch(20, 200);
+        touch(24, 300);
+        shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+        wait_until(&ctx, &mut v, |v| v.opening.refreshing());
+        wait_until(&ctx, &mut v, |v| !v.opening.refreshing());
+        if !finish_while_hidden {
+            release.send(()).unwrap();
+        }
+        wait_until(&ctx, &mut v, |v| current(v).image(0) == path(24));
+        assert_eq!(current(&v).image(1), path(20));
+        assert_eq!(current(&v).image(2), path(12));
+        assert_eq!(calls.try_iter().count(), 35);
+    }
 }
 
 #[test]

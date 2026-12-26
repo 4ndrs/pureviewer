@@ -368,6 +368,15 @@ Wayland. Check both a floating window and a tiled window where available.
     opening thumbnails remain responsive and that nearby thumbnails
     stay available as new batches change their positions. Compare the
     final order with a launch that received all the same paths at once.
+12. In a large watched gallery start **Newest first**, select a cell
+    and scroll. Note the **Reading dates…** count. Before it finishes,
+    sort two other tabs by date. Verify thumbnails load in the active
+    tab and that the first count advances or finishes without resetting.
+    Check the selected occurrence and scroll position on return.
+    Repeat while a sorted pipe is still receiving paths. Change one
+    watched file and remove another while away. Verify the final ranks,
+    then close or replace a tab during a read and check that late
+    results never change the replacement.
 
 ## Gallery activation
 

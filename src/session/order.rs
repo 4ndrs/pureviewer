@@ -1,12 +1,12 @@
-use super::{NEXT_ORDER, Session};
+use super::{KnownDate, NEXT_ORDER, Session};
 use eframe::egui;
 use pureviewer::discovery::{Sort, compare_names};
 use std::{
     cmp::Reverse,
-    collections::BTreeSet,
+    collections::{BTreeSet, VecDeque},
     path::{Path, PathBuf},
     sync::{
-        Arc, Mutex,
+        Arc, Mutex, RwLock,
         atomic::{AtomicBool, AtomicUsize, Ordering},
         mpsc,
     },
@@ -21,8 +21,10 @@ fn modified(path: &Path) -> Option<SystemTime> {
 
 /// A stalled read can be superseded, but even replacing the session must
 /// not create an unbounded number of workers for inaccessible mounts.
+#[derive(Clone)]
 pub struct SortWorkers {
-    active: Arc<AtomicUsize>,
+    background: bool,
+    active: Arc<Mutex<Vec<Arc<Priority>>>>,
     modified: Arc<Modified>,
 }
 
@@ -37,6 +39,14 @@ impl SortWorkers {
         Self {
             active: Arc::default(),
             modified: Arc::new(read),
+            background: false,
+        }
+    }
+
+    pub fn background(&self) -> Self {
+        Self {
+            background: true,
+            ..self.clone()
         }
     }
 
@@ -47,56 +57,74 @@ impl SortWorkers {
         pending: &mut Pending,
         discovering: bool,
         removed: &Gaps,
-    ) {
-        const LIMIT: usize = 2;
-        if self
-            .active
-            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
-                (n < LIMIT).then_some(n + 1)
-            })
-            .is_err()
-        {
-            return;
+    ) -> bool {
+        let mut active = self.active.lock().unwrap();
+        let background = pending.priority.background.load(Ordering::Relaxed);
+        if active.len() == 2 {
+            if !background {
+                // Both calls might be in the kernel. Whichever finishes first
+                // should make room before reading another file.
+                for request in active.iter() {
+                    if request.background.load(Ordering::Relaxed) {
+                        request.pause.store(true, Ordering::Relaxed);
+                    }
+                }
+            }
+            return false;
         }
+        if background
+            && active
+                .iter()
+                .any(|request| request.background.load(Ordering::Relaxed))
+        {
+            return false;
+        }
+        pending.priority.pause.store(false, Ordering::Relaxed);
+        active.push(pending.priority.clone());
+        drop(active);
         let slot = SortSlot {
             active: self.active.clone(),
+            priority: pending.priority.clone(),
             repaint: crate::window::Repaint::current(ctx),
-            result: Arc::default(),
+            result: pending.result.get_or_insert_default().clone(),
             dates: pending.dates.clone(),
+            live_dates: pending.live_dates.clone(),
         };
         let read = self.modified.clone();
-        pending.result = Some(slot.result.clone());
         let cancelled = pending.cancelled.clone();
         let sort = pending.sort;
-        if discovering {
-            let (send, input) = mpsc::sync_channel(2);
-            pending.feed = Some(Feed {
-                send,
-                sent: 0,
-                waiting: None,
-                changed: BTreeSet::new(),
-                revision: 0,
+        let parked = {
+            let mut result = slot.result.lock().unwrap();
+            result.finished = false;
+            result.parked.take()
+        };
+        if discovering || parked.is_some() {
+            let mut progress = parked.unwrap_or_else(|| {
+                let (feed, input) = Feed::open();
+                pending.feed = Some(feed);
+                Box::new(Progress {
+                    input,
+                    keys: Keys::default(),
+                })
             });
             std::thread::spawn(move || {
-                progressive(sort, &cancelled, read.as_ref(), input, &slot);
+                if progressive(&mut progress, sort, &cancelled, read.as_ref(), &slot).is_some() {
+                    slot.result.lock().unwrap().parked = Some(progress);
+                }
             });
         } else {
             let images = images.clone();
             let removed = removed.0.clone();
             std::thread::spawn(move || {
-                if let Some(mut order) = Order::build_with(
-                    &images,
-                    sort,
-                    &cancelled,
-                    read.as_ref(),
-                    false,
-                    Some(&slot.dates),
-                ) {
+                if let Some(mut order) =
+                    Order::build_with(&images, sort, &cancelled, read.as_ref(), false, Some(&slot))
+                {
                     order.hide_removed(removed.into_iter());
                     slot.publish(order);
                 }
             });
         }
+        true
     }
 }
 
@@ -105,17 +133,54 @@ impl SortWorkers {
 #[derive(Default)]
 struct Publication {
     latest: Option<Order>,
+    parked: Option<Box<Progress>>,
+    partial: Option<Vec<Result<SystemTime, ()>>>,
     finished: bool,
 }
 
+#[derive(Default)]
+struct Priority {
+    background: AtomicBool,
+    pause: AtomicBool,
+}
+
 struct SortSlot {
-    active: Arc<AtomicUsize>,
+    priority: Arc<Priority>,
+    active: Arc<Mutex<Vec<Arc<Priority>>>>,
     repaint: crate::window::Repaint,
     result: Arc<Mutex<Publication>>,
     dates: Arc<AtomicUsize>,
+    live_dates: Arc<RwLock<LiveDates>>,
+}
+
+// Refresh may start before a hidden result is applied, or between two
+// publications. Share the worker's keys without locking across a file call.
+#[derive(Default)]
+struct LiveDates {
+    times: Vec<Result<SystemTime, ()>>,
+    reading: Option<usize>,
 }
 
 impl SortSlot {
+    fn read_key(&self, source: usize, entry: Entry, read: &Modified) {
+        let time = if entry.deleted {
+            Err(())
+        } else if let Some(time) = entry.time {
+            time
+        } else {
+            self.live_dates.write().unwrap().reading = Some(source);
+            read(&entry.path).ok_or(())
+        };
+        let mut dates = self.live_dates.write().unwrap();
+        dates.reading = None;
+        if source == dates.times.len() {
+            dates.times.push(time);
+            self.dates.store(source + 1, Ordering::Relaxed);
+        } else {
+            dates.times[source] = time;
+        }
+    }
+
     fn publish(&self, order: Order) {
         self.result.lock().unwrap().latest = Some(order);
         self.repaint.request();
@@ -126,7 +191,10 @@ impl Drop for SortSlot {
     fn drop(&mut self) {
         // A superseded worker has no receiver, but its slot may be needed
         // by the latest request. Release capacity before waking that window.
-        self.active.fetch_sub(1, Ordering::Relaxed);
+        self.active
+            .lock()
+            .unwrap()
+            .retain(|request| !Arc::ptr_eq(request, &self.priority));
         self.result.lock().unwrap().finished = true;
         self.repaint.request();
     }
@@ -382,20 +450,28 @@ impl Order {
         cancelled: &AtomicBool,
         read: &Modified,
         live: bool,
-        dates: Option<&AtomicUsize>,
+        slot: Option<&SortSlot>,
     ) -> Option<Self> {
         if sort == Sort::Original {
             return Some(Self::default());
         }
-        let mut times = Vec::new();
+        let mut times = slot
+            .and_then(|slot| slot.result.lock().unwrap().partial.take())
+            .unwrap_or_default();
         if matches!(sort, Sort::Newest | Sort::Oldest) {
-            for path in images {
+            for path in &images[times.len()..] {
                 if cancelled.load(Ordering::Relaxed) {
                     return None;
                 }
+                if let Some(slot) = slot
+                    && slot.priority.pause.load(Ordering::Relaxed)
+                {
+                    slot.result.lock().unwrap().partial = Some(times);
+                    return None;
+                }
                 times.push(read(path).ok_or(()));
-                if let Some(dates) = dates {
-                    dates.store(times.len(), Ordering::Relaxed);
+                if let Some(slot) = slot {
+                    slot.dates.store(times.len(), Ordering::Relaxed);
                 }
             }
         }
@@ -482,8 +558,8 @@ struct Entry {
 #[derive(Default)]
 struct Batch {
     live: bool,
-    paths: Vec<Entry>,
-    changed: Vec<(usize, Entry)>,
+    paths: VecDeque<Entry>,
+    changed: VecDeque<(usize, Entry)>,
     revision: u64,
 }
 
@@ -496,6 +572,20 @@ struct Feed {
 }
 
 impl Feed {
+    fn open() -> (Self, mpsc::Receiver<Batch>) {
+        let (send, input) = mpsc::sync_channel(2);
+        (
+            Self {
+                send,
+                sent: 0,
+                waiting: None,
+                changed: BTreeSet::new(),
+                revision: 0,
+            },
+            input,
+        )
+    }
+
     fn push(
         &mut self,
         images: &[PathBuf],
@@ -534,108 +624,150 @@ impl Feed {
     }
 }
 
+// A quiet feed keeps its keys and receiver in the request, without a thread.
+struct Progress {
+    input: mpsc::Receiver<Batch>,
+    keys: Keys,
+}
+
+#[derive(Default)]
+struct Keys {
+    interrupted: Option<Batch>,
+    names: Vec<PathBuf>,
+    segments: Vec<(usize, usize)>,
+    previous: Vec<usize>,
+    changed: BTreeSet<usize>,
+    revision: u64,
+    live: bool,
+    removed: Vec<usize>,
+}
+
+impl Progress {
+    fn needs_input(&mut self, feed: &mut Option<Feed>, count: usize, dates: usize) -> bool {
+        if let Some(batch) = self.keys.interrupted.take() {
+            // A paused tab need only remember the first unread source and
+            // pending edits. Release all queued path copies until admitted.
+            let feed = feed.get_or_insert_with(|| {
+                // EOF already closed this non-live stream.
+                let (feed, input) = Feed::open();
+                self.input = input;
+                feed
+            });
+            feed.sent = dates.max(self.keys.names.len());
+            feed.waiting = None;
+            for batch in std::iter::once(batch).chain(self.input.try_iter()) {
+                feed.changed
+                    .extend(batch.changed.into_iter().map(|(i, _)| i));
+            }
+            feed.changed.retain(|&i| i < feed.sent);
+        }
+        feed.as_ref().is_none_or(|feed| {
+            self.keys.previous.len() < count
+                || !feed.changed.is_empty()
+                || feed.revision != self.keys.revision
+        })
+    }
+}
+
 fn progressive(
+    progress: &mut Progress,
     sort: Sort,
     cancelled: &AtomicBool,
     read: &Modified,
-    input: mpsc::Receiver<Batch>,
     slot: &SortSlot,
 ) -> Option<()> {
     // Double the prefix on fast sources, flush sparse arrivals even when a
     // producer pauses before EOF, and never wait for the next path to repaint.
     const INTERVAL: Duration = Duration::from_millis(100);
-    let mut names = Vec::new();
-    let mut segments = Vec::new();
-    let mut times = Vec::new();
-    let mut previous = Vec::new();
-    let mut changed = BTreeSet::new();
-    let mut revision = 0;
-    let mut live = false;
-    let mut removed = Vec::new();
+    let input = &progress.input;
+    let Keys {
+        interrupted,
+        names,
+        segments,
+        previous,
+        changed,
+        revision,
+        live,
+        removed,
+    } = &mut progress.keys;
+    // The UI sends the first batch immediately after acquiring a slot,
+    // including on resume. Don't park before that batch reaches the queue.
+    let mut first = Some(input.recv().ok()?);
     let mut last = Instant::now();
+    let mut count = names.len().max(slot.dates.load(Ordering::Relaxed));
     loop {
-        let count = names.len().max(times.len());
-        let batch = if count == previous.len() && changed.is_empty() {
-            Ok(input.recv().ok()?)
+        let batch = if let Some(batch) = first.take() {
+            Ok(batch)
+        } else if count == previous.len() && changed.is_empty() {
+            match input.try_recv() {
+                Ok(batch) => Ok(batch),
+                Err(mpsc::TryRecvError::Empty) => return Some(()),
+                Err(mpsc::TryRecvError::Disconnected) => return None,
+            }
         } else {
             input.recv_timeout(INTERVAL.saturating_sub(last.elapsed()))
         };
         let finished = matches!(batch, Err(mpsc::RecvTimeoutError::Disconnected));
-        let batch = batch.unwrap_or_default();
-        live |= batch.live;
+        let mut batch = batch.unwrap_or_default();
+        *live |= batch.live;
         if !batch.paths.is_empty() || !batch.changed.is_empty() {
             slot.repaint.request();
-            revision = batch.revision;
         }
-        for (
-            source,
-            Entry {
-                path,
-                segment,
-                deleted,
-                time,
-            },
-        ) in batch.changed
-        {
+        while !batch.changed.is_empty() {
             if cancelled.load(Ordering::Relaxed) {
                 return None;
             }
-            if let Some(segment) = segment {
+            if slot.priority.pause.load(Ordering::Relaxed) {
+                *interrupted = Some(batch);
+                return Some(());
+            }
+            let (source, entry) = batch.changed.pop_front().unwrap();
+            if let Some(segment) = entry.segment {
                 if segments.is_empty() {
                     segments.extend((0..count).map(|i| (0, i)));
                 }
                 segments[source] = segment;
             }
-            if deleted {
+            if entry.deleted {
                 removed.push(source);
             }
             if sort == Sort::Name {
-                names[source] = path;
+                names[source] = entry.path;
             } else {
-                times[source] = if deleted {
-                    Err(())
-                } else {
-                    time.unwrap_or_else(|| read(&path).ok_or(()))
-                };
+                slot.read_key(source, entry, read);
             }
             if source < previous.len() {
                 changed.insert(source);
             }
         }
-        let mut paths = batch.paths.into_iter();
+        // An interrupted group of edits is incomplete until the last key
+        // has been replaced. A timeout carries the default revision of zero.
+        *revision = (*revision).max(batch.revision);
         loop {
-            let next = paths.next();
-            if let Some(Entry {
-                path,
-                segment,
-                deleted,
-                time,
-            }) = next
-            {
+            if slot.priority.pause.load(Ordering::Relaxed) && !batch.paths.is_empty() {
+                *interrupted = Some(batch);
+                return Some(());
+            }
+            if let Some(entry) = batch.paths.pop_front() {
                 if cancelled.load(Ordering::Relaxed) {
                     return None;
                 }
-                if let Some(segment) = segment {
+                if let Some(segment) = entry.segment {
                     if segments.is_empty() {
-                        segments.extend((0..names.len().max(times.len())).map(|i| (0, i)));
+                        segments.extend((0..count).map(|i| (0, i)));
                     }
                     segments.push(segment);
                 }
-                if deleted {
-                    removed.push(names.len().max(times.len()));
+                if entry.deleted {
+                    removed.push(count);
                 }
                 if sort == Sort::Name {
-                    names.push(path);
+                    names.push(entry.path);
                 } else {
-                    times.push(if deleted {
-                        Err(())
-                    } else {
-                        time.unwrap_or_else(|| read(&path).ok_or(()))
-                    });
-                    slot.dates.store(times.len(), Ordering::Relaxed);
+                    slot.read_key(count, entry, read);
                 }
+                count += 1;
             }
-            let count = names.len().max(times.len());
             if (count > previous.len() || !changed.is_empty())
                 && (finished || count >= 2 * previous.len().max(1) || last.elapsed() >= INTERVAL)
             {
@@ -644,12 +776,13 @@ fn progressive(
                 if !changed.is_empty() {
                     previous.retain(|source| !changed.contains(source));
                 }
-                let updates = std::mem::take(&mut changed).into_iter().collect();
-                let mut order = Order::extend(
-                    sort, &previous, updates, &names, &times, &segments, cancelled,
-                )?;
-                order.revision = revision;
-                if live {
+                let updates = std::mem::take(changed).into_iter().collect();
+                let dates = slot.live_dates.read().unwrap();
+                let times = &dates.times;
+                let mut order =
+                    Order::extend(sort, previous, updates, names, times, segments, cancelled)?;
+                order.revision = *revision;
+                if *live {
                     order.known_times = times.iter().copied().map(Some).collect();
                 }
                 order.hide_removed(removed.iter().copied());
@@ -657,12 +790,12 @@ fn progressive(
                 slot.publish(order);
                 last = Instant::now();
             }
-            if paths.len() == 0 {
+            if batch.paths.is_empty() {
                 break;
             }
         }
         if finished {
-            return Some(());
+            return None;
         }
     }
 }
@@ -679,7 +812,9 @@ pub(super) struct Pending {
     // A feed may outlive the manual request that started it.
     started: Option<Instant>,
     dates: Arc<AtomicUsize>,
+    live_dates: Arc<RwLock<LiveDates>>,
     sample: Option<(f64, usize)>,
+    priority: Arc<Priority>,
     cancelled: Arc<AtomicBool>,
     result: Option<Arc<Mutex<Publication>>>,
     feed: Option<Feed>,
@@ -687,11 +822,37 @@ pub(super) struct Pending {
 
 impl Drop for Pending {
     fn drop(&mut self) {
+        // An obsolete call can still be blocked. Count it against the
+        // background allowance so the next slot goes to the active tab.
+        self.priority.background.store(true, Ordering::Relaxed);
         self.cancelled.store(true, Ordering::Relaxed);
     }
 }
 
 impl Session {
+    pub(super) fn refresh_dates(&self) -> Option<impl Fn(usize) -> KnownDate + '_> {
+        let active = match &self.pending {
+            Some(pending) => Some(pending.live_dates.try_read().ok()?),
+            None => None,
+        };
+        Some(move |source| {
+            if let Some(dates) = &active {
+                if dates.reading == Some(source) {
+                    return KnownDate::Reading;
+                }
+                if let Some(&time) = dates.times.get(source) {
+                    return KnownDate::Read(time);
+                }
+            }
+            self.order
+                .known_times
+                .get(source)
+                .copied()
+                .flatten()
+                .map_or(KnownDate::Unread, KnownDate::Read)
+        })
+    }
+
     pub(super) fn keys_backlogged(&self) -> bool {
         // Bound path cloning and let a continuous stream of rewrites
         // yield to an up-to-date publication before accepting more.
@@ -843,13 +1004,15 @@ impl Session {
         };
     }
 
-    // A live feed waits indefinitely for the next arrival. Release that
-    // worker while retaining the published order and any manual request.
     pub fn suspend_sort(&mut self) {
-        if let Some(pending) = &self.pending
-            && pending.feed.is_some()
-        {
-            self.queue_sort(pending.sort, pending.started);
+        if let Some(pending) = &self.pending {
+            // Name feeds duplicate every path. Keep only the published order
+            // while hidden, as rebuilding those keys needs no filesystem I/O.
+            if pending.sort == Sort::Name && pending.feed.is_some() {
+                self.queue_sort(pending.sort, pending.started);
+                return;
+            }
+            pending.priority.background.store(true, Ordering::Relaxed);
         }
     }
 
@@ -872,7 +1035,9 @@ impl Session {
             visible_at_request: self.raw_len(),
             started,
             dates: Arc::default(),
+            live_dates: Arc::default(),
             sample: None,
+            priority: Arc::default(),
             cancelled: Arc::default(),
             result: None,
             feed: None,
@@ -947,7 +1112,25 @@ impl Session {
         let Some(pending) = &mut self.pending else {
             return false;
         };
-        if let Some(feed) = &mut pending.feed {
+        pending
+            .priority
+            .background
+            .store(workers.background, Ordering::Relaxed);
+        let resume = pending.result.as_ref().is_some_and(|result| {
+            result.try_lock().is_ok_and(|mut result| {
+                result.finished
+                    && (result.partial.is_some()
+                        || result.parked.as_mut().is_some_and(|progress| {
+                            progress.needs_input(
+                                &mut pending.feed,
+                                self.images.len(),
+                                pending.dates.load(Ordering::Relaxed),
+                            )
+                        }))
+            })
+        });
+        let can_feed = !resume || workers.start(ctx, &self.images, pending, false, &self.removed);
+        if can_feed && let Some(feed) = &mut pending.feed {
             feed.push(
                 &self.images,
                 &self.segments,
@@ -965,6 +1148,11 @@ impl Session {
                     return false;
                 }
             }
+        }
+        // Keep a single result until the gallery can update scroll and selection
+        // together. Buffered image launches have no existing view to preserve.
+        if workers.background && keep_current && pending.result.is_some() {
+            return false;
         }
         if hold {
             // A live feed stays open even when the displayed order is complete.
@@ -991,7 +1179,10 @@ impl Session {
                 let Ok(mut result) = result.try_lock() else {
                     return false;
                 };
-                (result.latest.take(), result.finished)
+                (
+                    result.latest.take(),
+                    result.finished && result.parked.is_none() && result.partial.is_none(),
+                )
             };
             match latest {
                 Some(order)

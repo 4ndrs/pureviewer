@@ -132,21 +132,23 @@ impl Viewer {
     }
 
     pub(super) fn update_inactive(&mut self, ctx: &egui::Context) {
+        let workers = self.sort_workers.background();
         for tab in &mut self.tabs.inactive {
             if tab.opening.started_at().is_some() {
                 let update = tab.opening.update(ctx, &mut tab.session);
                 tab.gallery.visible |= update.folder;
             }
             if let Some(stream) = &mut tab.stdin {
-                stream.update(
-                    ctx,
-                    &mut tab.session,
-                    &self.sort_workers,
-                    tab.gallery.visible,
-                );
+                stream.update(ctx, &mut tab.session, &workers, tab.gallery.visible);
                 if stream.finished() {
                     tab.stdin = None;
                 }
+            }
+            if let Ok(Some(session)) = &mut tab.session
+                && matches!(session.sort(), crate::Sort::Newest | crate::Sort::Oldest)
+            {
+                let receiving = tab.stdin.is_some() || tab.opening.started_at().is_some();
+                session.poll_order(ctx, receiving, &workers, false);
             }
         }
     }

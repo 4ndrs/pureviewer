@@ -335,7 +335,9 @@ a short delay. In a loaded gallery the cue appears immediately at the top
 left and temporarily replaces the position if Info is enabled.
 For date sorts, **Reading dates… 56 / 80** means PureViewer has checked
 56 of 80 entries, including those with missing dates. The count resets
-when you switch methods.
+when you switch methods. Switching tabs keeps the dates already read.
+The active tab gets priority. Other date sorts can finish in the
+background, and you’ll see the updated grid when you return.
 
 In a loaded gallery you can keep browsing the old grid until the latest
 order is ready. The grid changes once and keeps the image you scrolled

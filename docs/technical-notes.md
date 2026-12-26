@@ -482,8 +482,9 @@ subscriptions and coalesce changed names. File checks resume on return.
 A quiet, covered tab needs no scan. Lost notifications and interrupted
 refreshes use the [refresh path](#folder-notifications). Uncovered inputs
 retry after 120 ms on the tab. Explicit Refresh skips the delay and
-checks every input. Live sort feeds release their workers on switching
-and rebuild from the saved order and available dates on return.
+checks every input. [Date sorts](#selection-discovery) can continue
+while the tab is hidden. The gallery applies the latest result on return
+so it can update the selection and scroll position together.
 
 ### Native Open dialogs
 
@@ -536,10 +537,23 @@ and keeps the current occurrence selected. While following the top it
 tracks the first cell instead. An explicit menu sort brings the selected
 occurrence into view, and returning to Original keeps the scroll position.
 
-Each window allows two simultaneous sort workers for order changes. If
-both are waiting on a mount, only the latest request stays queued. An
-obsolete worker releases its slot as soon as it can stop. Original order
-is available immediately, including while both workers are busy.
+Each window allows two simultaneous workers for order changes, with one
+sequential reader per date sort. The viewer reserves one slot for the
+active tab. A stalled background read or a cancelled read still in
+progress can therefore delay other background sorts. Switching tabs can
+leave both readers in filesystem calls. A waiting foreground sort gets the next
+available slot when a reader returns. Original order remains available
+immediately.
+
+A quiet live feed releases its worker. When a date sort yields, the tab
+keeps its keys, including missing dates, and the latest sorted result.
+Memory for this metadata grows with the total number of entries across
+open tabs. There is no fixed byte limit for it.
+The next read resumes from the first unread occurrence. Pending edits
+invalidate the affected keys and removals keep their source positions.
+The viewer discards queued path copies when pausing. Replacing the
+request or closing the tab discards its results, even if a blocked call
+returns later.
 
 Recursive traversal rechecks a child directory's type before opening it.
 The walk reflects the filesystem as it reads it, so filtering and opening
@@ -679,6 +693,9 @@ still count toward the four-worker ceiling until their file calls return.
 Workers receive the previous index in pages of 2,048 and send changes
 in batches of 256. Temporary storage scales with the files and directories
 in those roots. Date sorts can require metadata checks across the tree.
+Refresh compares dates already read by a pending sort, even before the
+gallery shows that order. If a date lookup is in flight when Refresh
+takes its baseline, the sort checks that entry again.
 The worker rechecks directory identities after the walk and discards
 changes below failed or replaced directories. A walk is not atomic.
 Use Refresh again for changes made during a scan.
