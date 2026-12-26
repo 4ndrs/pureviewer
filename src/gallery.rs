@@ -1279,12 +1279,13 @@ impl Gallery {
             .with_clip_rect(window);
         let style = ctx.global_style();
         for n in visible {
+            let tile = grid.tile(n, self.offset);
             self.tiles.paint(
                 &painter,
                 &style.visuals,
-                grid.tile(n, self.offset),
+                tile,
                 session.occurrence(hits.session_index(n)),
-                selected == n,
+                (selected == n).then(|| grid.highlight(tile, painter.pixels_per_point())),
                 self.scrollbar.defer_until,
             );
         }
@@ -1597,6 +1598,22 @@ impl Grid {
     fn height(&self, count: usize) -> f32 {
         (count.div_ceil(self.columns) as f32 * self.edge - self.gap).max(0.)
     }
+    fn highlight(&self, mut tile: Rect, scale: f32) -> Rect {
+        // Push both strokes past the clip on flush sides only. Compare in
+        // physical pixels so fractional pitches do not leave a stray line.
+        if self.gap > 0. {
+            for axis in 0..2 {
+                if (tile.min[axis] * scale).round() <= (self.window.min[axis] * scale).round() {
+                    tile.min[axis] -= 4.;
+                }
+                if (tile.max[axis] * scale).round() >= (self.window.max[axis] * scale).round() {
+                    tile.max[axis] += 4.;
+                }
+            }
+        }
+        tile
+    }
+
     fn tile(&self, n: usize, offset: f32) -> Rect {
         let cell = self.cell(n, offset);
         Rect::from_min_size(cell.min, Vec2::splat(self.edge - self.gap)).shrink(self.inset)
@@ -1622,7 +1639,7 @@ impl Tiles {
         visuals: &egui::Visuals,
         rect: Rect,
         occurrence: Occurrence,
-        selected: bool,
+        highlight: Option<Rect>,
         settle: f64,
     ) {
         match self.loaded.get(&occurrence) {
@@ -1655,7 +1672,7 @@ impl Tiles {
                 }
             }
         }
-        if selected {
+        if let Some(highlight) = highlight {
             // The inner keyline keeps the highlight visible on matching image pixels.
             let ink = if visuals.dark_mode {
                 Color32::LIGHT_GRAY
@@ -1664,7 +1681,7 @@ impl Tiles {
             };
             for (width, color) in [(3.0_f32, visuals.extreme_bg_color), (2., ink)] {
                 painter.rect_stroke(
-                    rect,
+                    highlight,
                     0.,
                     (width.min(rect.width() * 0.5), color),
                     egui::StrokeKind::Inside,

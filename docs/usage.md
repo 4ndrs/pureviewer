@@ -551,7 +551,9 @@ image view leaves the gallery preference alone. See
 [window sizing](technical-notes.md#loading-and-window-sizing) for platform limits.
 
 By default, the windowed gallery has rounded corners and a thin white
-outline, with thumbnails flush to the edges. Drag the grip at the top center to
+outline, with thumbnails flush to the edges. The selection outline appears
+only along thumbnail sides away from the window edge, and the window outline
+remains visible. Drag the grip at the top center to
 move a floating window. In short windows, the grip can move beside the
 search field. Click the top-right × to close the window. The
 frame and controls disappear in fullscreen and image view. Turn off

@@ -49,7 +49,9 @@ fn outline(out: &crate::test_ui::TestOutput) -> egui::Rect {
     out.shapes
         .iter()
         .find_map(|s| match &s.shape {
-            egui::Shape::Rect(r) if r.stroke.color == egui::Color32::LIGHT_GRAY => Some(r.rect),
+            egui::Shape::Rect(r) if r.stroke.color == egui::Color32::LIGHT_GRAY => {
+                Some(r.rect.intersect(s.clip_rect))
+            }
             _ => None,
         })
         .unwrap()
@@ -174,12 +176,9 @@ fn gallery_pages_keep_the_column_and_reveal_the_selected_occurrence() {
             v.session.as_ref().unwrap().as_ref().unwrap().index(),
             expected
         );
-        assert!(
-            out.shapes
-                .iter()
-                .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
-            if r.stroke.color == egui::Color32::LIGHT_GRAY && s.clip_rect.contains_rect(r.rect)))
-        );
+        let tile = outline(&out);
+        assert!((tile.width() - 253.33333).abs() < 0.001);
+        assert!((tile.height() - tile.width()).abs() < 0.001);
     }
     draw(
         &ctx,
@@ -2437,7 +2436,7 @@ fn spacious_gallery_keeps_a_visible_thumbnail_in_windows_narrower_than_the_gap()
             out.shapes
                 .iter()
                 .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
-            if r.rect == rect && r.stroke_kind == egui::StrokeKind::Inside
+            if r.rect.intersect(s.clip_rect) == rect && r.stroke_kind == egui::StrokeKind::Inside
             && r.stroke.width == 2.0_f32.min(rect.width() / 2.)))
         );
     }

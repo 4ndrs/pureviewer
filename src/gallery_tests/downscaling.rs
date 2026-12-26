@@ -26,7 +26,7 @@ fn offscreen(test: impl FnOnce(&mut Painter)) {
         }));
         let buffer = gl.create_renderbuffer().unwrap();
         gl.bind_renderbuffer(glow::RENDERBUFFER, Some(buffer));
-        gl.renderbuffer_storage(glow::RENDERBUFFER, glow::RGBA8, 256, 256);
+        gl.renderbuffer_storage(glow::RENDERBUFFER, glow::RGBA8, 512, 512);
         let framebuffer = gl.create_framebuffer().unwrap();
         gl.bind_framebuffer(glow::FRAMEBUFFER, Some(framebuffer));
         gl.framebuffer_renderbuffer(
@@ -277,5 +277,45 @@ fn gallery_clips_all_four_corners_at_retina_scale_without_insetting_tiles() {
         // 14 points = 28 physical pixels. The diagonal crosses the arc at 8.2.
         assert_eq!(image[(6, 6)].a(), 0);
         assert_eq!(image[(11, 11)].a(), 255);
+    });
+}
+
+#[test]
+fn full_window_tile_keeps_only_the_gallery_frame_at_retina_scale() {
+    offscreen(|painter| {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        let image = paint_key(&ctx, &mut v, painter, 256, Some(Key::G));
+        for x in [3, 252] {
+            assert_eq!(image[(x, 128)], image[(128, 112)]);
+            assert_eq!(image[(128, x)], image[(128, 112)]);
+        }
+        assert_ne!(image[(0, 128)], image[(3, 128)]);
+    });
+}
+
+#[test]
+fn top_left_highlight_keeps_both_interior_edges_and_their_contrast_at_retina_scale() {
+    offscreen(|painter| {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.gallery.apply_thumbnail_size(128);
+        let image = paint_key(&ctx, &mut v, painter, 512, Some(Key::G));
+        // Two 126-point squares and a 4-point gap span the window.
+        let fill = image[(80, 80)];
+        for horizontal in [false, true] {
+            let at = |i| {
+                if horizontal {
+                    image[(i, 80)]
+                } else {
+                    image[(80, i)]
+                }
+            };
+            assert_eq!(at(3), fill);
+            assert_eq!(at(5), fill);
+            assert_eq!(at(246), ctx.global_style().visuals.extreme_bg_color);
+            assert_eq!(at(250), Color32::LIGHT_GRAY);
+            assert_eq!(at(254), Color32::BLACK);
+        }
     });
 }

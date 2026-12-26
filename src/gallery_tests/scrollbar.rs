@@ -412,7 +412,7 @@ fn appearance_contrasts_the_highlight_and_scrollbar_against_bright_and_dark_tile
             let mut colors = vec![];
             for s in &out.shapes {
                 if let egui::Shape::Rect(r) = &s.shape
-                    && r.rect == rect
+                    && r.rect.intersect(s.clip_rect) == rect
                 {
                     if r.stroke.width > 0. {
                         colors.push(r.stroke.color);
