@@ -1,0 +1,128 @@
+<!doctype html>
+<!-- Throwaway #344. How should depth and dot names interact? Compare ?variant=A, B or C. -->
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PureViewer · Hidden folders prototype</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101113;color:#eee;font:14px/1.45 system-ui;color-scheme:dark;accent-color:#91ccff}
+button,select,input{font:inherit;color:inherit;background:#393b3e;border:1px solid #494b4e;border-radius:6px;padding:6px 12px}
+button,select,label{cursor:pointer}
+button:hover,button[aria-pressed=true]{background:#50555c}
+button:disabled{opacity:.55;cursor:default}
+header,footer,.row,nav,label{display:flex;align-items:center;gap:8px}
+header,footer{padding:10px 16px;flex-wrap:wrap;background:#202124}
+header b,footer span{margin-right:auto}
+header button{padding:4px 10px}
+main{min-height:calc(100svh - 193px);display:grid;place-content:center;justify-items:center;padding:20px 10px;gap:10px}
+#drop{text-align:center;font-size:18px}
+#drop:before{content:'＋';display:block;color:#a6a7ac;border:2px solid;border-radius:4px;width:36px;margin:0 auto 8px;font-size:20px}
+.split{display:flex;gap:1px}
+.split button:first-child{border-radius:6px 0 0 6px}
+.split button:last-child{border-radius:0 6px 6px 0;padding-inline:8px}
+section{background:#242629;border:1px solid #46494d;border-radius:9px;padding:14px;width:min(338px,94vw);box-shadow:0 10px 34px #0006}
+section.wide{width:min(580px,94vw)}
+h2{font-size:15px;margin:0 0 10px}
+small,p,footer{font-size:13px;color:#b5bac3}
+p{margin:8px 0}
+hr{border:none;border-top:1px solid #414348;margin:10px 0}
+.menu button{display:block;width:100%;text-align:left;background:transparent;border:none}
+.menu button:hover,.menu button:focus-visible{background:#37516b}
+label{padding:5px 0}
+input[type=number]{width:86px}
+select,.primary{width:100%}
+.primary{background:#a6d6ff;color:#142638;font-weight:600;margin-top:8px}
+.primary:hover{background:#c9e6ff}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(224px,100%),1fr));gap:16px}
+#tree{font:12px/1.7 ui-monospace,monospace;background:#191a1c;padding:10px;border-radius:6px;color:#90959d}
+.hit,strong{color:#abd8ff}
+.gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:14px;width:min(850px,93vw)}
+article{font-size:12px;overflow-wrap:anywhere}
+article:before{content:'';display:block;aspect-ratio:1.55;border-radius:3px;margin-bottom:5px;background:linear-gradient(145deg,transparent 58%,#253b4d 58%),linear-gradient(35deg,#4a6575 41%,transparent 41%),radial-gradient(circle at 65% 32%,#fff5cd 8%,transparent 8.5%),linear-gradient(#6f95bf,#fbc596 65%);filter:hue-rotate(var(--h))}
+aside{text-align:center;padding:10px 10px 82px;color:#afb5bc;font-size:13px}
+nav{position:fixed;bottom:15px;left:50%;transform:translateX(-50%);background:#eee;color:#17191d;border-radius:30px;padding:5px;box-shadow:0 4px 18px #0007}
+nav button{background:#d9dbdf;border:0;border-radius:50%;font-size:17px}
+nav button:hover{background:#bac5d2}
+nav b{width:185px;text-align:center}
+[hidden]{display:none}
+</style>
+<header><b>PureViewer</b><button onclick="home()">Empty tab</button><button onclick="menu()">Open ›</button></header>
+<main id="stage"></main>
+<footer><span id="status"></span><code id="cli"></code></footer>
+<aside>Throwaway prototype #344 · Two sample folders · Proposed CLI flags · No disk access</aside>
+<nav aria-label="Prototype variant"><button aria-label="Previous variant" onclick="cycle(-1)">←</button><b id="variant"></b><button aria-label="Next variant" onclick="cycle(1)">→</button></nav>
+<script>
+const $=id=>document.getElementById(id)
+const variants={A:'Single checkbox',B:'Separate controls',C:'Live preview'}
+let key=new URLSearchParams(location.search).get('variant')
+if(!Object.hasOwn(variants,key))key='A'
+const paths=['Lake/dawn.jpg','Lake/.thumb','Lake/Day/boat.jpg','Lake/.cache/sky.png','Lake/.cache/.preview','Lake/.cache/HD/ice.webp','Lake/.cache/HD/Raw/star.jpg','Coast/bay.png','Coast/.wave.jpg','Coast/.drafts/pier.jpg','Coast/Day/.mist']
+const depths=['This folder only','One level down','Two levels down','All subfolders','Custom depth…']
+let depth,level,files,dirs,mode,collection
+function reset(){depth=0;level=2;files=dirs=false}
+function limit(){return [1,2,3,Infinity,level][depth]}
+function included(path){
+ const parts=path.split('/'),file=parts.pop()
+ return parts.length<=limit()&&(files||!file.startsWith('.'))&&(dirs||!parts.slice(1).some(d=>d.startsWith('.')))
+}
+function update(){
+ const n=limit(),matches=paths.filter(included)
+ $('status').textContent=(mode==='options'?'Preview':'Gallery')+' · '+matches.length+' images in Lake + Coast · '+(n===Infinity?'All levels':'Depth '+n)
+ $('cli').textContent='pureviewer'+(n===Infinity?' -r':n>1?' --max-depth '+n:'')+(files&&dirs?' --include-hidden':files?' --hidden-images':dirs?' --hidden-subfolders':'')+' Lake Coast'
+ if($('tree'))$('tree').innerHTML=paths.map(p=>'<div class="'+(included(p)?'hit':'')+'">'+(included(p)?'✓ ':'– ')+p+'</div>').join('')
+ if($('choose'))$('choose').disabled=!Number.isInteger(n)&&n!==Infinity||n<1||depth===4&&n<2
+ if($('folderCheck'))$('folderCheck').disabled=depth===0
+ if($('customWrap'))$('customWrap').hidden=depth!==4
+ if($('custom'))$('custom').hidden=depth!==4
+}
+function custom(){return '<label id="custom">Maximum level <input type="number" min="2" step="1" value="'+level+'" oninput="level=this.valueAsNumber;update()"></label>'}
+const scope='<p>Applies to every folder in this selection. Each chosen folder counts as level 1.</p>'
+const choose='<button class="primary" id="choose" onclick="openSample()">Choose Folder…</button>'
+function VariantA(){
+ return '<label><input type="checkbox" onchange="files=dirs=this.checked;update()">Include hidden files and folders</label><hr><div class="menu">'+depths.map((d,i)=>'<button onclick="depth='+i+';update();if(depth!==4)openSample()">'+d+'</button>').join('')+'</div><div id="customWrap">'+custom()+choose+'</div>'+scope
+}
+function settings(){
+ return '<select aria-label="Folder depth" onchange="depth=this.selectedIndex;update()">'+depths.map(d=>'<option>'+d+'</option>').join('')+'</select>'+custom()
+}
+function VariantB(){
+ return '<h2>Open Folder</h2>'+settings()+'<hr><b>Include</b><label><input type="checkbox" onchange="files=this.checked;update()">Hidden images</label><label><input id="folderCheck" type="checkbox" onchange="dirs=this.checked;update()">Hidden subfolders</label><small>Subfolders require at least two levels.</small>'+scope+choose
+}
+function VariantC(){
+ return '<div class="grid"><div><h2>Search depth</h2>'+settings()+'<hr><b>Dot names</b>'+['Exclude hidden items','Include hidden images','Include hidden subfolders','Include both'].map((name,i)=>'<label><input type="radio" name="visibility" '+(i?'':'checked')+' onchange="files='+!!(i&1)+';dirs='+!!(i&2)+';update()">'+name+'</label>').join('')+scope+'</div><div><h2>Sample matches</h2><div id="tree"></div></div></div>'+choose
+}
+function options(){
+ reset();mode='options'
+ $('stage').innerHTML='<div id="drop">Drop images or folders</div><div class="row"><button disabled>Open File</button><div class="split"><button onclick="quick()">Open Folder</button><button aria-pressed="true" aria-label="Folder options" onclick="back()">⌄</button></div></div><section class="'+(key==='C'?'wide':'')+'">'+({A:VariantA,B:VariantB,C:VariantC}[key])()+'</section><small>Only names starting with a dot count as hidden.</small>'
+ update()
+}
+function home(){
+ collection=null;reset();mode='empty'
+ $('stage').innerHTML='<div id="drop">Drop images or folders</div><div class="row"><button disabled>Open File</button><div class="split"><button onclick="quick()">Open Folder</button><button aria-label="Folder options" onclick="options()">⌄</button></div></div>'
+ $('status').textContent='Open Folder uses direct images only. Use the arrow for options.'
+ $('cli').textContent=''
+}
+function quick(){reset();openSample()}
+function openSample(){
+ collection={depth,level,files,dirs};mode='gallery'
+ const matches=paths.filter(included)
+ $('stage').innerHTML='<div class="gallery">'+matches.map(p=>'<article style="--h:'+paths.indexOf(p)*31+'deg">'+p+'</article>').join('')+'</div><p>Right-click for Open or use the button above.</p>'
+ update()
+}
+function back(){if(!collection)return home();({depth,level,files,dirs}=collection);openSample()}
+function menu(){
+ back();mode='menu'
+ $('stage').insertAdjacentHTML('afterbegin','<section class="menu"><b>Open ›</b><button disabled>Open File</button><button onclick="quick()">Open Folder</button><button onclick="options()">Open Folder with Options…</button></section>')
+}
+function cycle(delta){
+ key='ABC'[('ABC'.indexOf(key)+delta+3)%3]
+ const url=new URL(location.href);url.searchParams.set('variant',key)
+ try{history.replaceState(null,'',url)}catch{location.assign(url);return}
+ $('variant').textContent=key+' · '+variants[key];options()
+}
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape')return back()
+ if(e.target.matches('input,textarea,select')||e.target.isContentEditable)return
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();cycle(e.key==='ArrowLeft'?-1:1)}
+})
+$('stage').oncontextmenu=e=>{e.preventDefault();menu()}
+$('variant').textContent=key+' · '+variants[key];options()
+</script></html>
