@@ -132,21 +132,23 @@ impl Viewer {
     }
 
     pub(super) fn update_inactive(&mut self, ctx: &egui::Context) {
+        let workers = self.sort_workers.background();
         for tab in &mut self.tabs.inactive {
             if tab.opening.started_at().is_some() {
                 let update = tab.opening.update(ctx, &mut tab.session);
                 tab.gallery.visible |= update.folder;
             }
             if let Some(stream) = &mut tab.stdin {
-                stream.update(
-                    ctx,
-                    &mut tab.session,
-                    &self.sort_workers,
-                    tab.gallery.visible,
-                );
+                stream.update(ctx, &mut tab.session, &workers, tab.gallery.visible);
                 if stream.finished() {
                     tab.stdin = None;
                 }
+            }
+            if let Ok(Some(session)) = &mut tab.session
+                && matches!(session.sort(), crate::Sort::Newest | crate::Sort::Oldest)
+            {
+                let receiving = tab.stdin.is_some() || tab.opening.started_at().is_some();
+                session.poll_order(ctx, receiving, &workers, false);
             }
         }
     }
@@ -204,7 +206,7 @@ impl Viewer {
                     return self.apply_tab_command(ctx, Command::Close);
                 }
                 let removed = tabs.inactive.remove(tabs.inactive_slot(index));
-                self.gallery.forget_filmstrip(ctx, &removed.session);
+                self.gallery.forget_tab(ctx, &removed.session);
                 tabs.active -= usize::from(index < tabs.active);
                 tabs.panel.selected(tabs.active);
                 return false;
@@ -253,16 +255,26 @@ impl Viewer {
             session.suspend_sort();
         }
         self.opening.suspend();
+        let gallery = self.gallery.switch(
+            ctx,
+            next.gallery,
+            self.session
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .filter(|_| command != Command::Close),
+            next.session.as_ref().ok().and_then(Option::as_ref),
+        );
         let current = Tab {
             appearance: std::mem::replace(&mut tabs.appearance, next.appearance),
             opening: std::mem::replace(&mut self.opening, next.opening),
             startup: std::mem::replace(&mut self.startup, next.startup),
             stdin: std::mem::replace(&mut self.stdin, next.stdin),
             session: std::mem::replace(&mut self.session, next.session),
-            gallery: self.gallery.switch(ctx, next.gallery),
+            gallery,
         };
         if command == Command::Close {
-            self.gallery.forget_filmstrip(ctx, &current.session);
+            self.gallery.forget_tab(ctx, &current.session);
         } else {
             tabs.inactive
                 .insert(tabs.active - usize::from(index < tabs.active), current);

@@ -1,6 +1,6 @@
 use super::*;
 use crate::loading::SourceVersion;
-use crate::session::KnownImage;
+use crate::session::{KnownDate, KnownImage};
 use crate::watch::directory_identity;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -145,13 +145,19 @@ struct Job {
 impl Job {
     // Copy bounded pages of the existing relative path index. Never clone the
     // gallery or retain its source vector across a filesystem call.
-    fn feed(&mut self, current: Option<&Session>) {
+    fn feed(&mut self, ctx: &egui::Context, current: Option<&Session>) {
         let Some(input) = &self.input else { return };
-        let page = self.pending.take().unwrap_or_else(|| {
-            current.map_or_else(Vec::new, |s| {
-                s.refresh_names(&self.root, self.after.as_ref(), PAGE)
-            })
+        let page = self.pending.take().or_else(|| {
+            current.map_or_else(
+                || Some(Vec::new()),
+                |s| s.refresh_names(&self.root, self.after.as_ref(), PAGE),
+            )
         });
+        let Some(page) = page else {
+            // A sort is updating a key. Retry this page without waiting on the UI.
+            ctx.request_repaint_after(std::time::Duration::from_millis(16));
+            return;
+        };
         let after = page.last().map(|entry| entry.name.clone());
         match input.try_send(page) {
             Ok(()) if after.is_some() => self.after = after,
@@ -416,7 +422,7 @@ impl Run {
             });
         }
         self.jobs.retain_mut(|job| {
-            job.feed(session);
+            job.feed(ctx, session);
             if !self.ready.is_empty() || self.recovered.is_some() {
                 return true;
             }
@@ -611,7 +617,7 @@ fn reconcile(
             {
                 previous
                     .entry(relative.as_os_str().to_owned())
-                    .or_insert((usize::MAX, None));
+                    .or_insert((usize::MAX, KnownDate::Unread));
             }
         }
     }
@@ -629,8 +635,13 @@ fn reconcile(
             let old = previous.remove(path.strip_prefix(root).unwrap().as_os_str());
             if old.is_none()
                 || cached.changed(&path, force)
-                || old.and_then(|(_, time)| time).is_some_and(|time| {
-                    path.metadata().and_then(|m| m.modified()).map_err(|_| ()) != time
+                || old.is_some_and(|(_, time)| match time {
+                    KnownDate::Unread => false,
+                    // The pending call could return a version from before this scan.
+                    KnownDate::Reading => true,
+                    KnownDate::Read(time) => {
+                        path.metadata().and_then(|m| m.modified()).map_err(|_| ()) != time
+                    }
                 })
             {
                 upserts.push(path);

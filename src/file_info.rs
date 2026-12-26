@@ -38,6 +38,9 @@ impl FileInfo<'_> {
         if let Some(format) = self.source.format {
             fields.push(format.into());
         }
+        if let Some(modified) = &self.source.modified_local {
+            fields.push(format!("Modified {modified}"));
+        }
         fields.join(" · ")
     }
 }
@@ -295,6 +298,7 @@ mod tests {
         let path = "/Volumes/Pictures/album of summer images/averylongdirectorysegmentwithoutanyspacesthatmustwrapinsidethedesktopwindow/another even longer nested folder/été avec des amis.png";
         let info = ImageMetadata {
             absolute_path: Some(path.into()),
+            modified_local: Some("2026-04-18 17:42:09".into()),
             format: Some("PNG"),
             bytes: Some(256),
             ..Default::default()
@@ -343,6 +347,19 @@ mod tests {
                 _ => None,
             })
             .unwrap();
+        let details = output
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Text(text)
+                    if text.galley.text().contains("Modified 2026-04-18 17:42:09") =>
+                {
+                    Some(text)
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(window.contains_rect(details.visual_bounding_rect()));
         let bounds = overlay.visual_bounding_rect();
         let visible = overlay
             .galley

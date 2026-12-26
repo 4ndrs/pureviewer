@@ -41,10 +41,16 @@ pub struct Removal {
 // Directory arguments keep their input positions, including repeated and empty roots.
 pub type Roots = Arc<RootSet>;
 
+pub enum KnownDate {
+    Unread,
+    Reading,
+    Read(Result<std::time::SystemTime, ()>),
+}
+
 pub struct KnownImage {
     pub source: usize,
     pub name: OsString,
-    pub time: Option<Result<std::time::SystemTime, ()>>,
+    pub time: KnownDate,
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -677,10 +683,10 @@ impl Session {
         root: &Path,
         after: Option<&OsString>,
         limit: usize,
-    ) -> Vec<KnownImage> {
+    ) -> Option<Vec<KnownImage>> {
         use std::ops::Bound::{Excluded, Unbounded};
         let Some(live) = &self.live else {
-            return Vec::new();
+            return Some(Vec::new());
         };
         let Some(names) = live
             .roots
@@ -689,17 +695,20 @@ impl Session {
             .and_then(|segments| segments.first())
             .and_then(|segment| live.names.get(segment))
         else {
-            return Vec::new();
+            return Some(Vec::new());
         };
-        names
-            .range::<OsString, _>((after.map_or(Unbounded, Excluded), Unbounded))
-            .take(limit)
-            .map(|(name, &source)| KnownImage {
-                source,
-                name: name.clone(),
-                time: self.order.known_times.get(source).copied().flatten(),
-            })
-            .collect()
+        let date = self.refresh_dates()?;
+        Some(
+            names
+                .range::<OsString, _>((after.map_or(Unbounded, Excluded), Unbounded))
+                .take(limit)
+                .map(|(name, &source)| KnownImage {
+                    source,
+                    name: name.clone(),
+                    time: date(source),
+                })
+                .collect(),
+        )
     }
 
     pub fn live_indices(&self, path: &Path) -> impl Iterator<Item = usize> + '_ {
@@ -2077,6 +2086,169 @@ mod sort_tests {
                 .collect::<Vec<_>>(),
             [0, 1, 2, 3, 4, 5]
         );
+    }
+
+    #[test]
+    fn switching_tabs_keeps_dates_between_publications_and_the_read_in_flight() {
+        use std::{
+            sync::{atomic::AtomicUsize, mpsc},
+            time::{Duration, Instant, UNIX_EPOCH},
+        };
+        let ctx = egui::Context::default();
+        let calls = Arc::new(AtomicUsize::new(0));
+        let reads = calls.clone();
+        let (entered, waiting) = mpsc::channel();
+        let (release, stalled) = mpsc::channel();
+        let stalled = Mutex::new(stalled);
+        let workers = SortWorkers::new(move |_| {
+            if reads.fetch_add(1, Ordering::Relaxed) == 6 {
+                entered.send(()).unwrap();
+                stalled
+                    .lock()
+                    .unwrap()
+                    .recv_timeout(Duration::from_secs(5))
+                    .unwrap();
+            }
+            Some(UNIX_EPOCH)
+        });
+        let mut session = Session::synthetic_paths((0..10).map(|i| format!("{i}.png").into()));
+        session.enable_arrivals();
+        session.request_sort(Sort::Newest);
+        session.update_sort(&ctx, false, &workers);
+        waiting.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert!(matches!(
+            session.sort_progress(&ctx),
+            Some(SortProgress::ReadingDates(6, 10))
+        ));
+        session.suspend_sort();
+        release.send(()).unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while !session.update_sort(&ctx, false, &workers) {
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(calls.load(Ordering::Relaxed), 10);
+    }
+
+    #[test]
+    fn idle_live_orders_leave_capacity_for_a_third_tab() {
+        use std::time::{Duration, Instant, UNIX_EPOCH};
+        let ctx = egui::Context::default();
+        let workers = SortWorkers::new(|_| Some(UNIX_EPOCH));
+        let mut tabs = Vec::new();
+        for tab in 0..3 {
+            let mut session = Session::first_arrival("a.png".into(), Sort::Original);
+            session.arrive("b.png".into());
+            session.request_sort(Sort::Newest);
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !session.update_sort(&ctx, false, &workers) {
+                assert!(Instant::now() < deadline, "tab {tab} stalled");
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            session.suspend_sort();
+            tabs.push(session);
+        }
+    }
+
+    #[test]
+    fn active_tab_gets_the_next_read_when_two_background_sorts_are_stalled() {
+        use std::{
+            sync::mpsc,
+            time::{Duration, Instant, UNIX_EPOCH},
+        };
+        for progressive in [true, false] {
+            let ctx = egui::Context::default();
+            let (entered, waiting) = mpsc::channel();
+            let workers = SortWorkers::new(move |path| {
+                let (release, stalled) = mpsc::channel::<()>();
+                entered.send((path.to_owned(), release)).ok()?;
+                let _ = stalled.recv_timeout(Duration::from_secs(5));
+                Some(UNIX_EPOCH)
+            });
+            let start = |name: &str| {
+                let mut s = Session::synthetic_paths(
+                    [PathBuf::from(name), format!("next-{name}").into()].into_iter(),
+                );
+                if progressive {
+                    s.start_progressive(Sort::Newest);
+                } else {
+                    s.request_sort(Sort::Oldest);
+                }
+                s.update_sort(&ctx, progressive, &workers);
+                s
+            };
+            let timeout = Duration::from_secs(3);
+            let mut a = start("a.png");
+            let (_, first) = waiting.recv_timeout(timeout).unwrap();
+            a.suspend_sort();
+            let mut b = start("b.png");
+            let (_, second) = waiting.recv_timeout(timeout).unwrap();
+            b.suspend_sort();
+            let mut active = start("c.png");
+            assert!(waiting.recv_timeout(Duration::from_millis(50)).is_err());
+            second.send(()).unwrap();
+            let next = |active: &mut Session, expected: &str| {
+                let deadline = Instant::now() + timeout;
+                loop {
+                    active.update_sort(&ctx, progressive, &workers);
+                    if let Ok((path, release)) = waiting.try_recv() {
+                        assert_eq!(path, Path::new(expected));
+                        release.send(()).unwrap();
+                        break;
+                    }
+                    assert!(Instant::now() < deadline);
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+            };
+            next(&mut active, "c.png");
+            next(&mut active, "next-c.png");
+            next(&mut b, "next-b.png");
+            first.send(()).unwrap();
+            next(&mut a, "next-a.png");
+        }
+    }
+
+    #[test]
+    fn cancelled_stalled_request_does_not_let_a_hidden_sort_overtake_the_active_one() {
+        use std::{
+            sync::mpsc,
+            time::{Duration, Instant, UNIX_EPOCH},
+        };
+        let ctx = egui::Context::default();
+        let (entered, waiting) = mpsc::channel();
+        let workers = SortWorkers::new(move |path| {
+            let (release, stalled) = mpsc::channel::<()>();
+            entered.send((path.to_owned(), release)).ok()?;
+            let _ = stalled.recv_timeout(Duration::from_secs(5));
+            Some(UNIX_EPOCH)
+        });
+        let start = |name: &str| {
+            let mut s = Session::first_arrival(name.into(), Sort::Newest);
+            s.arrive(format!("next-{name}").into());
+            s.update_sort(&ctx, false, &workers);
+            s
+        };
+        let timeout = Duration::from_secs(3);
+        let mut hidden = start("hidden.png");
+        let (_, background) = waiting.recv_timeout(timeout).unwrap();
+        hidden.suspend_sort();
+        let old = start("old.png");
+        let (_, stale) = waiting.recv_timeout(timeout).unwrap();
+        drop(old);
+        let mut active = start("active.png");
+        background.send(()).unwrap();
+        let deadline = Instant::now() + timeout;
+        loop {
+            hidden.update_sort(&ctx, false, &workers.background());
+            active.update_sort(&ctx, false, &workers);
+            if let Ok((path, _)) = waiting.try_recv() {
+                assert_eq!(path, Path::new("active.png"));
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        stale.send(()).unwrap();
     }
 
     #[test]

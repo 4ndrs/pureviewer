@@ -263,9 +263,11 @@ skip a scan. If notifications were lost or a folder shows **Snapshot**,
 PureViewer checks for missed changes at the original depth. Press **F5**
 to [retry coverage](#open-files-and-directories) or pick up a network
 change that produced no notification.
-Thumbnails and images can take time to load again. Animations stop when
-you leave and start over on return. A pipeline keeps delivering paths
-while you browse other tabs.
+
+On return, the gallery checks visible files and can reuse recently seen
+thumbnails. Slow storage can delay these checks. If memory is tight, older
+thumbnails may need to load again. Animations stop when you leave and start
+over on return. A pipeline keeps delivering paths while you browse other tabs.
 
 ## Animation controls
 
@@ -345,6 +347,10 @@ is on. Each new request starts its own count.
   enough to see. These stages can pause while smaller batches merge.
 - **Shuffling… 800,000 images** shows the collection size for Shuffle
   and Reshuffle.
+
+Switching tabs keeps the dates already read. The active tab gets priority.
+Other date sorts can finish in the background, and you’ll see the updated
+grid when you return.
 
 In a loaded gallery you can keep browsing the old grid until the latest
 order is ready. The grid changes once and keeps the image you scrolled
@@ -684,6 +690,11 @@ a narrow window abbreviates the directories. Hover to see the full path.
 **Path copied** appears briefly at the top of the window, including when
 you copy from the path-only panel on an error placeholder. Clipboard
 copy requires a UTF-8 path.
+
+When available, **Modified** shows the filesystem modification time used by
+**Newest first** and **Oldest first**. It appears in every sort order in
+your local time zone, down to the second (for example, **Modified
+2026-04-18 17:42:09**). It can differ from the date the photo was taken.
 
 ![File Info at the lower left showing the path, dimensions, size and PNG format](../assets/File-info.webp)
 

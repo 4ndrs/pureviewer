@@ -219,7 +219,7 @@ impl Gallery {
             add(
                 occurrence,
                 match tile {
-                    Tile::Image(image) => image.version,
+                    Tile::Image(image) | Tile::Unverified(image) => image.version,
                     _ => None,
                 },
             );
@@ -351,7 +351,7 @@ impl Gallery {
             .map(|(_, hold)| hold.bytes())
             .sum();
         if retiring < shortfall {
-            self.evict_filmstrips(ctx);
+            self.evict_cached_tabs(ctx);
         }
         self.tiles.retiring() > 0
     }
@@ -436,7 +436,13 @@ impl Gallery {
         painter.galley(rect.min, label, Color32::WHITE);
     }
 
-    pub fn switch(&mut self, ctx: &egui::Context, next: Position) -> Position {
+    pub fn switch(
+        &mut self,
+        ctx: &egui::Context,
+        next: Position,
+        current: Option<&Session>,
+        incoming: Option<&Session>,
+    ) -> Position {
         let saved = Position {
             size: self.size,
             editor: search::switch_editor(ctx, next.editor),
@@ -449,7 +455,15 @@ impl Gallery {
         };
         self.hide_snapshot(ctx);
         self.clear_preview(ctx);
+        if let Some(session) = current.filter(|_| self.visible) {
+            self.tiles.park(session);
+        }
         self.close(ctx);
+        if let Some(session) = incoming.filter(|_| next.visible) {
+            self.tiles.restore(session);
+        }
+        self.tiles
+            .trim_warm(ctx, self.tiles.allowance(), MAX_OFFSCREEN_TILES);
         self.search = next.search;
         self.visible = next.visible;
         self.offset = next.offset;
@@ -624,7 +638,9 @@ impl Gallery {
                 job.cancelled.store(true, Ordering::Relaxed);
             }
         }
-        if let Some(Tile::Image(preview)) = self.tiles.loaded.remove(&occurrence) {
+        if let Some(Tile::Image(preview) | Tile::Unverified(preview)) =
+            self.tiles.loaded.remove(&occurrence)
+        {
             self.tiles
                 .retired
                 .push((ctx.cumulative_frame_nr(), preview.hold));
@@ -1526,7 +1542,7 @@ impl Tiles {
                 painter.line_segment([r.left_top(), r.right_bottom()], (2., Color32::GRAY));
                 painter.line_segment([r.left_bottom(), r.right_top()], (2., Color32::GRAY));
             }
-            None | Some(Tile::Retry(_) | Tile::Incomplete(_)) => {
+            None | Some(Tile::Retry(_) | Tile::Incomplete(_) | Tile::Unverified(_)) => {
                 painter.rect_filled(rect, 0., Color32::from_gray(48));
                 if let Some(job) = self.active.iter().find(|job| {
                     job.occurrence == occurrence && !job.cancelled.load(Ordering::Relaxed)
@@ -1569,14 +1585,29 @@ struct Thumbnail {
     animated: bool,
 }
 
+struct Warm {
+    occurrence: Occurrence,
+    edge: u32,
+    image: Preview,
+}
+
 enum Tile {
     Image(Preview),
+    // Restored pixels stay unavailable to paint, drag, copy and image view
+    // until the regular visible worker checks the source version.
+    Unverified(Preview),
     Failed,
     Incomplete(Instant),
     Retry(Option<u64>),
 }
 
 const MAX_THUMBNAIL_JOBS: usize = 4;
+const MAX_OFFSCREEN_TILES: usize = 256;
+
+enum Delivery {
+    Unchanged,
+    Decoded(Result<Thumbnail, crate::loading::LoadError>),
+}
 
 struct Active {
     started: f64,
@@ -1584,7 +1615,7 @@ struct Active {
     retry_at: Option<u64>,
     occurrence: Occurrence,
     cancelled: Arc<AtomicBool>,
-    result: mpsc::Receiver<Result<Thumbnail, crate::loading::LoadError>>,
+    result: mpsc::Receiver<Delivery>,
 }
 
 impl Drop for Active {
@@ -1608,6 +1639,62 @@ struct Tiles {
 }
 
 impl Tiles {
+    // Transfer only the visible page. The incoming page comes out before
+    // trimming, so switching between two pages only needs room for one.
+    fn park(&mut self, session: &Session) {
+        let entries = self
+            .visible
+            .clone()
+            .take_while(|&n| n < session.matches().len())
+            .filter_map(|n| {
+                let occurrence = session.occurrence(session.matches().session_index(n));
+                let (Tile::Image(image) | Tile::Unverified(image)) =
+                    self.loaded.remove(&occurrence)?
+                else {
+                    return None;
+                };
+                Some(Warm {
+                    occurrence,
+                    edge: self.edge,
+                    image,
+                })
+            });
+        self.filmstrips.warm().splice(0..0, entries);
+    }
+
+    fn restore(&mut self, session: &Session) {
+        for entry in self
+            .filmstrips
+            .warm()
+            .extract_if(.., |w| w.occurrence.0 == session.session_id)
+        {
+            self.edge = entry.edge;
+            self.order = Some(session.order_id);
+            self.loaded
+                .insert(entry.occurrence, Tile::Unverified(entry.image));
+        }
+    }
+
+    fn allowance(&self) -> u64 {
+        (self.budget.limit() / 8).min(64 << 20)
+    }
+
+    fn trim_warm(&mut self, ctx: &egui::Context, mut allowance: u64, mut slots: usize) {
+        for entry in self.filmstrips.warm().extract_if(.., |w| {
+            let bytes = w.image.hold.bytes();
+            if slots == 0 || bytes > allowance {
+                return true;
+            }
+            slots -= 1;
+            allowance -= bytes;
+            false
+        }) {
+            self.retired
+                .push((ctx.cumulative_frame_nr(), entry.image.hold));
+            ctx.request_repaint();
+        }
+    }
+
     fn retiring(&self) -> usize {
         self.retired.len() + self.filmstrips.retired.len()
     }
@@ -1630,7 +1717,7 @@ impl Tiles {
         let allowance = if self.visible.is_empty() {
             0
         } else {
-            (self.budget.limit() / 8).min(64 << 20)
+            self.allowance()
         };
         self.trim(ctx, session, allowance);
     }
@@ -1639,36 +1726,46 @@ impl Tiles {
         let middle = self.visible.start + self.visible.len() / 2;
         let mut hidden: Vec<_> = self
             .loaded
-            .keys()
-            .copied()
-            .filter_map(|occurrence| {
+            .iter()
+            .filter_map(|(&occurrence, tile)| {
                 let position = session
                     .and_then(|s| s.match_position_of(occurrence))
                     .unwrap_or(usize::MAX);
-                (!self.visible.contains(&position))
-                    .then_some((position.abs_diff(middle), occurrence))
+                // A version check or replacement decode may be blocked. Its
+                // old texture is expendable even if the cell is visible.
+                (!self.visible.contains(&position)
+                    || (allowance == 0 && matches!(tile, Tile::Unverified(_))))
+                .then_some((position.abs_diff(middle), occurrence))
             })
             .collect();
         hidden.sort_unstable();
-        for (rank, (_, index)) in hidden.into_iter().enumerate() {
+        let mut slots = MAX_OFFSCREEN_TILES;
+        for (_, index) in hidden {
             if let Tile::Image(preview) = &self.loaded[&index]
-                && rank < 256
+                && slots > 0
                 && preview.hold.bytes() <= allowance
             {
                 allowance -= preview.hold.bytes();
+                slots -= 1;
                 continue;
             }
             // Texture frees take effect after painting this frame.
-            if let Some(Tile::Image(preview)) = self.loaded.remove(&index) {
+            if let Some(Tile::Image(preview) | Tile::Unverified(preview)) =
+                self.loaded.remove(&index)
+            {
                 self.retired.push((ctx.cumulative_frame_nr(), preview.hold));
                 ctx.request_repaint();
             }
+        }
+        // Nearby cells in the active gallery take precedence over inactive tabs.
+        if session.is_some() {
+            self.trim_warm(ctx, allowance, slots);
         }
     }
 
     fn poll(&mut self, ctx: &egui::Context, session: Option<&Session>) {
         self.active.retain(|job| {
-            let result = match job.result.try_recv() {
+            let delivery = match job.result.try_recv() {
                 Ok(result) => Some(result),
                 Err(mpsc::TryRecvError::Disconnected) => None,
                 Err(mpsc::TryRecvError::Empty) => return true,
@@ -1677,6 +1774,16 @@ impl Tiles {
             if let Some(session) = session.filter(|s| s.session_id == job.occurrence.0)
                 && !job.cancelled.load(Ordering::Relaxed)
             {
+                let result = match delivery {
+                    Some(Delivery::Unchanged) => {
+                        if let Some(Tile::Unverified(image)) = self.loaded.remove(&job.occurrence) {
+                            self.loaded.insert(job.occurrence, Tile::Image(image));
+                        }
+                        return false;
+                    }
+                    Some(Delivery::Decoded(result)) => Some(result),
+                    None => None,
+                };
                 let version = result
                     .as_ref()
                     .and_then(|r| r.as_ref().ok())
@@ -1726,7 +1833,10 @@ impl Tiles {
                 if !matches!(tile, Tile::Retry(Some(_))) {
                     self.releases += 1;
                 }
-                self.loaded.insert(job.occurrence, tile);
+                if let Some(Tile::Unverified(image)) = self.loaded.insert(job.occurrence, tile) {
+                    self.retired.push((ctx.cumulative_frame_nr(), image.hold));
+                    ctx.request_repaint();
+                }
             } else {
                 self.releases += 1;
             }
@@ -1787,7 +1897,7 @@ impl Tiles {
                 continue;
             }
             let retry = match self.loaded.get(&session.occurrence(index)) {
-                None => false,
+                None | Some(Tile::Unverified(_)) => false,
                 Some(Tile::Incomplete(due)) => {
                     let wait = due.saturating_duration_since(Instant::now());
                     if !wait.is_zero() {
@@ -1824,6 +1934,10 @@ impl Tiles {
         retry: bool,
     ) {
         let edge = self.edge;
+        let version = match self.loaded.get(&session.occurrence(index)) {
+            Some(Tile::Unverified(image)) => image.version,
+            _ => None,
+        };
         let path = session.image(index).to_owned();
         let wake = Repaint::current(ctx);
         let budget = self.budget.clone();
@@ -1838,6 +1952,11 @@ impl Tiles {
             result,
         });
         std::thread::spawn(move || {
+            if version.is_some() && version == crate::loading::SourceVersion::read(&path) {
+                let _ = send.send(Delivery::Unchanged);
+                wake.request();
+                return;
+            }
             let tile =
                 std::panic::catch_unwind(|| thumbnail(&path, edge, max_side, &budget, &cancelled))
                     .unwrap_or_else(|_| {
@@ -1846,7 +1965,7 @@ impl Tiles {
                             "Could not decode thumbnail",
                         ))
                     });
-            let _ = send.send(tile);
+            let _ = send.send(Delivery::Decoded(tile));
             wake.request();
         });
     }

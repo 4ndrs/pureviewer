@@ -181,6 +181,13 @@ Wayland. Check both a floating window and a tiled window where available.
     should leave it open and F6 should still open the list.
     In an empty tab check the drop
     hint, Open File button and Recent images heading remain readable.
+13. Let two galleries finish loading at the same window and thumbnail size.
+    Alternate with Ctrl+Tab. Check that unchanged thumbnails return quickly
+    after a brief file check. Replace one visible image while its tab is
+    inactive. Return and check for the new pixels, then use Hard Refresh
+    and check that the visible page reloads. Repeat with many tabs and a
+    low memory limit. Older pages may reload. Verify scrolling and opening
+    a large image still work after closing an inactive tab.
 
 ## Recent images
 
@@ -367,6 +374,15 @@ Wayland. Check both a floating window and a tiled window where available.
     opening thumbnails remain responsive and that nearby thumbnails
     stay available as new batches change their positions. Compare the
     final order with a launch that received all the same paths at once.
+12. In a large watched gallery start **Newest first**, select a cell
+    and scroll. Note the **Reading dates…** count. Before it finishes,
+    sort two other tabs by date. Verify thumbnails load in the active
+    tab and that the first count advances or finishes without resetting.
+    Check the selected occurrence and scroll position on return.
+    Repeat while a sorted pipe is still receiving paths. Change one
+    watched file and remove another while away. Verify the final ranks,
+    then close or replace a tab during a read and check that late
+    results never change the replacement.
 
 ## Gallery activation
 
@@ -944,7 +960,11 @@ no extension. See [search controls](usage.md#search-the-gallery).
 1. Open a directory containing a path such as `Summer photos/été 猫.png`.
    Open that image from the gallery. Confirm the panel defaults to hidden.
    Press `i` and check that the panel shows the absolute path and
-   available dimensions, file size, and format.
+   available dimensions, file size, format and modification time.
+   Compare **Modified** with the local filesystem time, including seconds,
+   for two files with different dates. Check both **Newest first** and
+   **Oldest first**, then replace a file and verify its new date appears
+   with the new image after a live update or **Refresh**.
    Verify the accented and Japanese characters are readable and share a
    visually aligned line in a mixed-script name such as `été やる気 猫.png`.
 2. Zoom, pan, rotate, and enter fullscreen. The panel should stay at the

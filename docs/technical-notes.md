@@ -349,14 +349,18 @@ During a scrollbar drag the grid keeps painting cached cells. New thumbnail
 jobs resume on release or after 100 ms without movement. Wheel scrolling
 has no such delay.
 
-Scrolling back can reuse up to 256 nearby offscreen thumbnails per window.
-Their reservations total at most one eighth of the shared budget or 64 MiB,
-whichever is smaller. On a budget miss the window releases its offscreen
-textures and retries the visible image after those textures retire, even
-if an unrelated read is blocked. Further attempts wait for an event that
-can free memory, such as a competing decode finishing. Other windows may
-still hold memory. Leaving the gallery, replacing the session or changing
-the thumbnail pixel size clears the cache. Opening a cell can transfer
+Each window keeps up to 256 offscreen thumbnails, using at most one eighth
+of the shared budget or 64 MiB, whichever is smaller. Nearby cells in the
+active gallery take priority. The remaining space holds previously visible
+cells from the most recently visited tabs first.
+
+On a budget miss the gallery releases nearby offscreen textures, unverified
+tiles and cached tab textures across windows. It retries the visible image
+after those textures retire, even if an unrelated read is blocked. Further
+attempts wait for an event that can free memory, such as a competing decode
+finishing. Other windows may still hold memory. Entering image view, replacing
+the session or changing the requested pixel size clears the active gallery’s
+tiles. Opening a cell can transfer
 its texture and reservation to image view until the current request ends.
 A failed thumbnail keeps its position. Returning to the gallery retries it.
 
@@ -441,9 +445,17 @@ the final window closes.
 Each window draws one [active tab](usage.md#collection-tabs). Switching
 keeps the session and its gallery position in memory. The window cancels
 outstanding image and thumbnail requests, stops playback and releases
-full image and gallery textures after painting. Inactive tabs retain path
-indexes and search results outside the pixel budget. Large collections
-increase memory use even when their images are no longer displayed.
+full images after painting. Only the visible gallery page is eligible for
+the window’s offscreen allowance. Closing a tab releases its textures.
+Inactive tabs retain path indexes and search results outside the pixel
+budget. Large collections increase memory use even when hidden.
+
+Returning to a gallery checks retained cells only as they become visible.
+The same four worker slots check file identity, length and timestamps
+before reuse, including in fully watched folders. Until then, cells show
+a placeholder. A matching version and pixel size avoid another decode and
+texture upload. A mismatch or missing version triggers a normal load.
+Folder changes and Hard Refresh still invalidate the affected cells.
 
 Each accepted gallery thumbnail can supply a filtered center crop for the
 tab list. The viewer displays 92 × 92 pixel crops in 48-point squares.
@@ -470,8 +482,9 @@ subscriptions and coalesce changed names. File checks resume on return.
 A quiet, covered tab needs no scan. Lost notifications and interrupted
 refreshes use the [refresh path](#folder-notifications). Uncovered inputs
 retry after 120 ms on the tab. Explicit Refresh skips the delay and
-checks every input. Live sort feeds release their workers on switching
-and rebuild from the saved order and available dates on return.
+checks every input. [Date sorts](#selection-discovery) can continue
+while the tab is hidden. The gallery applies the latest result on return
+so it can update the selection and scroll position together.
 
 ### Native Open dialogs
 
@@ -533,10 +546,23 @@ and keeps the current occurrence selected. While following the top it
 tracks the first cell instead. An explicit menu sort brings the selected
 occurrence into view, and returning to Original keeps the scroll position.
 
-Each window allows two simultaneous sort workers for order changes. If
-both are waiting on a mount, only the latest request stays queued. An
-obsolete worker releases its slot as soon as it can stop. Original order
-is available immediately, including while both workers are busy.
+Each window allows two simultaneous workers for order changes, with one
+sequential reader per date sort. The viewer reserves one slot for the
+active tab. A stalled background read or a cancelled read still in
+progress can therefore delay other background sorts. Switching tabs can
+leave both readers in filesystem calls. A waiting foreground sort gets the next
+available slot when a reader returns. Original order remains available
+immediately.
+
+A quiet live feed releases its worker. When a date sort yields, the tab
+keeps its keys, including missing dates, and the latest sorted result.
+Memory for this metadata grows with the total number of entries across
+open tabs. There is no fixed byte limit for it.
+The next read resumes from the first unread occurrence. Pending edits
+invalidate the affected keys and removals keep their source positions.
+The viewer discards queued path copies when pausing. Replacing the
+request or closing the tab discards its results, even if a blocked call
+returns later.
 
 Recursive traversal rechecks a child directory's type before opening it.
 The walk reflects the filesystem as it reads it, so filtering and opening
@@ -676,6 +702,9 @@ still count toward the four-worker ceiling until their file calls return.
 Workers receive the previous index in pages of 2,048 and send changes
 in batches of 256. Temporary storage scales with the files and directories
 in those roots. Date sorts can require metadata checks across the tree.
+Refresh compares dates already read by a pending sort, even before the
+gallery shows that order. If a date lookup is in flight when Refresh
+takes its baseline, the sort checks that entry again.
 The worker rechecks directory identities after the walk and discards
 changes below failed or replaced directories. A walk is not atomic.
 Use Refresh again for changes made during a scan.
