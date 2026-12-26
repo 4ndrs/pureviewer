@@ -82,6 +82,23 @@ fn describe(
 }
 
 impl Viewer {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn can_save_tabs(&self) -> bool {
+        (0..self.tab_count()).any(|index| {
+            let (opening, session, _) = self.tab_details(index);
+            opening.reusable_inputs
+                && (session.is_some()
+                    || opening.started_at().is_some()
+                    || opening.restored.is_some())
+                && opening
+                    .selection
+                    .as_ref()
+                    .map(|(_, path)| path.as_path())
+                    .or_else(|| session.map(Session::current))
+                    .is_none_or(|path| path.to_str().is_some())
+        })
+    }
+
     fn previous_tabs(&self) -> Option<PreviousTabs> {
         if self.tabs.inactive.is_empty() || self.recovery_generation.is_none() {
             return None;

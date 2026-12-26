@@ -1,5 +1,33 @@
 # Using PureViewer
 
+## macOS menu bar
+
+The macOS menu bar keeps the same menus in an empty window, in the gallery
+and in image view. Commands apply to the focused PureViewer window and its
+active tab. Commands that are unavailable in the current view are dimmed.
+Right-click menus are also available.
+
+- **PureViewer** opens About and Settings and provides the standard macOS
+  services, hide and quit commands.
+- **File** opens files, folders, recent images and saved galleries, creates and
+  saves tabs, and refreshes folder collections. **Close Tab** (Command+W)
+  closes the active tab. With one tab left, **Close Last Tab and Window**
+  closes the window using the same shortcut.
+  **Close Window** (`q`) closes the focused window with all its tabs.
+  **Quit PureViewer** (Command+Q) closes all windows in the app.
+- **Edit** provides native text editing in file and folder pickers.
+  **Copy Image** copies the current still image or the highlighted still
+  thumbnail when it has loaded. **Find in Gallery…** (Command+F) focuses
+  gallery search.
+- **View** switches between image and gallery view and controls File Info,
+  zoom, rotation, background, animation playback, thumbnail size, sorting
+  and fullscreen.
+- **Go** navigates images and tabs and opens the tab list. **Window** lets
+  you select a tab or window and toggle Always on Top.
+
+Use **File → Recent Images** to reopen a recent image or change the history
+setting.
+
 ## Open files and directories
 
 Pass local paths to `pview` or `pureviewer`. Quote paths containing spaces.
@@ -79,8 +107,8 @@ unavailable share is hidden until PureViewer can read it on a later empty
 launch. A file that disappears after the list loads shows an error when
 opened.
 
-Right-click in a viewing or empty window and open **Options**. Choose
-**Clear Recent Images** to erase the list, or turn off **Remember Recent
+Right-click in a viewing or empty window and open **Options** or, on macOS,
+use **File → Recent Images**. Choose **Clear Recent Images** to erase the list, or turn off **Remember Recent
 Images** to erase it and stop recording. Turning it on again starts an empty
 list. PureViewer stores paths locally in `recent-images` next to
 `preferences.toml` and keeps thumbnail pixels in memory.

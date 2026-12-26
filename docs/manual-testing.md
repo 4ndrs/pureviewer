@@ -1466,6 +1466,57 @@ and press Enter in the gallery to start each image-view check.
    the image appears. Quit and continue with the Finder checks using the
    installed app. Record the commit, architecture and macOS version.
 
+## macOS menu bar
+
+Use a fresh test profile and two synthetic folders with numbered still images
+of different colors. Include a still image that is easy to recognize when
+rotated. Open a second PureViewer window through Finder.
+
+1. In an empty tab, a folder gallery and image view, verify that the menu
+   bar shows **PureViewer**, **File**, **Edit**, **View**, **Go** and
+   **Window** in that order. In the empty tab, check that rotation and image
+   navigation are dimmed. In a gallery, check that zoom is dimmed. In image
+   view, check that thumbnail sizing is dimmed. Repeat on a single-file
+   tab and verify that folder refresh is dimmed. Open a context menu in
+   each view and verify that it remains usable.
+2. Open different collections in the two windows. Create an additional tab
+   with **File → New Tab** in one window and with Command+T in the other.
+   Each should add exactly one tab to the focused window. Open a folder in
+   each new tab. Use **Window** to switch windows and select a tab. Check
+   that the selected window and tab are marked. Set a different sort order
+   in each tab and check the mark in **View → Sort By** after switching tabs.
+3. In a folder with at least three images, compare **Go → Next Image**
+   with Right from the same starting image. Each should advance by one
+   image and leave the other window unchanged. In image view, compare
+   **Zoom In** and **Zoom Out** with `+` and `-`. In the gallery, compare
+   **Larger Thumbnails** and **Smaller Thumbnails** with the same keys.
+   Each click or press should change the active view by one step.
+4. Use **Edit → Find in Gallery…**, type a query containing `q`, `r`,
+   `+` and `-`, and use the usual text shortcuts. Repeat in the tab name
+   editor. Check that text reaches the field without closing the window,
+   rotating the image or resizing thumbnails. Open a picker with **File →
+   Open File…** and, if the menu bar is available, check that **New Tab**
+   and **Close Tab** are dimmed. Also run [Editing paths in macOS
+   pickers](#editing-paths-in-macos-pickers) and [Tabs during native file
+   and folder selection](#tabs-during-native-file-and-folder-selection).
+5. In image view, copy a still image with **Edit → Copy Image** and paste
+   it into an image editor. In a gallery, repeat with a loaded and
+   highlighted still thumbnail. Check that Copy Image is dimmed when
+   there is no copyable image.
+6. In **File → Recent Images**, open an entry and verify it opens in the
+   active tab. Clear the history and check both windows. Disable **Remember
+   Recent Images**, view images in both windows and check that no recent
+   filenames or paths appear in the submenu. Re-enable history and
+   verify that it starts empty.
+7. With exactly three tabs in the focused window, choose **File → Close
+   Tab**, then press Command+W. Each action should close one tab.
+   With one tab left, check that the item reads **Close Last Tab and
+   Window** and closes only its window. Open a new window with multiple
+   tabs and use **File → Close Window**.
+   Check that all of its tabs close and the other window survives.
+   With two fresh windows, choose **PureViewer → Quit PureViewer**
+   and check that both windows close.
+
 ## macOS Finder windows
 
 1. Note the default apps for an image and a folder. Follow the

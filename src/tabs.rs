@@ -102,7 +102,19 @@ struct Row {
 }
 
 impl Viewer {
-    fn tab_row(&self, index: usize) -> Row {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn tab_count(&self) -> usize {
+        self.tabs.inactive.len() + 1
+    }
+    #[cfg(target_os = "macos")]
+    pub(crate) fn active_tab(&self) -> usize {
+        self.tabs.active
+    }
+
+    fn tab_details(
+        &self,
+        index: usize,
+    ) -> (&crate::opening::Opening, Option<&Session>, &Appearance) {
         let active = index == self.tabs.active;
         let (opening, session, appearance) = if active {
             (&self.opening, &self.session, &self.tabs.appearance)
@@ -111,7 +123,12 @@ impl Viewer {
             (&tab.opening, &tab.session, &tab.appearance)
         };
         let session = session.as_ref().ok().and_then(Option::as_ref);
-        let name = appearance
+        (opening, session, appearance)
+    }
+
+    pub(crate) fn tab_title(&self, index: usize) -> String {
+        let (opening, session, appearance) = self.tab_details(index);
+        appearance
             .name
             .as_ref()
             .or(opening.name.as_ref())
@@ -125,7 +142,13 @@ impl Viewer {
                     .to_string_lossy()
                     .into_owned(),
                 Some(_) => "Selection".into(),
-            });
+            })
+    }
+
+    fn tab_row(&self, index: usize) -> Row {
+        let active = index == self.tabs.active;
+        let (_, session, _) = self.tab_details(index);
+        let name = self.tab_title(index);
         let count = match session.map_or(0, Session::discovered_len) {
             0 => "Empty".into(),
             images => gallery::grouped_count(images),
@@ -235,7 +258,7 @@ impl Viewer {
         false
     }
 
-    fn apply_tab_command(&mut self, ctx: &egui::Context, command: Command) -> bool {
+    pub(crate) fn apply_tab_command(&mut self, ctx: &egui::Context, command: Command) -> bool {
         let tabs = &mut self.tabs;
         tabs.recovery_available = None;
         let count = tabs.inactive.len() + 1;

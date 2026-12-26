@@ -208,6 +208,8 @@ impl Arrivals {
 #[derive(Default)]
 pub struct Opening {
     pub inputs: Option<OpenPaths>,
+    #[cfg(target_os = "macos")]
+    pub reusable_inputs: bool,
     pub restored: Option<u64>,
     pub restore_image_view: bool,
     pub selection: Option<(usize, std::path::PathBuf)>,
@@ -453,13 +455,22 @@ impl Opening {
         self.queue(paths, Some(id), selection);
     }
 
+    pub fn remember_inputs(&mut self, paths: &OpenPaths) {
+        // Check a large selection once for menu availability.
+        #[cfg(target_os = "macos")]
+        {
+            self.reusable_inputs = paths.utf8_paths();
+        }
+        self.inputs = Some(paths.clone());
+    }
+
     fn queue(
         &mut self,
         paths: OpenPaths,
         restored: Option<u64>,
         selection: Option<(usize, std::path::PathBuf)>,
     ) {
-        self.inputs = Some(paths.clone());
+        self.remember_inputs(&paths);
         self.restore_image_view = false;
         self.restored = restored;
         self.selection = selection;

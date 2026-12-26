@@ -67,6 +67,14 @@ impl View {
         self.pointer = cursor;
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn zoom_presets(&self) -> (bool, bool) {
+        (
+            matches!(self.zoom, Zoom::Fit),
+            matches!(self.zoom, Zoom::Manual(1.0)),
+        )
+    }
+
     pub fn fit_to_window(&mut self) {
         self.actual_size_on_navigation = false;
         self.zoom = Zoom::Fit;
