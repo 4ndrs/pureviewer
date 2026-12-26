@@ -899,6 +899,13 @@ no extension. See [search controls](usage.md#search-the-gallery).
    should move the window at that zoom.
 4. Toggle fullscreen with `f`, then use `f` again to leave it. Repeat
    with Escape. Check restored bounds and, on macOS, corner clipping.
+   On macOS, repeat several cycles in the initial window and a second
+   window opened from Finder. Wait for each animation to finish. Each
+   tap should toggle once, including the first tap after leaving with
+   Escape. Hold `f` and check that nothing changes until you release it.
+   While fullscreen, hold `f`, press Escape and wait for the window to
+   return. Releasing `f` should leave it windowed. Compare ordinary taps
+   with **Fullscreen** in the image context menu.
    Hold Escape when leaving fullscreen and check that image view stays
    open. Release and press again to highlight the current occurrence in
    the gallery. Check that another press stays there and `g` opens the

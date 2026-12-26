@@ -491,6 +491,8 @@ impl ViewerConfig {
             gallery: gallery::Gallery::new(self.store.clone(), self.budget.clone()),
             #[cfg(target_os = "macos")]
             always_on_top: Default::default(),
+            #[cfg(target_os = "macos")]
+            fullscreen_key: Default::default(),
             menu: Default::default(),
             settings: None,
             restore_focus: None,
@@ -540,6 +542,8 @@ struct Viewer {
     tiling: hyprland::Tiling,
     #[cfg(target_os = "macos")]
     always_on_top: window::Pin,
+    #[cfg(target_os = "macos")]
+    fullscreen_key: window::FullscreenKey,
     menu: menu::Menu,
     settings: Option<settings::Dialog>,
     restore_focus: Option<egui::Id>,
@@ -1028,12 +1032,18 @@ impl Viewer {
             }
             session.choose_sort(sort, &mut self.directory_sort);
         }
-        if let Some(command) = ctx.input(|input| {
+        #[cfg(target_os = "macos")]
+        let command = self
+            .fullscreen_key
+            .window_command(ctx, fullscreen, shortcuts);
+        #[cfg(not(target_os = "macos"))]
+        let command = ctx.input(|input| {
             input
                 .events
                 .iter()
                 .find_map(|event| window::command(event, fullscreen))
-        }) {
+        });
+        if let Some(command) = command {
             if command == ViewportCommand::Close {
                 close = true;
             } else {

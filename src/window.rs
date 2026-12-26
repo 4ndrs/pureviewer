@@ -279,6 +279,56 @@ impl std::task::Wake for Repaint {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[derive(Default)]
+pub struct FullscreenKey {
+    armed: bool,
+}
+
+#[cfg(target_os = "macos")]
+impl FullscreenKey {
+    pub fn window_command(
+        &mut self,
+        ctx: &Context,
+        fullscreen: bool,
+        enabled: bool,
+    ) -> Option<ViewportCommand> {
+        let enabled = enabled && !ctx.text_edit_focused();
+        ctx.input(|input| {
+            let enabled = enabled
+                && input.focused
+                && input.viewport().focused != Some(false)
+                && !input.events.contains(&Event::WindowFocused(false));
+            self.armed &= enabled;
+            let result = input.events.iter().find_map(|event| {
+                let action = command(event, fullscreen);
+                // Starting the native transition on press can lose the release,
+                // making egui classify the next tap as a held-key repeat.
+                match event {
+                    Event::Key {
+                        key: Key::F,
+                        pressed: false,
+                        ..
+                    } => std::mem::take(&mut self.armed)
+                        .then_some(ViewportCommand::Fullscreen(!fullscreen)),
+                    Event::Key {
+                        key: Key::F,
+                        repeat: false,
+                        ..
+                    } => {
+                        self.armed = enabled && action.is_some();
+                        None
+                    }
+                    _ => action,
+                }
+            });
+            // Escape can exit while F is held, or an editor can consume the release.
+            self.armed &= result.is_none() && input.key_down(Key::F);
+            result
+        })
+    }
+}
+
 pub fn command(event: &Event, fullscreen: bool) -> Option<ViewportCommand> {
     if matches!(event, Event::Text(text) if text == "q") {
         return Some(ViewportCommand::Close);

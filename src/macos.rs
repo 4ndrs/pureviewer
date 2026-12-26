@@ -344,6 +344,7 @@ impl eframe::App for Windows {
 
 #[cfg(test)]
 mod tests {
+    mod fullscreen;
     mod pin;
     use super::*;
     use crate::test_ui::TestContext;
