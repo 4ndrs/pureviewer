@@ -518,32 +518,41 @@ The grid updates as you type. Repeated paths keep their separate cells in the
 [current order](#sort-a-collection). Search uses paths already in the
 session and picks up new matches as images arrive.
 
+Use the sliders button on the right to adjust filters. The panel stays
+open while you make changes. Use Tab or Shift+Tab to move between
+controls and Space to toggle one. From a nonempty field, the first Tab
+reaches **Clear text** and the next reaches the sliders.
+
 - **Path** includes the folder names in the stored path.
-- **Match Case** makes capitalization matter. On narrow windows the
-  button reads **Aa**.
+- **Match Case** makes capitalization matter.
 - **Type** keeps images with any of the checked extensions. Leave the
   field blank to filter by type alone. JPEG includes `.jpg`, `.jpeg`
   and `.jfif`, PNG includes `.apng`, HEIC includes `.heif`, and TIFF
   includes `.tif`. **Other** includes missing and unrecognized extensions.
   The extension determines the group even if the image contents differ.
 
-While the field has focus, click a thumbnail to highlight it and move
-focus to the grid. The search and scroll position stay in place. Press
-Down instead to keep the current highlight. With the grid focused, use
-the arrows to move or click any thumbnail to open it. A click that
-activates an inactive gallery also leaves the field, keeping the old
-highlight.
+**Clear types** removes all type selections. The × in the field clears
+only the text. Escape or a click outside the panel dismisses it and
+returns focus to the field. The sliders badge counts each enabled switch
+and each selected type.
+
+With the panel closed and the field focused, click a thumbnail to
+highlight it and move focus to the grid. The search and scroll position
+stay in place. Press Down instead to keep the current highlight.
+With the grid focused, use the arrows to move or click any thumbnail
+to open it. A click that activates an inactive gallery also leaves the
+field, keeping the old highlight.
 
 Press Enter from the field or grid to open the highlighted match.
 Left and Right then browse matches, wrapping at either end.
 Returning to the gallery keeps the search. If a tracked rename takes
 the current image out of the results, it stays open until you navigate.
 
-In the gallery, Escape dismisses an open menu first. With menus closed,
-one Escape clears all filters and closes search. If you only typed, the
-gallery returns to your earlier position. If you navigated, the gallery
-keeps the occurrence you selected when possible. A replacement collection
-starts with search closed.
+In the gallery, Escape dismisses an open menu or filter panel first.
+With both closed, Escape clears all filters and closes search. If you
+only typed, the gallery returns to your earlier position. If you navigated,
+the gallery keeps the occurrence you selected when possible. A replacement
+collection starts with search closed.
 
 ## Copy an image
 

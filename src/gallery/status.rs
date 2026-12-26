@@ -289,7 +289,7 @@ impl Gallery {
             );
             clicked
         };
-        // A two-line search bar can leave only one row for status.
+        // Search can leave only one row for status in a short window.
         // Keep Refresh reachable even when the summary has to collapse.
         if remaining < tallest {
             let compact = Rect::from_min_size(rect.min, action_size);

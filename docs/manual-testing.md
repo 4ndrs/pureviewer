@@ -602,9 +602,13 @@ no extension. See [search controls](usage.md#search-the-gallery).
    Check that the outline moves to that occurrence without scrolling
    or opening it. Click another thumbnail to open it, then return to
    the gallery.
-2. Find an image by part of its folder name using Path. Toggle Match Case.
-   Clear the text, check two types and confirm both groups appear. Try
-   Other. Escape should dismiss the Type menu before clearing search.
+2. Click the sliders and turn on **Path**. Find an image by part of its
+   folder name, then toggle **Match Case**. Clear the text with ×. Open
+   the panel and select JPEG and PNG. Confirm that both groups appear,
+   the panel stays open and both types have checks. Escape should leave
+   the field focused with a badge of 4. Reopen, choose **Clear types**
+   and click a thumbnail outside the panel. Expect the same highlight,
+   a badge of 2 and no image opening. Try **Other**.
    Refocus the field and type a query. Click a match and check that
    the query and filters stay in place. Move with the arrows and open
    with Enter. Repeat with the window inactive. The activation click
@@ -624,6 +628,15 @@ no extension. See [search controls](usage.md#search-the-gallery).
 5. On large synthetic collections, edit and clear the query rapidly
    while scrolling. Check for input delays, stale hits, and jumps when
    sorting finishes. Check that search and progress labels remain legible.
+6. Open an empty search and press Tab, then Space. The panel should
+   slide and fade in below the sliders without shifting the grid.
+   Use Space to toggle **Path**, then Tab and Shift+Tab to visit the
+   controls. Check the focus outline and type checks in Auto, Light
+   and Dark over bright and dark thumbnails. Resize to a short, narrow
+   window. Tab to **Other** and check that the panel scrolls to it.
+   Escape, reopen immediately and check that **Path** is visible again.
+   With reduced motion enabled, both bar and panel should appear and
+   disappear without sliding or fading.
 
 ### Live changes in one folder
 

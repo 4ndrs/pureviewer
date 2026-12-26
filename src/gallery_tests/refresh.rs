@@ -744,7 +744,7 @@ fn narrow_gallery_refresh_click_stays_below_search_and_does_not_open_a_cell() {
     };
     let panel = panel_rect(&before);
     assert!(ctx.content_rect().contains_rect(panel));
-    assert!(panel.top() > text("Type").bottom());
+    assert!(panel.top() > text("Search filenames").bottom());
     for label in ["1 of 4", "Snapshot", "Refresh"] {
         assert!(panel.contains_rect(text(label)));
     }
@@ -967,7 +967,8 @@ fn short_gallery_keeps_refresh_reachable_below_search() {
     assert!(shows(&before, "Refresh"));
     v.opening.set_coverage(0, opening::Coverage::Unavailable);
     assert_eq!(panel_rect(&draw_at(&ctx, &mut v, &[], size)), panel);
-    let wide = egui::vec2(260., 124.);
+    // Leave room for Refresh alone below the single-line search bar.
+    let wide = egui::vec2(260., 106.);
     let unavailable = draw_at(&ctx, &mut v, &[], wide);
     v.opening
         .set_coverage(0, opening::Coverage::Snapshot("Notifications unavailable"));

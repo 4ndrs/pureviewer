@@ -1,5 +1,8 @@
 use super::*;
 use crate::session::{FileType, Filter};
+use egui::{Align2, FontId, Stroke, vec2};
+
+mod filters;
 
 enum Place {
     Selected(Occurrence),
@@ -19,6 +22,17 @@ fn field_id(ctx: &egui::Context) -> egui::Id {
     egui::Id::unique(("gallery filter", ctx.viewport_id()))
 }
 
+fn panel_id(ctx: &egui::Context) -> egui::Id {
+    field_id(ctx).with("filter panel")
+}
+
+// An interrupted fade must not resume over a different gallery or collection.
+pub(super) fn hide_filters(ctx: &egui::Context) {
+    let id = panel_id(ctx);
+    egui::Popup::close_id(ctx, id);
+    ctx.animate_bool_with_time(id, false, 0.);
+}
+
 // egui keeps selection and undo history under the widget id, separately
 // from the text. Move both with the tab and release them on replacement.
 pub(super) fn switch_editor(
@@ -36,6 +50,7 @@ pub(super) fn switch_editor(
 pub(super) struct Bar {
     started_at: f64,
     bounds: Rect,
+    pub(super) filter_bounds: Rect,
     previous: Option<Place>,
     session: Option<u64>,
     filter: Filter,
@@ -61,6 +76,74 @@ const TYPES: [(FileType, &str); 9] = [
     (FileType::Other, "Other"),
 ];
 
+fn surface(v: &egui::Visuals) -> egui::Frame {
+    crate::appearance::overlay(v).fill(v.window_fill.gamma_multiply(if v.dark_mode {
+        0.93
+    } else {
+        0.95
+    }))
+}
+
+fn control(ui: &egui::Ui, rect: Rect, name: &str, selected: Option<bool>) -> egui::Response {
+    let id = field_id(ui.ctx()).with(name);
+    if ui.memory(|m| m.has_focus(id)) {
+        // Holding the key that opened Filters must not activate Path too.
+        ui.input_mut(|input| {
+            input.events.retain(|event| {
+                !matches!(
+                    event,
+                    Event::Key {
+                        key: Key::Enter | Key::Space,
+                        repeat: true,
+                        ..
+                    }
+                )
+            })
+        });
+    }
+    let response = ui.interact(rect, id, egui::Sense::click());
+    response.widget_info(|| match selected {
+        Some(on) => {
+            egui::WidgetInfo::selected(egui::accesskit::Role::CheckBox, ui.is_enabled(), on, name)
+        }
+        None => egui::WidgetInfo::labeled(egui::accesskit::Role::Button, ui.is_enabled(), name),
+    });
+    if response.gained_focus() {
+        response.scroll_to_me_animation(None, egui::style::ScrollAnimation::none());
+    }
+    if response.has_focus() {
+        ui.painter().rect_stroke(
+            rect.expand(1.),
+            10.,
+            (1.5, ui.visuals().hyperlink_color),
+            egui::StrokeKind::Outside,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+fn wrap_filter_focus(ctx: &egui::Context, field: egui::Id) {
+    if egui::Popup::is_id_open(ctx, panel_id(ctx)) {
+        let last = field.with("Other");
+        let focus = ctx.memory(|m| m.focused());
+        let wrap = ctx.input_mut(|input| {
+            if focus == Some(last) && take_press(input, egui::Modifiers::NONE, Key::Tab) {
+                Some(field)
+            } else if focus == Some(field) && take_press(input, egui::Modifiers::SHIFT, Key::Tab) {
+                Some(last)
+            } else {
+                None
+            }
+        });
+        if let Some(target) = wrap {
+            ctx.memory_mut(|m| {
+                m.move_focus(egui::FocusDirection::None);
+                m.request_focus(target);
+            });
+        }
+    }
+}
+
 impl Bar {
     fn progress(&self, now: f64, closing: bool) -> f64 {
         let elapsed = now - self.started_at;
@@ -72,15 +155,21 @@ impl Bar {
     }
 
     fn show(&mut self, ctx: &egui::Context, now: f64, menu: bool, closing: bool) {
-        let progress = self.progress(now, closing);
+        let progress = if crate::placeholder::reduced_motion(ctx) {
+            1.
+        } else {
+            self.progress(now, closing)
+        };
         if closing || progress < 1. {
             ctx.request_repaint();
         }
         let slide = egui::emath::easing::quadratic_out(progress as f32);
         let window = ctx.content_rect();
         let width = (window.width() - 32.).clamp(1., 600.);
-        let travel = if window.width() < 320. { 70. } else { 46. };
+        let travel = 46.;
         let previous = self.bounds;
+        let field = field_id(ctx);
+        wrap_filter_focus(ctx, field);
         self.bounds = egui::Area::new(egui::Id::unique("gallery search"))
             .fixed_pos(egui::pos2(
                 window.center().x - width / 2. - 8.,
@@ -93,20 +182,21 @@ impl Bar {
             .movable(false)
             .show(ctx, |ui| {
                 ui.set_opacity(progress as f32);
-                crate::appearance::overlay(ui.visuals())
+                let mut frame = surface(ui.visuals());
+                if !closing && ui.memory(|m| m.has_focus(field)) {
+                    frame.stroke.color = ui.visuals().hyperlink_color;
+                }
+                frame
                     .corner_radius(16)
-                    .inner_margin(7)
+                    .inner_margin(egui::Margin::symmetric(7, 5))
                     .show(ui, |ui| {
-                        ui.set_width(width);
-                        if window.width() < 320. {
-                            self.field(ui, width - 10.);
-                            ui.horizontal(|ui| self.controls(ui));
-                        } else {
-                            ui.horizontal(|ui| {
-                                self.field(ui, width - 190.);
-                                self.controls(ui);
-                            });
-                        }
+                        let (rect, _) =
+                            ui.allocate_exact_size(vec2(width, 30.), egui::Sense::hover());
+                        self.field(ui, rect);
+                        self.controls(
+                            ui,
+                            Rect::from_min_size(rect.right_top() - vec2(34., 0.), vec2(34., 30.)),
+                        );
                     });
             })
             .response
@@ -123,50 +213,34 @@ impl Bar {
         });
     }
 
-    fn controls(&mut self, ui: &mut egui::Ui) {
-        ui.spacing_mut().item_spacing.x = 4.;
-        self.dirty |= ui
-            .toggle_value(&mut self.filter.path, "Path")
-            .on_hover_text("Include folders in the search")
-            .changed();
-        let case = if ui.ctx().content_rect().width() < 216. {
-            "Aa"
-        } else {
-            "Match Case"
-        };
-        self.dirty |= ui
-            .toggle_value(&mut self.filter.case, case)
-            .on_hover_text("Match Case")
-            .changed();
-        let button = ui.add(egui::Button::new("Type").selected(!self.filter.types.is_empty()));
-        egui::Popup::menu(&button)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .show(|ui| {
-                egui::ScrollArea::vertical()
-                    .max_height((ui.ctx().content_rect().height() - 105.).max(40.))
-                    .show(ui, |ui| {
-                        for (kind, label) in TYPES {
-                            let mut selected = self.filter.types.contains(&kind);
-                            if ui.checkbox(&mut selected, label).changed() {
-                                if selected {
-                                    self.filter.types.push(kind);
-                                } else {
-                                    self.filter.types.retain(|t| *t != kind);
-                                }
-                                self.dirty = true;
-                            }
-                        }
-                    });
-            });
+    fn focus_field(&mut self, ctx: &egui::Context) {
+        let field = field_id(ctx);
+        ctx.memory_mut(|m| m.request_focus(field));
+        self.focused = true;
     }
 
-    fn field(&mut self, ui: &mut egui::Ui, width: f32) {
-        let response = ui.add(
+    fn field(&mut self, ui: &mut egui::Ui, rect: Rect) {
+        let mut field = rect;
+        field.max.x -= 65.;
+        let stroke = Stroke::new(1.4, ui.visuals().text_color());
+        if rect.width() >= 184. {
+            let glass = rect.left_center() + vec2(13., -1.5);
+            ui.painter().circle_stroke(glass, 5., stroke);
+            ui.painter()
+                .line_segment([glass + vec2(3.5, 3.5), glass + vec2(7., 7.)], stroke);
+            field.min.x += 32.;
+        }
+        field.max.x = field.max.x.max(field.min.x + 1.);
+        let response = ui.place(
+            field,
             egui::TextEdit::singleline(&mut self.filter.text)
                 .id(field_id(ui.ctx()))
-                .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(4, 3)))
+                .font(FontId::proportional(14.))
+                .align(Align2::LEFT_CENTER)
+                .min_size(field.size())
+                .frame(egui::Frame::NONE)
                 .return_key(None)
-                .desired_width(width.max(1.))
+                .desired_width(field.width())
                 .hint_text(if self.filter.path {
                     "Search paths"
                 } else {
@@ -175,6 +249,26 @@ impl Bar {
         );
         self.dirty |= response.changed();
         self.focused = response.has_focus();
+        if !self.filter.text.is_empty() {
+            let center = rect.right_center() - vec2(51., 0.);
+            let clear = control(
+                ui,
+                Rect::from_center_size(center, Vec2::splat(21.)),
+                "Clear text",
+                None,
+            );
+            ui.painter().circle_stroke(center, 6.5, stroke);
+            for x in [-2.5, 2.5] {
+                let diagonal = vec2(x, 2.5);
+                ui.painter()
+                    .line_segment([center - diagonal, center + diagonal], stroke);
+            }
+            if clear.clicked() {
+                self.filter.text.clear();
+                self.dirty = true;
+                self.focus_field(ui.ctx());
+            }
+        }
     }
 
     // The editor runs before the grid validates the click. Remember focus at
@@ -353,6 +447,7 @@ impl Gallery {
                     .take()
                     .map_or(now, |bar| now - OPEN_TIME * bar.progress(now, true)),
                 bounds: Rect::NOTHING,
+                filter_bounds: Rect::NOTHING,
                 previous: session.as_deref().filter(|s| s.len() > 0).map(|session| {
                     Place::Initial {
                         occurrence: session.current_occurrence(),
@@ -423,11 +518,14 @@ impl Gallery {
             self.dismiss_search(ctx, now);
             return;
         };
-        let down =
-            editing && ctx.input_mut(|i| take_press(i, egui::Modifiers::NONE, Key::ArrowDown));
+        let down = editing
+            && !popup
+            && ctx.input_mut(|i| take_press(i, egui::Modifiers::NONE, Key::ArrowDown));
         // Preserve the occurrence that was highlighted when Enter arrived.
         // Discovery and live updates run after editing, before the next paint.
-        let enter = editing && ctx.input_mut(|i| take_press(i, egui::Modifiers::NONE, Key::Enter));
+        let enter = editing
+            && !popup
+            && ctx.input_mut(|i| take_press(i, egui::Modifiers::NONE, Key::Enter));
         bar.activate = session
             .as_deref()
             .filter(|s| {
@@ -463,7 +561,7 @@ impl Gallery {
 
     fn dismiss_search(&mut self, ctx: &egui::Context, now: f64) {
         if let Some(bar) = &mut self.closing_search {
-            if bar.progress(now, true) > 0. {
+            if !crate::placeholder::reduced_motion(ctx) && bar.progress(now, true) > 0. {
                 bar.show(ctx, now, false, true);
             } else {
                 self.closing_search = None;
