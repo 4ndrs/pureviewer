@@ -293,6 +293,11 @@ reopen without the saved image selection. Folders reopen with their
 current contents and Shuffle creates a fresh order. Missing inputs may
 show an error while you continue to use the other tabs.
 
+Except with Shuffle, you can browse a reopened gallery while discovery
+continues. PureViewer highlights the remembered image when it appears
+in the sorted results. If you navigate, scroll or search first, your
+choice takes precedence. If the image is gone, the first match is used.
+
 Select a saved gallery to add it to this window. The first collection
 uses the active tab if it is empty. The other collections go at the
 end in order, and any existing collections stay open. Use **…** beside

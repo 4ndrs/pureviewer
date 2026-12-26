@@ -55,7 +55,10 @@ fn describe(
     let (inputs, selected) = if let Some(session) = session {
         (
             inputs.sorted(Some(session.sort())),
-            Some((session.current_occurrence().1, base.join(session.current()))),
+            opening
+                .selection
+                .clone()
+                .or_else(|| Some((session.current_occurrence().1, base.join(session.current())))),
         )
     } else {
         if opening.started_at().is_none() && opening.restored.is_none() {
@@ -235,7 +238,7 @@ impl Viewer {
             };
             self.gallery.visible = item.inputs.gallery;
             self.gallery.restore_filter(item.filter);
-            if item.selected.is_some() {
+            if item.selected.is_some() && !item.inputs.streams_gallery() {
                 self.gallery.preserve_selection();
             }
             self.opening.reopen(item.inputs, record.id, item.selected);

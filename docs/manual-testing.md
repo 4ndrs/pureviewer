@@ -235,6 +235,10 @@ Wayland, including a narrow window and light and dark appearance.
    remains open. Check the active tab, names, colors, depth, search,
    sort and image selection. Repeat with **Remember current image**
    cleared and with a missing path. Switch tabs while opening.
+   Reopen a large gallery sorted by **Newest** with a remembered image.
+   Check that thumbnails appear during discovery and the saved highlight
+   returns when available. Repeat and move the highlight while discovery
+   is running. It should stay on your choice as more results appear.
 4. Open the list in two windows. Rename an entry in one and try
    deleting from the stale list in the other. Check the error and reopen
    the list to see the rename. Cancel and then confirm a deletion.

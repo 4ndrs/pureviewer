@@ -403,6 +403,10 @@ impl OpenPaths {
             .then_some((&self.first, self.depth))
     }
 
+    pub fn streams_gallery(&self) -> bool {
+        self.gallery && self.sort != Some(Sort::Shuffle)
+    }
+
     pub fn sorted(mut self, sort: Option<Sort>) -> Self {
         self.sort = sort;
         self
@@ -963,6 +967,19 @@ impl Session {
             }
             images.push(path);
         }
+    }
+
+    pub fn all_entries_published(&self) -> bool {
+        // Include directory errors, which also occupy source positions.
+        self.raw_len() == self.images.len()
+    }
+
+    pub fn find_appended_path(&self, path: &Path, count: usize) -> Option<usize> {
+        let start = self.images.len() - count;
+        self.images[start..]
+            .iter()
+            .position(|p| p == path)
+            .map(|offset| start + offset)
     }
 
     pub fn discovered_len(&self) -> usize {

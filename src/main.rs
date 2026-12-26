@@ -1047,6 +1047,13 @@ impl Viewer {
                 self.restore_focus = None;
             }
         }
+        // Capture navigation before search consumes input. The first batch
+        // can arrive in this very frame, before the grid processes the gesture.
+        let cancel_restore = self.opening.selection.is_some()
+            && self.gallery.visible
+            && !menu_was_open
+            && !self.menu.is_open()
+            && self.gallery.interacting_with_results(ctx);
         self.gallery.search_input(
             ctx,
             self.session.as_mut().ok().and_then(Option::as_mut),
@@ -1086,6 +1093,7 @@ impl Viewer {
             if session.sort() != sort {
                 self.gallery.preserve_selection();
             }
+            self.opening.selection = None;
             session.choose_sort(sort, &mut self.directory_sort);
         }
         #[cfg(target_os = "macos")]
@@ -1156,6 +1164,9 @@ impl Viewer {
             }
         }
         let update = self.opening.update(ctx, &mut self.session);
+        if cancel_restore && matches!(self.session, Ok(Some(_))) {
+            self.opening.selection = None;
+        }
         self.gallery.snapshot = self.show_file_info && self.opening.folder_status().is_some();
         appended |= update.appended;
         if update.folder {
@@ -1256,6 +1267,7 @@ impl Viewer {
             self.gallery.hold_all_cells();
         }
 
+        let has_folder_status = self.opening.folder_status().is_some();
         let toggle_gallery_info = |visible: &mut bool, gallery: &mut gallery::Gallery| {
             if !was_discovering
                 && !menu_was_open
@@ -1263,7 +1275,7 @@ impl Viewer {
                 && menu::shortcut(ctx, egui::Key::I)
             {
                 toggle_file_info(visible);
-                gallery.snapshot = *visible && self.opening.folder_status().is_some();
+                gallery.snapshot = *visible && has_folder_status;
             }
         };
         // The backend supplies its texture limit with the first frame.
@@ -1337,6 +1349,10 @@ impl Viewer {
             appended = true;
         }
         appended |= self.gallery.update_search(ctx, session, hold);
+        if self.gallery.visible && self.opening.restore_gallery_selection(session) {
+            self.gallery.preserve_selection();
+            self.gallery.reveal();
+        }
         if self.gallery.restoring_image() {
             return placeholder::drag_window(ctx, tiled);
         }

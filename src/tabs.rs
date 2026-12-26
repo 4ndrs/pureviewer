@@ -590,7 +590,128 @@ mod recovery_tests {
     }
 
     #[test]
-    fn forgetting_the_image_follows_the_first_sorted_gallery_result() {
+    fn saved_newest_gallery_shows_thumbnails_before_discovery_finishes() {
+        for navigate in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let ctx = egui::Context::default();
+            let mut v = config(Store::new(dir.path().join("preferences.toml")))
+                .viewer(&ctx, egui::ViewportId::ROOT);
+            let path = dir.path().join("frame.png");
+            fs::copy("tests/images/red.png", &path).unwrap();
+            let inputs = OpenPaths::new(path.clone(), vec![path.clone(); 300], Depth::Shallow)
+                .sorted(Some(Sort::Newest))
+                .for_gallery(true);
+            let resume = v.opening.pause_after_prefix();
+            v.add_saved(
+                &ctx,
+                recovery::PreviousTabs {
+                    id: 1,
+                    active: 0,
+                    skipped: 0,
+                    tabs: vec![recovery::Collection {
+                        inputs,
+                        selected: Some((300, path)),
+                        image_view: false,
+                        name: None,
+                        color: None,
+                        filter: Some(crate::session::Filter {
+                            text: "frame".into(),
+                            ..Default::default()
+                        }),
+                    }],
+                },
+            );
+            let start = Instant::now();
+            loop {
+                let frame = ctx.test_ui(
+                    egui::RawInput {
+                        screen_rect: Some(egui::Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            egui::vec2(512., 256.),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| v.draw(ui, None),
+                );
+                assert!(
+                    v.opening.started_at().is_some(),
+                    "discovery finished before a thumbnail was visible"
+                );
+                if frame
+                    .shapes
+                    .iter()
+                    .filter(|s| matches!(s.shape, egui::Shape::Mesh(_)))
+                    .count()
+                    >= 2
+                {
+                    break;
+                }
+                assert!(
+                    start.elapsed().as_secs() < 5,
+                    "no thumbnails while discovery paused"
+                );
+            }
+            let expected = if navigate {
+                ctx.test_ui(
+                    egui::RawInput {
+                        events: vec![Event::Key {
+                            key: Key::ArrowRight,
+                            modifiers: Modifiers::NONE,
+                            pressed: true,
+                            repeat: true,
+                            physical_key: None,
+                        }],
+                        ..Default::default()
+                    },
+                    |ui| v.draw(ui, None),
+                );
+                let session = v.session.as_ref().unwrap().as_ref().unwrap();
+                assert_eq!(session.index(), 1);
+                session.current_occurrence().1
+            } else {
+                ctx.test_ui(
+                    egui::RawInput {
+                        events: vec![
+                            Event::Key {
+                                key: Key::F,
+                                modifiers: Modifiers::NONE,
+                                pressed: true,
+                                repeat: false,
+                                physical_key: None,
+                            },
+                            Event::Text("f".into()),
+                        ],
+                        ..Default::default()
+                    },
+                    |ui| v.draw(ui, None),
+                );
+                assert_eq!(
+                    v.describe_tabs().unwrap().tabs[0]
+                        .selected
+                        .as_ref()
+                        .unwrap()
+                        .0,
+                    300
+                );
+                v.apply_tab_command(&ctx, Command::New);
+                300
+            };
+            drop(resume);
+            if !navigate {
+                while v.tabs.inactive[0].opening.started_at().is_some() {
+                    ctx.test_ui(Default::default(), |ui| v.draw(ui, None));
+                    assert!(start.elapsed().as_secs() < 5);
+                }
+                v.apply_tab_command(&ctx, Command::Select(0));
+            }
+            settle(&ctx, &mut v);
+            let session = v.session.as_ref().unwrap().as_ref().unwrap();
+            assert_eq!(session.current_occurrence().1, expected);
+        }
+    }
+
+    #[test]
+    fn missing_or_forgotten_images_follow_the_first_sorted_gallery_result() {
         let temp = tempfile::tempdir().unwrap();
         let store = Store::new(temp.path().join("preferences.toml"));
         let ctx = egui::Context::default();
@@ -604,18 +725,27 @@ mod recovery_tests {
         paths.push(a.clone());
         v.replace_collection(
             &ctx,
-            OpenPaths::new(z, paths, Depth::Shallow)
+            OpenPaths::new(z.clone(), paths, Depth::Shallow)
                 .sorted(Some(Sort::Name))
                 .for_gallery(true),
         );
         settle(&ctx, &mut v);
         v.gallery.visible = true;
         let mut group = v.describe_tabs().unwrap();
-        group.tabs[0].selected = None;
-        v.add_saved(&ctx, group);
-        settle(&ctx, &mut v);
-        assert!(v.gallery.visible);
-        assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().current(), a);
+        for (selection, expected) in [
+            (None, &a),
+            (Some((0, temp.path().join("missing.png"))), &a),
+            (Some((257, z.clone())), &z),
+        ] {
+            group.tabs[0].selected = selection;
+            v.add_saved(&ctx, group.clone());
+            settle(&ctx, &mut v);
+            assert!(v.gallery.visible);
+            assert_eq!(
+                v.session.as_ref().unwrap().as_ref().unwrap().current(),
+                expected
+            );
+        }
     }
 
     #[test]

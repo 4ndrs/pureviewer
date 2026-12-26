@@ -404,6 +404,51 @@ impl Gallery {
         }
     }
 
+    pub fn interacting_with_results(&self, ctx: &egui::Context) -> bool {
+        let editing = self.search.as_ref().is_some_and(|s| s.focused);
+        ctx.input(|i| {
+            i.events.iter().any(|e| match e {
+                Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    ..
+                } => true,
+                Event::MouseWheel {
+                    modifiers, delta, ..
+                } => !modifiers.command && delta.y != 0.,
+                Event::Text(text) => editing || text == "/",
+                Event::Key {
+                    key: Key::F,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => modifiers.matches_exact(egui::Modifiers::COMMAND),
+                Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.is_none() => {
+                    matches!(
+                        key,
+                        Key::Home
+                            | Key::End
+                            | Key::PageUp
+                            | Key::PageDown
+                            | Key::ArrowUp
+                            | Key::ArrowDown
+                            | Key::ArrowLeft
+                            | Key::ArrowRight
+                            | Key::G
+                            | Key::Enter
+                            | Key::Slash
+                    ) || (*key == Key::Escape && self.search.is_some())
+                }
+                _ => false,
+            })
+        })
+    }
+
     pub fn search_input(&mut self, ctx: &egui::Context, session: Option<&mut Session>, menu: bool) {
         if let Some(bar) = &mut self.search
             && session.is_none()
