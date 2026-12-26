@@ -248,11 +248,34 @@ impl SourceVersion {
             changed: (m.ctime(), m.ctime_nsec()),
         })
     }
+
+    fn modified_local(self) -> Option<String> {
+        let seconds = libc::time_t::try_from(self.modified.0).ok()?;
+        let mut local = std::mem::MaybeUninit::uninit();
+        // SAFETY: localtime_r writes to our private tm buffer and initializes
+        // it on success. A timestamp outside the platform range returns null.
+        let local = unsafe {
+            if libc::localtime_r(&seconds, local.as_mut_ptr()).is_null() {
+                return None;
+            }
+            local.assume_init()
+        };
+        let year = local.tm_year.checked_add(1900)?;
+        Some(format!(
+            "{year:04}-{:02}-{:02} {:02}:{:02}:{:02}",
+            local.tm_mon + 1,
+            local.tm_mday,
+            local.tm_hour,
+            local.tm_min,
+            local.tm_sec
+        ))
+    }
 }
 
 #[derive(Default)]
 pub struct ImageMetadata {
     pub version: Option<SourceVersion>,
+    pub modified_local: Option<String>,
     pub animation: Option<crate::animation::Animation>,
     pub absolute_path: Option<PathBuf>,
     pub format: Option<&'static str>,
@@ -428,6 +451,7 @@ fn open<'reader, R: std::io::Read + std::io::Seek + 'reader>(
             .or_else(|| png_scratch.map(|(reservation, _)| reservation)),
         metadata: ImageMetadata {
             version: None,
+            modified_local: None,
             absolute_path: std::path::absolute(path).ok(),
             format,
             bytes,
@@ -609,6 +633,7 @@ fn load_animation(
         hold,
         ImageMetadata {
             version: None,
+            modified_local: None,
             animation,
             absolute_path: std::path::absolute(path).ok(),
             format: Some(format.name()),
@@ -628,9 +653,13 @@ fn load_with_reader<R: std::io::Read + std::io::Seek>(
 ) -> Result<(image::RgbaImage, Reservation, ImageMetadata), LoadError> {
     // Capture on the decoder thread, including reduced images and thumbnails.
     let before = SourceVersion::read(path);
+    let thumbnail = matches!(mode, LoadMode::Thumbnail(_));
     let (pixels, hold, mut metadata) =
         decode_with_reader(path, max_side, budget, cancelled, mode, read_file)?;
     metadata.version = before.filter(|stamp| Some(*stamp) == SourceVersion::read(path));
+    if !thumbnail {
+        metadata.modified_local = metadata.version.and_then(SourceVersion::modified_local);
+    }
     Ok((pixels, hold, metadata))
 }
 
@@ -712,6 +741,7 @@ fn decode_with_reader<R: std::io::Read + std::io::Seek>(
                 reservation,
                 ImageMetadata {
                     version: None,
+                    modified_local: None,
                     absolute_path: std::path::absolute(path).ok(),
                     format: Some("HEIC"),
                     bytes,

@@ -928,7 +928,11 @@ no extension. See [search controls](usage.md#search-the-gallery).
 1. Open a directory containing a path such as `Summer photos/été 猫.png`.
    Open that image from the gallery. Confirm the panel defaults to hidden.
    Press `i` and check that the panel shows the absolute path and
-   available dimensions, file size, and format.
+   available dimensions, file size, format and modification time.
+   Compare **Modified** with the local filesystem time, including seconds,
+   for two files with different dates. Check both **Newest first** and
+   **Oldest first**, then replace a file and verify its new date appears
+   with the new image after a live update or **Refresh**.
    Verify the accented and Japanese characters are readable and share a
    visually aligned line in a mixed-script name such as `été やる気 猫.png`.
 2. Zoom, pan, rotate, and enter fullscreen. The panel should stay at the
