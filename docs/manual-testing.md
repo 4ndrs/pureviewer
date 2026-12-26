@@ -1140,11 +1140,17 @@ Use a disposable profile and a folder with enough images to scroll.
 
 1. On macOS and Wayland, start with a fresh profile. Check **Settings →
    Appearance → Auto** at launch and after a system appearance change.
-   Expect Dark when the desktop reports no preference. Record whether
-   the platform reports live changes.
+   On Wayland, use a Settings portal that reports Light. Switch the desktop
+   to Dark, back to Light and then to no preference with the viewer idle.
+   Expect each change without input and Dark for no preference. Also check
+   that Auto uses Dark when the portal is unavailable. In an isolated
+   session, stop the portal while it reports Light and bring it back.
+   Expect Dark while it is absent and Light again without restarting
+   the viewer.
 2. Select Light or Dark and try Cancel and Escape. Check that the old
    appearance remains. Save the choice, focus a second window, change
    the system appearance and restart. Expect the saved choice throughout.
+   Save Auto again and check that it picks up the latest desktop choice.
 3. In both appearances, inspect the empty prompt, recent images, menus
    and submenus, Settings, About links, tabs and the tab editor. Verify
    keyboard focus, selection and disabled controls stay distinguishable.

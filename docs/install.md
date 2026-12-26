@@ -12,6 +12,10 @@ Install Rust 1.95 or newer and a C compiler.
   for HEIC photos. On Gentoo, install `media-libs/libheif` with the `de265`
   USE flag. For the file picker, run an XDG desktop portal with a
   file chooser backend or install Zenity as a fallback.
+  To follow the desktop [appearance](usage.md#preferences), use a session
+  bus and a portal backend that reports the color scheme through Settings.
+  Both are optional for viewing images. Cargo builds the bundled D-Bus
+  library on Linux.
 
 Oversized JPEG fallback compiles the vendored MozJPEG C sources as part of
 the Cargo build. A separate JPEG library and NASM are unnecessary.

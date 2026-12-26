@@ -2,6 +2,8 @@ mod animation;
 mod appearance;
 mod background;
 mod clipboard;
+#[cfg(any(test, target_os = "linux"))]
+mod desktop;
 mod downscale;
 mod empty;
 mod file_drag;
@@ -386,6 +388,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         #[cfg(target_os = "linux")]
         {
+            viewer.desktop.listen(cc.egui_ctx.clone());
             viewer.startup_monitor = startup_monitor;
             viewer.tiling = hyprland::Tiling::start(cc.egui_ctx.clone());
             viewer.drops = drops.map(|mut listener| {
@@ -487,6 +490,8 @@ impl ViewerConfig {
             .unwrap_or_default();
         Viewer {
             filter: None,
+            #[cfg(any(test, target_os = "linux"))]
+            desktop: Default::default(),
             #[cfg(target_os = "linux")]
             drops: None,
             #[cfg(target_os = "linux")]
@@ -531,6 +536,8 @@ impl ViewerConfig {
 }
 
 struct Viewer {
+    #[cfg(any(test, target_os = "linux"))]
+    desktop: desktop::Appearance,
     filter: Option<downscale::Filter>,
     tabs: tabs::Tabs,
     copy: clipboard::CopyImage,
@@ -571,8 +578,10 @@ struct Viewer {
 }
 
 impl eframe::App for Viewer {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(test, target_os = "linux"))]
     fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        input.system_theme = input.system_theme.or_else(|| self.desktop.theme());
+        #[cfg(target_os = "linux")]
         if let Some(drops) = &self.drops {
             drops.forward(input);
         }

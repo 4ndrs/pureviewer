@@ -54,11 +54,12 @@ fn label(frame: &TestOutput, label: &str) -> Rect {
 }
 
 fn frame(ctx: &egui::Context, viewer: &mut Viewer, size: Vec2, events: Vec<Event>) -> TestOutput {
-    let input = egui::RawInput {
+    let mut input = egui::RawInput {
         events,
         screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
         ..Default::default()
     };
+    eframe::App::raw_input_hook(viewer, ctx, &mut input);
     let out = ctx.test_ui(input, |ui| viewer.draw(ui, None));
     assert!(
         !out.viewport_output
@@ -795,6 +796,51 @@ fn window_settings_are_staged_until_saved() {
         );
         assert_eq!(store.read().unwrap().fit_window_to_image, action == "Save");
         draw(vec![]);
+    }
+}
+
+#[test]
+fn portal_appearance_follows_initial_and_changed_color_scheme() {
+    use egui::Theme::{Dark, Light};
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(None);
+    for (scheme, expected) in [(2, Light), (1, Dark), (2, Light), (0, Dark), (99, Dark)] {
+        v.desktop.report(&ctx, scheme);
+        let frame = frame(&ctx, &mut v, LARGE, vec![]);
+        frame.assert_contrast(expected, &["Drop images or folders", "Open File"]);
+    }
+}
+
+#[test]
+fn portal_appearance_only_wakes_auto_for_a_visible_change() {
+    use egui::Theme::{Dark, Light};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(path.clone())));
+    v.session = Ok(None);
+    let (wake, requests) = std::sync::mpsc::channel();
+    ctx.set_repaint_observer(move |_| wake.send(()).unwrap());
+    for (preference, scheme, repaint, expected) in [
+        ("auto", 1, false, Dark),
+        ("auto", 2, true, Light),
+        ("auto", 2, false, Light),
+        ("light", 1, false, Light),
+        ("dark", 2, false, Dark),
+        ("auto", 2, false, Light),
+        ("auto", 0, true, Dark),
+    ] {
+        std::fs::write(&path, format!("appearance = '{preference}'")).unwrap();
+        frame(&ctx, &mut v, LARGE, vec![Event::WindowFocused(true)]);
+        requests.try_iter().for_each(drop);
+        v.desktop.report(&ctx, scheme);
+        assert_eq!(
+            requests.try_recv().is_ok(),
+            repaint,
+            "{preference} {scheme}"
+        );
+        frame(&ctx, &mut v, LARGE, vec![]).assert_contrast(expected, &["Open File"]);
     }
 }
 

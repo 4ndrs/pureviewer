@@ -717,7 +717,9 @@ for Settings, enlarge it to continue editing or press Escape to cancel.
 
 - **Appearance** (shown as **Theme** in narrow windows) controls menus,
   dialogs, tabs and overlays. The default, **Auto**, follows the system
-  at launch and as it changes. If no appearance is reported, it uses **Dark**.
+  at launch and as it changes. On Wayland, this uses the
+  [desktop portal](install.md#build-from-source). Auto uses **Dark** until
+  the desktop reports a preference.
   Choose **Dark** or **Light** to keep one appearance. Images, thumbnails
   and the [image background](#change-the-background) stay unchanged.
   Native file dialogs follow the platform.
