@@ -206,6 +206,7 @@ impl Viewer {
         }
         let commands = ctx.input(|i| i.events.iter().filter_map(command).collect::<Vec<_>>());
         if commands.is_empty()
+            || self.picker.is_open()
             || self.settings.is_some()
             || self.menu.is_open()
             || ctx.text_edit_focused()
@@ -221,9 +222,6 @@ impl Viewer {
         }
         for command in commands {
             if self.background.editing() && command != Command::Close {
-                continue;
-            }
-            if matches!(command, Command::Saved) && self.picker.is_open() {
                 continue;
             }
             if self.apply_tab_command(ctx, command) {

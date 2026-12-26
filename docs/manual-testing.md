@@ -52,6 +52,23 @@ empty window for each selection.
    picker result cannot replace the dropped image. Check that dropping a
    file still opens just that image and lowercase `q` quits an empty window.
 
+## Tabs during native file and folder selection
+
+With two tabs open, try both **Open File** and **Open Folder**. If the
+desktop lets you focus the viewer again, try clicking another tab, F6,
+Ctrl+Tab, Ctrl+Shift+Tab and the new and close tab shortcuts. Check that
+the active tab and tab count stay unchanged. Another viewer window should
+still accept tab commands. Cancel, then repeat and select a path. Check
+that the selection opens in the original tab and that tab commands work
+again after either outcome.
+
+Record whether the picker stays above its parent when focus changes and
+whether unrelated applications can cover it. On Wayland, record only
+whether the portal received a nonempty parent identifier. Omit identifier
+values and paths. If present, check whether the portal backend associated
+the dialog with the parent before attributing stacking to the compositor.
+Record any step you cannot observe as unverified.
+
 ## Replace a collection
 
 1. Zoom an image. Right-click and check **Open** is first, even in a short
