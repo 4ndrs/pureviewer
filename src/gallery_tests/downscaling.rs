@@ -238,6 +238,7 @@ fn rotated_translucent_still_keeps_its_colors_and_fitted_bounds() {
             true,
             pureviewer::preferences::Background::Transparent,
             [0; 3],
+            None,
         );
         let red = Color32::from_rgba_unmultiplied(255, 0, 0, 128);
         let mut pixels = vec![red; 256 * 128];

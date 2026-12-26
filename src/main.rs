@@ -38,6 +38,7 @@ mod window;
 use eframe::egui::{self, Color32, ViewportCommand};
 use loader::{Content, Loader};
 use pureviewer::discovery::{Depth, Sort};
+use pureviewer::preferences::Background;
 use session::OpenPaths;
 use std::{path::PathBuf, time::Instant};
 use window::Layout;
@@ -58,6 +59,10 @@ Use --max-depth N once to limit recursion to N steps from each path. Implies -r.
 Give N as a separate decimal number from 0 to 4294967295.
 Use - to read paths from standard input, one per line. Use -0 with - for NUL separators.
 Use ./- for a file named -.
+
+Use --background black|white|checkerboard|transparent|'#RRGGBB' once before
+the paths or -. Quote hex colors in the shell. Background changes stay in
+this window, even if you start without an input.
 
 Use --sort original|name|newest|oldest|shuffle before the paths or -.
 One directory uses directory_sort (default original). Lists and stdin default to
@@ -107,18 +112,21 @@ fn parse_max_depth(value: Option<std::ffi::OsString>) -> Result<u32, CliError> {
         .map_err(|_| Reason("--max-depth exceeds 4294967295"))
 }
 
-fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, CliError> {
+fn parse_launch(
+    args: impl IntoIterator<Item = std::ffi::OsString>,
+) -> Result<(Launch, Option<Background>), CliError> {
     let mut args = args.into_iter();
     let Some(first) = args.next() else {
-        return Ok(Launch::Empty);
+        return Ok((Launch::Empty, None));
     };
     if first == "-h" || first == "--help" {
         return if args.next().is_none() {
-            Ok(Launch::Help)
+            Ok((Launch::Help, None))
         } else {
             Err(CliError::Usage)
         };
     }
+    let mut background = None;
     let mut gallery = false;
     let mut depth = Depth::Shallow;
     let mut sort = None;
@@ -143,6 +151,18 @@ fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, 
             bytes if bytes.starts_with(b"--max-depth=") => {
                 return Err(CliError::Reason("--max-depth requires a separate number"));
             }
+            b"--background" if background.is_none() => {
+                let value = args.next().ok_or(CliError::Usage)?;
+                background = Some(match value.to_str().ok_or(CliError::Usage)? {
+                    "black" => Background::Black,
+                    "white" => Background::White,
+                    "checkerboard" => Background::Checkerboard,
+                    "transparent" => Background::Transparent,
+                    rgb => Background::Custom(
+                        pureviewer::preferences::parse_color(rgb).ok_or(CliError::Usage)?,
+                    ),
+                });
+            }
             b"--sort" if sort.is_none() => {
                 let value = args.next().ok_or(CliError::Usage)?;
                 sort = Some(
@@ -162,10 +182,13 @@ fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, 
                 if !paths.is_empty() || depth != Depth::Shallow || args.peek().is_some() {
                     return Err(CliError::Usage);
                 }
-                return Ok(Launch::Stdin(
-                    gallery,
-                    if nul { 0 } else { b'\n' },
-                    sort.unwrap_or_default(),
+                return Ok((
+                    Launch::Stdin(
+                        gallery,
+                        if nul { 0 } else { b'\n' },
+                        sort.unwrap_or_default(),
+                    ),
+                    background,
                 ));
             }
             bytes if bytes.starts_with(b"-") => return Err(CliError::Usage),
@@ -178,14 +201,20 @@ fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, 
     if paths.is_empty() && matches!(depth, Depth::Limited(_)) {
         return Err(CliError::Reason("--max-depth requires a path"));
     }
+    if paths.is_empty() && !gallery && depth == Depth::Shallow && sort.is_none() {
+        return Ok((Launch::Empty, background));
+    }
     let mut paths = paths.into_iter();
     let first = paths.next().ok_or(CliError::Usage)?;
-    Ok(Launch::Open(gallery, depth, first, paths.collect(), sort))
+    Ok((
+        Launch::Open(gallery, depth, first, paths.collect(), sort),
+        background,
+    ))
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let requested_at = Instant::now();
-    let launch = launch(std::env::args_os().skip(1)).unwrap_or_else(|error| {
+    let (launch, background) = parse_launch(std::env::args_os().skip(1)).unwrap_or_else(|error| {
         if let CliError::Reason(reason) = error {
             eprintln!("{reason}");
         }
@@ -309,6 +338,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             alpha: cc.gl.as_deref().is_some_and(background::has_alpha),
         };
         let mut viewer = config.viewer(&cc.egui_ctx, egui::ViewportId::ROOT);
+        if let Some(choice) = background {
+            viewer.background.for_window(choice);
+        }
         viewer.filter = cc.gl.as_deref().and_then(downscale::Filter::new);
         viewer.gallery.visible = gallery;
         viewer.requested_size = requested_size;
@@ -490,7 +522,7 @@ impl ViewerConfig {
             gallery_size: window::GallerySize::new(gallery_size, self.store.clone()),
             first_window_size: None,
             first_window_origin: None,
-            background: background::Canvas::new(self.alpha, background, custom),
+            background: background::Canvas::new(self.alpha, background, custom, self.store.clone()),
         }
     }
 }
@@ -1552,6 +1584,45 @@ fn default_direct_launch_requests_saved_size_before_the_first_frame() {
         Instant::now(),
     );
     assert_eq!(viewport.inner_size, Some(egui::vec2(900., 600.)));
+}
+
+#[cfg(test)]
+fn launch(args: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Launch, CliError> {
+    parse_launch(args).map(|(input, background)| {
+        assert_eq!(background, None);
+        input
+    })
+}
+
+#[test]
+fn background_accepts_presets_or_rgb_with_any_input() {
+    use pureviewer::preferences::Background::*;
+    for (value, choice) in [
+        ("black", Black),
+        ("white", White),
+        ("checkerboard", Checkerboard),
+        ("transparent", Transparent),
+        ("#26a9BE", Custom([38, 169, 190])),
+    ] {
+        for (input, expected) in [
+            (vec![], Launch::Empty),
+            (
+                vec!["image.png"],
+                Launch::Open(false, Depth::Shallow, "image.png".into(), vec![], None),
+            ),
+            (
+                vec!["-rg", "photos"],
+                Launch::Open(true, Depth::Recursive, "photos".into(), vec![], None),
+            ),
+            (vec!["-0", "-"], Launch::Stdin(false, 0, Sort::Original)),
+        ] {
+            let args = ["--background", value].into_iter().chain(input);
+            assert_eq!(
+                parse_launch(args.map(Into::into)),
+                Ok((expected, Some(choice)))
+            );
+        }
+    }
 }
 
 #[test]

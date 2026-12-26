@@ -248,7 +248,7 @@ impl Menu {
             true,
             false,
             Mode::Image(Sort::Original),
-            (Background::Black, [0; 3]),
+            Default::default(),
         )
     }
 
@@ -259,7 +259,7 @@ impl Menu {
         history_enabled: bool,
         can_refresh: bool,
         mode: Mode,
-        (current, custom): (Background, [u8; 3]),
+        background: crate::background::Settings,
     ) -> Option<Action> {
         if let Some(options) = &mut self.folders {
             let result = options.show(ctx);
@@ -286,6 +286,11 @@ impl Menu {
             ctx.input_mut(|i| i.events.retain(pointer_tracking));
             return None;
         }
+        let crate::background::Settings {
+            current,
+            custom,
+            local,
+        } = background;
         let empty = matches!(mode, Mode::Error | Mode::Empty | Mode::Collection(..));
         let sort = match mode {
             Mode::Error | Mode::Empty => Sort::Original,
@@ -323,7 +328,16 @@ impl Menu {
             (Entry::Run(Action::Fit), "Fit to Window", "0", true),
             (Entry::Run(Action::Actual), "Actual Size", "1", false),
             (Entry::Run(Action::Fullscreen), "Fullscreen", "F", false),
-            (Entry::Open(Submenu::Background), "Background", "▶", true),
+            (
+                Entry::Open(Submenu::Background),
+                if local {
+                    "Background (This Window)"
+                } else {
+                    "Background"
+                },
+                "▶",
+                true,
+            ),
             (Entry::Open(Submenu::Sort), "Sort by", "▶", false),
             (Entry::Open(Submenu::Options), "Options", "▶", false),
             (Entry::Run(Action::About), "About PureViewer", "", true),
@@ -558,7 +572,8 @@ impl Menu {
             .fixed_pos(pos)
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.set_width(size.x.min(172.));
+                    let menu_width = if local && !empty { 216. } else { 172. };
+                    ui.set_width(size.x.min(menu_width));
                     // Area remembers its previous size, even after the window grows.
                     ui.set_max_height(size.y);
                     let mut menu_scroll_area = egui::ScrollArea::vertical();
@@ -576,7 +591,11 @@ impl Menu {
                             let size = egui::vec2(ui.available_width(), 22.);
                             let button = if shortcut.is_empty() {
                                 egui::Button::new(label).wrap()
-                            } else if ui.available_width() < 130. {
+                            } else if ui.available_width() < 130.
+                                || (local
+                                    && matches!(item, Entry::Open(Submenu::Background))
+                                    && ui.available_width() < menu_width)
+                            {
                                 egui::Button::new(format!("{label} ({shortcut})")).wrap()
                             } else {
                                 egui::Button::new(label).shortcut_text(shortcut)
@@ -948,14 +967,7 @@ mod tests {
                         ..Default::default()
                     },
                     |ctx| {
-                        menu.show_with_history(
-                            ctx,
-                            false,
-                            true,
-                            refresh,
-                            mode,
-                            (Background::Black, [0; 3]),
-                        );
+                        menu.show_with_history(ctx, false, true, refresh, mode, Default::default());
                     },
                 )
             };
@@ -1179,7 +1191,7 @@ mod tests {
                             true,
                             false,
                             Mode::Image(sort),
-                            (Background::Black, [0; 3]),
+                            Default::default(),
                         );
                     },
                 );
@@ -1224,7 +1236,7 @@ mod tests {
                             true,
                             true,
                             mode,
-                            (Background::Black, [0; 3]),
+                            Default::default(),
                         );
                     },
                 );
@@ -1502,7 +1514,7 @@ mod tests {
                         } else {
                             Mode::Image(Sort::Original)
                         },
-                        (Background::Black, [0; 3]),
+                        Default::default(),
                     )
                 },
             );
@@ -1883,7 +1895,7 @@ mod tests {
                         true,
                         false,
                         Mode::Animated(Sort::Original, true),
-                        (Background::Black, [0; 3]),
+                        Default::default(),
                     );
                     if action.is_none() && !menu.is_open() {
                         animation_shortcuts(ctx, false, |command| {

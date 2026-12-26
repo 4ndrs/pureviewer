@@ -1,19 +1,30 @@
 use eframe::egui::{self, Color32, Shape, TextureHandle};
 use pureviewer::preferences::{Background, Store};
 
+#[derive(Clone, Copy, Default)]
+pub struct Settings {
+    pub current: Background,
+    pub custom: [u8; 3],
+    pub local: bool,
+}
+
 pub struct Canvas {
-    current: Background,
+    settings: Settings,
+    store: Option<Store>,
     checker: Option<TextureHandle>,
     alpha: bool,
-    custom: [u8; 3],
     menu: Option<ColorEditor>,
 }
 
 impl Canvas {
-    pub fn new(alpha: bool, current: Background, custom: [u8; 3]) -> Self {
+    pub fn new(alpha: bool, current: Background, custom: [u8; 3], store: Option<Store>) -> Self {
         Self {
-            current,
-            custom,
+            settings: Settings {
+                current,
+                custom,
+                local: false,
+            },
+            store,
             menu: None,
             checker: None,
             alpha,
@@ -24,7 +35,7 @@ impl Canvas {
         let pos = ctx
             .input(|i| i.pointer.latest_pos())
             .unwrap_or_else(|| ctx.content_rect().center());
-        self.menu = Some(ColorEditor::new(pos, self.custom));
+        self.menu = Some(ColorEditor::new(pos, self.settings.custom));
         ctx.request_repaint();
     }
 
@@ -37,8 +48,11 @@ impl Canvas {
     }
 
     pub fn reload(&mut self, prefs: &pureviewer::preferences::Preferences) {
-        self.current = prefs.background;
-        self.custom = prefs.background_color;
+        if self.settings.local {
+            return;
+        }
+        self.settings.current = prefs.background;
+        self.settings.custom = prefs.background_color;
     }
 
     pub fn interact(&mut self, ctx: &egui::Context) {
@@ -51,24 +65,40 @@ impl Canvas {
         ctx.request_repaint();
     }
 
-    pub fn settings(&self) -> (Background, [u8; 3]) {
-        (self.current, self.custom)
+    pub fn settings(&self) -> Settings {
+        self.settings
+    }
+
+    pub fn for_window(&mut self, choice: Background) {
+        self.settings.local = true;
+        self.select(choice);
+    }
+
+    fn select(&mut self, choice: Background) {
+        self.settings.current = choice;
+        if let Background::Custom(color) = choice {
+            self.settings.custom = color;
+        }
     }
 
     pub fn apply(&mut self, ctx: &egui::Context, choice: Background) {
-        self.current = choice;
-        if let Background::Custom(color) = choice {
-            self.custom = color;
-        }
-        if let Err(error) = Store::for_user().and_then(|store| store.set_background(choice)) {
-            eprintln!("Cannot save PureViewer background: {error}");
+        self.select(choice);
+        if !self.settings.local {
+            match &self.store {
+                Some(store) => {
+                    if let Err(error) = store.set_background(choice) {
+                        eprintln!("Cannot save PureViewer background: {error}");
+                    }
+                }
+                None => eprintln!("Cannot save PureViewer background: no configuration directory"),
+            }
         }
         self.dismiss();
         ctx.request_repaint();
     }
 
     pub fn paint(&mut self, ctx: &egui::Context) -> Shape {
-        backdrop(ctx, self.current, self.alpha, &mut self.checker)
+        backdrop(ctx, self.settings.current, self.alpha, &mut self.checker)
     }
 }
 
@@ -124,6 +154,32 @@ use editor::{ColorEditor, Decision};
 mod tests {
     use super::*;
     use crate::test_ui::TestContext;
+
+    #[test]
+    fn window_background_survives_shared_changes_without_saving_its_own() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("preferences.toml"));
+        let ctx = egui::Context::default();
+        let mut shared = Canvas::new(true, Background::Black, [0; 3], Some(store.clone()));
+        let mut local = Canvas::new(true, Background::Black, [0; 3], Some(store.clone()));
+        shared.apply(&ctx, Background::Custom([1, 2, 3]));
+        local.for_window(Background::Custom([4, 5, 6]));
+        assert_eq!(local.settings().custom, [4, 5, 6]);
+        local.apply(&ctx, Background::Custom([7, 8, 9]));
+        local.apply(&ctx, Background::Transparent);
+
+        let prefs = store.read().unwrap();
+        assert_eq!(prefs.background, Background::Custom([1, 2, 3]));
+        assert_eq!(prefs.background_color, [1, 2, 3]);
+
+        store.set_background(Background::White).unwrap();
+        let prefs = store.read().unwrap();
+        shared.reload(&prefs);
+        local.reload(&prefs);
+        assert_eq!(shared.settings().current, Background::White);
+        assert_eq!(local.settings().current, Background::Transparent);
+        assert_eq!(local.settings().custom, [7, 8, 9]);
+    }
 
     #[test]
     fn unavailable_alpha_uses_black_without_forgetting_transparent() {

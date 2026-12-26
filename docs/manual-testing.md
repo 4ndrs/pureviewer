@@ -1016,6 +1016,16 @@ closes both menus.
 3. In **Transparent** mode, check secondary click and dragging over
    margins, edge and corner resizing, shadows, and fullscreen entry
    and exit. Confirm that the window restores its bounds and clipping.
+4. Try the [single-window background examples](usage.md#keep-a-background-in-one-window).
+   Check that the empty prompt stays black until you open an image.
+   Verify **Background (This Window)** fits in a narrow menu. Apply a
+   custom color, switch tabs and views, navigate, refresh, and replace
+   the collection. Confirm that the color persists.
+5. In another ordinary window, save a different color and change thumbnail
+   spacing. Refocus the first window. Check that only the spacing follows
+   the other window. Change the local color and preset again. Verify that
+   a fresh launch without the flag and a new Finder window on macOS both
+   use the other window’s saved background and custom color.
 
 ## Loading, errors, and photo orientation
 
