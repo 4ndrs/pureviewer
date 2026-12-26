@@ -1058,6 +1058,11 @@ fullscreen and, on Wayland, a tiled window.
    that it reappears and stays visible. Repeat by switching focus to a
    second window, moving into another app and opening an empty tab.
    Returning to the image should start a fresh two-second wait.
+5. In a collection of still images, let the pointer hide over the canvas.
+   Without moving it, press Space, Right, Left and Enter. Expect it to stay
+   hidden throughout each image change, including any loading delay.
+   Move the pointer, wait one second and press Right. Expect it to hide
+   about one second later.
 
 ## Window, zoom, and context menu
 

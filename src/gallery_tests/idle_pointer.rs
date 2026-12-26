@@ -191,3 +191,70 @@ fn the_file_info_path_keeps_its_hand_cursor() {
     let idle = frame(&ctx, &mut v, 15., vec![]);
     assert_eq!(idle.platform_output.cursor_icon, CursorIcon::PointingHand);
 }
+
+#[test]
+fn keyboard_navigation_keeps_the_stationary_pointer_hidden() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let (loader, requests) = loader::controlled();
+    v.loader = loader;
+    let mut draw = |time, events| frame(&ctx, &mut v, time, events);
+    let finish = |color| {
+        let (path, send) = requests.try_recv().unwrap();
+        send.send(Ok((
+            egui::ColorImage::filled([8, 8], color),
+            memory::Budget::new(1 << 20).reserve(256).unwrap(),
+            Default::default(),
+        )))
+        .unwrap();
+        path
+    };
+    let press = |key| {
+        vec![Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }]
+    };
+    draw(9., vec![]);
+    assert_eq!(finish(Color32::RED), PathBuf::from("one"));
+    draw(10., vec![Event::PointerMoved(pos2(300., 160.))]);
+    let first = draw(12., vec![]);
+    assert!(preview::displayed_mesh(&first).is_some());
+    assert_eq!(first.platform_output.cursor_icon, CursorIcon::None);
+    let space = draw(13., press(Key::Space));
+    assert_eq!(space.platform_output.cursor_icon, CursorIcon::None);
+    let navigating = draw(14., press(Key::ArrowRight));
+    let waiting = draw(14.1, vec![]);
+    assert!(preview::displayed_mesh(&waiting).is_none());
+    assert_eq!(finish(Color32::BLUE), PathBuf::from("two"));
+    let loaded = draw(14.2, vec![]);
+    assert!(preview::displayed_mesh(&loaded).is_some());
+    let settled = draw(14.5, vec![]);
+    assert_eq!(
+        [&navigating, &waiting, &loaded, &settled].map(|out| out.platform_output.cursor_icon),
+        [CursorIcon::None; 4]
+    );
+    assert_eq!(
+        settled.viewport_output[&ViewportId::ROOT].repaint_delay,
+        Duration::MAX
+    );
+
+    // Navigating before the deadline also preserves the original wait.
+    draw(15., vec![Event::PointerMoved(pos2(320., 160.))]);
+    draw(16., press(Key::ArrowLeft));
+    assert_eq!(finish(Color32::RED), PathBuf::from("one"));
+    draw(16.1, vec![]);
+    let pending = draw(16.5, vec![]);
+    assert_eq!(pending.platform_output.cursor_icon, CursorIcon::Default);
+    assert_eq!(
+        pending.viewport_output[&ViewportId::ROOT].repaint_delay,
+        Duration::from_millis(500)
+    );
+    assert_eq!(
+        draw(17., vec![]).platform_output.cursor_icon,
+        CursorIcon::None
+    );
+}

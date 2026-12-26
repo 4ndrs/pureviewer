@@ -1535,6 +1535,16 @@ impl Viewer {
         if matches!(content, Content::Image(_) | Content::Error(_)) {
             self.gallery.clear_preview(ctx);
         }
+        // A new current image can spend several frames without a texture.
+        // Keep the same pointer deadline across that wait.
+        self.idle_pointer.on_canvas = matches!(
+            content,
+            Content::Image(_) | Content::Waiting(_) | Content::Loading(_)
+        ) && !menu_was_open
+            && !self.menu.is_open()
+            && self.settings.is_none()
+            && !self.picker.is_open()
+            && !self.background.editing();
         let (texture_id, image) = match content {
             Content::Image(texture) => (texture.id(), texture.resolution_vec2()),
             Content::Error(error)
@@ -1579,11 +1589,6 @@ impl Viewer {
         let scale = ctx.pixels_per_point();
         let window = ctx.content_rect();
         painter.set(base, self.background.paint(ctx));
-        self.idle_pointer.on_canvas = !menu_was_open
-            && !self.menu.is_open()
-            && self.settings.is_none()
-            && !self.picker.is_open()
-            && !self.background.editing();
         if self.show_file_info
             && let Some(info) = self.loader.file_info()
         {
