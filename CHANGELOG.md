@@ -4,6 +4,23 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.15.0]
+
+- Choose **Save all tabs…** to save a named gallery or tab group with
+  its original inputs, searches, sort orders and optional current images.
+  Reopen it from **Saved galleries…** or use Quick search with
+  **Command+K** on macOS or **Ctrl+K** on Linux. Folders reopen with
+  their current contents.
+- Turn on **Settings → Window → Restore previous tabs** to reopen the
+  previous multi-tab collection when launching without paths. This is
+  off by default.
+- Opening a thumbnail while a collection is loading keeps the discovery
+  or sorting count visible in image view, even with **Show File Info**
+  off.
+- In development builds with Git metadata, click the short commit hash in
+  **About PureViewer** to open the commit on GitHub. Run `pview --version`
+  to print the version in the terminal.
+
 ## [0.14.0]
 
 - Open the gallery search filters with the sliders button. The panel
