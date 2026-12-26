@@ -733,9 +733,10 @@ for Settings, enlarge it to continue editing or press Escape to cancel.
   until you approach the left edge. The pinned strip uses smaller previews.
 - **Window → Open images at** applies to new windows after **Save**.
   **Gallery size** opens immediately at the same size as a new gallery.
-  **Fit window to image** uses the first image’s dimensions, subject to
-  display limits. Both options leave zoom at **Fit to Window**. Press
-  `1` to see actual pixels.
+  **Fit window to image** uses the first image’s dimensions and requests
+  at least 480 × 280 logical points when the display allows. You can
+  resize the window smaller afterward. Both options leave zoom at
+  **Fit to Window**. Press `1` to see actual pixels.
 
 **Fit window to image** waits up to 150 ms for the image dimensions. If the file is slow to open or the dimensions are unavailable, PureViewer opens at gallery size instead. The window keeps that size when the image appears. This applies only to this window. Your saved preference stays unchanged.
 

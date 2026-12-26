@@ -10,10 +10,12 @@ fn fit(image: [f32; 2], bounds: [f32; 2]) -> [f32; 2] {
 }
 
 pub fn initial_size(image: [f32; 2], pixels_per_point: f32, display: [f32; 2]) -> [f32; 2] {
-    fit(
-        image.map(|side| side / pixels_per_point),
-        display.map(|side| side * 0.9),
-    )
+    let bounds = display.map(|side| side * 0.9);
+    let fitted = fit(image.map(|side| side / pixels_per_point), bounds);
+    Vec2::from(fitted)
+        .max(crate::LOADING_SIZE.into())
+        .min(bounds.into())
+        .into()
 }
 
 #[derive(Default)]
@@ -209,8 +211,33 @@ mod tests {
     }
 
     #[test]
+    fn tiny_images_open_at_a_usable_logical_size() {
+        for scale in [1., 2.] {
+            for image in [[1., 1.], [3., 2.]] {
+                assert_eq!(initial_size(image, scale, [1000., 800.]), [480., 280.]);
+            }
+        }
+    }
+
+    #[test]
+    fn minimum_applies_per_axis_within_the_display_limit() {
+        for scale in [1., 2.] {
+            assert_eq!(initial_size([1., 1.], scale, [400., 300.]), [360., 270.]);
+            assert_eq!(
+                initial_size([4000., 1.], scale, [1000., 800.]),
+                [900., 280.]
+            );
+            assert_eq!(
+                initial_size([1., 4000.], scale, [1000., 800.]),
+                [480., 720.]
+            );
+        }
+    }
+
+    #[test]
     fn window_uses_physical_pixels_and_leaves_display_margin() {
-        assert_eq!(initial_size([800., 400.], 2., [1000., 800.]), [400., 200.]);
+        assert_eq!(initial_size([600., 400.], 1., [1000., 800.]), [600., 400.]);
+        assert_eq!(initial_size([1200., 800.], 2., [1000., 800.]), [600., 400.]);
         assert_eq!(
             initial_size([4000., 2000.], 2., [1000., 800.]),
             [900., 450.]

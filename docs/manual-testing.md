@@ -439,9 +439,14 @@ Wayland. Check both a floating window and a tiled window where available.
    result should resize the window.
 2. In **Settings → Window → Open images at**, choose **Fit window to image**.
    Cancel and verify **Gallery size** remains selected. Change it again,
-   save and restart. Try tiny, rotated, wide and tall images at different
-   display scales. Check the first selected image determines the requested
-   size and the existing window stays unchanged. Check Fit to Window and `1`.
+   save and restart. At 1× and 2×, open a 1 × 1 and a 3 × 2 image. Expect
+   a 480 × 280 point floating window where display limits allow. Check
+   that you can drag it, open the context menu and toggle File Info.
+   The image should stay centered in Fit to Window. Press `1` and check
+   that each image pixel occupies one physical pixel. Resize the window
+   smaller and check that it stays that size. Repeat with rotated, wide,
+   tall and ordinary photos. Only dimensions below the opening minimum
+   should grow. The first selected image determines the requested size.
 3. Open a slow file, or delay the first path with
    `(sleep 1; printf '%s\n' IMAGE) | pview -`. Expect gallery size after
    the 150 ms limit. Resize manually while waiting. The image should appear

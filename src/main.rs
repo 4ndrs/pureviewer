@@ -1517,16 +1517,21 @@ fn wayland_startup_viewport(
 }
 
 #[test]
-fn fit_window_uses_rotated_dimensions_with_a_single_deadline() {
+fn fit_window_applies_the_minimum_after_orientation_and_scaling() {
     let monitor = window::StartupMonitor {
         size: egui::vec2(1920., 1080.),
         rotated: false,
     };
-    for (name, expected) in [
-        ("tests/images/corners-rotate.png", [1., 1.5]),
-        ("missing.png", [900., 600.]),
+    let rotated = loading::rotated_jpeg();
+    for (path, expected) in [
+        (rotated.path(), [480., 600.]),
+        (
+            std::path::Path::new("tests/images/corners-rotate.png"),
+            [480., 280.],
+        ),
+        (std::path::Path::new("missing.png"), [900., 600.]),
     ] {
-        let paths = OpenPaths::new(name.into(), vec![], Depth::Recursive);
+        let paths = OpenPaths::new(path.into(), vec![], Depth::Recursive);
         let viewport = wayland_startup_viewport(
             Default::default(),
             Some(&paths),
@@ -1555,12 +1560,12 @@ fn expired_fit_opens_at_the_saved_size_even_for_a_fast_local_image() {
         Default::default(),
         Some(&paths),
         Some((monitor, 1.)),
-        Some([910, 630]),
+        Some([310, 200]),
         memory::Budget::new(loading::BUDGET),
         true,
         Instant::now() - std::time::Duration::from_millis(150),
     );
-    assert_eq!(viewport.inner_size, Some(egui::vec2(910., 630.)));
+    assert_eq!(viewport.inner_size, Some(egui::vec2(310., 200.)));
 }
 
 #[test]
@@ -1578,12 +1583,12 @@ fn default_direct_launch_requests_saved_size_before_the_first_frame() {
         Default::default(),
         Some(&paths),
         Some((monitor, 1.)),
-        Some([900, 600]),
+        Some([310, 200]),
         memory::Budget::new(loading::BUDGET),
         false,
         Instant::now(),
     );
-    assert_eq!(viewport.inner_size, Some(egui::vec2(900., 600.)));
+    assert_eq!(viewport.inner_size, Some(egui::vec2(310., 200.)));
 }
 
 #[cfg(test)]
