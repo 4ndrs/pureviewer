@@ -4,6 +4,16 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.13.0]
+
+- In image view, **File Info** now shows your position in the collection
+  or search results and the file’s last modification time when available.
+- Follow refresh and sort progress in both the gallery and image view.
+  Press `i` to hide or show progress with **File Info** while work continues.
+- Switching tabs preserves date sorting progress. Sorts can finish in
+  the background while the active tab gets priority. When you return,
+  the gallery can reuse recently viewed thumbnails.
+
 ## [0.12.0]
 
 - Select multiple files with **Open File** to browse just those images
