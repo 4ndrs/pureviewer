@@ -607,7 +607,7 @@ applied before sizing and fitting.
 | `0` | Fit the whole image to the window, enlarging or shrinking as needed |
 | `1` | Center at actual size, one physical display pixel per image pixel |
 | `r` or Shift+R | Rotate 90° clockwise or counterclockwise, respectively |
-| `f` | Toggle fullscreen |
+| `f` | Toggle fullscreen. On macOS, the transition starts when you release `f`. |
 | Shift+T | [Keep a reference visible](#keep-a-reference-visible) where supported |
 | F5 | Refresh folders at the original depth in either view |
 | Ctrl+F5 (Linux), Command+Shift+R (macOS) | Hard Refresh in either view |

@@ -169,13 +169,15 @@ fn menu_key_and_native_fullscreen_entry_clear_the_level_until_reenabled() {
             "menu" => choose(|e| frame(false, e), "Fullscreen"),
             "keyboard" => frame(
                 false,
-                vec![Event::Key {
-                    key: Key::F,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers: Default::default(),
-                }],
+                [true, false]
+                    .map(|pressed| Event::Key {
+                        key: Key::F,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers: Default::default(),
+                    })
+                    .to_vec(),
             ),
             _ => frame(true, vec![]),
         };
