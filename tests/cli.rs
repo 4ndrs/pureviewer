@@ -22,6 +22,7 @@ fn explicit_help_prints_usage_and_exits() {
     assert!(help.contains("pureviewer [-g|--gallery] [-0] -"));
     assert!(help.lines().count() > 2);
     assert!(!help.contains(r"\n"));
+    assert!(help.contains("--background black|white|checkerboard|transparent|'#RRGGBB'"));
     assert!(help.contains("NUL separators"));
     assert!(help.contains("--sort original|name|newest|oldest|shuffle"));
     assert!(help.contains("filesystem order"));
@@ -48,6 +49,12 @@ fn invalid_arguments_report_usage() {
         vec!["a", "-h"],
         vec!["a", "--help"],
         vec!["--invalid"],
+        vec!["--background"],
+        vec!["--background", "custom", "."],
+        vec!["--background", "#123", "."],
+        vec!["--background", "#11223344", "."],
+        vec!["--background", "white", "--background", "white", "."],
+        vec!["--background", "black", "-r"],
         vec!["--sort"],
         vec!["--sort", "size", "."],
         vec!["-0"],

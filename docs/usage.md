@@ -791,9 +791,29 @@ _Choose a background from the image context menu._
 
 The background fills the margins and shows through transparent pixels.
 Switching backgrounds preserves the image, zoom, and pan. The empty
-prompt, loading screen, and error placeholder use black. Other viewer
+prompt, loading screen, and error placeholder use black. By default, viewer
 windows reload the saved background when they regain focus. See
 [transparency limits](technical-notes.md#window-transparency).
+
+### Keep a background in one window
+
+Use `--background` once with `black`, `white`, `checkerboard`, `transparent`,
+or a six-digit hex color. Quote the color so the shell passes the `#`
+through. You can also start with an empty window and open an image later.
+
+```sh
+pureviewer --background transparent reference.png
+pureviewer --background '#2659BE' photos/
+printf '%s\n' a.png b.png | pureviewer --background checkerboard -
+pureviewer --background white
+```
+
+In this window, **Background (This Window)** changes the background for
+all tabs. The choice stays in effect when you switch views, refresh, open
+another collection, or return to the window. Neither the choice nor the
+last custom color is saved. Other preferences still work as usual.
+New Finder windows and launches without `--background` use the saved
+background.
 
 ### Background preferences
 
