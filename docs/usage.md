@@ -5,7 +5,9 @@
 Pass local paths to `pview` or `pureviewer`. Quote paths containing spaces.
 Prefix a relative filename beginning with a dash with `./`, for example
 `pview ./--help`. Run either command with `-h` or `--help` alone to print
-usage without opening a window. Invalid arguments print the same usage
+usage without opening a window. Run `pureviewer --version` or
+`pview --version` alone to print the [About version](#about-pureviewer)
+and exit. Invalid arguments print the same usage
 to standard error and exit with a nonzero status.
 
 Right-click an image or the gallery and choose **Open** at the top of the menu. The empty window
@@ -679,6 +681,12 @@ license, and credits. Click the email address to copy it. Use the links
 to open the project, contributor list, issue form, or license in your
 browser. Scroll in a short window. Choose **Close**, press Escape, or
 click outside the dialog to return to the image.
+
+Development builds show the commit in parentheses, for example
+`0.14.0 (8d9243d)`. Click the short ID to open that commit on GitHub.
+Unpublished local commits may be unavailable there. The ID identifies the
+checked-out commit and does not indicate local edits. Releases and builds
+without revision information show only the package version.
 
 ## File information
 

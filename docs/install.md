@@ -35,6 +35,18 @@ repeat the build and executable install commands. The existing `pview` link
 points to the replacement. For development, run from the repository root
 with `cargo run -- path/to/image.png`.
 
+### Build identification
+
+Cargo builds and installs from a Git checkout use its current commit for
+[About and `--version`](usage.md#about-pureviewer). A matching
+`v<Cargo version>` tag or a release source archive gives the plain version.
+Builds from archives do not need Git. For a live package such as a Gentoo
+ebuild that removes `.git`, set `PUREVIEWER_GIT_REVISION` to the checked-out
+commit’s full 40-digit hexadecimal ID when invoking Cargo. Omit it for
+release packages. Rust CI sets `PUREVIEWER_RELEASE=true` when packaging
+publishable disk images so even a build made before tagging shows the plain
+version. Cargo and the macOS bundle always use the package version.
+
 ## Build the macOS app bundle
 
 From the repository root on macOS, run:

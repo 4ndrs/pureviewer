@@ -1250,6 +1250,10 @@ and press Enter in the gallery to start each image-view check.
 
 1. Zoom and pan, then open **About PureViewer** from the image context
    menu. Check Suzume’s Bright Smile portrait, version, license, and credits.
+   Compare the version with `pureviewer --version` and `pview --version`.
+   Both commands should exit successfully without opening a window. On a
+   development build, click the short ID and verify the full commit URL in
+   your browser. Release builds should have no commit link.
    Resize to a short, narrow window and scroll to **Close**.
 2. Click the email address and paste it into a text editor. Verify that
    the project, contributors, issue form, and license links open in

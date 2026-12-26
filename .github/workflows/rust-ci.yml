@@ -74,6 +74,9 @@ jobs:
             test "$GITHUB_REF_NAME" = "v$version"
           fi
       - name: Build and verify mounted disk image
+        env:
+          # Manual builds can be published after the reviewed commit is tagged.
+          PUREVIEWER_RELEASE: ${{ github.event_name == 'workflow_dispatch' || github.ref_type == 'tag' }}
         run: |
           scripts/package-macos-dmg.sh target/packages
           host=$(rustc -vV | sed -n 's/^host: //p')

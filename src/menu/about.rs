@@ -45,11 +45,34 @@ impl About {
         ui.image((self.0.id(), egui::Vec2::splat(icon_size)));
         ui.label(RichText::new(crate::PRODUCT_NAME).size(24.).strong());
         ui.add_space(4.);
-        ui.label(
-            RichText::new(format!("Version {}", env!("CARGO_PKG_VERSION")))
-                .size(14.)
-                .weak(),
-        );
+        let commit = env!("PUREVIEWER_COMMIT");
+        let label = |text: &str| RichText::new(text).size(LINK_SIZE).weak();
+        let version = format!("Version {}", env!("CARGO_PKG_VERSION"));
+        if commit.is_empty() {
+            ui.label(label(&version));
+        } else {
+            let short = env!("PUREVIEWER_SHORT_COMMIT");
+            let prefix = format!("{version} (");
+            let hash = |ui: &mut Ui| {
+                ui.hyperlink_to(
+                    RichText::new(short).size(LINK_SIZE),
+                    format!("https://github.com/4ndrs/pureviewer/commit/{commit}"),
+                );
+                ui.label(label(")"));
+            };
+            link_row(ui, &[&prefix, short, ")"], 0., |ui, horizontal| {
+                if horizontal {
+                    ui.label(label(&prefix));
+                    hash(ui);
+                } else {
+                    ui.label(label(&version));
+                    link_row(ui, &["(", short, ")"], 0., |ui, _| {
+                        ui.label(label("("));
+                        hash(ui);
+                    });
+                }
+            });
+        }
 
         ui.add_space(18.);
         ui.label(RichText::new("A fast, lightweight image viewer.").size(16.));
@@ -71,7 +94,7 @@ impl About {
             crate::clipboard::copy_text(ui.ctx(), EMAIL.to_owned());
         }
         ui.add_space(4.);
-        link_row(ui, &["and", "PureViewer contributors"], |ui, _| {
+        link_row(ui, &["and", "PureViewer contributors"], 8., |ui, _| {
             ui.label(RichText::new("and").size(LINK_SIZE).weak());
             ui.hyperlink_to(
                 RichText::new("PureViewer contributors").size(LINK_SIZE),
@@ -83,6 +106,7 @@ impl About {
         link_row(
             ui,
             &["GitHub", "·", "Report an issue"],
+            8.,
             |ui, horizontal| {
                 ui.hyperlink_to(
                     RichText::new("GitHub").size(LINK_SIZE),
@@ -113,7 +137,7 @@ impl About {
     }
 }
 
-fn link_row(ui: &mut Ui, labels: &[&str], add_contents: impl FnOnce(&mut Ui, bool)) {
+fn link_row(ui: &mut Ui, labels: &[&str], spacing: f32, add_contents: impl FnOnce(&mut Ui, bool)) {
     let width: f32 = labels
         .iter()
         .map(|&label| {
@@ -128,13 +152,13 @@ fn link_row(ui: &mut Ui, labels: &[&str], add_contents: impl FnOnce(&mut Ui, boo
                 .ceil()
         })
         .sum::<f32>()
-        + 8. * (labels.len() - 1) as f32;
+        + spacing * (labels.len() - 1) as f32;
     if width <= ui.available_width() {
         ui.allocate_ui_with_layout(
             egui::vec2(width, 0.),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                ui.spacing_mut().item_spacing.x = 8.;
+                ui.spacing_mut().item_spacing.x = spacing;
                 add_contents(ui, true);
             },
         );

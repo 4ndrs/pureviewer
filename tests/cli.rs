@@ -23,6 +23,7 @@ fn explicit_help_prints_usage_and_exits() {
     assert!(help.lines().count() > 2);
     assert!(!help.contains(r"\n"));
     assert!(help.contains("--background black|white|checkerboard|transparent|'#RRGGBB'"));
+    assert!(help.contains("pureviewer --version"));
     assert!(help.contains("NUL separators"));
     assert!(help.contains("--sort original|name|newest|oldest|shuffle"));
     assert!(help.contains("filesystem order"));
@@ -48,6 +49,8 @@ fn invalid_arguments_report_usage() {
         vec!["--help", "a"],
         vec!["a", "-h"],
         vec!["a", "--help"],
+        vec!["--version", "a"],
+        vec!["a", "--version"],
         vec!["--invalid"],
         vec!["--background"],
         vec!["--background", "custom", "."],
@@ -115,6 +118,23 @@ fn max_depth_explains_invalid_values_before_usage() {
         assert_eq!(
             output.stderr,
             [format!("--max-depth {reason}\n").as_bytes(), &help.stdout].concat()
+        );
+    }
+}
+
+#[test]
+fn both_command_names_print_the_build_version_without_opening_a_window() {
+    let binary = std::path::Path::new(env!("CARGO_BIN_EXE_pureviewer"));
+    let dir = tempfile::tempdir().unwrap();
+    let alias = dir.path().join("pview");
+    std::os::unix::fs::symlink(binary, &alias).unwrap();
+    for executable in [binary, alias.as_path()] {
+        let output = Command::new(executable).arg("--version").output().unwrap();
+        assert!(output.status.success());
+        assert!(output.stderr.is_empty());
+        assert_eq!(
+            output.stdout,
+            format!("pureviewer {}\n", env!("PUREVIEWER_VERSION")).as_bytes()
         );
     }
 }

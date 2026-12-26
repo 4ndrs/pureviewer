@@ -1823,7 +1823,13 @@ mod tests {
                 .unwrap_or_else(|| panic!("missing {label}"))
         };
         text("PureViewer");
-        text(&format!("Version {}", env!("CARGO_PKG_VERSION")));
+        let commit = env!("PUREVIEWER_COMMIT");
+        if commit.is_empty() {
+            text(&format!("Version {}", env!("PUREVIEWER_VERSION")));
+        } else {
+            text(&format!("Version {} (", env!("CARGO_PKG_VERSION")));
+            text(")");
+        }
         text("A fast, lightweight image viewer.");
         text("Developed by");
         text("Andres Eloy Rivera Garcia");
@@ -1842,6 +1848,12 @@ mod tests {
                 .iter()
                 .any(|c| matches!(c, egui::OutputCommand::CopyText(s) if s == "me@4ndrs.dev"))
         );
+        if !commit.is_empty() {
+            let url = format!("https://github.com/4ndrs/pureviewer/commit/{commit}");
+            assert!(click(text(&commit[..7])).iter().any(|command| {
+                matches!(command, egui::OutputCommand::OpenUrl(link) if link.url == url)
+            }));
+        }
         for (label, url) in [
             (
                 "PureViewer contributors",

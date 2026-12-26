@@ -53,6 +53,7 @@ const USAGE: &str = "Usage: pureviewer [-g|--gallery] [-r|--recursive] [image-or
        pureviewer [-g|--gallery] --max-depth N image-or-directory [...]
        pureviewer [-g|--gallery] [-0] -
        pureviewer -h | --help
+       pureviewer --version
 
 A single directory opens in the gallery, including with -r.
 Use -g or --gallery for thumbnails with other inputs. Combine with recursion as -rg.
@@ -85,6 +86,7 @@ Examples:
 enum Launch {
     Empty,
     Help,
+    Version,
     Stdin(bool, u8, Sort),
     Open(bool, Depth, PathBuf, Vec<PathBuf>, Option<Sort>),
 }
@@ -122,9 +124,14 @@ fn parse_launch(
     let Some(first) = args.next() else {
         return Ok((Launch::Empty, None));
     };
-    if first == "-h" || first == "--help" {
+    if first == "-h" || first == "--help" || first == "--version" {
         return if args.next().is_none() {
-            Ok((Launch::Help, None))
+            let action = if first == "--version" {
+                Launch::Version
+            } else {
+                Launch::Help
+            };
+            Ok((action, None))
         } else {
             Err(CliError::Usage)
         };
@@ -225,6 +232,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(1);
     });
     let (initial_selection, stdin, gallery) = match launch {
+        Launch::Version => {
+            println!("pureviewer {}", env!("PUREVIEWER_VERSION"));
+            return Ok(());
+        }
         Launch::Help => {
             println!("{USAGE}");
             return Ok(());

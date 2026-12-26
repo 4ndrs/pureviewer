@@ -1,4 +1,8 @@
+#[path = "scripts/build-version.rs"]
+mod build_version;
+
 fn main() {
+    build_version::main();
     let mut jpeg = cc::Build::new();
     let include = std::env::var_os("DEP_JPEG_INCLUDE").expect("bundled JPEG headers");
     for path in std::env::split_paths(&include) {
