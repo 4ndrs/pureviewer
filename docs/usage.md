@@ -258,9 +258,11 @@ skip a scan. If notifications were lost or a folder shows **Snapshot**,
 PureViewer checks for missed changes at the original depth. Press **F5**
 to [retry coverage](#open-files-and-directories) or pick up a network
 change that produced no notification.
-Thumbnails and images can take time to load again. Animations stop when
-you leave and start over on return. A pipeline keeps delivering paths
-while you browse other tabs.
+
+On return, the gallery checks visible files and can reuse recently seen
+thumbnails. Slow storage can delay these checks. If memory is tight, older
+thumbnails may need to load again. Animations stop when you leave and start
+over on return. A pipeline keeps delivering paths while you browse other tabs.
 
 ## Animation controls
 
