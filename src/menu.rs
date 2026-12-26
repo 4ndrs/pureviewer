@@ -31,6 +31,16 @@ pub enum Mode {
     ImageError(Sort),
 }
 
+// Keep the last input method across idle repaints.
+#[derive(Clone, Copy, Default)]
+enum Highlight {
+    #[default]
+    None,
+    // Enter may activate only the last visible, enabled row under the pointer.
+    Pointer(egui::Rect),
+    Keyboard,
+}
+
 #[derive(Default)]
 pub struct Menu {
     pin: Option<Pin>,
@@ -39,7 +49,7 @@ pub struct Menu {
     position: Option<egui::Pos2>,
     pub previous_focus: Option<egui::Id>,
     hover: Option<(usize, f64)>,
-    parent_highlighted: bool,
+    highlight: Highlight,
     child_active: bool,
     selected: usize,
     submenu: Option<Submenu>,
@@ -231,7 +241,6 @@ impl Menu {
         pending: Option<f64>,
     ) -> Option<Action> {
         self.selected = row;
-        self.parent_highlighted = !matches!(item, Entry::Disabled);
         self.child_active = clicked && matches!(item, Entry::Open(_));
         self.option_selected = 0;
         let next = match item {
@@ -368,7 +377,7 @@ impl Menu {
             }
             self.position = Some(pos);
             self.hover = None;
-            self.parent_highlighted = false;
+            self.highlight = Highlight::None;
             self.child_active = false;
             self.selected = 0;
             self.submenu = None;
@@ -556,6 +565,13 @@ impl Menu {
                     key, pressed: true, ..
                 } = event
                 {
+                    if *key == Key::Enter
+                        && !moved
+                        && let Highlight::Pointer(rect) = self.highlight
+                        && !i.pointer.hover_pos().is_some_and(|pos| rect.contains(pos))
+                    {
+                        continue;
+                    }
                     if self.child_active
                         && let Some(submenu) = self.submenu
                     {
@@ -612,16 +628,22 @@ impl Menu {
         }
         if moved {
             self.hover = None;
-            self.parent_highlighted = !self.child_active;
+            self.highlight = Highlight::Keyboard;
         }
         let pointing = !moved
             && opening.is_none()
-            && ctx.input(|i| {
-                i.events
-                    .iter()
-                    .any(|e| matches!(e, egui::Event::PointerMoved(_)))
-                    || i.pointer.primary_pressed()
-            });
+            && ctx.input(|i| i.events.iter().any(pointer_tracking) || i.pointer.primary_pressed());
+        let pointer_mode = pointing || matches!(self.highlight, Highlight::Pointer(_));
+        if pointer_mode {
+            self.highlight = Highlight::Pointer(egui::Rect::NOTHING);
+        }
+        // egui retains the last interaction position for one frame after PointerGone.
+        let highlight = if pointer_mode && !ctx.input(|i| i.pointer.has_pointer()) {
+            Highlight::None
+        } else {
+            self.highlight
+        };
+        let track_hover = matches!(highlight, Highlight::Pointer(_));
         let size = (ctx.content_rect().size() - egui::Vec2::splat(16.)).max(egui::Vec2::splat(1.));
         let mut anchor = None;
         let hover = self.hover.take();
@@ -658,8 +680,8 @@ impl Menu {
                             }
                             .show(
                                 ui,
-                                self.parent_highlighted && selected,
-                                pointing,
+                                !self.child_active && selected,
+                                highlight,
                             );
                             if moved && selected {
                                 response.scroll_to_me(None);
@@ -667,8 +689,19 @@ impl Menu {
                             let deadline = hover
                                 .filter(|(row, _)| *row == n)
                                 .map(|(_, deadline)| deadline);
+                            if track_hover && response.hovered() && !matches!(item, Entry::Disabled)
+                            {
+                                self.highlight = Highlight::Pointer(response.interact_rect);
+                                // Scrolling can change the row without starting a submenu timer.
+                                if !selected {
+                                    self.selected = n;
+                                    self.child_active = false;
+                                }
+                            }
                             if response.clicked()
-                                || response.hovered() && (pointing || deadline.is_some())
+                                || track_hover
+                                    && response.hovered()
+                                    && (pointing || deadline.is_some())
                             {
                                 action = self.point_at(ctx, n, item, response.clicked(), deadline);
                             }
@@ -727,11 +760,11 @@ impl Menu {
                                     }
                                     .show(
                                         ui,
-                                        self.child_active && !self.parent_highlighted && selected,
-                                        pointing,
+                                        self.child_active && selected,
+                                        highlight,
                                     );
-                                    if pointing && response.hovered() && enabled {
-                                        self.parent_highlighted = false;
+                                    if track_hover && response.hovered() && enabled {
+                                        self.highlight = Highlight::Pointer(response.interact_rect);
                                         self.selected = parent_index;
                                         self.option_selected = index;
                                         self.child_active = true;
@@ -824,7 +857,7 @@ struct Row<'a> {
 }
 
 impl Row<'_> {
-    fn show(self, ui: &mut egui::Ui, selected: bool, pointing: bool) -> egui::Response {
+    fn show(self, ui: &mut egui::Ui, selected: bool, highlight: Highlight) -> egui::Response {
         use egui::{Color32, FontId, Role, Shape, WidgetInfo, vec2};
         let dark = ui.visuals().dark_mode;
         let width = ui.available_width();
@@ -870,10 +903,10 @@ impl Row<'_> {
             None => WidgetInfo::labeled(Role::MenuItem, enabled, self.label),
         });
         let active = enabled
-            && if pointing {
-                response.hovered()
-            } else {
-                selected
+            && match highlight {
+                Highlight::None => false,
+                Highlight::Pointer(_) => response.hovered(),
+                Highlight::Keyboard => selected,
             };
         let painter = ui.painter();
         if active {
@@ -1142,6 +1175,115 @@ mod tests {
             draw(0.15, vec![press(Key::Enter)]).1,
             Some(Action::Settings)
         );
+    }
+
+    #[test]
+    fn enter_follows_the_row_scrolled_under_a_stationary_pointer() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        let mut draw = |events| {
+            let mut action = None;
+            let out = ctx.test_pass(
+                RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(600., 180.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| action = menu.show(ctx, false),
+            );
+            (out, action)
+        };
+        draw(vec![
+            open(),
+            Event::PointerButton {
+                pos: pos2(100., 100.),
+                button: PointerButton::Secondary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+        let left = center(&draw(vec![]).0, "Rotate Left").unwrap();
+        draw(vec![Event::PointerMoved(left)]);
+        draw(vec![Event::MouseWheel {
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0., -24.),
+            modifiers: Modifiers::NONE,
+        }]);
+        for _ in 0..30 {
+            draw(vec![]);
+        }
+        let right = center(&draw(vec![]).0, "Rotate Right").unwrap();
+        assert!((right.y - left.y).abs() < 2., "{left:?} {right:?}");
+        assert_eq!(
+            draw(vec![press(Key::Enter)]).1,
+            Some(Action::Rotate(Turn::Right))
+        );
+    }
+
+    #[test]
+    fn menu_highlight_stays_clear_after_pointer_exit() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        let mut draw = |events| {
+            ctx.test_pass(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    assert_eq!(menu.show(ctx, false), None);
+                },
+            )
+        };
+        let blue = |out: &crate::test_ui::TestOutput| {
+            out.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.fill.b().saturating_sub(r.fill.r()) > 100 => {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        draw(vec![
+            open(),
+            Event::PointerButton {
+                pos: pos2(100., 100.),
+                button: PointerButton::Secondary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+        let popup = draw(vec![]);
+        let settings = center(&popup, "Settings…").unwrap();
+        let options = center(&popup, "Options").unwrap();
+        assert_eq!(blue(&draw(vec![Event::PointerMoved(settings)])).len(), 1);
+        let counts = [Some(pos2(40., 40.)), None, Some(pos2(20., 20.)), None]
+            .map(|pos| blue(&draw(pos.map(Event::PointerMoved).into_iter().collect())).len());
+        assert_eq!(counts, [0, 0, 0, 0]);
+        // Keyboard selection stays on Options even with the pointer parked on Settings.
+        draw(vec![Event::PointerMoved(settings)]);
+        draw(vec![press(Key::ArrowUp)]);
+        let selected = blue(&draw(vec![]));
+        assert_eq!(selected.len(), 1);
+        assert!(selected[0].contains(options));
+        draw(vec![press(Key::ArrowRight)]);
+        let clear = center(&draw(vec![]), "Clear Recent Images").unwrap();
+        for exit in [Event::PointerMoved(pos2(20., 20.)), Event::PointerGone] {
+            draw(vec![Event::PointerMoved(clear)]);
+            let selected = blue(&draw(vec![]));
+            assert_eq!(selected.len(), 1);
+            assert!(selected[0].contains(clear));
+            assert!(blue(&draw(vec![exit])).is_empty());
+            assert!(blue(&draw(vec![])).is_empty());
+            draw(vec![press(Key::Enter)]);
+        }
     }
 
     #[test]
