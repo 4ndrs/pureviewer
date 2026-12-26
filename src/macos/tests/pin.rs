@@ -26,24 +26,17 @@ fn choose(mut frame: impl FnMut(Vec<Event>) -> TestOutput, text: &str) -> TestOu
     if text == "Always on Top" {
         assert!(label(&menu, text).is_none());
         let options = label(&menu, "Options").expect("Options");
-        let gallery_or_error =
-            label(&menu, "Sort by").is_some() && label(&menu, "Fullscreen").is_none();
         frame(click(PointerButton::Primary, options));
         menu = frame(vec![]);
         assert!(label(&menu, "Shift+T").is_some());
-        if gallery_or_error {
-            assert!(label(&menu, "Remember Recent Images").is_none());
-            assert!(label(&menu, "Clear Recent Images").is_none());
+        let pin = label(&menu, text).unwrap().y;
+        if label(&menu, "Sort by").is_some() {
+            assert!(label(&menu, "Show File Info").unwrap().y < pin);
         } else {
-            let pin = label(&menu, text).unwrap().y;
-            if label(&menu, "Fullscreen").is_some() {
-                assert!(label(&menu, "Show File Info").unwrap().y < pin);
-            } else {
-                assert!(label(&menu, "Show File Info").is_none());
-            }
-            let history = label(&menu, "Remember Recent Images").unwrap().y;
-            assert!(pin < history && history < label(&menu, "Clear Recent Images").unwrap().y);
+            assert!(label(&menu, "Show File Info").is_none());
         }
+        let history = label(&menu, "Remember Recent Images").unwrap().y;
+        assert!(pin < history && history < label(&menu, "Clear Recent Images").unwrap().y);
     }
     let point = label(&menu, text).unwrap_or_else(|| panic!("missing {text}"));
     frame(click(PointerButton::Primary, point))

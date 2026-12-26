@@ -256,7 +256,8 @@ fn open_sort_submenu(ctx: &egui::Context, v: &mut Viewer) {
     let _ = ctx.test_ui(
         egui::RawInput {
             events: vec![Event::PointerButton {
-                pos: egui::pos2(100., 100.),
+                // The margin has no copy target, so Down skips Copy Image.
+                pos: egui::pos2(1., 1.),
                 button: egui::PointerButton::Secondary,
                 pressed: true,
                 modifiers: Default::default(),
@@ -2318,7 +2319,7 @@ fn copy_second_thumbnail(ctx: &egui::Context, v: &mut Viewer) {
         },
         |ui| v.draw(ui, None),
     );
-    draw(ctx, v, &[Key::ArrowDown; 2]);
+    draw(ctx, v, &[Key::ArrowDown]);
     draw(ctx, v, &[Key::Enter]);
 }
 #[test]

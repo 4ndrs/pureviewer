@@ -1691,3 +1691,40 @@ fn restored_image_search_waits_for_late_matches_and_shows_the_grid_if_none_remai
         }
     }
 }
+
+#[test]
+fn about_returns_to_the_focused_gallery_search_without_a_copy_target() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text("absent".into())]);
+    let focus = ctx.memory(|m| m.focused()).unwrap();
+    frame(
+        &ctx,
+        &mut v,
+        [true, false]
+            .map(|pressed| Event::PointerButton {
+                pos: egui::pos2(45., 120.),
+                button: egui::PointerButton::Secondary,
+                pressed,
+                modifiers: Default::default(),
+            })
+            .to_vec(),
+    );
+    let menu = frame(&ctx, &mut v, vec![]);
+    label_rect(&menu, "Copy Image");
+    label_rect(&menu, "About PureViewer");
+    frame(
+        &ctx,
+        &mut v,
+        vec![press(Key::ArrowUp), press(Key::ArrowUp), press(Key::Enter)],
+    );
+    frame(&ctx, &mut v, vec![]);
+    label_rect(&frame(&ctx, &mut v, vec![]), "Developed by");
+    frame(&ctx, &mut v, vec![press(Key::Escape)]);
+    frame(&ctx, &mut v, vec![]);
+    label_rect(&frame(&ctx, &mut v, vec![]), "No matches");
+    assert!(v.gallery.visible);
+    assert_eq!(ctx.memory(|m| m.focused()), Some(focus));
+}

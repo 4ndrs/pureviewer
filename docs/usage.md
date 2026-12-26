@@ -10,8 +10,8 @@ usage without opening a window. Run `pureviewer --version` or
 and exit. Invalid arguments print the same usage
 to standard error and exit with a nonzero status.
 
-Right-click an image or the gallery and choose **Open** at the top of the menu. The empty window
-shows **Open File** and **Open Folder** as buttons.
+Right-click in the window and choose **Open** at the top of the context
+menu. An empty window also shows **Open File** and **Open Folder** as buttons.
 
 - **Open File** (Command+O on macOS, Ctrl+O on Linux) opens one or more
   files in image view. Start at the first file and navigate through only
@@ -680,6 +680,8 @@ collection starts with search closed.
 Right-click a still image and choose **Copy Image**. Wait for **Image copied**
 before switching to an editor or browser that accepts PNG. In the gallery,
 right-click the thumbnail you want. The highlight stays where it was.
+The gallery disables **Copy Image** when you open the menu without a
+copyable thumbnail under the pointer.
 
 PureViewer reads the full image from disk and applies source orientation.
 Image view also includes your rotations. Zoom, pan, gallery cropping,
@@ -764,11 +766,15 @@ _Fit to Window shows the full image._
 
 _Zoom in to inspect details and drag to pan._
 
-Right-click in the window while an image is displayed to open the context
-menu. Actions include **Fit to Window**, **Actual Size**, **Fullscreen**, and
-**Close**. Select an action by clicking or using Up and Down followed by
-Enter. In a short window, scroll to see more items. Dismiss the menu with
-Escape or a click outside.
+Right-click to open the context menu in image view, the gallery or an empty
+window. **Open** comes first, **Options** sits directly above **Settings…**,
+and **About PureViewer** and **Close** are at the bottom. Image view also
+offers **Fit to Window**, **Actual Size**, and **Fullscreen**.
+
+Click an item or use Up and Down to highlight it, then Enter to select it.
+Use Right or Enter to open a submenu and Left or Escape to return. In a
+short window, scroll to see more items. Dismiss the menu with Escape or
+a click outside.
 
 ![The image context menu with Fit to Window highlighted](../assets/Controls.webp)
 
@@ -795,11 +801,12 @@ for that open.
 
 ## About PureViewer
 
-Open **About PureViewer** from the image context menu to see the version,
-license, and credits. Click the email address to copy it. Use the links
-to open the project, contributor list, issue form, or license in your
-browser. Scroll in a short window. Choose **Close**, press Escape, or
-click outside the dialog to return to the image.
+Open **About PureViewer** from the context menu to see the version, license,
+and credits. In the gallery, you can open it from a thumbnail or a gap.
+Click the email address to copy it. Use the links to open the project,
+contributor list, issue form, or license in your browser. Scroll in a short
+window. Choose **Close**, press Escape, or click outside the dialog to
+return to the same view.
 
 Development builds show the commit in parentheses, for example
 `0.14.0 (8d9243d)`. Click the short ID to open that commit on GitHub.
@@ -809,8 +816,8 @@ without revision information show only the package version.
 
 ## File information
 
-Press `i` or choose **Options → Show File Info** from the image context
-menu. At the top left, **2 of 3** means you’re viewing the second image
+Press `i` or choose **Options → Show File Info** from the gallery or image
+context menu. At the top left, **2 of 3** means you’re viewing the second image
 in the current order or gallery search results. Repeated paths count
 separately. If a rename takes the open image out of the results, the
 position disappears until you return to a match.
@@ -927,7 +934,7 @@ budget covers.
 
 Right-click the current image and choose **Background**. With the keyboard,
 highlight **Background** and press Right or Enter to open its submenu.
-Left or Escape returns to the main menu. A dot marks the current choice.
+Left or Escape returns to the main menu. A checkmark shows the current choice.
 Select **Black**,
 **White**, **Checkerboard**, **Transparent**, or **Custom Color…**.
 For a custom color, use the color picker or enter a hex value such as
@@ -978,8 +985,9 @@ color stays available when switching modes.
 
 ## Keep a reference visible
 
-Right-click the image or gallery, open **Options** and select the checkbox
-for this window. You can also press **Shift+T** while the window has focus.
+Right-click the image or gallery and open **Options**. Choose **Always on Top**
+or **Pin Across Workspaces** for this window. A checkmark shows when it’s on.
+You can also press **Shift+T** while the window has focus.
 Use either control again to turn it off, even after changing folders or
 opening a broken image. PureViewer does not save this choice.
 

@@ -1102,11 +1102,21 @@ no extension. See [search controls](usage.md#search-the-gallery).
    when there is room. Try each with both a pointer and the arrow keys
    plus Enter. Keep a second viewer process open to verify **Close**
    affects only the current window.
-7. Right-click a still image, a playing and paused animation, the empty
-   window and the gallery. Check that no line appears above the first
-   command, including when only one command is available. For animations,
-   check that a line separates **Restart** from **Rotate Left** and that
-   Down moves directly between them.
+7. Compare the menus on macOS and Linux. Right-click a still image, a playing
+   and paused animation, the gallery, an empty window and an error
+   placeholder. Check that **Open** comes first, **Options** sits directly
+   above **Settings…**, and **About PureViewer** and **Close** share the last
+   group. Check that separators appear only between visible groups. On an
+   animation, Down should move from **Restart** to **Rotate Left** across
+   the separator.
+8. In the gallery, open **Options** with the pointer and with Right or Enter.
+   Check **Show File Info** and **Live Updates** with and without platform
+   pinning support. When pinning is available, check that its menu label and
+   shortcut hint match the platform. Return to the top level with Left or
+   Escape. Check the **Settings…** hint on each platform and that **Refresh**
+   shows F5 when available. Compare a refreshable folder with a file
+   selection that has no Refresh action. Use [Copy an image](#copy-an-image)
+   to check menu navigation when the pointer has no copy target.
 
 ### Waking a Wayland display
 
@@ -1252,8 +1262,10 @@ receiving app versions.
    check that the full image has both rotations and no viewer UI.
 3. Return to the gallery. Highlight another image and copy the JPEG from
    its thumbnail. Check source orientation alone and an unchanged highlight.
-   Check gaps, scrollbar, empty space, known errors and animations for
-   absence of **Copy Image**.
+   Open the gallery menu over a gap, scrollbar or empty space and over a
+   failed or animated thumbnail. Check that **Copy Image** is disabled
+   wherever the menu opens and that the pointer and keyboard cannot activate
+   it. Check that **Copy Image** is absent in animated and error image view.
 4. Copy a reduced view. Expect full dimensions or a visible error. Remove
    or replace the source before copying and check that the previous clipboard
    survives. Right-click during a gallery resize and check that no other
@@ -1419,6 +1431,11 @@ and press Enter in the gallery to start each image-view check.
    the default browser.
 3. Try **Close**, Escape, and an outside click on separate openings.
    In each case, verify that the current image, zoom, and pan are preserved.
+4. Open a gallery without a highlighted thumbnail and use a gap to open
+   **About PureViewer**. Check that it shows the same dialog. Scroll the
+   gallery, highlight a thumbnail and open About again using the arrow keys
+   and Enter. Dismiss the dialog and check that the gallery keeps its
+   scroll position and highlight.
 
 ## Installed command and desktop integration
 
@@ -1523,7 +1540,7 @@ Record the build SHA, OS and compositor version for each run. Follow
    only there and shows **Shift+T**. Enable it, switch to the editor and
    type. The chosen viewer should stay above the editor while the other can
    be covered. Text should reach the editor. Reopen both menus and
-   check only the chosen viewer is checked. Repeat with the gallery.
+   confirm only the chosen viewer shows a checkmark. Repeat with the gallery.
    In a narrow window check that the label and shortcut stay readable.
    Hold Shift+T to toggle once, then release and press it again to undo.
    Type a capital T into gallery search and check the pin stays unchanged.
@@ -1531,7 +1548,7 @@ Record the build SHA, OS and compositor version for each run. Follow
 3. Click without moving, deliberately drag the window, zoom and pan the
    image. Open and dismiss menus with the mouse and keyboard. Compare
    with the option off. Switch images and gallery modes, then drop a
-   broken image and confirm the off switch still works.
+   broken image and confirm you can still turn the option off.
 4. Switch desktops. On macOS check the original Space and Mission Control.
    Enter fullscreen by menu, keyboard and native controls where available.
    Check the level and checkmark stay off after exit, including rapid
