@@ -326,15 +326,21 @@ Wayland. Check both a floating window and a tiled window where available.
    **Original order**. For slow operations, check that only the latest
    cue replaces the position at the top left. The position should return
    on cancellation or completion. Check that the cue leaves cells in place
-   and accepts clicks through to the grid. Repeat with Info off and verify
-   the cue clears without a position. Try **Newest first** on a large
-   loaded collection. Check for immediate feedback and an advancing
-   **Reading dates…** count on slow reads. Add a file to a watched
-   folder during the wait and check that the cue remains. Once Newest
+   and accepts clicks through to the grid. Verify that **Sorting names…**
+   advances before **Merging…** and neither counter exceeds its total
+   or sits at the total. Shuffle and Reshuffle should show the collection
+   size if slow. Quick operations should finish quietly.
+   Try **Newest first** on a large loaded collection. With a slow
+   **Reading dates…** count, switch views, toggle `i` twice, switch tabs
+   and return. Check for one advancing count when visible, a steady tab
+   strip and the path at the bottom of image view. Repeat with **Snapshot**
+   present. Hide Info and check that sorting continues without a cue.
+   Restore Info and add a file to a watched folder during the wait.
+   Check that the cue remains. Once Newest
    is displayed, choose Oldest and switch back to Newest before Oldest
    finishes. Check that the new request has its own cue until it finishes.
    Switch to **Name** during a date sort and check
-   that the count disappears. Scroll a repeated image partly out of
+   that the date count disappears. Scroll a repeated image partly out of
    view during the wait. Verify one change of order, the same occurrence
    at the same height where bounds allow and a separate highlight.
    Repeat with search active, then press Home while sorting and verify
@@ -694,7 +700,13 @@ no extension. See [search controls](usage.md#search-the-gallery).
    saves in `after/` appear through the renewed watch.
 4. Repeat with an empty scratch root and use its context menu to refresh.
    In a large collection, repeat with F5 from image view while a write
-   is in progress. Navigate during the check and verify that the
+   is in progress. With Info on, check that slow scans show file checks
+   in the top-left area in both views. Look for a separate **Catching up…**
+   count if a second listing after watch recovery is slow. Toggle `i`
+   during a check and confirm that the count hides and returns. With
+   Info off, check that a failed refresh still offers a retry and that
+   **Path copied** remains available after clicking a path and hiding
+   Info. Navigate during the check and verify that the
    surviving current image stays selected and the new image appears
    once. In the gallery, hold a cell press during a refresh and check
    that the pending target stays the same. Replace the collection during

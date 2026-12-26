@@ -1,7 +1,7 @@
 use super::*;
 use egui::Modifiers;
 
-fn shortcut(
+pub(super) fn shortcut(
     ctx: &egui::Context,
     v: &mut Viewer,
     modifiers: Modifiers,
@@ -23,7 +23,7 @@ fn shortcut(
     )
 }
 
-fn command() -> Modifiers {
+pub(super) fn command() -> Modifiers {
     Modifiers::COMMAND
         | if cfg!(target_os = "macos") {
             Modifiers::MAC_CMD
@@ -922,7 +922,7 @@ fn shared_han_keeps_the_japanese_shape_regardless_of_tab_order() {
     }
 }
 
-fn dots(out: &crate::test_ui::TestOutput) -> Vec<&egui::epaint::CircleShape> {
+pub(super) fn dots(out: &crate::test_ui::TestOutput) -> Vec<&egui::epaint::CircleShape> {
     out.shapes
         .iter()
         .filter_map(|s| match &s.shape {

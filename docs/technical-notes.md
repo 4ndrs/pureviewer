@@ -519,6 +519,15 @@ revisiting the filesystem. A Newest first or Oldest first sort reads
 filesystem modification time once per occurrence, with missing times
 last. Original, Name and Shuffle skip those reads.
 
+After discovery the information overlay waits 150 ms before showing
+order changes or refresh activity. It samples sort progress every 100 ms.
+Name advances after each initial run of up to 1,024 entries and counts
+output in blocks of 4,096 during the final merge. Retired slots and
+directory errors can make output offsets differ from visible counts.
+In that case the final stage shows **Sorting…** without a fraction.
+To measure a loaded order change using synthetic numeric filenames, run
+`cargo test --release --bin pureviewer measure_name_progress -- --ignored --nocapture`.
+
 As batches arrive, the gallery tracks the reader's place by occurrence
 and keeps the current occurrence selected. While following the top it
 tracks the first cell instead. An explicit menu sort brings the selected

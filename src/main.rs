@@ -1168,15 +1168,6 @@ impl Viewer {
                 gallery.snapshot = *visible && self.opening.folder_status().is_some();
             }
         };
-        let refresh_failed = self.opening.refresh_failed();
-        let refresh_label = |snapshot: bool| {
-            if snapshot {
-                None
-            } else {
-                placeholder::refresh_label(ctx, self.opening.refreshing_since(), refresh_failed)
-            }
-        };
-
         // The backend supplies its texture limit with the first frame.
         let session = match &mut self.session {
             Ok(Some(session)) => session,
@@ -1207,11 +1198,14 @@ impl Viewer {
                 return;
             }
             Err(error) => {
-                if self.opening.folder_status().is_some() {
+                if self.opening.folder_status().is_some() || self.opening.refreshing() {
                     toggle_gallery_info(&mut self.show_file_info, &mut self.gallery);
                 }
-                if let Some(label) = refresh_label(self.gallery.snapshot) {
-                    self.gallery.overlay(ctx, label.into());
+                if let Some(label) =
+                    self.gallery
+                        .refresh_label(ctx, &self.opening, self.show_file_info)
+                {
+                    self.gallery.overlay(ctx, label);
                 }
                 // Drain any worker from the previous session without uploading it.
                 self.loader.poll(ctx, Instant::now());
@@ -1281,25 +1275,19 @@ impl Viewer {
                 receiving,
                 menu_active,
             );
-            if self.gallery.visible && !discovering {
-                toggle_gallery_info(&mut self.show_file_info, &mut self.gallery);
-                let refresh = refresh_label(self.gallery.snapshot);
-                let show_position = self.show_file_info && (refresh.is_none() || refresh_failed);
-                self.gallery.status(ctx, session, show_position, refresh);
+            if self.gallery.visible {
+                if !discovering {
+                    toggle_gallery_info(&mut self.show_file_info, &mut self.gallery);
+                }
+                // Retry warnings remain actionable while a live sort catches up.
+                self.gallery.status(
+                    ctx,
+                    session,
+                    self.show_file_info && !discovering,
+                    &self.opening,
+                );
             }
             return;
-        }
-        let refresh = refresh_label(self.gallery.snapshot);
-        if let Some(label) = refresh {
-            placeholder::status(ctx, label);
-        } else if let Some(started) = session.pending_since() {
-            if self.gallery.snapshot {
-                if let Some(label) = placeholder::sorting_label(ctx, started, session.sort()) {
-                    self.gallery.overlay(ctx, label.into());
-                }
-            } else {
-                placeholder::sorting(ctx, started, session.sort());
-            }
         }
         let mut changed = std::mem::take(&mut self.initial_load);
         if session.handle_navigation(ctx) {
@@ -1311,7 +1299,10 @@ impl Viewer {
             self.recent.no_current_image();
         }
         if !image_menu_active
-            && (self.loader.showing_error() || session.current_open_error().is_some())
+            && (self.loader.showing_error()
+                || session.current_open_error().is_some()
+                || session.pending_since().is_some()
+                || self.opening.refreshing())
             && !menu_was_open
             && !self.menu.is_open()
             && menu::shortcut(ctx, egui::Key::I)
@@ -1321,13 +1312,12 @@ impl Viewer {
         }
         // Keep the position above the image, including while its texture loads.
         let image_layer = painter.add(egui::Shape::Noop);
-        if self.show_file_info
-            && !discovering
-            && refresh.is_none()
-            && session.pending_since().is_none()
-        {
-            self.gallery.status(ctx, session, true, None);
-        }
+        self.gallery.status(
+            ctx,
+            session,
+            self.show_file_info && !discovering,
+            &self.opening,
+        );
         let mut show_error = |error: &loading::LoadError| {
             let mut available = ctx.content_rect();
             if self.show_file_info

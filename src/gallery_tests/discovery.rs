@@ -497,7 +497,7 @@ fn pause_sort_reads(v: &mut Viewer) -> std::sync::mpsc::Sender<()> {
     let (release, wait) = std::sync::mpsc::channel();
     let wait = std::sync::Mutex::new(wait);
     v.sort_workers = session::SortWorkers::new(move |path| {
-        if path == std::path::Path::new("slow.png") {
+        if path.ends_with("slow.png") {
             wait.lock()
                 .unwrap()
                 .recv_timeout(std::time::Duration::from_secs(8))
@@ -525,6 +525,50 @@ fn live_date_gallery(
     let release = pause_sort_reads(&mut v);
     gallery_frame_at(ctx, &mut v, Some(1.));
     (v, send, release)
+}
+
+#[test]
+fn retry_warning_survives_another_folders_stalled_date_read_with_info_off() {
+    for gallery in [false, true] {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let first = dir.path().join("first.png");
+        std::fs::copy("tests/images/red.png", &first).unwrap();
+        let roots: session::Roots = std::sync::Arc::new(
+            [(0, dir.path().to_owned()), (1, dir.path().join("missing"))].into(),
+        );
+        let mut v = viewer(&ctx, None);
+        v.gallery.visible = gallery;
+        v.session = Ok(session::Session::from_empty(
+            first,
+            Sort::Newest,
+            roots.clone(),
+        ));
+        let arrivals = v.opening.silent_folders(roots, None);
+        let release = pause_sort_reads(&mut v);
+        draw(&ctx, &mut v, &[Key::F5]);
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while v.opening.refreshing() {
+            draw(&ctx, &mut v, &[]);
+            assert!(Instant::now() < deadline);
+        }
+        let warning = "Folder unavailable. Refresh to retry.";
+        assert!(shows_position(&gallery_frame(&ctx, &mut v), warning));
+        arrivals.send(dir.path().join("slow.png").into()).unwrap();
+        gallery_frame_at(&ctx, &mut v, Some(2.));
+        let frame = gallery_frame_at(&ctx, &mut v, Some(3.));
+        let bounds = |label| {
+            frame.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => Some(t.visual_bounding_rect()),
+                _ => None,
+            })
+        };
+        let retry = bounds(warning).expect("a stalled sort hid Refresh to retry");
+        if gallery {
+            assert!(!retry.intersects(bounds("Sorting… 1 / 2").unwrap()));
+        }
+        release.send(()).unwrap();
+    }
 }
 
 #[test]
@@ -1047,7 +1091,7 @@ fn gallery_position_groups_both_counts_and_fits_a_narrow_window() {
                 screen_rect: Some(window),
                 ..Default::default()
             },
-            |ui| gallery.position(ui.ctx(), index, total, None),
+            |ui| gallery.position(ui.ctx(), index, total),
         );
         assert!(
             frame
@@ -1162,24 +1206,40 @@ fn populated_gallery_sort_cues_replace_position_until_cancelled() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
     v.show_file_info = true;
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        (0..2048).map(|i| PathBuf::from(format!("photo{i}.png"))),
+    )));
     let size = egui::vec2(128., 160.);
     let initial = draw_at(&ctx, &mut v, &[Key::G], size);
     let origin = initial
         .shapes
         .iter()
         .find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == "1 of 4" => Some(t.pos),
+            egui::Shape::Text(t) if t.galley.text() == "1 of 2,048" => Some(t.pos),
             _ => None,
         })
         .unwrap();
-    for (sort, cue) in [(Sort::Name, "Sorting…"), (Sort::Shuffle, "Shuffling…")] {
+    for (sort, cue) in [
+        (Sort::Name, "Sorting names… 0 / 2,048"),
+        (Sort::Shuffle, "Shuffling… 2,048 images"),
+    ] {
         v.session
             .as_mut()
             .unwrap()
             .as_mut()
             .unwrap()
             .request_sort(sort);
-        let frame = draw_at(&ctx, &mut v, &[], size);
+        std::thread::sleep(std::time::Duration::from_millis(160));
+        // Render while the request is queued so a fast worker cannot race
+        // the first sample.
+        let frame = ctx.test_ui(Default::default(), |ui| {
+            v.gallery.status(
+                ui.ctx(),
+                v.session.as_mut().unwrap().as_mut().unwrap(),
+                true,
+                &v.opening,
+            );
+        });
         let labels: Vec<_> = frame
             .shapes
             .iter()
@@ -1196,7 +1256,10 @@ fn populated_gallery_sort_cues_replace_position_until_cancelled() {
         .as_mut()
         .unwrap()
         .request_sort(Sort::Original);
-    assert!(shows_position(&draw_at(&ctx, &mut v, &[], size), "1 of 4"));
+    assert!(shows_position(
+        &draw_at(&ctx, &mut v, &[], size),
+        "1 of 2,048"
+    ));
 }
 
 #[test]
@@ -1464,6 +1527,7 @@ fn loaded_gallery_samples_date_progress_only_for_the_current_request() {
         let ctx = egui::Context::default();
         let mut v = viewer(&ctx, None);
         v.gallery.visible = true;
+        v.show_file_info = true;
         if live {
             v.session = Ok(Some(session::Session::first_arrival(
                 "z.png".into(),
@@ -1494,7 +1558,8 @@ fn loaded_gallery_samples_date_progress_only_for_the_current_request() {
                 .unwrap()
                 .as_mut()
                 .unwrap()
-                .request_sort(sort)
+                .request_sort(sort);
+            std::thread::sleep(Duration::from_millis(160));
         };
         request(&mut v, Sort::Newest);
         let frame = gallery_frame_at(&ctx, &mut v, Some(1.));
@@ -1593,6 +1658,7 @@ fn live_arrival_keeps_the_loaded_gallery_date_cue() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
     v.gallery.visible = true;
+    v.show_file_info = true;
     v.session = Ok(Some(session::Session::first_arrival(
         "slow.png".into(),
         Sort::Original,
@@ -1606,6 +1672,7 @@ fn live_arrival_keeps_the_loaded_gallery_date_cue() {
         .as_mut()
         .unwrap()
         .request_sort(Sort::Newest);
+    std::thread::sleep(std::time::Duration::from_millis(160));
     assert!(shows_position(
         &gallery_frame(&ctx, &mut v),
         "Reading dates… 0 / 1"
@@ -1637,6 +1704,7 @@ fn returning_to_the_displayed_date_order_shows_the_new_request_until_publication
             .as_mut()
             .unwrap()
             .request_sort(sort);
+        std::thread::sleep(std::time::Duration::from_millis(160));
         assert!(shows_position(
             &gallery_frame(&ctx, &mut v),
             "Reading dates… 0 / 2"
@@ -1750,7 +1818,7 @@ fn narrow_image_sort_stays_inside_status_and_scrolling_details_keeps_zoom() {
     );
     let frame = loop {
         let out = draw_at(&ctx, &mut v, &[], size);
-        if shows_position(&out, "Sorting…") {
+        if shows_position(&out, "Reading dates… 1 / 2") {
             break out;
         }
         assert!(Instant::now() < deadline);
@@ -1761,7 +1829,7 @@ fn narrow_image_sort_stays_inside_status_and_scrolling_details_keeps_zoom() {
         "Input 1 · Snapshot · Folder limit reached"
     ));
     let panel = super::refresh::panel_rect(&frame);
-    assert!(frame.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Sorting…" && panel.contains_rect(t.visual_bounding_rect()))));
+    assert!(frame.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Reading dates… 1 / 2" && panel.contains_rect(t.visual_bounding_rect()))));
     let after = ctx.test_ui(
         egui::RawInput {
             events: vec![
@@ -1780,4 +1848,69 @@ fn narrow_image_sort_stays_inside_status_and_scrolling_details_keeps_zoom() {
     );
     let mesh = |f: &egui::FullOutput| super::preview::displayed_mesh(f).unwrap().calc_bounds();
     assert_eq!(mesh(&frame), mesh(&after));
+}
+
+#[test]
+fn one_date_counter_follows_file_info_between_image_and_gallery() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
+    v.tab_dots = pureviewer::preferences::TabDots::Always;
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        ["tests/images/red.png", "slow.png"]
+            .map(PathBuf::from)
+            .into_iter(),
+    )));
+    super::refresh::wait_for_image(&ctx, &mut v);
+    let release = pause_sort_reads(&mut v);
+    v.session
+        .as_mut()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .request_sort(Sort::Newest);
+    let size = egui::vec2(640., 400.);
+    let first = draw_at(&ctx, &mut v, &[], size);
+    assert!(shows_position(&first, "1 of 2"));
+    let marker = super::tabs::dots(&first)[0].center;
+    std::thread::sleep(std::time::Duration::from_millis(170));
+    let check = |frame: &crate::test_ui::TestOutput, visible| {
+        assert_eq!(super::tabs::dots(frame)[0].center, marker);
+        let cues: Vec<_> = frame
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t)
+                    if t.galley.text().contains("Reading dates")
+                        || t.galley.text().contains("Sorting") =>
+                {
+                    Some((t.galley.text(), t.pos))
+                }
+                _ => None,
+            })
+            .collect();
+        if visible {
+            assert!(
+                matches!(cues.as_slice(), [("Reading dates… 1 / 2", pos)] if pos.x < 24. && pos.y < 24.),
+                "{cues:?}"
+            );
+        } else {
+            assert!(cues.is_empty(), "{cues:?}");
+        }
+    };
+    let frame = draw_at(&ctx, &mut v, &[], size);
+    check(&frame, true);
+    assert!(frame.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("red.png") && t.pos.y > 200.)));
+    check(&draw_at(&ctx, &mut v, &[Key::I], size), false);
+    draw_at(&ctx, &mut v, &[Key::G], size);
+    check(&draw_at(&ctx, &mut v, &[], size), false);
+    check(&draw_at(&ctx, &mut v, &[Key::I], size), true);
+    let empty = super::tabs::shortcut(&ctx, &mut v, super::tabs::command(), Key::T);
+    assert!(!shows_position(&empty, "Reading dates… 1 / 2"));
+    super::tabs::shortcut(&ctx, &mut v, egui::Modifiers::CTRL, Key::Tab);
+    assert!(shows_position(
+        &draw_at(&ctx, &mut v, &[], size),
+        "Reading dates… 1 / 2"
+    ));
+    release.send(()).unwrap();
 }

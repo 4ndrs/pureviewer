@@ -21,6 +21,7 @@ See `docs/agents/domain.md`.
 - Deliver a working behavior in each slice. Keep rendering thin and let module boundaries emerge. Avoid unrelated refactoring and unnecessary dependencies.
 - Use the Matt Pocock TDD skill for testable behavior. Start with a failing behavior test, implement the smallest passing change, then refactor.
 - Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, and `cargo test`. Record manual checks for appearance, input, and platform behavior, including any checks still pending.
+- In both views, keep the position, Snapshot, refresh and loaded sorting progress together at the top left. Show File Info (`i`) controls this area and the image details below. Hiding it must leave work running, discovery counts visible, and actionable errors and command confirmations available.
 - Keep font fallback shared across the UI. For text rendering changes, verify glyph coverage in a fresh rendered frame with File Info off and preserve menu symbols and mixed-script alignment.
 - Commit Cargo.lock with application dependency changes. Use Conventional Commits and update documentation alongside behavior changes.
 

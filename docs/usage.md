@@ -127,7 +127,12 @@ handled as an unavailable input.
 **Snapshot** means changes between scans can go unnoticed. The status panel follows [Show File Info](#file-information)
 in both views. Press `i` to show or hide it, even in an empty recursive
 folder after discovery. With the panel hidden, F5 and the right-click
-menu still work. Loading, sorting and refresh progress remain visible.
+menu still work. Long scans show **Refreshing… 4,218 checks** in the
+position area. In the status panel the count appears above **Checking…**.
+Each file checked counts, including files skipped as unsupported and
+files reached through overlapping folders. **Catching up…** counts
+checks separately when a restored watch needs a second pass. Both
+counts appear if one folder catches up while another is still scanning.
 
 Click **Refresh** in the status panel to check all folders.
 The button shows **Checking…** while the scan runs. A sort can use this
@@ -329,11 +334,17 @@ in Shuffle starts with a new random order.
 
 You can keep browsing while discovery runs. During discovery a pending
 sort shows **Sorting…** or **Shuffling…** beside the gallery count after
-a short delay. In a loaded gallery the cue appears immediately at the top
-left and temporarily replaces the position if Info is enabled.
-For date sorts, **Reading dates… 56 / 80** means PureViewer has checked
-56 of 80 entries, including those with missing dates. The count resets
-when you switch methods.
+a short delay. After discovery, a slow change of order temporarily
+replaces the position in both views when [File Info](#file-information)
+is on. Each new request starts its own count.
+
+- **Reading dates… 56 / 80** includes missing dates. **Sorting…** can
+  follow while PureViewer puts the entries in order.
+- **Sorting names… 42,000 / 800,000** counts entries in sorted batches.
+  **Merging…** counts positions in the final merge when it takes long
+  enough to see. These stages can pause while smaller batches merge.
+- **Shuffling… 800,000 images** shows the collection size for Shuffle
+  and Reshuffle.
 
 In a loaded gallery you can keep browsing the old grid until the latest
 order is ready. The grid changes once and keeps the image you scrolled
@@ -421,9 +432,9 @@ drag or **Copy Image** can start, try again on the updated thumbnail.
 
 With **Show File Info** enabled, the gallery shows the highlighted cell’s
 position in the current order, such as **1,234 of 1,000,000**. Repeated paths
-and unavailable thumbnails each occupy a position. While the progress overlay
-is visible, the gallery ignores `i`. The position appears automatically
-when progress finishes.
+and unavailable thumbnails each occupy a position. The gallery ignores
+`i` during discovery and while its sorted grid catches up. The position
+appears automatically when the grid is ready.
 
 Press `i` after discovery in the gallery or in image view to toggle the
 same saved [Show File Info setting](#file-information).
@@ -659,6 +670,11 @@ menu. At the top left, **2 of 3** means you’re viewing the second image
 in the current order or gallery search results. Repeated paths count
 separately. If a rename takes the open image out of the results, the
 position disappears until you return to a match.
+
+In both views, `i` also hides and restores **Snapshot** and the progress
+of folder checks and changes of order. Work continues while hidden.
+Discovery counts, retry warnings and command confirmations remain
+available independently.
 
 A panel at the bottom-left of the window shows the current image's
 absolute path, pixel dimensions, file size, and format when available.

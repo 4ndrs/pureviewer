@@ -205,6 +205,21 @@ impl Gallery {
             .progress_label
             .take()
             .map(|text| layout(&text, Color32::WHITE, panel_width));
+        // A sort starting with no position above the controls can use
+        // the disabled action. File check counts need their own row.
+        let short = progress
+            .as_ref()
+            .filter(|_| checking)
+            .and_then(|p| p.text().split_once('…'))
+            .map(|(cue, _)| {
+                let cue = if matches!(cue, "Reading dates" | "Sorting names") {
+                    "Sorting"
+                } else {
+                    cue
+                };
+                layout(&format!("{cue}…"), Color32::WHITE, width)
+            })
+            .filter(|p| p.size().x <= action_size.x && p.size().y <= action_size.y);
         // A refresh can outlast initial discovery or begin a new sort. Keep
         // the progress slot until the check finishes, unless the window changes.
         let measured = progress
@@ -214,11 +229,17 @@ impl Gallery {
             && let Some((viewport, slot)) = self.progress_slot
             && viewport == window.size()
         {
-            slot
+            // Keep the action in place when there wasn't a position above it.
+            // A wrapped check count may need a second line in a narrow panel.
+            if slot.y == 0. && short.is_some() {
+                slot
+            } else {
+                slot.max(measured)
+            }
         } else {
-            self.progress_slot = Some((window.size(), measured));
             measured
         };
+        self.progress_slot = Some((window.size(), slot));
         let size = egui::vec2(panel_width, row.y + slot.y);
         let mut rect = Rect::from_min_size(available.min, size);
         let search = self.search_bounds();
@@ -247,24 +268,8 @@ impl Gallery {
         } else {
             slot
         };
-        // When a slow sort starts after Refresh there may be no progress
-        // row. Show its cue in the disabled action without widening it.
-        let busy = if checking
-            && slot.y == 0.
-            && let Some(p) = &progress
-            && let Some((cue, _)) = p.text().split_once('…')
-        {
-            let cue = if cue == "Reading dates" {
-                "Sorting"
-            } else {
-                cue
-            };
-            let short = layout(&format!("{cue}…"), Color32::WHITE, width);
-            if short.size().x <= action_size.x && short.size().y <= action_size.y {
-                short
-            } else {
-                busy
-            }
+        let busy = if checking && slot.y == 0. {
+            short.unwrap_or(busy)
         } else {
             busy
         };

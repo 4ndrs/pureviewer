@@ -90,27 +90,13 @@ pub fn show(ctx: &egui::Context, error: &LoadError, window: Rect, tiled: bool) {
     }
 }
 
-fn progress_due(ctx: &egui::Context, started: std::time::Instant) -> bool {
+pub fn progress_due(ctx: &egui::Context, started: std::time::Instant) -> bool {
     let delay = std::time::Duration::from_millis(150).saturating_sub(started.elapsed());
     if !delay.is_zero() {
         ctx.request_repaint_after(delay);
         return false;
     }
     true
-}
-
-pub fn refresh_label(
-    ctx: &egui::Context,
-    started: Option<std::time::Instant>,
-    failed: bool,
-) -> Option<&'static str> {
-    if failed {
-        Some("Folder unavailable. Refresh to retry.")
-    } else {
-        started
-            .filter(|start| progress_due(ctx, *start))
-            .map(|_| "Refreshing…")
-    }
 }
 
 pub fn sorting_label(
@@ -127,17 +113,6 @@ pub fn sort_cue(sort: pureviewer::discovery::Sort) -> &'static str {
     } else {
         "Sorting…"
     }
-}
-
-pub fn sorting(
-    ctx: &egui::Context,
-    started: std::time::Instant,
-    sort: pureviewer::discovery::Sort,
-) {
-    let Some(label) = sorting_label(ctx, started, sort) else {
-        return;
-    };
-    status(ctx, label);
 }
 
 pub fn status(ctx: &egui::Context, label: &str) {
