@@ -4,6 +4,16 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.19.0]
+
+- The gallery window now has rounded corners and a thin white outline.
+  Drag the grip at the top to move a floating window or click × to close it.
+  Turn off **Settings → Window → Style gallery window** to bring back
+  the inset around thumbnails and hide the frame and controls.
+- In image view, the pointer hides after two seconds of inactivity over
+  the canvas, even in fullscreen. Move it, click or scroll to bring it
+  back. The first click or scroll still works.
+
 ## [0.18.0]
 
 - Right-click in image view, the gallery or an empty window to open a
