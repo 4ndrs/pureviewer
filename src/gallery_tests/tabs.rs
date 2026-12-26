@@ -2525,3 +2525,57 @@ fn appearance_keeps_tab_labels_and_editor_actions_legible() {
         edit.assert_contrast(theme, &["Edit tab", "Close tab", "Save", "Cancel"]);
     }
 }
+
+#[test]
+fn pending_picker_pauses_tab_commands_only_in_its_window() {
+    for action in [empty::Action::File, empty::Action::Folder(Depth::Shallow)] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        draw_at(&ctx, &mut v, &[Key::G], egui::vec2(800., 600.));
+        shortcut(&ctx, &mut v, command(), Key::T);
+        let before = panel_frame(&ctx, &mut v, 1., vec![]);
+        assert_eq!(dots(&before).len(), 2);
+        let first = dots(&before)[0].center;
+        let (finish, result) = std::sync::mpsc::channel();
+        v.picker.update(&ctx, Some(action), |_| {
+            std::future::poll_fn(move |_| match result.try_recv() {
+                Ok(paths) => std::task::Poll::Ready(paths),
+                Err(_) => std::task::Poll::Pending,
+            })
+        });
+        panel_frame(
+            &ctx,
+            &mut v,
+            1.1,
+            vec![Event::PointerMoved(first), mouse(first, true)],
+        );
+        let released = panel_frame(&ctx, &mut v, 1.2, vec![mouse(first, false)]);
+        assert!(label(&released, "Open File").is_some());
+        for (modifiers, key) in [
+            (Modifiers::CTRL, Key::Tab),
+            (Modifiers::CTRL | Modifiers::SHIFT, Key::Tab),
+            (command(), Key::T),
+            (command(), Key::W),
+            (command(), Key::K),
+            (Modifiers::NONE, Key::F6),
+        ] {
+            let frame = shortcut(&ctx, &mut v, modifiers, key);
+            assert!(!closed(&frame));
+            assert!(!v.saved_open());
+            assert!(label(&frame, "Open File").is_some(), "{key:?}");
+            assert!(label(&frame, "Untitled").is_none());
+        }
+        let other_ctx = egui::Context::default();
+        let mut other = viewer(&other_ctx, None);
+        draw(&other_ctx, &mut other, &[Key::G]);
+        let opened = shortcut(&other_ctx, &mut other, command(), Key::T);
+        assert!(label(&opened, "Open File").is_some());
+
+        finish.send(None).unwrap();
+        panel_frame(&ctx, &mut v, 2., vec![Event::PointerGone]);
+        shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+        assert!(v.gallery.visible);
+        let resumed = panel_frame(&ctx, &mut v, 2.1, vec![]);
+        assert_eq!(dots(&resumed).len(), 2);
+    }
+}

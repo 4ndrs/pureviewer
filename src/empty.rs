@@ -836,7 +836,7 @@ mod tests {
     }
 
     #[test]
-    fn new_tab_discards_a_late_picker_reply() {
+    fn new_tab_shortcut_preserves_the_pending_selection() {
         let ctx = egui::Context::default();
         let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::File);
         let mut new_tab = shortcut(Modifiers::COMMAND);
@@ -853,10 +853,9 @@ mod tests {
         selection
             .send(vec!["late.png".into(), "later.png".into()])
             .unwrap();
-        ctx.test_ui(Default::default(), |ui| viewer.draw(ui, None));
-        assert!(!viewer.picker.is_open());
-        assert!(matches!(viewer.session, Ok(None)));
-        assert!(viewer.opening.started_at().is_none());
+        finish_opening(&ctx, &mut viewer);
+        assert_eq!(opened_session(&viewer).len(), 2);
+        assert_eq!(opened_session(&viewer).current(), PathBuf::from("late.png"));
     }
 
     #[test]
