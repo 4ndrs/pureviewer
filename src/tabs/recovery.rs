@@ -10,6 +10,8 @@ pub(super) struct Collection {
     pub(super) inputs: OpenPaths,
     #[serde(default)]
     pub(super) image_view: bool,
+    #[serde(default)]
+    pub(super) updates_paused: bool,
     pub(super) selected: Option<(usize, PathBuf)>,
     pub(super) name: Option<String>,
     pub(super) filter: Option<crate::session::Filter>,
@@ -67,6 +69,7 @@ fn describe(
         (inputs, opening.selection.clone())
     };
     Some(Collection {
+        updates_paused: opening.updates_paused,
         image_view: !gallery && (session.is_some() || opening.restore_image_view),
         inputs,
         selected,
@@ -242,6 +245,7 @@ impl Viewer {
                 self.gallery.preserve_selection();
             }
             self.opening.reopen(item.inputs, record.id, item.selected);
+            self.opening.updates_paused = item.updates_paused;
             self.opening.restore_image_view = item.image_view;
         }
         self.apply_tab_command(

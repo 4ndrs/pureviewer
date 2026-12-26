@@ -29,7 +29,9 @@ pub fn status_focused(ctx: &egui::Context) -> bool {
 }
 
 fn summary(status: &FolderStatus) -> String {
-    if status.inputs.len() == 1 {
+    if status.paused && status.affected == 0 {
+        "Live updates paused".into()
+    } else if status.inputs.len() == 1 {
         if matches!(status.inputs.values().next(), Some(Coverage::Unavailable)) {
             "Folder unavailable".into()
         } else {
@@ -51,6 +53,7 @@ fn details(ui: &mut egui::Ui, status: &FolderStatus) {
     };
     for (&input, coverage) in &status.inputs {
         let description = match coverage {
+            Coverage::Paused => "Live updates paused".into(),
             Coverage::Checking => "Checking folders…".into(),
             Coverage::Watching(Depth::Shallow | Depth::Limited(1)) => {
                 "Watching direct images".into()
@@ -172,7 +175,9 @@ impl Gallery {
         let title = summary(status);
         // Measure the whole row once. Alternate descriptions wrap in the
         // label column, leaving any spare space after the action.
-        let reserve = if status.inputs.len() == 1 {
+        let reserve = if status.paused && status.affected == 0 {
+            title.clone()
+        } else if status.inputs.len() == 1 {
             "Snapshot".to_string()
         } else {
             format!("{} folders need refresh", status.inputs.len())

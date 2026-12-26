@@ -334,9 +334,7 @@ fn gallery_menu_only_dispatches_a_confirmed_hyprland_action() {
         assert!(shows("Sort by"));
         assert!(!shows("Always on Top"));
         assert!(!shows("Pin Across Workspaces"));
-        if !shows("Options") {
-            return None;
-        }
+        assert!(shows("Options"));
         frame(v, vec![key(Key::ArrowUp), key(Key::ArrowRight)]);
         let sub = frame(v, vec![]);
         let bounds = |label| {
@@ -355,13 +353,15 @@ fn gallery_menu_only_dispatches_a_confirmed_hyprland_action() {
                 _ => None,
             })
         };
-        let name = bounds("Pin Across Workspaces").unwrap();
+        assert!(bounds("Live Updates").is_some());
+        let name = bounds("Pin Across Workspaces")?;
         let hint = bounds("Shift+T").unwrap();
         assert!(!name.intersects(hint));
         assert!(bounds("Remember Recent Images").is_none());
         Some(name.center())
     };
     assert!(menu(&mut viewer).is_none());
+    frame(&mut viewer, vec![key(Key::Escape)]);
     frame(&mut viewer, vec![key(Key::Escape)]);
     let server = Compositor::start();
     reply(&server.commands, &format!("[{CLIENT}]"));

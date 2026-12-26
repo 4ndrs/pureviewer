@@ -288,6 +288,7 @@ impl Run {
         session: Option<&Session>,
         slots: &Arc<AtomicUsize>,
         recovery: &mut Recovery,
+        paused: bool,
     ) -> bool {
         if let Some(pending) = &self.registration.pending {
             match pending.try_recv() {
@@ -383,7 +384,8 @@ impl Run {
                     }
                     return;
                 };
-                let uncovered = options.depth == pureviewer::discovery::Depth::Shallow
+                let uncovered = !paused
+                    && options.depth == pureviewer::discovery::Depth::Shallow
                     && !installed
                     && (force || !previous.covers(std::slice::from_ref(&root)));
                 let scan = reconcile(
@@ -443,6 +445,8 @@ impl Run {
                         &job.root,
                         if partial {
                             Coverage::Snapshot("Some items could not be checked")
+                        } else if paused {
+                            Coverage::Paused
                         } else if self.registration.roots.options.depth
                             == pureviewer::discovery::Depth::Shallow
                             && (!uncovered || self.registration.installed)

@@ -120,7 +120,11 @@ fn editor_owns_tab_commands_and_the_filter_stays_with_its_gallery() {
 
 use std::time::Duration;
 
-fn wait_until(ctx: &egui::Context, v: &mut Viewer, mut ready: impl FnMut(&Viewer) -> bool) {
+pub(super) fn wait_until(
+    ctx: &egui::Context,
+    v: &mut Viewer,
+    mut ready: impl FnMut(&Viewer) -> bool,
+) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !ready(v) {
         draw(ctx, v, &[]);
@@ -347,7 +351,7 @@ fn returning_to_a_stalled_manual_sort_keeps_the_count_and_selected_cell() {
     assert!(calls.try_recv().is_err());
 }
 
-fn current(v: &Viewer) -> &session::Session {
+pub(super) fn current(v: &Viewer) -> &session::Session {
     v.session.as_ref().unwrap().as_ref().unwrap()
 }
 

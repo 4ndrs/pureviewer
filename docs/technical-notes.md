@@ -507,7 +507,7 @@ version or fails, the viewer drops stale crops for every occurrence of
 that path in the same tab, including offscreen cells.
 
 The window continues draining an incoming pipe and any running discovery.
-Each tab receives only its own results. Inactive tabs retain native
+Each tab receives only its own results. Inactive tabs with Live Updates enabled retain native
 subscriptions and coalesce changed names. File checks resume on return.
 A quiet, covered tab needs no scan. Lost notifications and interrupted
 refreshes use the [refresh path](#folder-notifications). Uncovered inputs
@@ -678,7 +678,14 @@ keeps the most recent navigation key until adjacent matches are known.
 
 ### Folder notifications
 
-For a shallow directory or selection, the discovery worker registers
+Turning off Live Updates releases the tab’s subscriptions and discards
+queued changes. The discovery worker still records folder inputs for
+manual refreshes. If registration finishes after a pause, the tab drops
+that subscription even if updates have already resumed. Resuming requests
+a fresh check of every root after discovery. Saved and recovered tabs
+without a pause setting default to live updates.
+
+With Live Updates enabled for a shallow directory or selection, the discovery worker registers
 native notifications before enumerating the directories. Events apply
 only to direct children of the subscribed folders.
 Repeated roots and aliases with the same canonical directory share a
@@ -798,8 +805,8 @@ The worker rechecks directory identities after the walk and discards
 changes below failed or replaced directories. A walk is not atomic.
 Use Refresh again for changes made during a scan.
 
-Hard Refresh cancels pending image reads and requests new coverage
-even when registration appears healthy. Each root’s
+Hard Refresh cancels pending image reads. When Live Updates is on, it
+requests new coverage even when registration appears healthy. Each root’s
 first successful listing invalidates cached images regardless of file
 version. A follow-up listing covers changes during registration and
 uses ordinary version checks. Explicit files outside the traversal depth

@@ -109,6 +109,7 @@ mod tests {
             skipped: 0,
             tabs: vec![Collection {
                 image_view: false,
+                updates_paused: false,
                 inputs: crate::OpenPaths::new("/album".into(), vec![], crate::Depth::Shallow),
                 selected: Some((0, "/album/a.png".into())),
                 filter: None,

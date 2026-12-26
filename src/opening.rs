@@ -90,6 +90,7 @@ pub enum FileUpdate {
 
 #[derive(Clone, Copy)]
 pub enum Coverage {
+    Paused,
     Checking,
     Watching(pureviewer::discovery::Depth),
     Snapshot(&'static str),
@@ -100,9 +101,26 @@ pub enum Coverage {
 pub struct FolderStatus {
     pub inputs: std::collections::BTreeMap<usize, Coverage>,
     pub affected: usize,
+    pub paused: bool,
 }
 
 impl FolderStatus {
+    fn waiting(roots: &Roots, paused: bool) -> Self {
+        let coverage = if paused {
+            Coverage::Paused
+        } else {
+            Coverage::Checking
+        };
+        Self {
+            inputs: roots
+                .folder_inputs()
+                .map(|(input, _)| (input, coverage))
+                .collect(),
+            paused,
+            affected: 0,
+        }
+    }
+
     fn new(roots: &Roots, watch: &Watch) -> Self {
         let mut status = Self::default();
         let registration = watch.registration();
@@ -123,12 +141,14 @@ impl FolderStatus {
 
     fn set(&mut self, input: usize, coverage: Coverage) {
         if let Some(old) = self.inputs.insert(input, coverage) {
-            self.affected -=
-                usize::from(!matches!(old, Coverage::Watching(_) | Coverage::Checking));
+            self.affected -= usize::from(!matches!(
+                old,
+                Coverage::Watching(_) | Coverage::Checking | Coverage::Paused
+            ));
         }
         self.affected += usize::from(!matches!(
             coverage,
-            Coverage::Watching(_) | Coverage::Checking
+            Coverage::Watching(_) | Coverage::Checking | Coverage::Paused
         ));
     }
 
@@ -194,6 +214,8 @@ pub struct Opening {
     path_match: Option<usize>,
     pub name: Option<String>,
     inactive: bool,
+    pub updates_paused: bool,
+    retire_discovery_watch: Arc<AtomicBool>,
     resume_at: Option<f64>,
     #[cfg(test)]
     resume_after_folder: Option<mpsc::Receiver<()>>,
@@ -243,6 +265,46 @@ impl Opening {
         }
     }
 
+    pub fn toggle_live_updates(&mut self, ctx: &egui::Context) {
+        self.updates_paused = !self.updates_paused;
+        if self.updates_paused {
+            // Discovery can still be classifying inputs or registering a stream.
+            // Retire that registration without cancelling the walk itself.
+            self.retire_discovery_watch.store(true, Ordering::Relaxed);
+            self.resume_at = None;
+            self.refresh = None;
+            self.refresh_requested = None;
+            self.cached = Default::default();
+            if let Some(arrivals) = &mut self.arrivals {
+                arrivals.watch = Watch::inactive();
+                arrivals.waiting.clear();
+                arrivals.interrupted.clear();
+                arrivals.dirty.clear();
+                arrivals.hard_refresh = false;
+                arrivals.all_roots = false;
+                let recovery = &mut arrivals.recovery;
+                recovery.replacement = None;
+                recovery.status.paused = true;
+                // Keep failed listings actionable until a successful retry.
+                for (input, root) in arrivals.roots.folder_inputs() {
+                    if !recovery.failed_roots.contains(root) {
+                        recovery.status.set(input, Coverage::Paused);
+                    }
+                }
+            }
+        } else if let Some(arrivals) = &mut self.arrivals {
+            let status = &mut arrivals.recovery.status;
+            status.paused = false;
+            for coverage in status.inputs.values_mut() {
+                if matches!(coverage, Coverage::Paused) {
+                    *coverage = Coverage::Checking;
+                }
+            }
+            self.request_refresh(ctx);
+        }
+        ctx.request_repaint();
+    }
+
     pub fn suspend(&mut self) {
         self.inactive = true;
         if let Some(arrivals) = &self.arrivals {
@@ -264,7 +326,7 @@ impl Opening {
         if let Some(arrivals) = &self.arrivals {
             arrivals.pause(false);
         }
-        if self.folder_status().is_some() {
+        if !self.updates_paused && self.folder_status().is_some() {
             self.resume_at = Some(ctx.input(|i| i.time) + 0.12);
         }
     }
@@ -309,7 +371,7 @@ impl Opening {
         self.arrivals
             .as_ref()
             .map(|a| &a.recovery.status)
-            .filter(|s| s.affected > 0)
+            .filter(|s| s.paused || s.affected > 0)
     }
 
     #[cfg(test)]
@@ -439,6 +501,8 @@ impl Opening {
         let open_gallery = (selection.is_none() && !self.restore_image_view) || paths.gallery;
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
+        self.retire_discovery_watch = Arc::new(AtomicBool::new(self.updates_paused));
+        let retired = self.retire_discovery_watch.clone();
         let watch_workers = self.watch_workers.for_discovery();
         let watch_repaint = repaint.clone();
         let store = self.store.clone();
@@ -489,9 +553,9 @@ impl Opening {
                             }
                         }
                         DiscoveryProgress::Watch(roots) => {
-                            let watch = if roots.options.depth
-                                == pureviewer::discovery::Depth::Shallow
-                            {
+                            let watch = if retired.load(Ordering::Relaxed) {
+                                Watch::inactive()
+                            } else if roots.options.depth == pureviewer::discovery::Depth::Shallow {
                                 watch_workers
                                     .start(&roots, watch_repaint.take().unwrap(), &worker_cancelled)
                                     .unwrap_or_else(Watch::inactive)
@@ -591,6 +655,19 @@ impl Opening {
                         if let Ok(Some(current)) = session {
                             current.enable_roots(roots.clone());
                         }
+                        let (watch, status) = if self.retire_discovery_watch.load(Ordering::Relaxed)
+                        {
+                            if !self.updates_paused {
+                                self.refresh_requested.get_or_insert_with(Instant::now);
+                            }
+                            (
+                                Watch::inactive(),
+                                FolderStatus::waiting(&roots, self.updates_paused),
+                            )
+                        } else {
+                            let status = FolderStatus::new(&roots, &watch);
+                            (watch, status)
+                        };
                         watch.pause(self.inactive);
                         self.arrivals = Some(Arrivals {
                             interrupted: Default::default(),
@@ -598,7 +675,7 @@ impl Opening {
                             all_roots: false,
                             hard_refresh: false,
                             recovery: refresh::Recovery {
-                                status: FolderStatus::new(&roots, &watch),
+                                status,
                                 ..Default::default()
                             },
                             watch,
@@ -798,7 +875,8 @@ impl Opening {
             && arrivals.waiting.is_empty()
             && let Some(started) = self.refresh_requested.take()
         {
-            if arrivals.roots.options.depth != pureviewer::discovery::Depth::Shallow
+            if !self.updates_paused
+                && arrivals.roots.options.depth != pureviewer::discovery::Depth::Shallow
                 && arrivals.watch.trees.is_none()
                 && let Some(watch) = self
                     .watch_workers
@@ -823,6 +901,7 @@ impl Opening {
                 session.as_ref().ok().and_then(Option::as_ref),
                 &self.refresh_slots,
                 &mut arrivals.recovery,
+                self.updates_paused,
             )
         {
             self.refresh = None;
@@ -1020,6 +1099,119 @@ impl Opening {
 mod tests {
     use super::*;
     use std::time::Duration;
+    #[test]
+    fn paused_live_updates_keep_manual_refresh_and_replacement_without_watching() {
+        use pureviewer::discovery::Depth;
+        let ctx = egui::Context::default();
+        let mut opening = Opening::default();
+        opening.toggle_live_updates(&ctx);
+        for depth in [Depth::Shallow, Depth::Limited(2), Depth::Recursive] {
+            let dir = tempfile::tempdir().unwrap();
+            let root = dir.path();
+            let second = root.join("second");
+            std::fs::create_dir(&second).unwrap();
+            std::fs::copy("tests/images/red.png", root.join("one.png")).unwrap();
+            opening.submit(
+                OpenPaths::new(root.to_owned(), vec![second.clone()], depth),
+                &ctx,
+            );
+            let mut session = Ok(None);
+            finish_discovery(&ctx, &mut opening, &mut session);
+            let count = |s: &Result<Option<Session>, LoadError>| {
+                s.as_ref().unwrap().as_ref().unwrap().len()
+            };
+            assert_eq!(count(&session), 1);
+            assert!(opening.folder_status().unwrap().paused);
+            for (i, hard) in [false, true].into_iter().enumerate() {
+                std::fs::copy("tests/images/red.png", second.join(format!("{i}.png"))).unwrap();
+                if hard {
+                    opening.request_hard_refresh(&ctx);
+                } else {
+                    opening.request_refresh(&ctx);
+                }
+                finish_refresh(&ctx, &mut opening, &mut session);
+                assert_eq!(
+                    count(&session),
+                    1 + (i + 1) * if depth == Depth::Shallow { 1 } else { 2 }
+                );
+                assert!(opening.folder_status().unwrap().paused);
+                assert!(!opening.refresh_failed());
+            }
+            opening.toggle_live_updates(&ctx);
+            assert!(opening.refreshing());
+            assert!(opening.folder_status().is_none());
+            finish_refresh(&ctx, &mut opening, &mut session);
+            assert!(opening.folder_status().is_none());
+            opening.toggle_live_updates(&ctx);
+        }
+    }
+
+    #[test]
+    fn live_updates_resumed_before_registration_discard_late_events_and_catch_up() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().to_owned();
+        let (worker, result) = mpsc::channel();
+        let mut opening = Opening {
+            active: Some(Discovery {
+                first: root.clone(),
+                cancelled: Arc::default(),
+                result,
+            }),
+            started_at: Some(Instant::now()),
+            ..Default::default()
+        };
+        let (watch, events) = Watch::synthetic();
+        opening.toggle_live_updates(&ctx);
+        opening.toggle_live_updates(&ctx);
+        let roots = Arc::new([(0, root.clone())].into());
+        worker.send(Message::Watch(watch, roots)).unwrap();
+        worker.send(Message::EmptyFolder(Sort::Original)).unwrap();
+        events.send(Change::Upsert(root.join("stale.png"))).unwrap();
+        worker.send(Message::Done(Ok(None))).unwrap();
+        let mut session = Ok(None);
+        finish_discovery(&ctx, &mut opening, &mut session);
+        assert!(opening.refreshing());
+        assert!(opening.folder_status().is_none());
+        let current = root.join("current.png");
+        std::fs::copy("tests/images/red.png", &current).unwrap();
+        opening.receive_arrivals(&ctx, &mut session, false, |_, path, _| {
+            assert_eq!(path, current)
+        });
+        finish_refresh(&ctx, &mut opening, &mut session);
+        let session = session.unwrap().unwrap();
+        assert_eq!(session.len(), 1);
+        assert_eq!(session.current(), current);
+        assert!(opening.folder_status().is_none());
+    }
+
+    #[test]
+    fn pausing_live_updates_keeps_listing_errors_until_successful_refresh() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("offline");
+        let mut opening = Opening::default();
+        opening.silent_folders(Arc::new([(0, root.clone())].into()), Some(Sort::Original));
+        let mut session = Ok(None);
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert!(opening.refresh_failed());
+        opening.toggle_live_updates(&ctx);
+        assert!(opening.refresh_failed());
+        assert!(matches!(
+            opening.folder_status().unwrap().inputs[&0],
+            Coverage::Unavailable
+        ));
+        std::fs::create_dir(root).unwrap();
+        opening.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut opening, &mut session);
+        assert!(!opening.refresh_failed());
+        assert!(matches!(
+            opening.folder_status().unwrap().inputs[&0],
+            Coverage::Paused
+        ));
+    }
+
     #[test]
     fn saturated_manual_refresh_still_retries_a_snapshot_alongside_a_newer_dirty_root() {
         use pureviewer::discovery::Depth;
