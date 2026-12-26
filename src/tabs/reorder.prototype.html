@@ -1,0 +1,425 @@
+<!doctype html>
+<!-- Throwaway #297. Which drag motion best shows the destination? Open locally with ?variant=A, B or C. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PureViewer · Filmstrips motion prototype</title>
+<style>
+* { box-sizing: border-box }
+body { margin: 0; background: #101113; color: #eee; font: 13px/1.35 system-ui, sans-serif;
+  user-select: none; -webkit-user-select: none; overflow: hidden }
+button { font: inherit; color: inherit; padding: 0; border: 0; background: none; cursor: pointer }
+button:focus-visible { outline: 2px solid #8ccaff; outline-offset: -2px }
+#gallery { position: fixed; inset: 2px; display: grid; align-content: start; gap: 4px; opacity: .77 }
+#gallery canvas { width: 100%; aspect-ratio: 1 }
+#gallery canvas:first-child { outline: 2px solid white; outline-offset: -3px }
+#status { position: fixed; top: 10px; left: 10px; max-width: calc(100vw - 20px);
+  background: #101013de; border-radius: 7px; padding: 7px 10px; font-size: 12px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#panel { position: fixed; top: 50%; left: 10px; transform: translateY(-50%);
+  width: min(334px, 100vw - 20px); border-radius: 16px; padding: 7px 0;
+  background: rgb(25 25 26 / 94%); box-shadow: inset 0 0 0 1px #ffffff24, 0 8px 26px #0005;
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px) }
+#list { position: relative; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none }
+#list::-webkit-scrollbar { display: none }
+#track { position: relative; overflow: clip }
+.row, #add { display: flex; align-items: center; position: absolute; top: 1.5px; left: 5px;
+  width: calc(100% - 10px); height: 41px; border-radius: 11px; color: #d3d3d5 }
+.pick { display: flex; align-items: center; flex: 1; min-width: 0; height: 100%;
+  border-radius: inherit; cursor: grab; touch-action: none }
+.dot { flex: 0 0 10px; height: 10px; border: 1.6px solid var(--ink); margin: 0 13px 0 4px;
+  border-radius: 50% }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; flex: 1 }
+.count { font-size: 11px; color: #aaa; margin: 0 12px 0 6px; font-variant-numeric: tabular-nums }
+.previews { display: flex; gap: 2px; margin-right: 4px; border-radius: 5px; overflow: hidden }
+.previews canvas { width: 30px; height: 30px }
+.more { width: 30px; height: 100%; font-size: 18px; padding-bottom: 7px; border-radius: 9px }
+.more:hover { background: #ffffff19 }
+#add { position: relative; color: #fff; height: 41px; margin-bottom: 3px }
+#add span { font-size: 20px; width: 18px; margin-right: 9px }
+.active { background: #39393b; color: white }
+.active .dot { background: var(--ink) }
+body:not(.drag) .row:has(.pick:hover), body:not(.drag) #add:hover { background: #474749 }
+.drag, .drag button { cursor: grabbing }
+.drag .row, .settling .row {
+  transition: transform 165ms cubic-bezier(.19,.85,.25,1), opacity 120ms }
+[data-mode=B] .row { transition-timing-function: cubic-bezier(.22,1.42,.34,1); transition-duration: 260ms }
+.row.source { opacity: 0; transition: none }
+[data-mode=C] .source { opacity: .3 }
+#gap, #marker { pointer-events: none; position: absolute; border-radius: 10px; display: none }
+#gap { left: 5px; right: 5px; top: 1.5px; height: 41px; background: #0003 }
+[data-mode=B] #gap { background: #0005; border: 1px dashed #ffffff47 }
+#ghost { top: 8.5px; z-index: 3; color: #fff; pointer-events: none; background: #4a4b4d;
+  box-shadow: 0 3px 8px #0006, inset 0 0 0 1px #ffffff32; transition: none }
+[data-mode=B] #ghost { box-shadow: 0 12px 24px #0009, 0 3px 6px #0005, inset 0 0 0 1px #ffffff47;
+  background: #494a50; transform-origin: 12% 50% }
+body:not(.reduced) [data-mode=B] #ghost {
+  animation: lift 165ms cubic-bezier(.2,1.3,.35,1) both }
+@keyframes lift {
+  from { translate: 0; scale: 1; rotate: 0deg }
+  to { translate: 13px; scale: 1.035; rotate: -.65deg }
+}
+[data-mode=C] #ghost { height: 26px; width: fit-content; max-width: min(180px, 78%);
+  border-radius: 7px; font-size: 12px; padding: 0 10px 0 5px; background: #424449 }
+[data-mode=C] #ghost :is(.count,.previews,.more) { display: none }
+[data-mode=C] #ghost .dot { margin-right: 7px }
+#marker { top: 6px; height: 2px; left: 8px; right: 8px; background: #a7dbff; z-index: 2;
+  box-shadow: 0 1px 5px #0009; transition: transform 95ms cubic-bezier(.19,.85,.25,1) }
+#marker::before { content: ''; position: absolute; left: -2px; top: -2px;
+  width: 6px; height: 6px; border-radius: 50%; background: inherit }
+nav { display: flex; align-items: center; gap: 3px; position: fixed; bottom: 14px; left: 50%;
+  transform: translateX(-50%); background: #f5f5f7; color: #25272d; border-radius: 26px;
+  padding: 5px; font-size: 12px; white-space: nowrap; box-shadow: 0 4px 20px #0006 }
+nav button { border-radius: 20px; height: 32px; min-width: 32px; font-weight: 500; padding: 0 9px }
+nav button:hover { background: #dedfe3 }
+nav button[aria-pressed=true] { background: #303238; color: white }
+#prev, #next { background: #e4e5e9; font-size: 17px }
+#prev:hover, #next:hover { background: #d4d5d9 }
+#variant { text-align: center; width: 132px; font-weight: 650 }
+#size { margin-left: 6px; font-variant-numeric: tabular-nums }
+#reset { font-size: 17px }
+body.reduced * { transition: none !important }
+@media (max-width: 335px) { .previews canvas:not(:first-child) { display: none } }
+@media (max-width: 245px) { .count,.previews { display: none } }
+@media (max-width: 470px) {
+  nav { flex-wrap: wrap; width: 236px; justify-content: center; border-radius: 20px; bottom: 8px }
+  nav button { height: 28px }
+  #panel { top: calc(50% - 20px) }
+}
+@media (max-height: 270px) { #status { display: none } #panel { top: calc(50% - 35px) } }
+</style>
+<main id="gallery" aria-hidden="true"></main>
+<output id="status" aria-live="polite"></output>
+<section id="panel" aria-label="Filmstrips">
+  <div id="list"><div id="track"><div id="gap"></div></div></div>
+  <div id="marker"></div>
+  <button id="add"><span>+</span>New tab</button>
+</section>
+<nav aria-label="Prototype controls">
+  <button id="prev" aria-label="Previous variant">←</button>
+  <b id="variant" aria-live="polite"></b>
+  <button id="next" aria-label="Next variant">→</button>
+  <button id="size" title="Switch between 6 and 40 tabs"></button>
+  <button id="motion" title="Toggle reduced motion">Reduce motion</button>
+  <button id="reset" title="Reset sample tabs" aria-label="Reset sample tabs">↺</button>
+</nav>
+<script>
+const $ = id => document.getElementById(id)
+const panel = $('panel'), list = $('list'), track = $('track'), statusLine = $('status')
+const pitch = 44, clamp = (x, min, max) => Math.max(min, Math.min(max, x))
+const modes = {A:'Live slide', B:'Spring lift', C:'Insertion line'}
+const url = new URL(location.href)
+let mode = url.searchParams.get('variant')
+if (!Object.hasOwn(modes, mode)) mode = 'A'
+let tabs, active, drag, count = 6, frame, settleTimer
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+const names = [
+  'Blue hour','Warm currents','Island studies','High passes','After the rain','Night crossings',
+  'Outtakes','Northern coast','Dunes','Foothills','Lake district','Golden light','Monsoon',
+  'Outer islands','The last ferry','Lagoon','First light','Winter mornings','Tidal pools',
+  'Salt flats','Late summer','Sketches','Twilight','Summits','Coastal paths','Inlets','Reeds',
+  'Mist','Reflections','Far horizons','Twelve months on the water','Sunsets','Snow line',
+  'Moonrise','South coast','Peaks','Clifftops','Evening walks','Old favorites','Contact sheets'
+]
+const inks = ['#9bd8ff','#ffb18a','#a6eabd','#c6b5ff','#ffabc7','#f5df8e','#a5ecea','#eeeeed']
+
+// Small original landscapes. The preview and its gallery tile share a seed.
+const palettes = [
+  ['#24306b','#f4ac9c','#ffdaab','#655a91','#353862','#191f42'],
+  ['#b95649','#ffb75a','#fff3b9','#d46845','#9c3841','#4a2240'],
+  ['#266b88','#f2d69a','#ffefae','#58908d','#1b5965','#112f41'],
+  ['#675497','#ffb894','#ffead3','#ab6f85','#69457d','#332c57'],
+  ['#5b839a','#fed4bc','#fff5dc','#849097','#525e71','#222e47'],
+  ['#151934','#526098','#fff2c3','#404675','#292d57','#10132e']
+]
+function scene(id, number, size) {
+  const canvas = document.createElement('canvas')
+  canvas.width = canvas.height = size
+  const g = canvas.getContext('2d')
+  g.scale(size / 256, size / 256)
+  let seed = 2317 + id * 8371 + number * 743
+  const rand = () => (seed = Math.imul(1664525, seed) + 1013904223 >>> 0) / 4294967296
+  const [sky, glow, sun, far, mid, front] = palettes[(id + [0,1,3,0,2,4,0,5][number % 8]) % 6]
+  const horizon = 135 + rand() * 43, x = 43 + rand() * 170, y = 44 + rand() * 68
+  function wash(top, bottom, c1, c2) {
+    const grad = g.createLinearGradient(0, top, 0, bottom)
+    grad.addColorStop(0, c1); grad.addColorStop(1, c2)
+    g.fillStyle = grad; g.fillRect(0, top, 256, bottom - top)
+  }
+  wash(0, horizon + 1, sky, glow)
+  g.fillStyle = sun
+  g.beginPath(); g.arc(x, y, 10 + rand() * 29, 0, Math.PI * 2); g.fill()
+  g.fillStyle = sun + '42'
+  for (let i=0; i<14; i++) g.fillRect(rand()*280-60, rand()*115+18, 8+rand()*74, rand()*2)
+  function ridge(base, height, color, side) {
+    const phase = rand() * 6
+    g.fillStyle = color; g.beginPath(); g.moveTo(0, base)
+    for (let u=0; u<=256; u+=2) {
+      const curve = .62 + .25*Math.sin(u/42+phase) + .09*Math.cos(u/11+phase) + rand()*.04
+      const slope = side === 0 ? 1 : Math.max(0, 1-(side > 0 ? u : 256-u)/195)
+      g.lineTo(u, base - height*curve*slope)
+    }
+    g.lineTo(256, base); g.fill()
+  }
+  ridge(horizon, 32 + rand()*76, far, 0)
+  ridge(horizon, 45 + rand()*65, mid, number%2 ? 1 : -1)
+  wash(horizon, 256, glow, mid)
+  for (let i=0; i<290; i++) {
+    const d = rand()*120, bright = i%4 === 0
+    g.fillStyle = bright ? sun+'bd' : sky+'35'
+    g.fillRect(bright ? x+(rand()-.5)*(d*.85+3)-5 : rand()*256, horizon+d, rand()*17, rand()*1.5)
+  }
+  ridge(horizon + 13, 30 + rand()*65, front, number%2 ? -1 : 1)
+  if (number%3 === 1) ridge(257, 65, front, 0)
+  else {
+    const boat = 65 + rand()*120
+    g.fillStyle = front
+    g.beginPath(); g.moveTo(boat, horizon+28); g.lineTo(boat+12, horizon+28)
+    g.lineTo(boat+9, horizon+31); g.lineTo(boat+2, horizon+31); g.fill()
+    g.fillStyle = sun
+    g.beginPath(); g.moveTo(boat+7, horizon+12); g.lineTo(boat+7, horizon+26)
+    g.lineTo(boat+1, horizon+26); g.fill()
+  }
+  return canvas
+}
+function gallery() {
+  const cols = Math.max(1, Math.round(innerWidth / 256))
+  const grid = $('gallery')
+  grid.style.gridTemplateColumns = 'repeat('+cols+', 1fr)'
+  grid.replaceChildren()
+  const tiles = Math.min(active.total, cols*Math.ceil(innerHeight*cols/innerWidth))
+  for (let n=0; n<tiles; n++) grid.append(scene(active.id, n, 480))
+}
+
+function makeTab(id, name, total) {
+  const row = document.createElement('div')
+  row.className = 'row'
+  row.style.setProperty('--ink', inks[id%inks.length])
+  row.innerHTML = '<button class="pick"><span class="dot"></span><span class="name"></span>' +
+    '<span class="count"></span><span class="previews"></span></button>' +
+    '<button class="more" title="Edit or close tab">…</button>'
+  const tab = {id, name, total, row}
+  const pick = row.querySelector('.pick')
+  row.querySelector('.name').textContent = name
+  row.querySelector('.count').textContent = total || 'Empty'
+  for (let n=0; n<Math.min(3,total); n++) row.querySelector('.previews').append(scene(id,n,60))
+  pick.onpointerdown = e => press(e, tab)
+  pick.onclick = e => { if (!e.detail) activate(tab) }
+  const edit = () => { if (!drag) statusLine.textContent = 'Edit “'+name+'” · Editing is outside this motion study' }
+  row.querySelector('.more').onclick = edit
+  row.querySelector('.more').setAttribute('aria-label', 'Edit '+name)
+  row.oncontextmenu = e => { e.preventDefault(); edit() }
+  track.append(row)
+  return tab
+}
+function activate(tab) {
+  active = tab
+  for (const t of tabs) {
+    t.row.classList.toggle('active', t === active)
+    t.row.querySelector('.pick').setAttribute('aria-pressed', t === active)
+  }
+  tab.row.scrollIntoView({block:'nearest'})
+  gallery()
+  statusLine.textContent = active.name+' · Drag a tab up or down'
+}
+function layout() {
+  const rows = Math.max(1, Math.floor((innerHeight - 158) / pitch) - 1)
+  list.style.height = Math.min(tabs.length, rows)*pitch + 'px'
+  track.style.height = tabs.length*pitch + 'px'
+  positions()
+}
+function place(el, y, x=0) { el.style.transform = 'translate3d('+x+'px,'+y+'px,0)' }
+function positions(from=-1, to=-1) {
+  tabs.forEach(({row}, i) => {
+    let slot = i
+    if (i>from && i<=to) slot--
+    if (i<from && i>=to) slot++
+    place(row, slot*pitch)
+  })
+}
+function reset() {
+  cancel()
+  for (const row of track.querySelectorAll('.row')) row.remove()
+  tabs = names.slice(0,count).map((name,i) => makeTab(i,name,[68,142,54,208,37,96][i] || 14+i*11))
+  list.scrollTop = 0
+  $('size').textContent = count+' tabs'
+  $('size').setAttribute('aria-label','Use '+(count===6 ? 40 : 6)+' tabs')
+  layout()
+  activate(tabs[2])
+}
+$('add').onclick = () => {
+  if (drag) return
+  const tab = makeTab(tabs.length,'Untitled',0)
+  tabs.push(tab)
+  layout()
+  activate(tab)
+  $('size').textContent = tabs.length+' tabs'
+}
+function press(e, tab) {
+  if (drag || !e.isPrimary || e.button !== 0) return
+  e.preventDefault()
+  const from = tabs.indexOf(tab)
+  drag = {tab, from, to:from, startY:e.clientY, startX:e.clientX, id:e.pointerId,
+    offset:e.clientY-tab.row.getBoundingClientRect().top + 1.5, last:performance.now()}
+  list.setPointerCapture(e.pointerId)
+}
+function lift(d) {
+  document.body.classList.remove('settling')
+  document.body.classList.add('drag')
+  const ghost = d.tab.row.cloneNode(true)
+  ghost.id = 'ghost'
+  ghost.inert = true
+  const originals = d.tab.row.querySelectorAll('canvas')
+  ghost.querySelectorAll('canvas').forEach((c,i) => c.getContext('2d').drawImage(originals[i],0,0))
+  panel.append(ghost)
+  d.tab.row.classList.add('source')
+  d.ghost = ghost
+  d.scroll = list.scrollTop
+  d.last = performance.now()
+  frame = requestAnimationFrame(tick)
+}
+function move(e) {
+  const d = drag
+  if (!d || e.pointerId !== d.id) return
+  d.x = e.clientX; d.y = e.clientY
+  if (!d.ghost && Math.hypot(d.y-d.startY,d.x-d.startX)>=5) lift(d)
+  if (d.ghost) preview(d)
+}
+function preview(d) {
+  const rect = list.getBoundingClientRect()
+  d.inside = d.x>=rect.left && d.x<=rect.right && d.y>=rect.top-6 && d.y<=rect.bottom+6
+  const y = clamp(d.y-rect.top-d.offset,0,rect.height-pitch)
+  const slot = clamp(Math.round((y+list.scrollTop)/pitch),0,tabs.length-1)
+  const line = mode === 'C'
+  // At the exact midpoint, favor the edge farther from the original slot.
+  const cursor = (d.y-rect.top+list.scrollTop)/pitch
+  const boundary = clamp(cursor < d.from ? Math.ceil(cursor-.5) : Math.round(cursor),0,tabs.length)
+  const target = line ? boundary - Number(boundary>d.from) : slot
+  d.to = d.inside ? target : d.from
+  if (d.previous !== d.to) {
+    if (!line) positions(d.from,d.to)
+    d.previous = d.to
+  }
+  const gap = $('gap'), marker = $('marker')
+  gap.style.display = !line && d.inside ? 'block' : 'none'
+  marker.style.display = line && d.inside ? 'block' : 'none'
+  place(gap, d.to*pitch)
+  place(marker, clamp(boundary*pitch-list.scrollTop,0,rect.height))
+  d.ghost.style.opacity = d.inside ? '1' : '.46'
+  if (line) {
+    place(d.ghost, clamp(d.y-rect.top-33,-3,rect.height-28),
+      clamp(d.x-rect.left+6,0,rect.width-d.ghost.offsetWidth-7))
+  } else {
+    d.yInList = y
+    place(d.ghost, y)
+  }
+  const hint = d.inside ? d.tab.name+' · '+(d.from+1)+' → '+(d.to+1)+' of '+tabs.length+' · Esc cancels'
+    : 'Release to cancel'
+  if (statusLine.textContent !== hint) statusLine.textContent = hint
+}
+function tick(now) {
+  const d = drag
+  if (!d?.ghost) return
+  const rect = list.getBoundingClientRect()
+  const edge = Math.min(42,rect.height*.42)
+  const speed = clamp((d.y-rect.bottom+edge)/edge,0,1)**2 - clamp((rect.top+edge-d.y)/edge,0,1)**2
+  if (d.inside && speed) {
+    d.scroll = clamp(d.scroll + speed*Math.min(32,now-d.last)*.65,0,list.scrollHeight-list.clientHeight)
+    list.scrollTop = d.scroll
+    preview(d)
+  }
+  d.last = now
+  frame = requestAnimationFrame(tick)
+}
+function finish(accept) {
+  const d = drag
+  if (!d) return
+  drag = null
+  cancelAnimationFrame(frame)
+  if (list.hasPointerCapture(d.id)) list.releasePointerCapture(d.id)
+  if (!d.ghost) {
+    if (accept) activate(d.tab)
+    return
+  }
+  const commit = accept && d.inside
+  document.body.classList.remove('drag')
+  document.body.classList.add('settling')
+  clearTimeout(settleTimer)
+  settleTimer = setTimeout(()=>document.body.classList.remove('settling'),300)
+  $('gap').style.display = $('marker').style.display = 'none'
+  if (commit && d.to !== d.from) {
+    tabs.splice(d.from,1)
+    tabs.splice(d.to,0,d.tab)
+    track.insertBefore(d.tab.row,tabs[d.to+1]?.row ?? null)
+  }
+  const row = d.tab.row
+  const dest = tabs.indexOf(d.tab)*pitch
+  const distance = (d.yInList ?? 0) + list.scrollTop - dest
+  d.ghost.remove()
+  positions()
+  row.classList.remove('source')
+  if (!document.body.classList.contains('reduced')) {
+    const spring = mode === 'B'
+    const start = mode === 'C' || Math.abs(distance)>list.clientHeight
+      ? {opacity:.25}
+      : {transform:'translate3d('+(spring ? 13 : 0)+'px,'+(dest+distance)+'px,0)'+
+          (spring ? ' scale(1.035) rotate(-.65deg)' : ''), background:'#494a50', boxShadow:'0 6px 12px #0006'}
+    row.animate([start, {transform:row.style.transform,opacity:1}],{
+      duration:spring ? 255 : 160, easing:spring ? 'cubic-bezier(.2,1.3,.35,1)' : 'cubic-bezier(.16,.84,.3,1)'})
+  }
+  statusLine.textContent = (commit ? d.tab.name+' · '+(tabs.indexOf(d.tab)+1)+' of '+tabs.length : 'Reorder canceled')+
+    ' · '+active.name+' active'
+}
+function cancel() { finish(false) }
+list.onpointermove = move
+list.onpointerup = e => {
+  if (drag?.id !== e.pointerId) return
+  move(e)
+  finish(true)
+}
+list.onlostpointercapture = list.onpointercancel = e => { if (drag?.id === e.pointerId) cancel() }
+list.onscroll = () => {
+  if (drag?.ghost) {
+    if (Math.abs(list.scrollTop-drag.scroll)>1) drag.scroll = list.scrollTop
+    preview(drag)
+  }
+}
+window.onblur = cancel
+window.onresize = () => { cancel(); layout(); gallery() }
+function switchMode(delta) {
+  cancel()
+  const keys = Object.keys(modes)
+  mode = keys[(keys.indexOf(mode)+delta+keys.length)%keys.length]
+  panel.dataset.mode = mode
+  $('variant').textContent = mode+' · '+modes[mode]
+  if (delta) {
+    url.searchParams.set('variant',mode)
+    try { history.replaceState(null,'',url.href) }
+    catch { location.replace(url.href) }
+  }
+}
+function setReduced(value) {
+  document.body.classList.toggle('reduced', value)
+  $('motion').setAttribute('aria-pressed',value)
+}
+$('prev').onclick = () => switchMode(-1)
+$('next').onclick = () => switchMode(1)
+$('size').onclick = () => { count = count === 6 ? 40 : 6; reset() }
+$('motion').onclick = () => setReduced(!document.body.classList.contains('reduced'))
+$('reset').onclick = reset
+reduced.onchange = () => setReduced(reduced.matches)
+window.onkeydown = e => {
+  if (e.target.matches('input, textarea, [contenteditable]') || e.altKey || e.metaKey || e.ctrlKey) return
+  if (e.key === 'Escape') cancel()
+  else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') switchMode(e.key === 'ArrowLeft' ? -1 : 1)
+  else if (!drag && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+    const index = tabs.indexOf(active) + (e.key === 'ArrowUp' ? -1 : 1)
+    activate(tabs[(index+tabs.length)%tabs.length])
+  } else return
+  e.preventDefault()
+}
+setReduced(reduced.matches)
+switchMode(0)
+reset()
+</script>
+</html>
