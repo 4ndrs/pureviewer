@@ -897,6 +897,13 @@ no extension. See [search controls](usage.md#search-the-gallery).
    image overflows and drag to pan. Check that panning stops before the
    image leaves view. Command-drag on macOS or Alt-drag on Wayland
    should move the window at that zoom.
+   On macOS, bring another app forward and click well inside the inactive
+   viewer. Try a quick tap and a stationary hold, both with the pointer
+   already over the viewer and after moving it there. The window should
+   come forward without changing position. Drag the fitted image and a
+   gallery gap and check that the pointer keeps its original offset from
+   the window corner. Repeat in a second viewer opened from Finder, then
+   click an inactive thumbnail to focus and click again to open it.
 4. Toggle fullscreen with `f`, then use `f` again to leave it. Repeat
    with Escape. Check restored bounds and, on macOS, corner clipping.
    Hold Escape when leaving fullscreen and check that image view stays

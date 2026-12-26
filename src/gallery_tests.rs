@@ -2459,3 +2459,128 @@ mod tabs;
 
 #[cfg(target_os = "macos")]
 mod downscaling;
+
+#[cfg(target_os = "macos")]
+#[test]
+fn mac_window_drag_waits_for_movement_of_the_held_press() {
+    use egui::{PointerButton, ViewportId};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let ctx = egui::Context::default();
+    let starts = Arc::new(AtomicUsize::new(0));
+    let record = starts.clone();
+    macos::window_drag::install(&ctx, move |_| {
+        record.fetch_add(1, Ordering::Relaxed);
+    });
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::single_file(
+        "tests/images/corners-rotate.png".into(),
+    )));
+    let deadline = Instant::now() + std::time::Duration::from_secs(2);
+    while !v.loader.showing_image() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+    }
+    let pos = egui::pos2(211., 175.);
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let movement = Event::PointerMoved(egui::pos2(240., 175.));
+    let mut frame = |focused, events| {
+        let out = ctx.test_ui(
+            egui::RawInput {
+                focused,
+                events,
+                ..Default::default()
+            },
+            |ui| v.draw(ui, None),
+        );
+        let commands = &out.viewport_output[&ViewportId::ROOT].commands;
+        assert!(
+            !commands.iter().any(|c| matches!(
+                c,
+                ViewportCommand::StartDrag | ViewportCommand::OuterPosition(_)
+            )),
+            "{commands:?}"
+        );
+    };
+    frame(false, vec![Event::WindowFocused(false)]);
+    frame(
+        true,
+        vec![Event::WindowFocused(true), button(true), button(false)],
+    );
+    frame(false, vec![Event::WindowFocused(false)]);
+    frame(true, vec![button(true), Event::WindowFocused(true)]);
+    frame(true, vec![Event::PointerMoved(pos)]);
+    // Finder windows share the egui context but have separate event streams.
+    let mut other = egui::RawInput {
+        viewport_id: ViewportId::from_hash_of("other"),
+        events: vec![movement.clone(), Event::WindowFocused(false)],
+        ..Default::default()
+    };
+    other.viewports.entry(other.viewport_id).or_default();
+    ctx.test_ui(other, |_| {});
+    assert_eq!(starts.load(Ordering::Relaxed), 0);
+    frame(true, vec![movement.clone()]);
+    // AppKit can take the mouse-up. A later hover must not remain a drag.
+    frame(true, vec![movement.clone()]);
+    assert!(!ctx.input(|i| i.pointer.primary_down()));
+    assert_eq!(starts.load(Ordering::Relaxed), 1);
+
+    // Even if motion and release arrive in the same frame, AppKit must
+    // never receive a late request. A focus loss cancels a held press too.
+    frame(true, vec![button(false)]);
+    frame(true, vec![button(true), movement.clone(), button(false)]);
+    frame(true, vec![button(true)]);
+    frame(false, vec![Event::WindowFocused(false)]);
+    frame(true, vec![Event::WindowFocused(true), movement.clone()]);
+    assert_eq!(starts.load(Ordering::Relaxed), 1);
+    frame(true, vec![button(true), movement.clone()]);
+    assert_eq!(starts.load(Ordering::Relaxed), 2);
+
+    // On an overflowing image, a Command-click and a new plain press
+    // can arrive together. Only the second press is still down, to pan.
+    frame(true, vec![Event::Zoom(2.)]);
+    frame(
+        true,
+        vec![
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::COMMAND | egui::Modifiers::MAC_CMD,
+            },
+            button(false),
+            button(true),
+            movement.clone(),
+        ],
+    );
+    assert_eq!(starts.load(Ordering::Relaxed), 2);
+    assert!(ctx.input(|i| i.pointer.primary_down()));
+    frame(true, vec![button(false)]);
+    frame(true, vec![button(true), movement.clone()]);
+    assert_eq!(starts.load(Ordering::Relaxed), 2);
+    assert!(ctx.input(|i| i.pointer.primary_down()));
+    frame(true, vec![button(false)]);
+
+    // Handing off a Finder window's drag must reset only its own input.
+    frame(true, vec![button(true)]);
+    let id = ViewportId::from_hash_of("finder");
+    let mut child = egui::RawInput {
+        viewport_id: id,
+        events: vec![button(true), movement],
+        ..Default::default()
+    };
+    child.viewports.entry(id).or_default();
+    ctx.test_ui(child, |ui| {
+        ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag)
+    });
+    assert_eq!(starts.load(Ordering::Relaxed), 3);
+    assert!(!ctx.input_for(id, |i| i.pointer.primary_down()));
+    assert!(ctx.input_for(ViewportId::ROOT, |i| i.pointer.primary_down()));
+}

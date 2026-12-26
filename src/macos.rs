@@ -1,3 +1,5 @@
+pub mod window_drag;
+
 use crate::{Viewer, ViewerConfig, finder};
 use eframe::egui::{self, ViewportCommand, ViewportId};
 use std::sync::{Arc, Mutex};
