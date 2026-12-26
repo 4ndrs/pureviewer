@@ -243,12 +243,17 @@ fn settings_save_merges_changed_fields_and_preserves_comments_across_restart() {
     let store = Store::new(path.clone());
     let original = store.read().unwrap().settings();
     let mut draft = original;
+    assert!(original.gallery_frame);
+    let mut other = original;
+    other.gallery_frame = false;
+    store.save_settings(original, other).unwrap();
     draft.forward = 4;
     draft.budget_mib = 1024;
     store.set_thumbnail_size(192).unwrap();
     store.save_settings(original, draft).unwrap();
     let reopened = Store::new(path.clone()).read().unwrap();
     assert_eq!(reopened.thumbnail_size, 192);
+    assert!(!reopened.gallery_frame);
     assert_eq!(reopened.prefetch_forward, 4);
     assert_eq!(reopened.memory_budget_mib, 1024);
     let text = std::fs::read_to_string(path).unwrap();

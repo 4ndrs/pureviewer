@@ -377,7 +377,7 @@ fn discovery_preserves_the_full_selected_cell_and_keeps_progress_below_the_menu(
     producer.write_all(b"one.png\0two.png\0").unwrap();
     wait_for_label(&ctx, &mut v, "Loading… 2 images");
     let before = outline(&gallery_frame(&ctx, &mut v));
-    assert_eq!(before, ctx.content_rect().shrink(2.));
+    assert_eq!(before, ctx.content_rect());
     let _ = ctx.test_ui(
         egui::RawInput {
             events: vec![Event::PointerButton {
@@ -1655,8 +1655,8 @@ fn resort_keeps_the_duplicate_scrolled_into_view_while_dates_are_pending() {
     }
     assert_eq!(gallery_session(&v).current_occurrence(), selected);
     // After the second y moves from row 2 to row 4, its bottom is still
-    // at 192. The highlighted z starts immediately below, inset two points.
-    assert_eq!(outline(&gallery_frame(&ctx, &mut v)).top(), 194.);
+    // at 200. The highlighted z follows the four-point gap.
+    assert_eq!(outline(&gallery_frame(&ctx, &mut v)).top(), 204.);
     click(&ctx, &mut v, 180.);
     assert!(!v.gallery.visible);
     assert_eq!(gallery_session(&v).current_occurrence(), second);
@@ -1792,7 +1792,7 @@ fn home_follows_fresh_dates_and_pixels_when_returning_to_the_displayed_order() {
         let frame = draw_grid(&mut v, &[]);
         if gallery_session(&v).pending_since().is_none() {
             assert_eq!(gallery_session(&v).current(), second);
-            assert_eq!(outline(&frame).left(), 2.);
+            assert_eq!(outline(&frame).left(), 0.);
             if frame
                 .uploads()
                 .any(|(_, d)| d.image.resolution() == [64, 64])

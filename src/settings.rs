@@ -273,6 +273,7 @@ struct Draft {
     clear_picker_locations: bool,
     restore_previous_tabs: bool,
     fit_window_to_image: bool,
+    gallery_frame: bool,
     tab_dots: TabDots,
     forward: String,
     backward: String,
@@ -290,6 +291,7 @@ impl Draft {
             clear_picker_locations: false,
             restore_previous_tabs: original.restore_previous_tabs,
             fit_window_to_image: original.fit_window_to_image,
+            gallery_frame: original.gallery_frame,
             tab_dots: original.tab_dots,
             forward: original.forward.to_string(),
             backward: original.backward.to_string(),
@@ -324,6 +326,7 @@ impl Draft {
                 .wrapping_add(i64::from(self.clear_picker_locations)),
             recovery_generation: self.original.recovery_generation,
             fit_window_to_image: self.fit_window_to_image,
+            gallery_frame: self.gallery_frame,
             tab_dots: self.tab_dots,
             forward: count(&self.forward)?,
             backward: count(&self.backward)?,
@@ -367,6 +370,9 @@ impl Draft {
                 );
                 ui.weak("Applies to new windows only.");
                 ui.weak("Fit window to image waits up to 150 ms for the image dimensions. If the file is slow to open or the dimensions are unavailable, PureViewer opens at gallery size instead. The window keeps that size when the image appears. This applies only to this window. Your saved preference stays unchanged.");
+                ui.separator();
+                ui.checkbox(&mut self.gallery_frame, "Style gallery window");
+                ui.weak("Rounded corners, outline, drag handle and close button.");
                 ui.separator();
                 choice(ui, "Tab dots", &mut self.tab_dots, TabDots::ALL, |mode| {
                     match mode {

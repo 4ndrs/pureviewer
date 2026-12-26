@@ -658,7 +658,8 @@ Wayland, including a narrow window and light and dark appearance.
 3. Try every [size and shortcut](usage.md#thumbnail-gallery). Check detail
    at different display scales, both size limits, persistence on restart
    and selection through rapid resizing. At 1,096 logical pixels wide
-   with the default preference, expect four 274-point cells across.
+   with the default preferences, expect four 271-point square tiles
+   separated by three 4-point gaps.
    Resize across column changes down to one column, including at a
    fractional scale. Check for square crops, thin even gaps, no wide
    margins or seams, and a stable highlight while scrolling and resizing.
@@ -678,10 +679,11 @@ Wayland, including a narrow window and light and dark appearance.
    and left-drag from a thumbnail, then from blank space. The window should
    move both times. Release the modifier before the button and verify the
    gallery stays open with the same selection.
-7. Without modifiers, drag from a margin, a gap between cells, an empty
-   slot in a partial row and below the grid. Check that the window moves
-   and releasing over a thumbnail leaves the selection unchanged. Repeat
-   after scrolling and resizing. Clicking empty space should do nothing.
+7. Without modifiers, drag from a gap between cells, an empty slot in a
+   partial row and below the grid. With gallery styling off, try the
+   outside inset too. Release over a thumbnail and check that the window
+   moves and the selection stays in place. Repeat after scrolling and
+   resizing. Clicking empty space should do nothing.
 8. Drag from loaded, loading and failed cells. The window should stay put.
    Dismiss Sort by on blank space and on a cell. Neither should move the
    window or open an image. A subsequent click on a cell should open it.
@@ -728,6 +730,35 @@ Wayland, including a narrow window and light and dark appearance.
     open an image and check that File Info is hidden. Enable it from
     **Options → Show File Info**, restart with a folder and verify that
     the position returns after discovery.
+
+### Gallery window frame
+
+Run on macOS and Wayland with a fresh test profile and enough images to
+scroll. See [gallery controls](usage.md#thumbnail-gallery).
+
+1. Check that the floating gallery has rounded corners, a thin white outline
+   and square thumbnails flush with the window edges. Scroll until rows
+   are partially visible and check that they clip at the frame. Try all
+   spacing choices and resize across a column change. Click and drag near
+   the edges to check that the visible tiles and their hit areas agree.
+2. Drag the grip and confirm the window moves without changing selection.
+   Press × and release outside it to cancel. Then click × and verify that
+   the window closes in the same way as the Close Window command. Reopen
+   the gallery and try the grip and × with a menu or Settings open. Check
+   that the open menu or dialog retains control of the interaction.
+3. Switch between the gallery and a transparent image. Check that the
+   frame and controls disappear in image view and that the window keeps
+   its size and position. Enter fullscreen from the gallery and check that
+   the frame and controls return only after leaving fullscreen.
+4. Turn off **Settings → Window → Style gallery window** and choose
+   **Cancel**. Check that styling remains. Then turn it off and choose
+   **Save**. Check for the outside inset without the frame, grip or ×.
+   Focus a second window and relaunch to verify the preference. Save it on
+   again and verify the frame returns.
+5. On macOS, check the system shadow over a light desktop and switch to
+   a transparent image to check that the gallery shadow clears. On
+   Hyprland, switch between floating and tiled layouts. Check that the grip
+   leaves a tiled window in place and works again when floating.
 
 ### Gallery search
 
@@ -1044,9 +1075,10 @@ no extension. See [search controls](usage.md#search-the-gallery).
 
 1. Open a bright, opaque image against a dark desktop. Compare initial
    size to the saved opening preference. Check that the window
-   has hidden title and buttons, and that on macOS the image reaches the
-   rounded corners. Check the shadow, edge and corner resize, and on
-   Wayland try floating and tiled launches. Once the image is still,
+   has no title bar, gallery controls or rounded gallery outline.
+   On macOS, check that the image reaches square corners without a shadow.
+   Check edge and corner resizing. On Wayland, try floating and tiled
+   launches. Once the image is still,
    sample idle CPU in a system monitor and record the result.
 2. Check wheel zoom around the pointer and Up/`+` and Down/`-` around
    the window center. On macOS also check pinch. Open a small image and
@@ -1077,7 +1109,7 @@ no extension. See [search controls](usage.md#search-the-gallery).
    the window corner. Repeat in a second viewer opened from Finder, then
    click an inactive thumbnail to focus and click again to open it.
 4. Toggle fullscreen with `f`, then use `f` again to leave it. Repeat
-   with Escape. Check restored bounds and, on macOS, corner clipping.
+   with Escape. Check restored bounds and square image corners on macOS.
    On macOS, repeat several cycles in the initial window and a second
    window opened from Finder. Wait for each animation to finish. Each
    tap should toggle once, including the first tap after leaving with
@@ -1134,8 +1166,9 @@ no extension. See [search controls](usage.md#search-the-gallery).
 
 ### Tiled windows on Hyprland
 
-1. Start tiled. Left-drag a fitted image, a gallery margin and a gap
-   between thumbnails. Repeat outside the empty window’s prompt, while
+1. Start tiled. Left-drag a fitted image, the gallery grip and a gap
+   between thumbnails. Disable gallery styling and drag the outside inset.
+   Repeat outside the empty window’s prompt, while
    loading and on an error placeholder. The window should stay tiled.
 2. Zoom until the image overflows and drag to pan. In the gallery, scroll,
    drag the scrollbar and click a thumbnail. Each should work normally.
@@ -1325,9 +1358,9 @@ Use a disposable profile and a folder with enough images to scroll.
    window, then open a new one. Check the updated preferences and the next
    folder’s order. Confirm that a launch with `--sort` takes precedence.
 5. Scroll partway through a gallery, then try each [spacing choice](usage.md#thumbnail-gallery).
-   Check Cancel keeps the old spacing and Save changes only the gaps and
-   image bounds. The top row, columns and highlight should stay in place,
-   with the outline inside the image. Drag from just outside a thumbnail
+   Check Cancel keeps the old spacing and Save updates the gaps. The same
+   row should stay at the top, with the same column count and highlight.
+   Check that the selection outline stays inside the image. Drag from just outside a thumbnail
    to move a floating window, then from just inside to offer the file.
    Repeat near a partial row, at fractional scale and in a narrow window.
    Check the saved spacing in a second window on focus and after restart.

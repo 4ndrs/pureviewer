@@ -175,7 +175,14 @@ impl Bar {
         }
     }
 
-    fn show(&mut self, ctx: &egui::Context, now: f64, menu: bool, closing: bool) {
+    fn show(
+        &mut self,
+        ctx: &egui::Context,
+        now: f64,
+        menu: bool,
+        closing: bool,
+        frame: Option<crate::gallery_frame::Frame>,
+    ) {
         let progress = if crate::placeholder::reduced_motion(ctx) {
             1.
         } else {
@@ -186,14 +193,16 @@ impl Bar {
         }
         let slide = egui::emath::easing::quadratic_out(progress as f32);
         let window = ctx.content_rect();
-        let width = (window.width() - 32.).clamp(1., 600.);
-        let travel = 46.;
+        let window = frame.as_ref().map_or(window, |f| f.search_area(window));
+        let margin = if window.width() < 112. { 3 } else { 7 };
+        let width = (window.width() - 18. - 2. * f32::from(margin)).clamp(1., 600.);
+        let travel = if frame.is_some() { 8. } else { 46. };
         let previous = self.bounds;
         let field = field_id(ctx);
         wrap_filter_focus(ctx, field);
         self.bounds = egui::Area::new(egui::Id::unique("gallery search"))
             .fixed_pos(egui::pos2(
-                window.center().x - width / 2. - 8.,
+                window.center().x - width / 2. - f32::from(margin) - 1.,
                 window.top() + 8. - travel * (1. - slide),
             ))
             .fade_in(false)
@@ -209,7 +218,7 @@ impl Bar {
                 }
                 frame
                     .corner_radius(16)
-                    .inner_margin(egui::Margin::symmetric(7, 5))
+                    .inner_margin(egui::Margin::symmetric(margin, 5))
                     .show(ui, |ui| {
                         let (rect, _) =
                             ui.allocate_exact_size(vec2(width, 30.), egui::Sense::hover());
@@ -242,7 +251,8 @@ impl Bar {
 
     fn field(&mut self, ui: &mut egui::Ui, rect: Rect) {
         let mut field = rect;
-        field.max.x -= 65.;
+        let clear_button = rect.width() >= 105.;
+        field.max.x -= if clear_button { 65. } else { 34. };
         let stroke = Stroke::new(1.4, ui.visuals().text_color());
         if rect.width() >= 184. {
             let glass = rect.left_center() + vec2(13., -1.5);
@@ -270,7 +280,7 @@ impl Bar {
         );
         self.dirty |= response.changed();
         self.focused = response.has_focus();
-        if !self.filter.text.is_empty() {
+        if clear_button && !self.filter.text.is_empty() {
             let center = rect.right_center() - vec2(51., 0.);
             let clear = control(
                 ui,
@@ -378,6 +388,10 @@ fn consume_typing(ctx: &egui::Context) {
 }
 
 impl Gallery {
+    pub fn search_visible(&self) -> bool {
+        self.search.is_some() || self.closing_search.is_some()
+    }
+
     pub(super) fn search_bounds(&self) -> Rect {
         self.search
             .as_ref()
@@ -574,6 +588,7 @@ impl Gallery {
             }
             return;
         }
+        let frame = self.frame(ctx);
         let Some(bar) = &mut self.search else {
             self.dismiss_search(ctx, now);
             return;
@@ -592,7 +607,7 @@ impl Gallery {
                 enter && !self.was_empty && s.len() > 0 && s.matches().position(s.index()).is_some()
             })
             .map(Session::current_occurrence);
-        bar.show(ctx, now, menu, false);
+        bar.show(ctx, now, menu, false, frame);
         // egui also processes the release as an outside click. It still
         // belongs to the grid that was visible before the shortcut.
         let released = bar.opening_press && ctx.input(|i| !i.pointer.primary_down());
@@ -620,9 +635,10 @@ impl Gallery {
     }
 
     fn dismiss_search(&mut self, ctx: &egui::Context, now: f64) {
+        let frame = self.frame(ctx);
         if let Some(bar) = &mut self.closing_search {
             if !crate::placeholder::reduced_motion(ctx) && bar.progress(now, true) > 0. {
-                bar.show(ctx, now, false, true);
+                bar.show(ctx, now, false, true, frame);
             } else {
                 self.closing_search = None;
             }

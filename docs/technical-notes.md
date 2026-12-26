@@ -360,10 +360,18 @@ determine cursor feedback.
 
 The gallery rounds the logical window width divided by the preferred
 cell size to the nearest whole column count, with a minimum of one.
-Columns share the full width under the overlay scrollbar. Each square
-cell has an inset of half the chosen spacing. To reuse textures through small resizes,
-the requested crop edge rounds up to a multiple of 32 physical pixels,
+Columns share the full width under the overlay scrollbar. With
+[gallery styling](usage.md#thumbnail-gallery), square tiles meet the
+outside edges and the chosen spacing appears only between tiles. The
+frame clips the corners to a 14-point radius and draws a 1-point white
+outline at 42% opacity. With styling off, each cell has an inset of half
+the chosen spacing. To reuse textures through small resizes, the
+requested crop edge rounds up to a multiple of 32 physical pixels,
 capped at 1,024 pixels and the renderer limit.
+
+Wayland compositors control exterior decoration and shadows. The grip
+leaves known tiled and maximized windows in place. Tiling detection
+depends on the window manager.
 
 During a scrollbar drag the grid keeps painting cached cells. New thumbnail
 jobs resume on release or after 100 ms without movement. Wheel scrolling
@@ -414,8 +422,10 @@ decoder still reads the entire stream. Interlaced PNGs, APNGs and other
 formats require a full-size decode. Decoding at a smaller size saves raster
 memory but does not guarantee fewer bytes read from a network share.
 
-On macOS, AppKit clips the full-size window content at the native rounded
-corners. The window hides the title and window buttons. macOS can report
+PureViewer opens borderless windows on both platforms. On macOS, the
+renderer uses the current OpenGL view to request a system shadow only for
+a styled, windowed gallery. This also targets overlapping Finder windows
+independently. Image view has no gallery clip or shadow. macOS can report
 the unbundled executable as `pureviewer` through NSWorkspace while the
 app menu uses PureViewer. On Wayland, the app requests an undecorated
 window and uses the app ID `pureviewer`.

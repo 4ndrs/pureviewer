@@ -52,7 +52,7 @@ fn gallery_search_focus_filters_the_grid_and_down_leaves_the_outline_in_place() 
     let result = frame(&ctx, &mut v, vec![Event::Text("T".into())]);
     assert!(ctx.egui_wants_keyboard_input());
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
-    assert_eq!(outline(&result).left(), 2.);
+    assert_eq!(outline(&result).left(), 0.);
     draw(&ctx, &mut v, &[Key::ArrowDown]);
     assert!(!ctx.egui_wants_keyboard_input());
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
@@ -193,8 +193,8 @@ fn click_control(ctx: &egui::Context, v: &mut Viewer, label: &str) {
     }
     let output = frame(ctx, v, vec![]);
     let pos = match label {
-        "Filters" => egui::pos2(480., 29.),
-        "Clear text" => egui::pos2(445., 29.),
+        "Filters" => egui::pos2(480., 69.),
+        "Clear text" => egui::pos2(445., 69.),
         _ => label_rect(&output, label).center(),
     };
     click_at(ctx, v, pos);
@@ -305,7 +305,7 @@ fn gallery_search_dismissal_shields_the_grid_and_allows_immediate_reopening() {
     let after = frame(&ctx, &mut v, vec![]);
     assert_eq!(outline(&after), outline(&before));
     assert!(ctx.text_edit_focused());
-    click_at(&ctx, &mut v, egui::pos2(480., 29.));
+    click_at(&ctx, &mut v, egui::pos2(480., 69.));
     click_control(&ctx, &mut v, "Path");
     frame(&ctx, &mut v, vec![press(Key::Escape)]);
     label_rect(&frame(&ctx, &mut v, vec![]), "Search paths");
@@ -476,6 +476,10 @@ fn gallery_search_keeps_the_position_below_the_bar_in_a_compact_window() {
     let out = draw_at(&ctx, &mut v, &[], size);
     let status = label_rect(&out, "1 of 4");
     let ty = label_rect(&out, "Search filenames");
+    assert!(
+        ty.top() > 40.,
+        "search should clear the grip and close button"
+    );
     assert!(status.top() > ty.bottom());
     assert!(ctx.content_rect().contains_rect(ty));
     let closing = draw_at(&ctx, &mut v, &[Key::Escape], size);
@@ -543,7 +547,7 @@ fn gallery_search_keeps_drag_and_copy_on_the_pressed_filtered_occurrence() {
     // The target may have uploaded before filtering moved it into cell two.
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
     while !frame(&ctx, &mut v, vec![]).shapes.iter().any(|s| {
-        matches!(&s.shape, egui::Shape::Mesh(mesh) if mesh.calc_bounds().center() == egui::pos2(384., 128.))
+        matches!(&s.shape, egui::Shape::Mesh(mesh) if mesh.calc_bounds().center() == egui::pos2(385., 127.))
     }) {
         assert!(Instant::now() < deadline);
     }
@@ -637,7 +641,7 @@ fn gallery_search_keeps_the_context_menu_over_the_grid_and_off_the_field() {
             .len(),
         2
     );
-    // The editor slides down from above the viewport.
+    // Let the editor settle below the window controls.
     for _ in 0..12 {
         frame(&ctx, &mut v, vec![]);
     }
@@ -724,7 +728,7 @@ fn gallery_search_keeps_a_renamed_image_open_and_clears_on_replacement() {
         std::path::Path::new("tests/images/red.png")
     );
     assert_eq!(session.matches().len(), 1);
-    assert_eq!(outline(&out).top(), 2.);
+    assert_eq!(outline(&out).top(), 0.);
 }
 
 #[test]
@@ -1132,7 +1136,7 @@ fn gallery_search_only_frames_the_outer_overlay() {
     for events in [vec![], vec![press(Key::ArrowDown)]] {
         let out = frame(&ctx, &mut v, events);
         let text = label_rect(&out, "Search filenames");
-        let controls = egui::pos2(480., 29.);
+        let controls = egui::pos2(480., 69.);
         let frames: Vec<_> = out
             .shapes
             .iter()
@@ -1279,7 +1283,7 @@ fn gallery_search_protects_the_grid_only_while_the_fading_panel_covers_it() {
     let clicks = |button| {
         [true, false]
             .map(|pressed| Event::PointerButton {
-                pos: egui::pos2(50., 20.),
+                pos: egui::pos2(50., 60.),
                 button,
                 pressed,
                 modifiers: Default::default(),
@@ -1553,7 +1557,8 @@ fn resort_waits_for_the_scrolled_match_beyond_the_first_search_batch() {
     };
     settle(&mut v);
     draw_at(&ctx, &mut v, &[Key::ArrowDown], egui::Vec2::splat(256.));
-    gallery_page(&ctx, &mut v, -66_000.25);
+    // Each 256-point row has a four-point gap before the next row.
+    gallery_page(&ctx, &mut v, -(66_000. * 260. / 256. + 0.25));
     v.session
         .as_mut()
         .unwrap()
@@ -1582,7 +1587,7 @@ fn gallery_search_text_contrasts_with_the_overlay_in_both_themes() {
         hint.assert_contrast(theme, &["Search filenames"]);
         query.assert_contrast(theme, &["one"]);
         click_control(&ctx, &mut v, "Filters");
-        for size in [egui::vec2(360., 248.), egui::vec2(210., 380.)] {
+        for size in [egui::vec2(360., 288.), egui::vec2(210., 420.)] {
             for _ in 0..15 {
                 draw_at(&ctx, &mut v, &[], size);
             }
@@ -1727,4 +1732,41 @@ fn about_returns_to_the_focused_gallery_search_without_a_copy_target() {
     label_rect(&frame(&ctx, &mut v, vec![]), "No matches");
     assert!(v.gallery.visible);
     assert_eq!(ctx.memory(|m| m.focused()), Some(focus));
+}
+
+#[test]
+fn short_gallery_keeps_the_query_and_scrolling_filters_visible_beside_window_controls() {
+    for size in [egui::vec2(176., 128.), egui::vec2(160., 120.)] {
+        let ctx = egui::Context::default();
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut v = viewer(&ctx, None);
+        draw_at(&ctx, &mut v, &[Key::G], size);
+        draw_at(&ctx, &mut v, &[Key::Slash], size);
+        ctx.test_ui(
+            egui::RawInput {
+                events: vec![Event::Text("one".into())],
+                ..Default::default()
+            },
+            |ui| v.draw(ui, None),
+        );
+        let mut key = |keys| draw_at(&ctx, &mut v, keys, size);
+        let out = key(&[]);
+        let query = label_rect(&out, "one");
+        assert!(
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text() == "one" && s.clip_rect.contains_rect(query))),
+            "query clipped at {size:?}"
+        );
+        key(&[Key::Tab]);
+        key(&[Key::Enter]);
+        let path = label_rect(&key(&[]), "Path");
+        assert!(ctx.content_rect().contains_rect(path), "{path:?}");
+        for _ in 0..10 {
+            key(&[Key::Tab]);
+        }
+        let other = label_rect(&key(&[]), "Other");
+        assert!(ctx.content_rect().contains_rect(other), "{other:?}");
+    }
 }

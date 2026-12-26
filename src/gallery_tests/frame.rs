@@ -1,0 +1,223 @@
+use super::*;
+
+#[test]
+fn gallery_close_button_closes_the_window_instead_of_opening_a_tile() {
+    let ctx = egui::Context::default();
+    let mut viewer = viewer(&ctx, None);
+    draw(&ctx, &mut viewer, &[Key::G]);
+    let input = egui::RawInput {
+        events: [true, false]
+            .map(|pressed| Event::PointerButton {
+                pos: egui::pos2(487., 25.),
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: Default::default(),
+            })
+            .into(),
+        ..Default::default()
+    };
+    let out = ctx.test_ui(input, |ui| viewer.draw(ui, None));
+    assert!(
+        out.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::Close)
+    );
+    assert!(viewer.gallery.visible);
+}
+
+#[test]
+fn gallery_grip_requests_window_movement_only_when_floating() {
+    for layout in [
+        Layout::Floating,
+        Layout::Tiled,
+        Layout::MaximizedOrFullscreen,
+    ] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        draw(&ctx, &mut v, &[Key::G]);
+        let input = egui::RawInput {
+            events: vec![Event::PointerButton {
+                pos: egui::pos2(300., 21.),
+                pressed: true,
+                button: egui::PointerButton::Primary,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        };
+        let out = ctx.test_ui(input, |ui| v.draw_with_window(ui, None, layout, None));
+        assert_eq!(
+            out.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::StartDrag),
+            layout == Layout::Floating
+        );
+    }
+}
+
+#[test]
+fn gallery_frame_overlays_the_grid_and_leaves_image_window_geometry_alone() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let framed = |out: &crate::test_ui::TestOutput| {
+        assert!(
+            !out.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .iter()
+                .any(|c| matches!(
+                    c,
+                    ViewportCommand::InnerSize(_)
+                        | ViewportCommand::OuterPosition(_)
+                        | ViewportCommand::Decorations(_)
+                ))
+        );
+        let has = |match_shape: fn(&egui::Shape) -> bool| {
+            out.shapes.iter().any(|s| match_shape(&s.shape))
+        };
+        let grip = has(
+            |s| matches!(s, egui::Shape::Rect(r) if r.rect == egui::Rect::from_center_size(egui::pos2(256., 21.), egui::vec2(112., 26.))),
+        );
+        let close = has(
+            |s| matches!(s, egui::Shape::Circle(c) if c.radius == 15. && c.center == egui::pos2(487., 25.)),
+        );
+        let edge = has(
+            |s| matches!(s, egui::Shape::Rect(r) if r.corner_radius == egui::CornerRadius::same(14) && r.stroke == egui::Stroke::new(1., Color32::from_white_alpha(107))),
+        );
+        assert_eq!((grip, close), (edge, edge));
+        edge
+    };
+    let size = egui::vec2(512., 256.);
+    assert!(framed(&draw_at(&ctx, &mut v, &[Key::G], size)));
+    let mut fullscreen = egui::RawInput::default();
+    fullscreen
+        .viewports
+        .get_mut(&egui::ViewportId::ROOT)
+        .unwrap()
+        .fullscreen = Some(true);
+    assert!(!framed(&ctx.test_ui(fullscreen, |ui| v.draw(ui, None))));
+    assert!(framed(&draw_at(&ctx, &mut v, &[], size)));
+    assert!(!framed(&draw_at(&ctx, &mut v, &[Key::Enter], size)));
+}
+
+#[test]
+fn closing_the_gallery_requires_an_active_click_released_on_the_button() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    let button = |pressed, y| Event::PointerButton {
+        pos: egui::pos2(487., y),
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: Default::default(),
+    };
+    for (events, close) in [
+        (vec![button(true, 25.)], false),
+        (vec![button(false, 80.)], false),
+        (vec![Event::WindowFocused(true), button(true, 25.)], false),
+        (vec![button(false, 25.)], false),
+        (vec![button(true, 25.)], false),
+        (vec![button(false, 25.)], true),
+    ] {
+        let out = ctx.test_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| v.draw(ui, None),
+        );
+        assert_eq!(
+            out.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::Close),
+            close
+        );
+        assert!(v.gallery.visible);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_viewports_start_borderless_and_without_an_image_shadow() {
+    let viewport = base_viewport().unwrap();
+    assert_eq!(viewport.decorations, Some(false));
+    assert_eq!(viewport.has_shadow, Some(false));
+    assert_eq!(viewport.transparent, Some(true));
+    assert_eq!(viewport.resizable, Some(true));
+}
+
+#[test]
+fn narrow_gallery_keeps_grip_clear_of_the_close_button_and_position() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
+    let out = draw_at(&ctx, &mut v, &[Key::G], egui::vec2(128., 240.));
+    let grip = out
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.corner_radius.nw == 13 => Some(r.rect),
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(grip.center().x, 64.);
+    assert!(grip.right() < 88.);
+    let position = out
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "1 of 4" => Some(t.visual_bounding_rect()),
+            _ => None,
+        })
+        .unwrap();
+    assert!(position.top() > grip.bottom());
+}
+
+#[test]
+fn pending_picker_blocks_gallery_controls_and_the_underlying_tiles() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    v.picker
+        .update(&ctx, Some(empty::Action::File), |_| std::future::pending());
+    for x in [487., 300.] {
+        let input = egui::RawInput {
+            events: [true, false]
+                .map(|pressed| Event::PointerButton {
+                    pos: egui::pos2(x, 25.),
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: Default::default(),
+                })
+                .into(),
+            ..Default::default()
+        };
+        let out = ctx.test_ui(input, |ui| v.draw(ui, None));
+        assert!(v.gallery.visible);
+        assert!(
+            !out.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::Close)
+        );
+    }
+}
+
+#[test]
+fn gallery_ignores_clicks_in_the_transparent_corners() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    for (x, y) in [(1., 1.), (511., 1.), (1., 255.), (511., 255.)] {
+        let input = egui::RawInput {
+            events: [true, false]
+                .map(|pressed| Event::PointerButton {
+                    pos: egui::pos2(x, y),
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: Default::default(),
+                })
+                .into(),
+            ..Default::default()
+        };
+        ctx.test_ui(input, |ui| v.draw(ui, None));
+        assert!(v.gallery.visible);
+    }
+}

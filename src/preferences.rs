@@ -55,6 +55,7 @@ pub struct Preferences {
     pub restore_previous_tabs: bool,
     pub recovery_generation: i64,
     pub fit_window_to_image: bool,
+    pub gallery_frame: bool,
     pub appearance: Appearance,
     pub tab_dots: TabDots,
     pub directory_sort: Sort,
@@ -83,6 +84,7 @@ pub struct Settings {
     pub restore_previous_tabs: bool,
     pub recovery_generation: i64,
     pub fit_window_to_image: bool,
+    pub gallery_frame: bool,
     pub appearance: Appearance,
     pub tab_dots: TabDots,
     pub directory_sort: Sort,
@@ -101,6 +103,7 @@ impl Preferences {
             restore_previous_tabs: self.restore_previous_tabs,
             recovery_generation: self.recovery_generation,
             fit_window_to_image: self.fit_window_to_image,
+            gallery_frame: self.gallery_frame,
             appearance: self.appearance,
             tab_dots: self.tab_dots,
             directory_sort: self.directory_sort,
@@ -187,6 +190,12 @@ impl Store {
                 .as_bool()
                 .ok_or_else(|| io::Error::other("expected boolean fit_window_to_image"))?,
         };
+        let gallery_frame = match doc.get("gallery_frame") {
+            None => true,
+            Some(item) => item
+                .as_bool()
+                .ok_or_else(|| io::Error::other("expected boolean gallery_frame"))?,
+        };
         let tab_dots = match doc.get("tab_dots") {
             None => TabDots::default(),
             Some(item) => TabDots::ALL
@@ -227,6 +236,7 @@ impl Store {
             appearance,
             tab_dots,
             fit_window_to_image,
+            gallery_frame,
             directory_sort,
             show_file_info,
             background,
@@ -325,6 +335,9 @@ impl Store {
         }
         if draft.fit_window_to_image != original.fit_window_to_image {
             replace("fit_window_to_image", draft.fit_window_to_image.into());
+        }
+        if draft.gallery_frame != original.gallery_frame {
+            replace("gallery_frame", draft.gallery_frame.into());
         }
         if draft.appearance != original.appearance {
             replace("appearance", draft.appearance.name().into());

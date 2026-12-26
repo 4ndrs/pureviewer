@@ -99,3 +99,15 @@ bool pureviewer_screen_geometry(bool hasCenter, double x, double y, float *geome
 bool pureviewer_reduce_motion(void) {
     return NSThread.isMainThread && NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
+
+// Glutin attaches this viewport's view before running its paint callbacks.
+// Key-window and frame comparisons are ambiguous for overlapping Finder windows.
+void pureviewer_gallery_shadow(bool enabled) {
+    if (!NSThread.isMainThread) return;
+    // Use the same deprecated OpenGL API as the active glutin backend.
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    NSWindow *window = NSOpenGLContext.currentContext.view.window;
+#pragma clang diagnostic pop
+    if (window && window.hasShadow != enabled) window.hasShadow = enabled;
+}

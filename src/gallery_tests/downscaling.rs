@@ -260,3 +260,22 @@ fn rotated_translucent_still_keeps_its_colors_and_fitted_bounds() {
         eframe::App::on_exit(&mut v, Some(painter.gl()));
     });
 }
+
+#[test]
+fn gallery_clips_all_four_corners_at_retina_scale_without_insetting_tiles() {
+    offscreen(|painter| {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        let image = paint_key(&ctx, &mut v, painter, 256, Some(Key::G));
+        for x in [0, 255] {
+            for y in [0, 255] {
+                assert_eq!(image[(x, y)].a(), 0, "corner at {x},{y}");
+            }
+            assert_eq!(image[(x, 128)].a(), 255);
+            assert_eq!(image[(128, x)].a(), 255);
+        }
+        // 14 points = 28 physical pixels. The diagonal crosses the arc at 8.2.
+        assert_eq!(image[(6, 6)].a(), 0);
+        assert_eq!(image[(11, 11)].a(), 255);
+    });
+}

@@ -248,10 +248,7 @@ impl Gallery {
         self.progress_slot = Some((window.size(), slot));
         let size = egui::vec2(panel_width, row.y + slot.y);
         let mut rect = Rect::from_min_size(available.min, size);
-        let search = self.search_bounds();
-        if self.visible && search.expand(8.).intersects(rect + frame.total_margin()) {
-            rect = rect.translate(Vec2::new(0., search.bottom() - window.top()));
-        }
+        rect = rect.translate(self.status_offset(ui.ctx(), rect + frame.total_margin()));
         // Decide fit at rest. A hidden panel must not restart its
         // entrance on every frame, or it will never stop repainting.
         let remaining = available.bottom() - rect.top();

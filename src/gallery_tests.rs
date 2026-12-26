@@ -62,12 +62,32 @@ fn gallery_shares_the_full_width_even_for_an_incomplete_first_row() {
     let frame = draw_at(&ctx, &mut v, &[Key::G, Key::End], egui::vec2(1096., 600.));
     assert_eq!(
         outline(&frame),
-        egui::Rect::from_min_max(egui::pos2(824., 2.), egui::pos2(1094., 272.))
+        egui::Rect::from_min_max(egui::pos2(825., 0.), egui::pos2(1096., 271.))
     );
     let frame = draw_at(&ctx, &mut v, &[Key::Home], egui::vec2(1370., 600.));
     assert_eq!(
         outline(&frame),
-        egui::Rect::from_min_max(egui::pos2(2., 2.), egui::pos2(272., 272.))
+        egui::Rect::from_min_max(egui::pos2(0., 0.), egui::pos2(270.8, 270.8))
+    );
+}
+
+#[test]
+fn gallery_keeps_spacing_between_rows_and_scrolls_the_last_tile_flush() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "thumbnail_spacing = 16").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    let size = egui::vec2(512., 300.);
+    let first = draw_at(&ctx, &mut v, &[Key::G], size);
+    let last = draw_at(&ctx, &mut v, &[Key::End], size);
+    assert_eq!(
+        outline(&first),
+        egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::splat(248.))
+    );
+    assert_eq!(
+        outline(&last),
+        egui::Rect::from_min_max(egui::pos2(264., 52.), egui::pos2(512., 300.))
     );
 }
 
@@ -75,31 +95,38 @@ fn gallery_shares_the_full_width_even_for_an_incomplete_first_row() {
 fn gallery_fits_the_last_column_at_fractional_scale_for_every_preference() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("preferences.toml");
-    for (spacing, inset) in [(4, 2.), (8, 4.), (16, 8.)] {
-        std::fs::write(&path, format!("thumbnail_spacing = {spacing}")).unwrap();
-        let ctx = egui::Context::default();
-        let mut v = viewer(
-            &ctx,
-            Some(pureviewer::preferences::Store::new(path.clone())),
-        );
-        v.session = OpenPaths::new("one".into(), vec!["one".into(); 12], Depth::Shallow)
-            .open(&Default::default())
-            .map(Some);
-        ctx.set_pixels_per_point(1.25);
-        draw(&ctx, &mut v, &[Key::G, Key::Minus, Key::Minus]);
-        // 1,251 physical pixels across, from the 128 through 512 point settings.
-        for (step, columns) in [8, 5, 4, 3, 3, 2].into_iter().enumerate() {
-            let mut keys = vec![Key::Home];
-            if step > 0 {
-                keys.push(Key::Plus);
+    for spacing in [4, 8, 16] {
+        for framed in [false, true] {
+            let inset = if framed { 0. } else { spacing as f32 * 0.5 };
+            std::fs::write(
+                &path,
+                format!("thumbnail_spacing = {spacing}\ngallery_frame = {framed}"),
+            )
+            .unwrap();
+            let ctx = egui::Context::default();
+            let mut v = viewer(
+                &ctx,
+                Some(pureviewer::preferences::Store::new(path.clone())),
+            );
+            v.session = OpenPaths::new("one".into(), vec!["one".into(); 12], Depth::Shallow)
+                .open(&Default::default())
+                .map(Some);
+            ctx.set_pixels_per_point(1.25);
+            draw(&ctx, &mut v, &[Key::G, Key::Minus, Key::Minus]);
+            // 1,251 physical pixels across, from the 128 through 512 point settings.
+            for (step, columns) in [8, 5, 4, 3, 3, 2].into_iter().enumerate() {
+                let mut keys = vec![Key::Home];
+                if step > 0 {
+                    keys.push(Key::Plus);
+                }
+                keys.extend(std::iter::repeat_n(Key::ArrowRight, columns - 1));
+                let frame = draw_at(&ctx, &mut v, &keys, egui::vec2(1000.8, 600.));
+                assert_eq!(frame.pixels_per_point, 1.25);
+                let rect = outline(&frame);
+                assert_eq!(rect.top(), inset);
+                assert!((ctx.content_rect().right() - rect.right() - inset).abs() < 0.001);
+                assert!((rect.width() - rect.height()).abs() < 0.001);
             }
-            keys.extend(std::iter::repeat_n(Key::ArrowRight, columns - 1));
-            let frame = draw_at(&ctx, &mut v, &keys, egui::vec2(1000.8, 600.));
-            assert_eq!(frame.pixels_per_point, 1.25);
-            let rect = outline(&frame);
-            assert_eq!(rect.top(), inset);
-            assert!((ctx.content_rect().right() - rect.right() - inset).abs() < 0.001);
-            assert!((rect.width() - rect.height()).abs() < 0.001);
         }
     }
 }
@@ -114,11 +141,12 @@ fn gallery_keeps_the_highlight_at_its_scroll_anchor_across_column_changes() {
     let mut keys = vec![Key::G];
     keys.extend([Key::ArrowDown; 4]);
     let first = draw_at(&ctx, &mut v, &keys, egui::vec2(768., 600.));
-    assert_eq!(outline(&first).top(), 346.);
+    let top = outline(&first).top();
+    assert!((top - 346.6667).abs() < 0.01);
     let wider = draw_at(&ctx, &mut v, &[], egui::vec2(1024., 600.));
-    assert_eq!(outline(&wider).top(), 346.);
+    assert!((outline(&wider).top() - top).abs() < 0.01);
     let smaller = draw_at(&ctx, &mut v, &[Key::Minus], egui::vec2(1024., 600.));
-    assert!((outline(&smaller).top() - 346.).abs() < 0.01);
+    assert!((outline(&smaller).top() - top).abs() < 0.01);
     assert_eq!(v.session.unwrap().unwrap().index(), 12);
 }
 
@@ -255,9 +283,13 @@ fn gallery_only_uploads_visible_cells_and_retains_the_oriented_selection() {
 fn open_sort_submenu(ctx: &egui::Context, v: &mut Viewer) {
     let _ = ctx.test_ui(
         egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(512., 256.),
+            )),
             events: vec![Event::PointerButton {
-                // The margin has no copy target, so Down skips Copy Image.
-                pos: egui::pos2(1., 1.),
+                // The gap has no copy target, so Down skips Copy Image.
+                pos: egui::pos2(256., 120.),
                 button: egui::PointerButton::Secondary,
                 pressed: true,
                 modifiers: Default::default(),
@@ -877,7 +909,7 @@ fn check_window_drag(ctx: &egui::Context, viewer: &mut Viewer) {
                         egui::vec2(600., 256.),
                     )),
                     events: vec![Event::PointerButton {
-                        pos: egui::pos2(1., 120.),
+                        pos: egui::pos2(if viewer.gallery.visible { 300. } else { 1. }, 120.),
                         button: egui::PointerButton::Primary,
                         pressed,
                         modifiers,
@@ -969,7 +1001,7 @@ fn gallery_moves_window_on_background_or_modified_press_and_never_opens_on_relea
         Modifiers::ALT
     };
     let tile = egui::pos2(350., 120.);
-    let blank = egui::pos2(1., 120.);
+    let blank = egui::pos2(300., 120.);
     let button = |pos, pressed, modifiers| Event::PointerButton {
         pos,
         button: PointerButton::Primary,
@@ -1135,10 +1167,10 @@ fn gallery_keeps_a_sharp_texture_through_small_resizes() {
     v.session = Ok(Some(session::Session::single_file(path)));
     v.gallery.visible = true;
     let texture = wait_for_gallery_texture(&ctx, &mut v, 256);
-    for width in [259., 248., 254.] {
+    for width in [255., 248., 254.] {
         let out = draw_at(&ctx, &mut v, &[], egui::vec2(width, 300.));
         assert!(!out.textures_delta.free.contains(&texture));
-        assert_eq!(outline(&out).width(), width - 4.);
+        assert_eq!(outline(&out).width(), width);
     }
 }
 
@@ -1410,7 +1442,7 @@ fn gallery_budget_misses_settle_without_retrying_one_another() {
             .shapes
             .iter()
             // Only count the diagonal strokes of the failed thumbnails.
-            .filter(|s| matches!(s.shape, egui::Shape::LineSegment { points: [a,b], .. } if a.x != b.x && a.y != b.y))
+            .filter(|s| matches!(s.shape, egui::Shape::LineSegment { points: [a,b], .. } if a.x != b.x && a.y != b.y && a.y > 50. && b.y > 50.))
             .count();
         if marks == 4 && !v.gallery.draining() {
             break;
@@ -1850,7 +1882,7 @@ fn closing_a_directory_viewer_does_not_wait_indefinitely_for_preferences() {
 
 #[test]
 fn gallery_drag_respects_scrolled_partial_rows_gaps_and_menu_dismissal() {
-    for (spacing, gap_x, tile_x) in [(4, 268., 269.), (8, 270., 271.), (16, 274., 275.)] {
+    for (spacing, gap_x, tile_x) in [(4, 267., 268.), (8, 269., 270.), (16, 271., 272.)] {
         check_scrolled_gallery_drag(spacing, gap_x, tile_x);
     }
 }
@@ -1895,7 +1927,7 @@ fn check_scrolled_gallery_drag(spacing: u32, gap_x: f32, tile_x: f32) {
         }],
     );
     // Three equal columns span 800 points. At the bottom only the
-    // first slot below y=89.33 is occupied.
+    // first slot of the last row is occupied.
     let empty = egui::pos2(700., 200.);
     let gap = egui::pos2(gap_x, 50.);
     let tile = egui::pos2(tile_x, 50.);
@@ -1920,7 +1952,7 @@ fn check_scrolled_gallery_drag(spacing: u32, gap_x: f32, tile_x: f32) {
     // A short drag across the gutter can still count as a click in egui.
     assert!(!frame(
         &mut v,
-        vec![primary(egui::pos2(533. - tile_x, 50.), true)]
+        vec![primary(egui::pos2(gap_x - spacing as f32, 50.), true)]
     ));
     assert!(!frame(&mut v, vec![primary(tile, false)]));
     assert!(v.gallery.visible);
@@ -2034,6 +2066,7 @@ fn gallery_matches_each_release_to_its_press_before_processing_later_events() {
 }
 
 mod discovery;
+mod frame;
 
 #[test]
 fn gallery_drag_shows_the_cached_pressed_picture_but_offers_the_original_file() {
@@ -2085,11 +2118,11 @@ fn gallery_drag_shows_the_cached_pressed_picture_but_offers_the_original_file() 
     let preview = v.gallery.drag.preview.as_ref().expect("pressed picture");
     assert_eq!(preview.resolution(), [320, 160]);
     assert_eq!(preview[(0, 0)].to_array(), [128, 0, 0, 128]);
-    // The second tile starts at (258, 2), with two points of inset on each side.
+    // The second tile starts at (258, 0), flush with the top edge.
     // Motion crossed into another tile before the native handoff.
     let icon = v.gallery.drag.icon.as_ref().unwrap();
-    assert_eq!(icon.edge, 252);
-    assert_eq!(icon.offset, [-92, -98]);
+    assert_eq!(icon.edge, 254);
+    assert_eq!(icon.offset, [-92, -100]);
     assert!(v.gallery.visible);
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
 }
@@ -2427,8 +2460,8 @@ fn narrow_gallery_drag_targets_match_the_painted_edge_at_fractional_scale() {
         let size = egui::vec2(127.2, 200.);
         let out = draw_at(&ctx, &mut v, &[], size);
         assert_eq!(out.pixels_per_point, 1.25);
-        let edge = outline(&out).left_center();
-        let half_pixel = egui::vec2(0.4, 0.);
+        let edge = outline(&out).center_bottom();
+        let half_pixel = egui::vec2(0., -0.4);
         let press = |pos, pressed| Event::PointerButton {
             pos,
             pressed,
