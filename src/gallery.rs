@@ -421,7 +421,7 @@ impl Gallery {
         );
         let mut rect = Rect::from_min_size(available.min, label.size());
         let search = self.search_bounds();
-        if search.expand(8.).intersects(rect + frame.total_margin()) {
+        if self.visible && search.expand(8.).intersects(rect + frame.total_margin()) {
             rect = rect.translate(Vec2::new(0., search.bottom() - window.top()));
         }
         self.overlay_bounds = rect + frame.total_margin();

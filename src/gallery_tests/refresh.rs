@@ -43,6 +43,8 @@ fn refresh_discovers_a_silent_save_in_an_empty_folder_and_f5_handles_deletion_in
     wait_for_gallery_texture(&ctx, &mut v, 37);
     draw(&ctx, &mut v, &[Key::Enter]);
     wait_for_image(&ctx, &mut v);
+    let size = egui::vec2(640., 360.);
+    assert!(shows(&draw_at(&ctx, &mut v, &[Key::I], size), "1 of 1"));
     std::fs::remove_file(path).unwrap();
     draw(&ctx, &mut v, &[Key::F5]);
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -53,6 +55,7 @@ fn refresh_discovers_a_silent_save_in_an_empty_folder_and_f5_handles_deletion_in
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(2));
     }
+    assert!(!shows(&draw_at(&ctx, &mut v, &[], size), "1 of 1"));
     assert!(shows(&context_menu(&ctx, &mut v), "Refresh"));
 }
 
@@ -195,6 +198,17 @@ fn refresh_keeps_navigation_available_and_preserves_the_new_highlight_after_sort
         assert!(Instant::now() < deadline);
         std::thread::sleep(Duration::from_millis(2));
     }
+    draw(&ctx, &mut v, &[Key::Enter]);
+    wait_for_image(&ctx, &mut v);
+    assert!(shows(&draw_at(&ctx, &mut v, &[], size), "3 of 3"));
+    save("aa.png");
+    draw(&ctx, &mut v, &[Key::F5]);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !shows(&draw_at(&ctx, &mut v, &[], size), "4 of 4") {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!v.gallery.visible);
     let session = v.session.unwrap().unwrap();
     assert_eq!(session.current(), dir.path().join("c.png"));
     assert_eq!(session.image(0), dir.path().join("a.png"));
@@ -1139,7 +1153,7 @@ fn snapshot_follows_saved_file_info_in_both_views_and_releases_focus_when_hidden
     let check = |out: &crate::test_ui::TestOutput, visible: bool, gallery: bool| {
         assert_eq!(shows(out, "Snapshot"), visible);
         assert_eq!(shows(out, "Refresh"), visible);
-        assert_eq!(shows(out, "1 of 1"), visible && gallery);
+        assert_eq!(shows(out, "1 of 1"), visible);
         if !gallery {
             assert_eq!(
                 out.shapes.iter().any(
@@ -1241,4 +1255,24 @@ fn empty_recursive_folder_can_toggle_snapshot_before_and_after_removing_the_last
     empty(&mut v);
     assert!(shows(&draw_at(&ctx, &mut v, &[], size), "Snapshot"));
     assert!(!shows(&draw_at(&ctx, &mut v, &[Key::I], size), "Snapshot"));
+}
+
+#[test]
+fn failed_image_keeps_its_position_until_info_is_hidden() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::single_file(
+        "tests/images/corrupt.png".into(),
+    )));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !v.loader.showing_error() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    for visible in [true, false] {
+        let out = draw_at(&ctx, &mut v, &[Key::I], egui::vec2(640., 360.));
+        assert!(shows(&out, "corrupt.png"));
+        assert_eq!(shows(&out, "1 of 1"), visible);
+    }
 }
