@@ -42,6 +42,10 @@ expect CFBundleShortVersionString "$version"
 expect CFBundleVersion "$version"
 test -x "$executable"
 lipo "$executable" -verify_arch "$(uname -m)"
+if [[ ${PUREVIEWER_RELEASE:-} == true ]]; then
+    actual_version=$("$executable" --version)
+    test "$actual_version" = "pureviewer $version"
+fi
 "$executable" --help > "$scratch/help.txt"
 grep -q '^Usage: pureviewer' "$scratch/help.txt"
 iconutil -c iconset "$bundle/Contents/Resources/PureViewer.icns" -o "$scratch/check.iconset"
