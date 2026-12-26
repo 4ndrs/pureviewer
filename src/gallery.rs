@@ -403,6 +403,10 @@ impl Gallery {
     }
 
     pub fn overlay(&mut self, ctx: &egui::Context, text: String) {
+        self.overlay_after(ctx, text, Rect::NOTHING);
+    }
+
+    fn overlay_after(&mut self, ctx: &egui::Context, text: String, previous: Rect) {
         if self.snapshot {
             self.progress_label = Some(text);
             return;
@@ -412,7 +416,10 @@ impl Gallery {
             .layer_painter(egui::LayerId::background())
             .with_clip_rect(window);
         let frame = crate::file_info::overlay_frame().inner_margin(egui::Margin::symmetric(8, 5));
-        let available = window.shrink(8.) - frame.total_margin();
+        let available = window
+            .with_min_y(window.top().max(previous.bottom()))
+            .shrink(8.)
+            - frame.total_margin();
         let label = painter.layout(
             text,
             egui::FontId::proportional(14.),
@@ -1220,44 +1227,89 @@ impl Gallery {
         }
     }
 
+    pub fn refresh_label(
+        &self,
+        ctx: &egui::Context,
+        opening: &crate::opening::Opening,
+        show_info: bool,
+    ) -> Option<String> {
+        if !self.snapshot && opening.refresh_failed() {
+            return Some("Folder unavailable. Refresh to retry.".into());
+        }
+        if !show_info || !crate::placeholder::progress_due(ctx, opening.refreshing_since()?) {
+            return None;
+        }
+        ctx.request_repaint_after(Duration::from_millis(100));
+        use crate::opening::RefreshProgress;
+        let count = |checked| {
+            let noun = if checked == 1 { "check" } else { "checks" };
+            format!("{} {noun}", grouped_count(checked))
+        };
+        let label = |cue: &str, checked| {
+            if checked == 0 {
+                cue.into()
+            } else {
+                format!("{cue} {}", count(checked))
+            }
+        };
+        match opening
+            .refresh_progress()
+            .unwrap_or(RefreshProgress::Initial(0))
+        {
+            // The disabled Refresh action already says “Checking…”.
+            RefreshProgress::Initial(checked) if self.snapshot => {
+                (checked > 0).then(|| count(checked))
+            }
+            RefreshProgress::Initial(checked) => Some(label("Refreshing…", checked)),
+            RefreshProgress::CatchUp(checked) => Some(label("Catching up…", checked)),
+            RefreshProgress::Both(first, second) => Some(format!(
+                "{}\n{}",
+                label("Refreshing…", first),
+                label("Catching up…", second),
+            )),
+        }
+    }
+
     pub fn status(
         &mut self,
         ctx: &egui::Context,
         session: &mut Session,
-        show_position: bool,
-        refresh: Option<&str>,
+        show_info: bool,
+        opening: &crate::opening::Opening,
     ) {
-        if session.pending_since().is_some() {
-            let label = if let Some((done, total)) = session.date_progress(ctx) {
-                format!(
-                    "Reading dates… {} / {}",
-                    grouped_count(done),
-                    grouped_count(total)
-                )
-            } else {
-                crate::placeholder::sort_cue(session.sort()).into()
+        if let Some(label) = self.refresh_label(ctx, opening, show_info) {
+            // A retry warning can share this corner with discovery progress.
+            self.overlay_after(ctx, label, self.overlay_bounds);
+        } else if show_info
+            && let Some(started) = session.pending_since()
+            && crate::placeholder::progress_due(ctx, started)
+            && let Some(progress) = session.sort_progress(ctx)
+        {
+            use crate::session::SortProgress;
+            let count = |cue: &str, done, total| {
+                format!("{cue}… {} / {}", grouped_count(done), grouped_count(total))
+            };
+            let label = match progress {
+                SortProgress::ReadingDates(done, total) => count("Reading dates", done, total),
+                SortProgress::SortingNames(done, total) => count("Sorting names", done, total),
+                SortProgress::Merging(done, total) => count("Merging", done, total),
+                SortProgress::Shuffling(total) => {
+                    let noun = if total == 1 { "image" } else { "images" };
+                    format!("Shuffling… {} {noun}", grouped_count(total))
+                }
+                SortProgress::Sorting => "Sorting…".into(),
             };
             self.overlay(ctx, label);
-        } else if show_position && let Some(index) = session.matches().position(session.index()) {
-            self.position(ctx, index, session.matches().len(), refresh);
-        } else if let Some(label) = refresh {
-            self.overlay(ctx, label.into());
+        } else if show_info && let Some(index) = session.matches().position(session.index()) {
+            self.position(ctx, index, session.matches().len());
         }
     }
 
-    pub fn position(
-        &mut self,
-        ctx: &egui::Context,
-        index: usize,
-        total: usize,
-        warning: Option<&str>,
-    ) {
-        let mut label = format!("{} of {}", grouped_count(index + 1), grouped_count(total));
-        if let Some(warning) = warning {
-            label.push('\n');
-            label.push_str(warning);
-        }
-        self.overlay(ctx, label);
+    pub fn position(&mut self, ctx: &egui::Context, index: usize, total: usize) {
+        self.overlay(
+            ctx,
+            format!("{} of {}", grouped_count(index + 1), grouped_count(total)),
+        );
     }
 }
 

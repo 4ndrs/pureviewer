@@ -62,6 +62,8 @@ pub(super) struct Recovery {
     pub failed_roots: HashSet<PathBuf>,
     #[cfg(test)]
     pub delay: Option<mpsc::Receiver<Watch>>,
+    #[cfg(test)]
+    pub delay_listing: Option<(PathBuf, mpsc::Receiver<()>)>,
     pub replacement: Option<Watch>,
     pub attempts: usize,
 }
@@ -125,7 +127,14 @@ impl Registration {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Listing {
+    Initial,
+    CatchUp,
+}
+
 struct Job {
+    listing: Listing,
     root: PathBuf,
     after: Option<OsString>,
     input: Option<mpsc::SyncSender<Vec<KnownImage>>>,
@@ -166,7 +175,9 @@ pub(super) struct Run {
     pub started: Instant,
     pub hard_refresh: bool,
     pub requested: Option<Vec<PathBuf>>,
-    todo: Vec<(PathBuf, bool)>,
+    todo: Vec<(PathBuf, Listing)>,
+    checked: Arc<AtomicUsize>,
+    rechecked: Arc<AtomicUsize>,
     jobs: Vec<Job>,
     cancelled: Arc<AtomicBool>,
     // A page belongs to one scan, even when two roots share a subtree.
@@ -240,8 +251,10 @@ impl Run {
             // first listing. Only catch-up listings may reuse unchanged pixels.
             todo: todo
                 .into_iter()
-                .map(|root| (root, arrivals.hard_refresh))
+                .map(|root| (root, Listing::Initial))
                 .collect(),
+            checked: Arc::default(),
+            rechecked: Arc::default(),
             jobs: Vec::new(),
             cancelled: Arc::default(),
             ready_root: None,
@@ -250,6 +263,22 @@ impl Run {
             touched: HashMap::new(),
             touched_count: 0,
             touch_limit: MAX_TOUCHED,
+        }
+    }
+
+    pub fn progress(&self) -> RefreshProgress {
+        // Catch-up jobs go on top of the original stack. A stalled initial
+        // listing must leave a sibling's second pass visible and vice versa.
+        let initial = self.jobs.iter().any(|job| job.listing == Listing::Initial)
+            || matches!(self.todo.first(), Some((_, Listing::Initial)));
+        let checked = self.checked.load(Ordering::Relaxed);
+        let rechecked = self.rechecked.load(Ordering::Relaxed);
+        if !initial && self.registration.installed {
+            RefreshProgress::CatchUp(rechecked)
+        } else if self.jobs.iter().any(|job| job.listing == Listing::CatchUp) {
+            RefreshProgress::Both(checked, rechecked)
+        } else {
+            RefreshProgress::Initial(checked)
         }
     }
 
@@ -286,7 +315,7 @@ impl Run {
                         self.registration
                             .catch_up
                             .drain(..)
-                            .map(|root| (root, false)),
+                            .map(|root| (root, Listing::CatchUp)),
                     );
                     ctx.request_repaint();
                 }
@@ -305,10 +334,16 @@ impl Run {
             else {
                 break;
             };
-            let (root, force) = self.todo.pop().unwrap();
+            let (root, listing) = self.todo.pop().unwrap();
+            let force = self.hard_refresh && listing == Listing::Initial;
+            let checked = match listing {
+                Listing::Initial => self.checked.clone(),
+                Listing::CatchUp => self.rechecked.clone(),
+            };
             let (send, input) = mpsc::sync_channel(2);
             let (output, result) = mpsc::sync_channel(2);
             self.jobs.push(Job {
+                listing,
                 root: root.clone(),
                 after: None,
                 pending: None,
@@ -327,7 +362,13 @@ impl Run {
                 .get(&root)
                 .copied()
                 .or_else(|| previous.device(&root));
+            #[cfg(test)]
+            let delay = recovery.delay_listing.take_if(|(path, _)| path == &root);
             let _ = std::thread::Builder::new().spawn(move || {
+                #[cfg(test)]
+                if let Some((_, wait)) = delay {
+                    let _ = wait.recv();
+                }
                 // Close the channel before the slot wakes the UI on failure.
                 let (output, slot) = &(output, slot);
                 let mut pass = previous
@@ -351,7 +392,7 @@ impl Run {
                     input,
                     slot,
                     &cached,
-                    (before, depth, pass.as_mut()),
+                    (before, depth, pass.as_mut(), &checked),
                     force,
                 );
                 let coverage = pass
@@ -422,7 +463,7 @@ impl Run {
                     }
                     if uncovered {
                         if self.registration.installed {
-                            self.todo.push((job.root.clone(), false));
+                            self.todo.push((job.root.clone(), Listing::CatchUp));
                         } else {
                             self.registration.catch_up.push(job.root.clone());
                             self.registration.restore(ctx, &self.cancelled, recovery);
@@ -544,10 +585,11 @@ fn reconcile(
     input: mpsc::Receiver<Vec<KnownImage>>,
     slot: &Slot,
     cached: &Cached,
-    (before, depth, mut pass): (
+    (before, depth, mut pass, checked): (
         (u64, u64),
         pureviewer::discovery::Depth,
         Option<&mut crate::watch::recursive::Pass>,
+        &AtomicUsize,
     ),
     force: bool,
 ) -> Option<Scan> {
@@ -584,7 +626,11 @@ fn reconcile(
         root,
         depth,
         cancelled,
-        |path| crate::loading::check_candidate(path, cancelled),
+        |path| {
+            let result = crate::loading::check_candidate(path, cancelled);
+            checked.fetch_add(1, Ordering::Relaxed);
+            result
+        },
         |path| {
             let old = previous.remove(path.strip_prefix(root).unwrap().as_os_str());
             if old.is_none()

@@ -19,6 +19,13 @@ const MAX_DISCOVERIES: usize = 2;
 const CHANGE_LIMIT: usize = 256;
 mod refresh;
 
+#[derive(Debug, PartialEq)]
+pub enum RefreshProgress {
+    Initial(usize),
+    CatchUp(usize),
+    Both(usize, usize),
+}
+
 #[derive(Default)]
 pub struct Update {
     pub folder: bool,
@@ -278,6 +285,10 @@ impl Opening {
             .as_ref()
             .map(|run| run.started)
             .or(self.refresh_requested)
+    }
+
+    pub fn refresh_progress(&self) -> Option<RefreshProgress> {
+        self.refresh.as_ref().map(refresh::Run::progress)
     }
 
     pub fn folder_status(&self) -> Option<&FolderStatus> {
@@ -1978,6 +1989,51 @@ mod tests {
     }
 
     #[test]
+    fn catch_up_advances_while_a_sibling_is_still_on_its_first_listing() {
+        let ctx = egui::Context::default();
+        let healthy = tempfile::tempdir().unwrap();
+        let slow = tempfile::tempdir().unwrap();
+        let roots: Roots =
+            Arc::new([(0, slow.path().to_owned()), (1, healthy.path().to_owned())].into());
+        let mut opening = Opening::default();
+        opening.silent_folders(roots, Some(Sort::Original));
+        let (resume, blocked) = mpsc::channel();
+        let (install, registration) = mpsc::channel();
+        let arrivals = opening.arrivals.as_mut().unwrap();
+        arrivals.watch = Watch::inactive();
+        arrivals.recovery.delay = Some(registration);
+        arrivals.recovery.delay_listing = Some((slow.path().to_owned(), blocked));
+        let gallery = crate::gallery::Gallery::new(None, crate::memory::Budget::new(4 << 20));
+        let mut session = Ok(None);
+        std::fs::write(healthy.path().join("first.png"), []).unwrap();
+        opening.request_refresh(&ctx);
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while opening.arrivals.as_ref().unwrap().recovery.delay.is_some() {
+            opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        std::thread::sleep(Duration::from_millis(160));
+        assert_eq!(
+            gallery.refresh_label(&ctx, &opening, true).as_deref(),
+            Some("Refreshing… 1 check")
+        );
+        std::fs::write(healthy.path().join("second.png"), []).unwrap();
+        install.send(Watch::synthetic().0).unwrap();
+        while !matches!(&session, Ok(Some(s)) if s.len() == 2) {
+            opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(
+            gallery.refresh_label(&ctx, &opening, true).as_deref(),
+            Some("Refreshing… 1 check\nCatching up… 2 checks")
+        );
+        resume.send(()).unwrap();
+        finish_refresh(&ctx, &mut opening, &mut session);
+    }
+
+    #[test]
     fn a_stalled_watch_registration_cannot_delay_a_healthy_listing_or_lose_a_later_save() {
         let ctx = egui::Context::default();
         let dir = tempfile::tempdir().unwrap();
@@ -2004,6 +2060,10 @@ mod tests {
             );
             std::thread::sleep(Duration::from_millis(1));
         }
+        assert_eq!(
+            opening.refresh_progress(),
+            Some(RefreshProgress::Initial(1))
+        );
         let budget = crate::memory::Budget::new(4 * 1024 * 1024);
         let gallery = crate::gallery::Gallery::new(None, budget.clone());
         let mut loader = crate::loader::Loader::new(ctx.clone(), budget);
@@ -2017,14 +2077,21 @@ mod tests {
         std::fs::write(healthy.join("next.png"), []).unwrap();
         release.send(Watch::synthetic().0).unwrap();
         let mut reloaded = false;
+        let mut caught_up = false;
         while opening.refreshing() {
             opening.prepare_refresh(session.as_ref().unwrap().as_ref(), &gallery, &loader);
             opening.receive_arrivals(&ctx, &mut session, false, |update, path, _| {
                 reloaded |= path == first && matches!(update, FileUpdate::Present(_));
             });
+            caught_up |= opening.refresh_progress() == Some(RefreshProgress::CatchUp(2));
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
         }
+        assert!(
+            caught_up,
+            "the second listing should count its own two checks"
+        );
+        assert_eq!(opening.refresh_progress(), None);
         assert!(
             reloaded,
             "the image opened while the watch was pending was replaced"

@@ -89,6 +89,7 @@ impl SortWorkers {
             result: pending.result.get_or_insert_default().clone(),
             dates: pending.dates.clone(),
             live_dates: pending.live_dates.clone(),
+            names: pending.names.clone(),
         };
         let read = self.modified.clone();
         let cancelled = pending.cancelled.clone();
@@ -150,6 +151,7 @@ struct SortSlot {
     repaint: crate::window::Repaint,
     result: Arc<Mutex<Publication>>,
     dates: Arc<AtomicUsize>,
+    names: Arc<NameCounts>,
     live_dates: Arc<RwLock<LiveDates>>,
 }
 
@@ -372,6 +374,21 @@ pub(super) struct Order {
     revision: u64,
 }
 
+// A request owns its counters. Only the worker writes them, never from
+// the comparator. The UI samples them independently of worker wakeups.
+#[derive(Default)]
+struct NameCounts {
+    sorted: AtomicUsize,
+    merged: AtomicUsize,
+}
+
+#[derive(Clone, Copy)]
+struct Runs<'a> {
+    counts: &'a NameCounts,
+    offset: usize,
+    total: usize,
+}
+
 // Keep comparisons consistent during cancellation. Sort bounded runs with the
 // standard library and use the inverse index as scratch for stable merges.
 fn stable_sort(
@@ -379,19 +396,39 @@ fn stable_sort(
     scratch: &mut [usize],
     cancelled: &AtomicBool,
     compare: &impl Fn(usize, usize) -> std::cmp::Ordering,
+    runs: Option<Runs<'_>>,
 ) -> Option<()> {
     if cancelled.load(Ordering::Relaxed) {
         return None;
     }
     if items.len() <= 1024 {
         items.sort_by(|&a, &b| compare(a, b));
+        if let Some(runs) = runs {
+            // Live updates sort changed entries alongside the new suffix.
+            // Advancing the raw prefix counts each occurrence only once.
+            runs.counts
+                .sorted
+                .fetch_max(runs.offset + items.len(), Ordering::Relaxed);
+        }
         return Some(());
     }
     let scratch = &mut scratch[..items.len()];
     let (left, right) = items.split_at_mut(items.len() / 2);
-    stable_sort(left, scratch, cancelled, compare)?;
-    stable_sort(right, scratch, cancelled, compare)?;
-    merge(left, right, scratch, cancelled, compare)?;
+    stable_sort(left, scratch, cancelled, compare, runs)?;
+    stable_sort(
+        right,
+        scratch,
+        cancelled,
+        compare,
+        runs.map(|r| Runs {
+            offset: r.offset + left.len(),
+            ..r
+        }),
+    )?;
+    let final_pass = runs
+        .filter(|r| r.total == scratch.len())
+        .map(|r| &r.counts.merged);
+    merge(left, right, scratch, cancelled, compare, final_pass)?;
     items.copy_from_slice(scratch);
     Some(())
 }
@@ -402,10 +439,12 @@ fn merge(
     output: &mut [usize],
     cancelled: &AtomicBool,
     compare: &impl Fn(usize, usize) -> std::cmp::Ordering,
+    progress: Option<&AtomicUsize>,
 ) -> Option<()> {
     // A trickle of new names need not compare every old filename again.
     if right.len() < left.len() / 16 {
         let mut start = 0;
+        let mut reported = 0;
         for (i, &source) in right.iter().enumerate() {
             if cancelled.load(Ordering::Relaxed) {
                 return None;
@@ -414,21 +453,35 @@ fn merge(
             output[start + i..end + i].copy_from_slice(&left[start..end]);
             output[end + i] = source;
             start = end;
+            if let Some(progress) = progress
+                && end + i + 1 - reported >= 4096
+            {
+                reported = end + i + 1;
+                progress.store(reported, Ordering::Relaxed);
+            }
         }
         output[start + right.len()..].copy_from_slice(&left[start..]);
+        if let Some(progress) = progress {
+            progress.store(output.len(), Ordering::Relaxed);
+        }
         return Some(());
     }
     let (mut a, mut b) = (0, 0);
-    for dest in output.iter_mut() {
-        if cancelled.load(Ordering::Relaxed) {
-            return None;
+    for (index, chunk) in output.chunks_mut(4096).enumerate() {
+        for dest in chunk.iter_mut() {
+            if cancelled.load(Ordering::Relaxed) {
+                return None;
+            }
+            if b == right.len() || a < left.len() && compare(left[a], right[b]).is_le() {
+                *dest = left[a];
+                a += 1;
+            } else {
+                *dest = right[b];
+                b += 1;
+            }
         }
-        if b == right.len() || a < left.len() && compare(left[a], right[b]).is_le() {
-            *dest = left[a];
-            a += 1;
-        } else {
-            *dest = right[b];
-            b += 1;
+        if let Some(progress) = progress {
+            progress.store(index * 4096 + chunk.len(), Ordering::Relaxed);
         }
     }
     Some(())
@@ -475,7 +528,15 @@ impl Order {
                 }
             }
         }
-        let mut order = Self::extend(sort, &[], Vec::new(), images, &times, &[], cancelled)?;
+        let mut order = Self::extend(
+            sort,
+            &[],
+            Vec::new(),
+            images,
+            &times,
+            &[],
+            (cancelled, slot),
+        )?;
         if live {
             order.known_times = times.into_iter().map(Some).collect();
         }
@@ -489,7 +550,7 @@ impl Order {
         images: &[PathBuf],
         times: &[Result<SystemTime, ()>],
         segments: &[(usize, usize)],
-        cancelled: &AtomicBool,
+        (cancelled, slot): (&AtomicBool, Option<&SortSlot>),
     ) -> Option<Self> {
         let count = images.len().max(times.len());
         sources.extend(previous.len() + sources.len()..count);
@@ -508,9 +569,24 @@ impl Order {
                 .then_with(|| segments.get(a).cmp(&segments.get(b)))
                 .then_with(|| a.cmp(&b))
             };
-            stable_sort(&mut sources, &mut positions, cancelled, &compare)?;
+            let runs = slot.filter(|_| sort == Sort::Name).map(|slot| {
+                slot.names.merged.store(0, Ordering::Relaxed);
+                Runs {
+                    counts: &slot.names,
+                    offset: previous.len(),
+                    total: count,
+                }
+            });
+            stable_sort(&mut sources, &mut positions, cancelled, &compare, runs)?;
             if !previous.is_empty() {
-                merge(previous, &sources, &mut positions, cancelled, &compare)?;
+                merge(
+                    previous,
+                    &sources,
+                    &mut positions,
+                    cancelled,
+                    &compare,
+                    runs.map(|r| &r.counts.merged),
+                )?;
                 std::mem::swap(&mut sources, &mut positions);
                 positions.resize(count, 0);
             }
@@ -779,8 +855,15 @@ fn progressive(
                 let updates = std::mem::take(changed).into_iter().collect();
                 let dates = slot.live_dates.read().unwrap();
                 let times = &dates.times;
-                let mut order =
-                    Order::extend(sort, previous, updates, names, times, segments, cancelled)?;
+                let mut order = Order::extend(
+                    sort,
+                    previous,
+                    updates,
+                    names,
+                    times,
+                    segments,
+                    (cancelled, Some(slot)),
+                )?;
                 order.revision = *revision;
                 if *live {
                     order.known_times = times.iter().copied().map(Some).collect();
@@ -800,6 +883,14 @@ fn progressive(
     }
 }
 
+pub enum SortProgress {
+    ReadingDates(usize, usize),
+    SortingNames(usize, usize),
+    Merging(usize, usize),
+    Sorting,
+    Shuffling(usize),
+}
+
 pub enum SortUpdate {
     Changed,
     Reordered,
@@ -813,7 +904,8 @@ pub(super) struct Pending {
     started: Option<Instant>,
     dates: Arc<AtomicUsize>,
     live_dates: Arc<RwLock<LiveDates>>,
-    sample: Option<(f64, usize)>,
+    names: Arc<NameCounts>,
+    sample: Option<(f64, usize, usize)>,
     priority: Arc<Priority>,
     cancelled: Arc<AtomicBool>,
     result: Option<Arc<Mutex<Publication>>>,
@@ -947,18 +1039,28 @@ impl Session {
         self.pending.as_ref().and_then(|p| p.started)
     }
 
-    pub fn date_progress(&mut self, ctx: &egui::Context) -> Option<(usize, usize)> {
+    pub fn sort_progress(&mut self, ctx: &egui::Context) -> Option<SortProgress> {
         let total = self.discovered_len();
         let pending = self.pending.as_mut()?;
-        if !matches!(pending.sort, Sort::Newest | Sort::Oldest) {
-            return None;
+        if pending.sort == Sort::Shuffle {
+            return Some(SortProgress::Shuffling(total));
         }
         // Sample on the UI clock even when input is driving faster repaints.
         let now = ctx.input(|i| i.time);
-        let (next, end) = match pending.sample {
+        let (next, end, merged) = match pending.sample {
             Some(sample) if now < sample.0 => sample,
             _ => {
-                let sample = (now + 0.1, pending.dates.load(Ordering::Relaxed));
+                let sample = match pending.sort {
+                    Sort::Name => (
+                        now + 0.1,
+                        pending.names.sorted.load(Ordering::Relaxed),
+                        pending.names.merged.load(Ordering::Relaxed),
+                    ),
+                    Sort::Newest | Sort::Oldest => {
+                        (now + 0.1, pending.dates.load(Ordering::Relaxed), 0)
+                    }
+                    _ => return None,
+                };
                 pending.sample = Some(sample);
                 sample
             }
@@ -969,11 +1071,20 @@ impl Session {
             - self
                 .unreadable_directories
                 .partition_point(|(source, _)| *source < end);
-        if done >= total {
-            return None;
-        }
         ctx.request_repaint_after(Duration::from_secs_f64(next - now));
-        Some((done, total))
+        Some(if done < total {
+            if pending.sort == Sort::Name {
+                SortProgress::SortingNames(done, total)
+            } else {
+                SortProgress::ReadingDates(done, total)
+            }
+        } else if merged > 0 && merged < total && total == self.images.len() {
+            // Merge offsets refer to output positions. With retired slots or
+            // directory errors they no longer describe visible image counts.
+            SortProgress::Merging(merged, total)
+        } else {
+            SortProgress::Sorting
+        })
     }
 
     pub fn choose_sort(
@@ -1036,6 +1147,7 @@ impl Session {
             started,
             dates: Arc::default(),
             live_dates: Arc::default(),
+            names: Arc::default(),
             sample: None,
             priority: Arc::default(),
             cancelled: Arc::default(),

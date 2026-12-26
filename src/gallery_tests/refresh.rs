@@ -87,7 +87,7 @@ fn refresh_is_only_offered_for_watched_folders_in_gallery_and_image_view() {
     assert!(shows(&context_menu(&ctx, &mut v), "Refresh"));
 }
 
-fn wait_for_image(ctx: &egui::Context, v: &mut Viewer) {
+pub(super) fn wait_for_image(ctx: &egui::Context, v: &mut Viewer) {
     let deadline = Instant::now() + Duration::from_secs(5);
     while !v.loader.showing_image() {
         draw(ctx, v, &[]);
@@ -348,7 +348,7 @@ fn overlapping_refreshes_keep_a_large_gallery_stable_under_the_menu_and_include_
         assert!(shows(&frame, "Refresh"));
         let session = v.session.as_ref().unwrap().as_ref().unwrap();
         assert_eq!((session.index(), session.len()), (4096, 4097));
-        if shows(&frame, "Refreshing…") {
+        if shows(&frame, "Refreshing… 4,697 checks") {
             break;
         }
         assert!(Instant::now() < deadline);
@@ -1248,37 +1248,52 @@ fn snapshot_follows_saved_file_info_in_both_views_and_releases_focus_when_hidden
 }
 
 #[test]
-fn hidden_snapshot_keeps_refresh_and_sort_progress_available() {
+fn delayed_folder_checks_follow_file_info_in_both_views() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
-    v.gallery.visible = true;
-    // More roots than the workers can start in two frames keep the
-    // refresh active while the delayed progress cue becomes eligible.
-    let mut roots: session::Roots = std::sync::Arc::new(
-        std::array::from_fn::<_, 5, _>(|i| {
+    v.show_file_info = true;
+    v.session = Ok(Some(session::Session::single_file(
+        "tests/images/red.png".into(),
+    )));
+    wait_for_image(&ctx, &mut v);
+    // More roots than the workers can start during the view switches.
+    let roots: session::Roots = std::sync::Arc::new(
+        std::array::from_fn::<_, 32, _>(|i| {
             let path = dir.path().join(i.to_string());
             std::fs::create_dir(&path).unwrap();
+            std::fs::write(path.join("note.txt"), b"plain text").unwrap();
             (i, path)
         })
         .into(),
     );
-    std::sync::Arc::get_mut(&mut roots).unwrap().depth = Depth::Recursive;
     v.opening.silent_folders(roots, None);
-    let size = egui::vec2(512., 256.);
-    let session = v.session.as_mut().unwrap().as_mut().unwrap();
-    session.request_sort(Sort::Name);
-    let sorting = draw_at(&ctx, &mut v, &[], size);
-    assert!(shows(&sorting, "Sorting…"));
-    assert!(!shows(&sorting, "Snapshot"));
-    assert!(shows(&context_menu(&ctx, &mut v), "Refresh"));
-    draw(&ctx, &mut v, &[Key::Escape]);
-    draw(&ctx, &mut v, &[Key::F5]);
+    let size = egui::vec2(640., 400.);
+    let check = |frame: &crate::test_ui::TestOutput, visible| {
+        let labels: Vec<_> = frame
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text().starts_with("Refreshing…") => Some(t),
+                _ => None,
+            })
+            .collect();
+        if visible {
+            assert_eq!(labels.len(), 1);
+            let t = labels[0];
+            assert!(t.galley.text().contains("check") && t.pos.x < 24. && t.pos.y < 24.);
+        } else {
+            assert!(labels.is_empty());
+        }
+    };
+    check(&draw_at(&ctx, &mut v, &[Key::F5], size), false);
+    std::thread::sleep(Duration::from_millis(170));
+    check(&draw_at(&ctx, &mut v, &[], size), true);
+    check(&draw_at(&ctx, &mut v, &[Key::I], size), false);
+    draw_at(&ctx, &mut v, &[Key::G], size);
+    check(&draw_at(&ctx, &mut v, &[], size), false);
+    check(&draw_at(&ctx, &mut v, &[Key::I], size), true);
     assert!(v.opening.refreshing());
-    std::thread::sleep(Duration::from_millis(160));
-    let progress = draw_at(&ctx, &mut v, &[], size);
-    assert!(shows(&progress, "Refreshing…"));
-    assert!(!shows(&progress, "Snapshot"));
 }
 
 #[test]

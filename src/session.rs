@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 mod order;
 mod search;
 use order::Order;
-pub use order::{SortUpdate, SortWorkers};
+pub use order::{SortProgress, SortUpdate, SortWorkers};
 pub use search::{FileType, Filter};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -1635,6 +1635,64 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "local 800,000-name progress benchmark, run in release mode"]
+    fn measure_name_progress() {
+        use std::time::{Duration, Instant};
+        const COUNT: usize = 800_000;
+        let mut session = Session::synthetic_paths((0..COUNT).map(|id| {
+            let n = id * 479_927 % COUNT;
+            PathBuf::from(format!(
+                "album{}/scan{}-img{}.png",
+                n / 3200,
+                n % 731,
+                n / 731
+            ))
+        }));
+        let ctx = egui::Context::default();
+        let workers = SortWorkers::new(|_| panic!("Name requested a date read"));
+        let start = Instant::now();
+        session.request_sort(Sort::Name);
+        let mut previous = (0, 0);
+        let mut last = None;
+        let mut longest = Duration::ZERO;
+        while !session.update_sort(&ctx, false, &workers) {
+            let elapsed = start.elapsed();
+            assert!(elapsed < Duration::from_secs(120));
+            if elapsed >= Duration::from_millis(150) {
+                let input = egui::RawInput {
+                    time: Some(elapsed.as_secs_f64()),
+                    ..Default::default()
+                };
+                ctx.test_pass(input, |ctx| {
+                    let (stage, done, total) = match session.sort_progress(ctx) {
+                        Some(SortProgress::SortingNames(done, total)) => (0, done, total),
+                        Some(SortProgress::Merging(done, total)) => (1, done, total),
+                        Some(SortProgress::Sorting) => return,
+                        _ => panic!("unexpected sort cue"),
+                    };
+                    assert_eq!(total, COUNT);
+                    assert!(done < total && previous <= (stage, done));
+                    if previous != (stage, done) {
+                        if let Some(at) = last {
+                            longest = longest.max(elapsed - at);
+                        } else {
+                            eprintln!("first visible change at {elapsed:?}");
+                        }
+                        previous = (stage, done);
+                        last = Some(elapsed);
+                    }
+                });
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        eprintln!("longest gap {longest:?}, total {:?}", start.elapsed());
+        assert!(last.is_some());
+        assert_eq!(session.len(), COUNT);
+        assert!(session.sort_progress(&ctx).is_none());
+        assert_eq!(session.image(0), Path::new("album0/scan0-img0.png"));
+    }
+
+    #[test]
     fn sorting_progress_excludes_directory_errors_on_both_sides_of_the_published_prefix() {
         let missing = Path::new("unreadable");
         let error = || {
@@ -2058,7 +2116,10 @@ mod sort_tests {
         session.request_sort(Sort::Newest);
         session.update_sort(&ctx, false, &workers);
         waiting.recv_timeout(Duration::from_secs(3)).unwrap();
-        assert_eq!(session.date_progress(&ctx), Some((6, 10)));
+        assert!(matches!(
+            session.sort_progress(&ctx),
+            Some(SortProgress::ReadingDates(6, 10))
+        ));
         session.suspend_sort();
         release.send(()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(3);

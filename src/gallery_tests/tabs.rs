@@ -1,7 +1,7 @@
 use super::*;
 use egui::Modifiers;
 
-fn shortcut(
+pub(super) fn shortcut(
     ctx: &egui::Context,
     v: &mut Viewer,
     modifiers: Modifiers,
@@ -23,7 +23,7 @@ fn shortcut(
     )
 }
 
-fn command() -> Modifiers {
+pub(super) fn command() -> Modifiers {
     Modifiers::COMMAND
         | if cfg!(target_os = "macos") {
             Modifiers::MAC_CMD
@@ -288,6 +288,7 @@ fn returning_to_a_stalled_manual_sort_keeps_the_count_and_selected_cell() {
     };
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
     let mut first = session::Session::first_arrival("one.png".into(), Sort::Original);
     first.arrive("two.png".into());
     first.arrive("three.png".into());
@@ -325,6 +326,8 @@ fn returning_to_a_stalled_manual_sort_keeps_the_count_and_selected_cell() {
     )));
     v.gallery.visible = true;
     wait_for_gallery_texture(&ctx, &mut v, 2);
+    // The overlay delay uses wall time, independent of egui’s sample clock.
+    std::thread::sleep(Duration::from_millis(160));
     shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
     let resumed = ctx.test_ui(
         egui::RawInput {
@@ -1109,7 +1112,7 @@ fn shared_han_keeps_the_japanese_shape_regardless_of_tab_order() {
     }
 }
 
-fn dots(out: &crate::test_ui::TestOutput) -> Vec<&egui::epaint::CircleShape> {
+pub(super) fn dots(out: &crate::test_ui::TestOutput) -> Vec<&egui::epaint::CircleShape> {
     out.shapes
         .iter()
         .filter_map(|s| match &s.shape {
