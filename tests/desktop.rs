@@ -43,7 +43,7 @@ fn desktop_icon_is_a_square_transparent_png() {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn native_edit_menu_preserves_app_commands_and_routes_shortcuts_once() {
+fn native_menu_preserves_app_commands_and_routes_shortcuts_once() {
     // AppKit menus must be exercised on the main thread.
     let dir = tempfile::tempdir().unwrap();
     let test = dir.path().join("edit-menu");
@@ -51,6 +51,7 @@ fn native_edit_menu_preserves_app_commands_and_routes_shortcuts_once() {
         std::process::Command::new("clang")
             .args([
                 "-fobjc-arc",
+                "-DNSApp=PVTestApplication",
                 "-framework",
                 "AppKit",
                 "tests/edit_menu.m",

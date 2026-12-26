@@ -1023,6 +1023,25 @@ impl Gallery {
         click
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn thumbnail_resizing(&self) -> (bool, bool) {
+        (
+            Some(&self.size) != THUMBNAIL_SIZES.last(),
+            Some(&self.size) != THUMBNAIL_SIZES.first(),
+        )
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn selected_copy_target(
+        &self,
+        session: &Session,
+    ) -> Option<(usize, crate::loading::SourceVersion)> {
+        if self.tiles.order != Some(session.order_id) || !self.can_activate(session) {
+            return None;
+        }
+        self.copy_target(session, session.index())
+    }
+
     pub fn copy_index(
         &self,
         ctx: &egui::Context,
@@ -1045,6 +1064,14 @@ impl Gallery {
             .clone()
             .find(|&n| thumbnail_rect(grid.cell(n, self.offset), self.spacing).contains(pos))?;
         let index = session.matches().session_index(index);
+        self.copy_target(session, index)
+    }
+
+    fn copy_target(
+        &self,
+        session: &Session,
+        index: usize,
+    ) -> Option<(usize, crate::loading::SourceVersion)> {
         match self.tiles.loaded.get(&session.occurrence(index))? {
             Tile::Image(preview) if !preview.animated => Some((index, preview.version?)),
             _ => None,

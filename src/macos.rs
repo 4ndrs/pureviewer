@@ -1,3 +1,4 @@
+pub mod menus;
 pub mod window_drag;
 
 use crate::{Viewer, ViewerConfig, finder};
@@ -379,6 +380,7 @@ impl eframe::App for Windows {
 #[cfg(test)]
 mod tests {
     mod fullscreen;
+    mod menus;
     mod pin;
     use super::*;
     use crate::test_ui::TestContext;

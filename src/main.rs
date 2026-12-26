@@ -678,6 +678,12 @@ impl Viewer {
         dimensions
     }
 
+    fn discovering(&self, ctx: &egui::Context) -> bool {
+        self.stdin.is_some()
+            || self.opening.started_at().is_some()
+            || matches!(&self.session, Ok(Some(session)) if self.gallery.showing_sort_progress(ctx, session))
+    }
+
     fn empty_prompt(&self) -> bool {
         matches!(self.session, Ok(None))
             && self.opening.started_at().is_none()
@@ -783,6 +789,7 @@ impl Viewer {
         #[cfg(target_os = "macos")]
         if ui.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
             self.last_focus = Some(Instant::now());
+            self.recent.refresh_menu();
         }
         self.file_info_hud.top = None;
         self.picker.prompt_bounds = None;
@@ -801,6 +808,8 @@ impl Viewer {
         }
         // The overlays and empty prompt have now measured their content.
         self.paint_tab_dots(ui.ctx());
+        #[cfg(target_os = "macos")]
+        macos::menus::publish(self, ui.ctx());
         // Let a path click supersede even an image result ready in this frame.
         self.copy.poll(
             ui.ctx(),
@@ -857,6 +866,12 @@ impl Viewer {
         });
         let saved_was_open = self.saved_open();
         if self.tab_input(ctx) {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        let mut native_action = None;
+        #[cfg(target_os = "macos")]
+        if macos::menus::dispatch(self, ctx, &mut native_action) {
             return;
         }
         let saved_active = saved_was_open || self.saved_open();
@@ -971,6 +986,10 @@ impl Viewer {
                 _ => None,
             }
         };
+        #[cfg(target_os = "macos")]
+        let mode = mode.or_else(|| {
+            (native_action.is_some() || self.menu.is_open()).then_some(menu::Mode::Empty)
+        });
         if let Some(mode) = mode {
             if image_menu_active
                 && ctx.input(|i| i.pointer.secondary_pressed())
@@ -986,6 +1005,8 @@ impl Viewer {
                 mode,
                 self.background.settings(),
             );
+            #[cfg(target_os = "macos")]
+            let action = native_action.or(action);
             if matches!(mode, menu::Mode::Image(_) | menu::Mode::Animated(..))
                 && let Ok(Some(session)) = &mut self.session
             {
@@ -1102,9 +1123,11 @@ impl Viewer {
             session.choose_sort(sort, &mut self.directory_sort);
         }
         #[cfg(target_os = "macos")]
-        let command = self
-            .fullscreen_key
-            .window_command(ctx, fullscreen, shortcuts);
+        let command = self.fullscreen_key.window_command(
+            ctx,
+            fullscreen,
+            shortcuts && native_action.is_none(),
+        );
         #[cfg(not(target_os = "macos"))]
         let command = ctx.input(|input| {
             input
@@ -1152,9 +1175,7 @@ impl Viewer {
         }
 
         // Input queued while loading still belongs to discovery on its final frame.
-        let was_discovering = self.stdin.is_some()
-            || self.opening.started_at().is_some()
-            || matches!(&self.session, Ok(Some(session)) if self.gallery.showing_sort_progress(ctx, session));
+        let was_discovering = self.discovering(ctx);
         let mut requested_at = self.opening.started_at().filter(|_| self.initial_load);
         let mut appended = false;
         if let Some(stdin) = &mut self.stdin {
@@ -1309,7 +1330,7 @@ impl Viewer {
                     });
                 if let Some(paths) = choice {
                     if !paths.gallery && paths.single_path().is_some() {
-                        self.opening.inputs = Some(paths.clone());
+                        self.opening.remember_inputs(&paths);
                         self.session = Ok(Some(session::Session::single_file(paths.first)));
                     } else {
                         self.replace_collection(ui.ctx(), paths);

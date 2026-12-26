@@ -28,6 +28,14 @@ impl Store {
         self.read_history(self.read()?.remember_recent_images)
     }
 
+    /// Recheck a menu choice without waiting behind a pending privacy change.
+    #[cfg(target_os = "macos")]
+    pub fn try_history(&self) -> io::Result<History> {
+        let lock = self.lock_file()?;
+        lock.try_lock().map_err(io::Error::from)?;
+        self.read_history(self.read()?.remember_recent_images)
+    }
+
     pub fn clear_history(&self) -> io::Result<u128> {
         let _lock = self.lock()?;
         self.clear_history_locked()

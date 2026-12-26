@@ -17,6 +17,8 @@ use std::{
 const THUMBNAIL_EDGE: u32 = 144;
 
 enum Change {
+    #[cfg(target_os = "macos")]
+    RefreshMenu,
     Record(Option<u128>, PathBuf),
     Clear,
     Enable(bool),
@@ -25,9 +27,11 @@ enum Change {
 }
 
 pub struct Recent {
-    history: History,
+    history: Arc<History>,
     changes: Sender<Change>,
     snapshots: Receiver<HistoryUpdate>,
+    #[cfg(target_os = "macos")]
+    menu_refreshes: usize,
     pending_privacy: bool,
     pending_records: usize,
     closing: bool,
@@ -62,9 +66,11 @@ impl Recent {
             });
         }
         Self {
-            history,
+            history: Arc::new(history),
             changes,
             snapshots: updates,
+            #[cfg(target_os = "macos")]
+            menu_refreshes: 0,
             pending_privacy: false,
             pending_records: 0,
             closing: false,
@@ -87,6 +93,10 @@ impl Recent {
         }
         let mut close_flushed = false;
         for update in self.snapshots.try_iter() {
+            #[cfg(target_os = "macos")]
+            if update.menu_refreshed {
+                self.menu_refreshes -= 1;
+            }
             close_flushed |= update.close_flushed;
             if update.record_finished {
                 self.pending_records -= 1;
@@ -98,9 +108,9 @@ impl Recent {
             if self.pending_privacy {
                 continue;
             }
-            if update.history != self.history {
+            if update.history != *self.history {
                 self.thumbnails.reset(frame);
-                self.history = update.history;
+                self.history = Arc::new(update.history);
             }
         }
         if self.closing && close_flushed {
@@ -157,6 +167,21 @@ impl Recent {
         if !self.closing && self.changes.send(Change::FinishClose).is_ok() {
             self.closing = true;
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn refresh_menu(&mut self) {
+        // Another window can disable or clear history between worker polls.
+        // Hide menu entries until this window's worker confirms the new state.
+        if self.changes.send(Change::RefreshMenu).is_ok() {
+            self.menu_refreshes += 1;
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn menu_history(&self) -> Option<&Arc<History>> {
+        (self.store.is_some() && self.menu_refreshes == 0 && !self.pending_privacy && !self.closing)
+            .then_some(&self.history)
     }
 
     pub fn enabled(&self) -> bool {
@@ -263,6 +288,8 @@ impl Recent {
 }
 
 struct HistoryUpdate {
+    #[cfg(target_os = "macos")]
+    menu_refreshed: bool,
     history: History,
     privacy_saved: Option<bool>,
     close_flushed: bool,
@@ -277,7 +304,14 @@ fn run_history_worker(
 ) {
     let mut after_change = None;
     loop {
-        let (privacy, record_finished) = match requests.recv_timeout(Duration::from_secs(1)) {
+        let request = requests.recv_timeout(Duration::from_secs(1));
+        #[cfg(target_os = "macos")]
+        let menu_refreshed = matches!(request, Ok(Change::RefreshMenu));
+        #[cfg(not(target_os = "macos"))]
+        let menu_refreshed = false;
+        let (privacy, record_finished) = match request {
+            #[cfg(target_os = "macos")]
+            Ok(Change::RefreshMenu) => (None, false),
             Ok(Change::Record(generation, path)) => {
                 if let Some(generation) = generation.or(after_change)
                     && let Err(error) = store.record_recent(generation, &path)
@@ -292,6 +326,8 @@ fn run_history_worker(
                 publish(HistoryUpdate {
                     history: observed.clone(),
                     privacy_saved: None,
+                    #[cfg(target_os = "macos")]
+                    menu_refreshed: false,
                     close_flushed: true,
                     record_finished: false,
                 });
@@ -311,9 +347,11 @@ fn run_history_worker(
             }
         }
         let current = store.history().unwrap_or_default();
-        if privacy.is_some() || record_finished || current != observed {
+        if menu_refreshed || privacy.is_some() || record_finished || current != observed {
             observed = current.clone();
             publish(HistoryUpdate {
+                #[cfg(target_os = "macos")]
+                menu_refreshed,
                 history: current,
                 privacy_saved: privacy.map(|result| result.is_ok()),
                 close_flushed: false,

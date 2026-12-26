@@ -86,7 +86,26 @@ impl Layout {
     }
 }
 
+#[cfg(target_os = "macos")]
+impl Viewer {
+    pub(crate) fn show_tabs(&mut self, ctx: &Context) {
+        self.tabs.panel.focus_tab(ctx, self.tabs.active);
+        ctx.request_repaint();
+    }
+}
+
 impl Panel {
+    fn focus_tab(&mut self, ctx: &Context, active: usize) {
+        ctx.memory_mut(|m| {
+            if let Some(id) = m.focused() {
+                m.surrender_focus(id);
+            }
+        });
+        self.focus = Some(active);
+        self.reveal = true;
+        self.entered.get_or_insert(ctx.input(|i| i.time));
+    }
+
     pub(super) fn selected(&mut self, index: usize) {
         self.reorder = Default::default();
         self.single_dot = None;
@@ -340,14 +359,7 @@ impl Panel {
             && (!editing_text || viewer.dots_pinned())
             && ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F6))
         {
-            ctx.memory_mut(|m| {
-                if let Some(id) = m.focused() {
-                    m.surrender_focus(id);
-                }
-            });
-            self.focus = Some(viewer.tabs.active);
-            self.reveal = true;
-            self.entered.get_or_insert(now);
+            self.focus_tab(ctx, viewer.tabs.active);
         }
         let edge = pos.is_some_and(|p| {
             if viewer.dots_pinned() {
@@ -460,7 +472,7 @@ impl Panel {
 // Paint the resting strip after measuring the current overlays. On hover
 // the interactive area takes over with exactly the same row positions.
 impl Viewer {
-    fn dots_pinned(&self) -> bool {
+    pub(crate) fn dots_pinned(&self) -> bool {
         use pureviewer::preferences::TabDots;
         match self.tab_dots {
             TabDots::GalleryAndEmpty => self.gallery.visible || self.empty_prompt(),
