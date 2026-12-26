@@ -274,11 +274,23 @@ impl Gallery {
         }
         // Copy and the context menu inspect secondary presses before the
         // search controls run. Only the grid can supply a file target.
-        if self.visible && (self.search.is_some() || self.closing_search.is_some()) {
+        if self.visible
+            && let Some(bar) = self.search.as_ref().or(self.closing_search.as_deref())
+        {
             let bounds = self.search_bounds();
+            let filters = bar.filter_bounds;
             let popup = egui::Popup::is_any_open(ctx);
             ctx.input_mut(|input| {
+                // Keep the fading popup above the grid until its last painted frame.
+                let over_filters = input
+                    .pointer
+                    .latest_pos()
+                    .is_some_and(|p| filters.contains(p));
                 input.events.retain(|event| match event {
+                    Event::MouseWheel { .. } | Event::Zoom(_) => !over_filters,
+                    Event::PointerButton {
+                        pos, pressed: true, ..
+                    } if filters.contains(*pos) => false,
                     Event::PointerButton {
                         button: egui::PointerButton::Secondary,
                         pos,
@@ -468,6 +480,9 @@ impl Gallery {
         self.tiles
             .trim_warm(ctx, self.tiles.allowance(), MAX_OFFSCREEN_TILES);
         self.search = next.search;
+        if let Some(bar) = &mut self.search {
+            bar.filter_bounds = Rect::NOTHING;
+        }
         self.visible = next.visible;
         self.offset = next.offset;
         self.follow_top = next.follow_top;
@@ -481,7 +496,9 @@ impl Gallery {
 
     pub fn close(&mut self, ctx: &egui::Context) {
         self.closing_search = None;
+        search::hide_filters(ctx);
         if let Some(bar) = &mut self.search {
+            bar.filter_bounds = Rect::NOTHING;
             bar.pending_move = None;
         }
         self.arrival_progress_at = None;
