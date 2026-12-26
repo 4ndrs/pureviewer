@@ -1,6 +1,6 @@
 use super::{KnownDate, NEXT_ORDER, Session};
 use eframe::egui;
-use pureviewer::discovery::{Sort, compare_names};
+use pureviewer::discovery::{Sort, compare_folder_names, compare_names};
 use std::{
     cmp::Reverse,
     collections::{BTreeSet, VecDeque},
@@ -558,18 +558,27 @@ impl Order {
         if sort == Sort::Shuffle {
             fastrand::shuffle(&mut sources);
         } else {
+            // Keep the same base across successive batches and live updates.
+            static BASE: std::sync::LazyLock<PathBuf> =
+                std::sync::LazyLock::new(|| std::env::current_dir().unwrap_or_default());
+            let base = if sort == Sort::Folder {
+                BASE.as_path()
+            } else {
+                Path::new("")
+            };
             // Reverse only the available keys. Missing times stay last.
             let compare = |a: usize, b: usize| {
                 match sort {
                     Sort::Newest => times[a].map(Reverse).cmp(&times[b].map(Reverse)),
                     Sort::Oldest => times[a].cmp(&times[b]),
                     Sort::Name => compare_names(&images[a], &images[b]),
+                    Sort::Folder => compare_folder_names(&images[a], &images[b], base),
                     _ => unreachable!(),
                 }
                 .then_with(|| segments.get(a).cmp(&segments.get(b)))
                 .then_with(|| a.cmp(&b))
             };
-            let runs = slot.filter(|_| sort == Sort::Name).map(|slot| {
+            let runs = slot.filter(|_| sort.uses_names()).map(|slot| {
                 slot.names.merged.store(0, Ordering::Relaxed);
                 Runs {
                     counts: &slot.names,
@@ -807,7 +816,7 @@ fn progressive(
             if entry.deleted {
                 removed.push(source);
             }
-            if sort == Sort::Name {
+            if sort.uses_names() {
                 names[source] = entry.path;
             } else {
                 slot.read_key(source, entry, read);
@@ -837,7 +846,7 @@ fn progressive(
                 if entry.deleted {
                     removed.push(count);
                 }
-                if sort == Sort::Name {
+                if sort.uses_names() {
                     names.push(entry.path);
                 } else {
                     slot.read_key(count, entry, read);
@@ -1051,7 +1060,7 @@ impl Session {
             Some(sample) if now < sample.0 => sample,
             _ => {
                 let sample = match pending.sort {
-                    Sort::Name => (
+                    Sort::Name | Sort::Folder => (
                         now + 0.1,
                         pending.names.sorted.load(Ordering::Relaxed),
                         pending.names.merged.load(Ordering::Relaxed),
@@ -1073,7 +1082,7 @@ impl Session {
                 .partition_point(|(source, _)| *source < end);
         ctx.request_repaint_after(Duration::from_secs_f64(next - now));
         Some(if done < total {
-            if pending.sort == Sort::Name {
+            if pending.sort.uses_names() {
                 SortProgress::SortingNames(done, total)
             } else {
                 SortProgress::ReadingDates(done, total)
@@ -1119,7 +1128,7 @@ impl Session {
         if let Some(pending) = &self.pending {
             // Name feeds duplicate every path. Keep only the published order
             // while hidden, as rebuilding those keys needs no filesystem I/O.
-            if pending.sort == Sort::Name && pending.feed.is_some() {
+            if pending.sort.uses_names() && pending.feed.is_some() {
                 self.queue_sort(pending.sort, pending.started);
                 return;
             }

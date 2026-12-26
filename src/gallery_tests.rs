@@ -307,7 +307,21 @@ fn open_sort_submenu(ctx: &egui::Context, v: &mut Viewer) {
     draw(ctx, v, &[Key::ArrowDown, Key::ArrowRight]);
 }
 
-fn gallery_sort(ctx: &egui::Context, v: &mut Viewer, row: usize) {
+fn gallery_session(v: &Viewer) -> &session::Session {
+    v.session.as_ref().unwrap().as_ref().unwrap()
+}
+
+fn gallery_sort(ctx: &egui::Context, v: &mut Viewer, sort: Sort) {
+    choose_gallery_order(ctx, v, menu::Action::Sort(sort));
+}
+
+fn choose_gallery_order(ctx: &egui::Context, v: &mut Viewer, action: menu::Action) {
+    let row = menu::SORTS
+        .into_iter()
+        .map(menu::Action::Sort)
+        .chain([menu::Action::Reshuffle])
+        .position(|item| item == action)
+        .unwrap();
     open_sort_submenu(ctx, v);
     for _ in 0..row {
         draw(ctx, v, &[Key::ArrowDown]);
@@ -316,15 +330,7 @@ fn gallery_sort(ctx: &egui::Context, v: &mut Viewer, row: usize) {
     assert!(!v.menu.is_open());
     assert!(v.gallery.visible);
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
-    while v
-        .session
-        .as_ref()
-        .unwrap()
-        .as_ref()
-        .unwrap()
-        .pending_since()
-        .is_some()
-    {
+    while gallery_session(v).pending_since().is_some() {
         assert!(Instant::now() < deadline);
         draw(ctx, v, &[]);
     }
@@ -381,18 +387,18 @@ fn gallery_menu_preserves_duplicate_occurrences_across_shuffle_and_reshuffle() {
     draw(&ctx, &mut v, &[Key::G, Key::ArrowDown, Key::ArrowRight]);
     let index = |v: &Viewer| v.session.as_ref().unwrap().as_ref().unwrap().index();
     assert_eq!(index(&v), 3);
-    gallery_sort(&ctx, &mut v, 4);
+    gallery_sort(&ctx, &mut v, Sort::Shuffle);
     assert_eq!(index(&v), 0);
     draw(&ctx, &mut v, &[Key::End]);
     assert_eq!(index(&v), 3);
     draw_at(&ctx, &mut v, &[Key::PageUp], egui::vec2(512., 900.));
     assert_eq!(index(&v), 1);
-    gallery_sort(&ctx, &mut v, 4);
+    gallery_sort(&ctx, &mut v, Sort::Shuffle);
     assert_eq!(index(&v), 1);
     draw(&ctx, &mut v, &[Key::ArrowLeft]);
-    gallery_sort(&ctx, &mut v, 5);
+    choose_gallery_order(&ctx, &mut v, menu::Action::Reshuffle);
     assert_eq!(index(&v), 0);
-    gallery_sort(&ctx, &mut v, 0);
+    gallery_sort(&ctx, &mut v, Sort::Original);
     assert_eq!(index(&v), 3);
 }
 
@@ -423,12 +429,12 @@ fn only_directory_menu_choices_persist_and_cli_overrides_last_one_launch() {
         v
     };
     let mut directory = launch(None);
-    gallery_sort(&ctx, &mut directory, 4);
+    gallery_sort(&ctx, &mut directory, Sort::Shuffle);
     drop(directory);
     assert_eq!(store.read().unwrap().directory_sort, Sort::Shuffle);
     let mut selection = viewer(&ctx, Some(store.clone()));
     selection.gallery.visible = true;
-    gallery_sort(&ctx, &mut selection, 1);
+    gallery_sort(&ctx, &mut selection, Sort::Name);
     drop(selection);
     let mut stream = viewer(&ctx, Some(store.clone()));
     stream.session = Ok(None);
@@ -445,7 +451,7 @@ fn only_directory_menu_choices_persist_and_cli_overrides_last_one_launch() {
         stream.session.as_ref().unwrap().as_ref().unwrap().sort(),
         Sort::Original
     );
-    gallery_sort(&ctx, &mut stream, 1);
+    gallery_sort(&ctx, &mut stream, Sort::Name);
     drop(stream);
     let override_once = launch(Some(Sort::Original));
     assert_eq!(
@@ -457,7 +463,7 @@ fn only_directory_menu_choices_persist_and_cli_overrides_last_one_launch() {
         next.session.as_ref().unwrap().as_ref().unwrap().sort(),
         Sort::Shuffle
     );
-    gallery_sort(&ctx, &mut next, 0);
+    gallery_sort(&ctx, &mut next, Sort::Original);
     drop(next);
     assert_eq!(store.read().unwrap().directory_sort, Sort::Original);
 }
@@ -1826,8 +1832,8 @@ fn changing_and_replacing_directory_order_never_waits_for_the_preferences_lock()
         drop(lock);
         finished
     });
-    for row in [1, 4, 0, 2] {
-        gallery_sort(&ctx, &mut v, row);
+    for sort in [Sort::Name, Sort::Shuffle, Sort::Original, Sort::Newest] {
+        gallery_sort(&ctx, &mut v, sort);
     }
     assert_eq!(
         v.session.as_ref().unwrap().as_ref().unwrap().sort(),
@@ -1870,7 +1876,7 @@ fn closing_a_directory_viewer_does_not_wait_indefinitely_for_preferences() {
         drop(lock);
         finished
     });
-    gallery_sort(&ctx, &mut v, 1);
+    gallery_sort(&ctx, &mut v, Sort::Name);
     drop(v);
     let _ = done.send(());
     assert!(

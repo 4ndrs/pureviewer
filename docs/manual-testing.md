@@ -527,6 +527,22 @@ Wayland, including a narrow window and light and dark appearance.
     then close or replace a tab during a read and check that late
     results never change the replacement.
 
+### Folder, then Name
+
+1. Open a recursive gallery using the numbered albums from
+   [Sort a collection](usage.md#sort-a-collection). Check the listed order
+   with `--sort folder`. From inside `collection/`, run
+   `pview -rg --sort folder 'Album 10' 'Album 2/page2.jpg' 'Album 2' 'Album 2/page2.jpg'`.
+   Check that Album 2 and its descendants still come before Album 10,
+   and that all three occurrences of `page2.jpg` under Album 2 are together.
+2. Highlight one of the repeated entries, choose **Sort by → Name**, then
+   choose **Sort by → Folder, then Name**. Check that the same occurrence
+   stays selected. Search for `page` and check that matches keep their
+   relative order.
+3. Add `page3.jpg` directly under Album 2 and check that it appears between
+   its `page2.jpg` entries and `page10.jpg`. Press F5 and check the same
+   order after Refresh.
+
 ## Gallery activation
 
 1. On macOS and Wayland, open two windows side by side. Highlight a cell
@@ -830,8 +846,9 @@ no extension. See [search controls](usage.md#search-the-gallery).
    during a cell press, a file drag and a scrollbar drag. Press Home and
    check that the next new first image becomes highlighted.
 3. Open and zoom an image, then save another. Check the current image and
-   zoom stay put. Return to the gallery. Check Name, Oldest first, Original
-   and Shuffle with new files. Original and Shuffle keep earlier cells
+   zoom stay put. Return to the gallery. Check **Name**, **Folder, then Name**,
+   **Oldest first**, **Original order** and **Shuffle** with new files.
+   Original and Shuffle keep earlier cells
    in place. Drop a different folder during discovery and check subsequent
    saves in the old folder leave the new gallery alone.
 4. In an empty folder in **Newest first**, start writing image A and
@@ -874,10 +891,12 @@ no extension. See [search controls](usage.md#search-the-gallery).
    A new image in `cats/` should appear once at the end of each
    `cats/` group. Delete `cats/favorite.jpg` and check that its
    folder occurrences disappear and its explicit entry remains.
-3. Switch between Name, Newest first and Oldest first. Save images in
-   several roots close together and verify global order and stable
-   ties using matching basenames and modification times. Check that
-   the same highlighted occurrence and scroll position survive the
+3. Switch between **Name**, **Folder, then Name** and the date orders.
+   Save images in several roots close together. Use matching basenames
+   and modification times to verify global order and stable ties. In
+   **Folder, then Name**, check that each new image joins its parent
+   folder’s group. Check that the same highlighted occurrence and scroll
+   position survive the
    changes where possible. Repeat during a gallery press or open
    context menu and check that the pending target stays the same.
    Check that Shuffle appends new images and Original restores the

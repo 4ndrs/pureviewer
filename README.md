@@ -41,15 +41,17 @@ _Drag to pan when the image extends beyond the window._ [Zoom controls](docs/usa
 
 ## Choose the order
 
-Use `--sort original|name|newest|oldest|shuffle` to override the order for
+Use `--sort original|name|folder|newest|oldest|shuffle` to override the order for
 one launch. A single directory uses `directory_sort` (default `original`).
 Lists, multiple directories and stdin default to Original order. Original
 streams folders in filesystem order, which can vary between launches.
-Name compares filenames naturally, so `photo2` comes before `photo10`.
-Newest first and Oldest first use filesystem modification time, and Shuffle
-chooses a random order. The gallery shows sorted results during discovery
-in Name, Newest first and Oldest first. Sorted launches directly into image view and Shuffle
-wait for the full input. An upstream sort can delay the first path.
+**Name** compares filenames naturally, so `photo2` comes before `photo10`.
+**Folder, then Name** visits folders in natural order and shows each
+folder’s images before its subfolders. **Newest first** and **Oldest first**
+use filesystem modification time. These four methods show sorted results
+in the gallery during discovery. **Shuffle** chooses a random order and
+waits for the full input, as do sorted launches directly into image view.
+An upstream sort can delay the first path.
 
 Right-click and open **Sort by** to change the order while keeping the
 current image. Choose **Original order** to restore the source sequence.

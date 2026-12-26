@@ -706,7 +706,11 @@ impl Session {
             }
         }
         self.live = Some(live);
-        if self.pending.is_none() && matches!(self.sort(), Sort::Name | Sort::Newest | Sort::Oldest)
+        if self.pending.is_none()
+            && matches!(
+                self.sort(),
+                Sort::Name | Sort::Folder | Sort::Newest | Sort::Oldest
+            )
         {
             self.queue_sort(self.sort(), None);
         }
@@ -2030,7 +2034,7 @@ mod sort_tests {
             .unwrap()
             .set_modified(UNIX_EPOCH)
             .unwrap();
-        for sort in [Sort::Name, Sort::Newest, Sort::Oldest] {
+        for sort in [Sort::Name, Sort::Folder, Sort::Newest, Sort::Oldest] {
             let paths = OpenPaths::new(
                 first.clone(),
                 vec![second.clone(), first.clone(), a.clone()],
@@ -2059,7 +2063,11 @@ mod sort_tests {
                 std::thread::sleep(Duration::from_millis(1));
             }
             let ids = |s: &Session| (0..s.len()).map(|i| s.occurrence(i).1).collect::<Vec<_>>();
-            assert_eq!(ids(&s), [2, 0, 3, 1]);
+            if sort == Sort::Folder {
+                assert_eq!(ids(&s), [2, 3, 1, 0]);
+            } else {
+                assert_eq!(ids(&s), [2, 0, 3, 1]);
+            }
             assert_eq!(s.current_occurrence(), selected);
             settle(&mut s, Sort::Shuffle);
             let before = ids(&s);
@@ -2741,6 +2749,84 @@ mod sort_tests {
     }
 
     #[test]
+    fn folder_order_groups_relative_and_absolute_files_with_the_same_parent() {
+        let cwd = std::env::current_dir().unwrap();
+        let paths = [
+            PathBuf::from("./pages/10.png"),
+            cwd.join("pages/2.png"),
+            PathBuf::from("pages/1.png"),
+        ];
+        let session = OpenPaths::new(paths[0].clone(), paths[1..].to_vec(), Depth::Shallow)
+            .sorted(Some(Sort::Folder))
+            .open(&Default::default())
+            .unwrap();
+        for (index, source) in [2, 1, 0].into_iter().enumerate() {
+            assert_eq!(session.image(index), paths[source]);
+        }
+    }
+
+    #[test]
+    fn folder_order_resolves_leading_parents_and_preserves_input_spelling() {
+        let cwd = std::env::current_dir().unwrap();
+        let name = cwd.file_name().unwrap();
+        let grandparent = cwd.ancestors().nth(2).unwrap_or(Path::new("/"));
+        let paths = [
+            PathBuf::from("./page10.png"),
+            Path::new("..").join(name).join("page2.png"),
+            cwd.join("page4.png"),
+            Path::new("./../..")
+                .join(cwd.strip_prefix(grandparent).unwrap())
+                .join("page3.png"),
+            PathBuf::from("./../cover.png"),
+        ];
+        let mut session = Session::synthetic_paths(paths.iter().cloned());
+        settle(&mut session, Sort::Folder);
+        for (index, source) in [4, 1, 3, 2, 0].into_iter().enumerate() {
+            assert_eq!(session.image(index).as_os_str(), paths[source].as_os_str());
+        }
+    }
+
+    #[test]
+    fn folder_order_groups_mixed_roots_and_keeps_the_selected_duplicate() {
+        let root = tempfile::tempdir().unwrap();
+        let paths = [
+            "Album 10/page10.png",
+            "Album 2/Extras 10/page1.png",
+            "Album 2/page10.png",
+            "Album 2/page2.png",
+            "Album 2/Extras 3/page1.png",
+            "cover.png",
+            "Album 10/page2.png",
+        ]
+        .map(|name| root.path().join(name));
+        for path in &paths {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, b"").unwrap();
+        }
+        let mut session = OpenPaths::new(
+            root.path().join("Album 10"),
+            vec![
+                paths[3].clone(),
+                root.path().join("Album 2"),
+                paths[5].clone(),
+            ],
+            Depth::Recursive,
+        )
+        .open(&Default::default())
+        .unwrap();
+        session.select(2);
+        let selected = session.current_occurrence();
+        settle(&mut session, Sort::Folder);
+        for (index, source) in [5, 3, 3, 2, 4, 1, 6, 0].into_iter().enumerate() {
+            assert_eq!(session.image(index), paths[source]);
+        }
+        assert_eq!(session.index(), 1);
+        assert_eq!(session.current_occurrence(), selected);
+        settle(&mut session, Sort::Original);
+        assert_eq!(session.index(), 2);
+    }
+
+    #[test]
     fn shuffle_keeps_current_duplicate_and_navigation_uses_one_permutation() {
         let paths = ["z", "b", "a", "z", "c"].map(PathBuf::from);
         let mut session = OpenPaths::new(paths[0].clone(), paths[1..].to_vec(), Depth::Shallow)
@@ -2793,6 +2879,9 @@ mod sort_tests {
         assert_eq!(open(vec![folder.clone()], None).sort(), Sort::Original);
         assert_eq!(open(vec![folder], Some(Sort::Name)).current(), a);
         assert_eq!(store.read().unwrap().directory_sort, Sort::Name);
+        store.set_directory_sort(Sort::Folder).unwrap();
+        assert_eq!(open(vec![], Some(Sort::Name)).sort(), Sort::Name);
+        assert_eq!(open(vec![], None).sort(), Sort::Folder);
     }
 
     #[test]

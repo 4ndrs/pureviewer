@@ -39,6 +39,32 @@ fn press(key: Key) -> Event {
 }
 
 #[test]
+fn gallery_search_keeps_folder_order_and_the_selected_match() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    let paths = [
+        "Album10/page1.png",
+        "Album2/page10.png",
+        "Album2/page2.png",
+        "Album2/other.png",
+    ]
+    .map(PathBuf::from);
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        paths.clone().into_iter(),
+    )));
+    gallery_sort(&ctx, &mut v, Sort::Folder);
+    assert_eq!(gallery_session(&v).current(), paths[0]);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    frame(&ctx, &mut v, vec![Event::Text("page".into())]);
+    draw(&ctx, &mut v, &[Key::ArrowDown]);
+    for source in [2, 1, 0] {
+        assert_eq!(gallery_session(&v).current(), paths[source]);
+        draw(&ctx, &mut v, &[Key::ArrowRight]);
+    }
+}
+
+#[test]
 fn gallery_search_focus_filters_the_grid_and_down_leaves_the_outline_in_place() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);

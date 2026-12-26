@@ -72,12 +72,13 @@ Use --background black|white|checkerboard|transparent|'#RRGGBB' once before
 the paths or -. Quote hex colors in the shell. Background changes stay in
 this window, even if you start without an input.
 
-Use --sort original|name|newest|oldest|shuffle before the paths or -.
+Use --sort original|name|folder|newest|oldest|shuffle before the paths or -.
 One directory uses directory_sort (default original). Lists and stdin default to
 original. --sort overrides the default for this launch only.
 Original streams folders in filesystem order, which can vary between launches.
-Galleries show sorted batches as paths arrive for natural filename order (name)
-and modification time (newest or oldest). Items may move as more paths arrive.
+Galleries show sorted batches for natural filename order (name), natural folder
+then filename order (folder), and modification time (newest or oldest).
+Items may move as more paths arrive.
 These orders wait for the full input or EOF when opening directly in image view.
 In all views, shuffle always waits for the full input or EOF.
 
@@ -1983,6 +1984,16 @@ mod gallery_tests;
 
 #[test]
 fn sort_accepts_gallery_pipelines_and_recursive_selections() {
+    assert_eq!(
+        launch(["-r", "--sort", "folder", "."].map(Into::into)),
+        Ok(Launch::Open(
+            false,
+            Depth::Recursive.into(),
+            ".".into(),
+            vec![],
+            Some(Sort::Folder)
+        ))
+    );
     assert_eq!(
         launch(["-g", "-0", "--sort", "newest", "-"].map(Into::into)),
         Ok(Launch::Stdin(true, 0, Sort::Newest))

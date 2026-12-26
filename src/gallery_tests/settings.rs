@@ -546,7 +546,7 @@ fn queued_quick_changes_cannot_overwrite_newer_settings_from_another_window() {
     let lock = std::fs::File::create(dir.path().join(".preferences.lock")).unwrap();
     lock.lock().unwrap();
     draw(&ctx, &mut v, &[Key::Minus]);
-    gallery_sort(&ctx, &mut v, 1);
+    gallery_sort(&ctx, &mut v, Sort::Name);
     // Finish a different window's transaction while both quick writers wait.
     std::fs::write(
         &path,

@@ -3,6 +3,26 @@ mod about;
 mod folder;
 use pureviewer::{discovery::Sort, preferences::Background};
 
+pub const SORTS: [Sort; 6] = [
+    Sort::Original,
+    Sort::Name,
+    Sort::Folder,
+    Sort::Newest,
+    Sort::Oldest,
+    Sort::Shuffle,
+];
+
+pub fn sort_label(sort: Sort) -> &'static str {
+    match sort {
+        Sort::Original => "Original order",
+        Sort::Name => "Name",
+        Sort::Folder => "Folder, then Name",
+        Sort::Newest => "Newest first",
+        Sort::Oldest => "Oldest first",
+        Sort::Shuffle => "Shuffle",
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Hash)]
 enum Submenu {
     Open,
@@ -520,19 +540,18 @@ impl Menu {
                 Some(matches!(current, Background::Custom(_))),
             ),
         ];
-        let order = |method, label| (Action::Sort(method), label, Some(sort == method));
-        let orders = [
-            order(Sort::Original, "Original order"),
-            order(Sort::Name, "Name"),
-            order(Sort::Newest, "Newest first"),
-            order(Sort::Oldest, "Oldest first"),
-            order(Sort::Shuffle, "Shuffle"),
-            (Action::Reshuffle, "Reshuffle", None),
-        ];
+        let mut orders = [(Action::Reshuffle, "Reshuffle", None); SORTS.len() + 1];
+        for (row, method) in orders.iter_mut().zip(SORTS) {
+            *row = (
+                Action::Sort(method),
+                sort_label(method),
+                Some(sort == method),
+            );
+        }
         let orders = if sort == Sort::Shuffle {
             &orders[..]
         } else {
-            &orders[..5]
+            &orders[..SORTS.len()]
         };
         let open = [
             (Action::Pick(crate::empty::Action::File), "Open File", None),
@@ -1649,10 +1668,11 @@ mod tests {
     }
 
     #[test]
-    fn sort_by_offers_the_five_collection_orders() {
+    fn sort_by_offers_all_collection_orders() {
         for (label, sort) in [
             ("Original order", Sort::Original),
             ("Name", Sort::Name),
+            ("Folder, then Name", Sort::Folder),
             ("Newest first", Sort::Newest),
             ("Oldest first", Sort::Oldest),
             ("Shuffle", Sort::Shuffle),

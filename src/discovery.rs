@@ -52,16 +52,22 @@ pub enum Sort {
     #[default]
     Original,
     Name,
+    Folder,
     Newest,
     Oldest,
     Shuffle,
 }
 
 impl Sort {
+    pub fn uses_names(self) -> bool {
+        matches!(self, Self::Name | Self::Folder)
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Self::Original => "original",
             Self::Name => "name",
+            Self::Folder => "folder",
             Self::Newest => "newest",
             Self::Oldest => "oldest",
             Self::Shuffle => "shuffle",
@@ -72,6 +78,7 @@ impl Sort {
         Some(match name {
             "original" => Self::Original,
             "name" => Self::Name,
+            "folder" => Self::Folder,
             "newest" => Self::Newest,
             "oldest" => Self::Oldest,
             "shuffle" => Self::Shuffle,
@@ -93,12 +100,57 @@ fn parts(name: &[u8]) -> impl Iterator<Item = (u8, usize, &[u8])> {
         })
 }
 
+fn natural(left: &[u8], right: &[u8]) -> std::cmp::Ordering {
+    parts(left).cmp(parts(right)).then_with(|| left.cmp(right))
+}
+
+pub fn compare_folder_names(left: &Path, right: &Path, base: &Path) -> std::cmp::Ordering {
+    fn folders<'a>(mut parent: &'a Path, mut base: &'a Path) -> (&'a Path, &'a Path) {
+        if parent.is_absolute() {
+            return (Path::new(""), parent);
+        }
+        parent = parent.strip_prefix(".").unwrap_or(parent);
+        // Only leading parents are safe to resolve. A named component before
+        // ".." could be a symlink, so retain the rest of the supplied path.
+        if base.is_absolute() {
+            while let Ok(rest) = parent.strip_prefix("..") {
+                base = base.parent().unwrap_or(base);
+                parent = rest;
+            }
+        }
+        (base, parent)
+    }
+    let a = left.parent().unwrap_or(Path::new(""));
+    let b = right.parent().unwrap_or(Path::new(""));
+    if a.as_os_str() == b.as_os_str() {
+        return compare_names(left, right);
+    }
+    let (a_base, a) = folders(a, base);
+    let (b_base, b) = folders(b, base);
+    let mut a = a_base.components().chain(a.components());
+    let mut b = b_base.components().chain(b.components());
+    loop {
+        match (a.next(), b.next()) {
+            (Some(x), Some(y)) if x == y => continue,
+            (Some(x), Some(y)) => {
+                return natural(
+                    x.as_os_str().as_encoded_bytes(),
+                    y.as_os_str().as_encoded_bytes(),
+                );
+            }
+            (None, Some(_)) => return std::cmp::Ordering::Less,
+            (Some(_), None) => return std::cmp::Ordering::Greater,
+            (None, None) => return compare_names(left, right),
+        }
+    }
+}
+
 pub fn compare_names(left: &Path, right: &Path) -> std::cmp::Ordering {
     match (left.file_name(), right.file_name()) {
         (Some(left), Some(right)) => {
             let left = left.as_encoded_bytes();
             let right = right.as_encoded_bytes();
-            parts(left).cmp(parts(right)).then_with(|| left.cmp(right))
+            natural(left, right)
         }
         (None, Some(_)) => std::cmp::Ordering::Greater,
         (Some(_), None) => std::cmp::Ordering::Less,

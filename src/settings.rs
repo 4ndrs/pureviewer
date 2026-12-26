@@ -409,28 +409,12 @@ impl Draft {
                 ui.weak("Applies to this gallery on Save. Other windows update when focused.");
             }
             Category::Folders => {
-                let sorts = [
-                    Sort::Original,
-                    Sort::Name,
-                    Sort::Newest,
-                    Sort::Oldest,
-                    Sort::Shuffle,
-                ];
                 choice(
                     ui,
                     "Default folder order",
                     &mut self.directory_sort,
-                    sorts,
-                    |sort| {
-                        match sort {
-                            Sort::Original => "Original order",
-                            Sort::Name => "Name",
-                            Sort::Newest => "Newest first",
-                            Sort::Oldest => "Oldest first",
-                            Sort::Shuffle => "Shuffle",
-                        }
-                        .into()
-                    },
+                    crate::menu::SORTS,
+                    |sort| crate::menu::sort_label(sort).into(),
                 );
                 ui.weak("Applies the next time you open a single folder. An explicit launch order takes priority.");
                 ui.separator();

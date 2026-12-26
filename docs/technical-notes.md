@@ -617,23 +617,26 @@ keeps one open directory iterator per depth and follows filesystem order.
 The session retains source paths. If a root read fails after yielding
 images, a directory error placeholder follows the available images.
 
-Gallery sessions can publish Name, Newest first and Oldest first before
-discovery finishes. Workers sort incoming runs off the UI thread, merge
-them into the sorted results and coalesce publications. An in-flight
-metadata read can delay publication. When switching from Original to a
-progressive sort, the gallery keeps its current visible prefix and buffers
-later arrivals until a sorted result covers that prefix. Sorted launches
-directly into image view and Shuffle wait for complete input. The order uses source positions for identity and ties, so duplicate
-paths stay distinct and Original restores the source order without
-revisiting the filesystem. A Newest first or Oldest first sort reads
+Gallery sessions can publish **Name**, **Folder, then Name**, **Newest first**
+and **Oldest first** before discovery finishes. Workers sort incoming runs
+off the UI thread, merge them into the sorted results and coalesce
+publications. An in-flight metadata read can delay publication. When
+switching from Original to a progressive sort, the gallery keeps its
+current visible prefix and buffers later arrivals until a sorted result
+covers that prefix. Sorted launches directly into image view and Shuffle
+wait for complete input. The order uses source positions for identity and
+ties, so duplicate paths stay distinct and Original restores the source
+order without revisiting the filesystem. A Newest first or Oldest first sort reads
 filesystem modification time once per occurrence, with missing times
-last. Original, Name and Shuffle skip those reads.
+last. **Original order**, **Name**, **Folder, then Name** and **Shuffle**
+skip those reads.
 
 After discovery the information overlay waits 150 ms before showing
 order changes or refresh activity. It samples sort progress every 100 ms.
-Name advances after each initial run of up to 1,024 entries and counts
-output in blocks of 4,096 during the final merge. Retired slots and
-directory errors can make output offsets differ from visible counts.
+**Name** and **Folder, then Name** advance after each initial run of up
+to 1,024 entries and count output in blocks of 4,096 during the final merge.
+Retired slots and directory errors can make output offsets differ from
+visible counts.
 In that case the final stage shows **Sorting…** without a fraction.
 To measure a loaded order change using synthetic numeric filenames, run
 `cargo test --release --bin pureviewer measure_name_progress -- --ignored --nocapture`.
