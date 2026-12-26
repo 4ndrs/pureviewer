@@ -1289,7 +1289,8 @@ impl Viewer {
             }
             return;
         }
-        if let Some(label) = refresh_label(self.gallery.snapshot) {
+        let refresh = refresh_label(self.gallery.snapshot);
+        if let Some(label) = refresh {
             placeholder::status(ctx, label);
         } else if let Some(started) = session.pending_since() {
             if self.gallery.snapshot {
@@ -1309,14 +1310,25 @@ impl Viewer {
         if changed {
             self.recent.no_current_image();
         }
+        if !image_menu_active
+            && (self.loader.showing_error() || session.current_open_error().is_some())
+            && !menu_was_open
+            && !self.menu.is_open()
+            && menu::shortcut(ctx, egui::Key::I)
+        {
+            toggle_file_info(&mut self.show_file_info);
+            self.gallery.snapshot = self.show_file_info && self.opening.folder_status().is_some();
+        }
+        // Keep the position above the image, including while its texture loads.
+        let image_layer = painter.add(egui::Shape::Noop);
+        if self.show_file_info
+            && !discovering
+            && refresh.is_none()
+            && session.pending_since().is_none()
+        {
+            self.gallery.status(ctx, session, true, None);
+        }
         let mut show_error = |error: &loading::LoadError| {
-            if !image_menu_active
-                && !menu_was_open
-                && !self.menu.is_open()
-                && menu::shortcut(ctx, egui::Key::I)
-            {
-                toggle_file_info(&mut self.show_file_info);
-            }
             let mut available = ctx.content_rect();
             if self.show_file_info
                 && let Some(path) = &error.absolute_path
@@ -1440,9 +1452,9 @@ impl Viewer {
             && let Some(filter) = self.filter
             && let Some(sampling) = self.loader.still_sampling(reduction)
         {
-            painter.add(filter.paint(ctx, mesh, sampling));
+            painter.set(image_layer, filter.paint(ctx, mesh, sampling));
         } else {
-            painter.add(mesh);
+            painter.set(image_layer, mesh);
         }
         if target.is_positive()
             && window.intersects(target)

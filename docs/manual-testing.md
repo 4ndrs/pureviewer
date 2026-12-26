@@ -541,9 +541,13 @@ Wayland. Check both a floating window and a tiled window where available.
 12. With fresh settings, expect no position after discovery. Press `i` to
     show the highlighted cell’s position without moving the grid. Navigate
     through repeated and failed cells, sort and shuffle. Check the position
-    against the new order. Scroll and click through the label. Expect File
-    Info in image view. Return with Escape and then repeat with `g`. The
-    position should reappear each time.
+    against the new order. Scroll and click through the label. In image
+    view, check the same position at the top left above **Snapshot** when
+    present, with file details at the bottom left. Navigate, zoom and pan
+    over the plain count. Return with Escape and repeat with `g`. Open a
+    filtered result and verify the count follows the matches. Rename the
+    open file so it no longer matches. The count should disappear and
+    return when you navigate to a match.
 13. With **Show File Info** on, replace the collection with a large folder.
     Press `i` while the progress overlay is visible. The position should
     replace the overlay automatically when discovery and any remaining

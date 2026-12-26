@@ -462,24 +462,32 @@ fn gallery_search_keeps_a_renamed_image_open_and_clears_on_replacement() {
         Sort::Original,
     )));
     let send = v.opening.synthetic_arrivals();
+    v.show_file_info = true;
     send.send("a/skip.png".into()).unwrap();
     send.send("a/next.jpg".into()).unwrap();
     frame(&ctx, &mut v, vec![press(Key::Slash)]);
     frame(&ctx, &mut v, vec![Event::Text(".jpg".into())]);
     frame(&ctx, &mut v, vec![press(Key::Enter)]);
+    label_rect(&frame(&ctx, &mut v, vec![]), "1 of 2");
     let renamed = PathBuf::from("a/renamed.png");
     send.send(Change::Rename {
         from: first,
         to: renamed.clone(),
     })
     .unwrap();
-    frame(&ctx, &mut v, vec![]);
+    let excluded = frame(&ctx, &mut v, vec![]);
+    assert!(
+        !excluded
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains(" of ")))
+    );
     assert!(!v.gallery.visible);
     assert_eq!(
         v.session.as_ref().unwrap().as_ref().unwrap().current(),
         renamed
     );
-    frame(&ctx, &mut v, vec![press(Key::ArrowRight)]);
+    label_rect(&frame(&ctx, &mut v, vec![press(Key::ArrowRight)]), "1 of 1");
     assert_eq!(
         v.session.as_ref().unwrap().as_ref().unwrap().current(),
         std::path::Path::new("a/next.jpg")
@@ -1352,4 +1360,23 @@ fn gallery_search_text_contrasts_with_the_overlay_in_both_themes() {
             }
         }
     }
+}
+
+#[test]
+fn image_position_follows_filtered_duplicate_occurrences_through_navigation() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    frame(&ctx, &mut v, vec![Event::Text("one".into())]);
+    draw(&ctx, &mut v, &[Key::ArrowDown]);
+    draw(&ctx, &mut v, &[Key::End]);
+    label_rect(&frame(&ctx, &mut v, vec![]), "2 of 2");
+    draw(&ctx, &mut v, &[Key::Enter]);
+    assert!(!v.gallery.visible);
+    let opened = frame(&ctx, &mut v, vec![]);
+    let count = label_rect(&opened, "2 of 2");
+    assert!(count.left() < 30. && count.top() < 30.);
+    label_rect(&frame(&ctx, &mut v, vec![press(Key::ArrowRight)]), "1 of 2");
 }

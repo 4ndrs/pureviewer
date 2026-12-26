@@ -655,7 +655,12 @@ click outside the dialog to return to the image.
 ## File information
 
 Press `i` or choose **Options → Show File Info** from the image context
-menu. A panel at the bottom-left of the window shows the current image's
+menu. At the top left, **2 of 3** means you’re viewing the second image
+in the current order or gallery search results. Repeated paths count
+separately. If a rename takes the open image out of the results, the
+position disappears until you return to a match.
+
+A panel at the bottom-left of the window shows the current image's
 absolute path, pixel dimensions, file size, and format when available.
 It stays at the same window corner when you zoom, pan, rotate, or go
 fullscreen. Click the path to copy its complete text, including when
