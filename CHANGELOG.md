@@ -4,6 +4,27 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.14.0]
+
+- Open the gallery search filters with the sliders button. The panel
+  stays open while you adjust **Path**, **Match Case** and file types.
+  Press Escape to dismiss the panel and keep your search.
+- Choose **Auto**, **Dark** or **Light** under **Settings → Appearance**.
+  **Auto** follows the system appearance on macOS and uses the desktop
+  portal on Wayland, with Dark as the fallback.
+- Launch with `--background` to set the image background for that window.
+  **Background (This Window)** lets you change it for all tabs in that
+  window without saving it as the default.
+- **Fit window to image** now requests an opening size of at least
+  480 × 280 logical points when the display allows, so tiny images open
+  in a usable window.
+- On Wayland, a file drag preview matches the size and square crop of the
+  pressed gallery tile and keeps the grabbed point under the pointer.
+- On macOS, the window starts moving only after the pointer moves far
+  enough to distinguish a drag from a click.
+- On macOS, the `f` fullscreen shortcut starts the transition when you
+  release the key.
+
 ## [0.13.0]
 
 - In image view, **File Info** now shows your position in the collection
