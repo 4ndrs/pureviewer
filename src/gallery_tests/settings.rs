@@ -74,7 +74,13 @@ fn frame(ctx: &egui::Context, viewer: &mut Viewer, size: Vec2, events: Vec<Event
 
 #[test]
 fn settings_categories_keep_controls_fixed_in_regular_and_narrow_windows() {
-    for size in [vec2(960., 680.), vec2(320., 260.), vec2(320., 128.)] {
+    for size in [
+        vec2(960., 680.),
+        vec2(320., 260.),
+        vec2(320., 128.),
+        vec2(236., 260.),
+        vec2(600., 240.),
+    ] {
         let ctx = egui::Context::default();
         let dir = tempfile::tempdir().unwrap();
         let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
@@ -90,6 +96,13 @@ fn settings_categories_keep_controls_fixed_in_regular_and_narrow_windows() {
             .map(|s| label(frame, s))
         };
         let initial = positions(&frame);
+        let appearance = if size.x < 400. { "Theme" } else { "Appearance" };
+        let last = label(&frame, appearance);
+        let footer = label(&frame, "Cancel");
+        assert!(
+            last.bottom() + 10. <= footer.top(),
+            "appearance overlaps footer at {size:?}: {last:?}, {footer:?}"
+        );
         assert!(
             initial[0].bottom() < initial[1].top(),
             "title overlaps content"
@@ -103,6 +116,7 @@ fn settings_categories_keep_controls_fixed_in_regular_and_narrow_windows() {
         }
         label(&frame, "Load nearby images");
         for (tab, text) in [
+            (appearance, "Interface"),
             ("Gallery", "Thumbnail size"),
             ("Folders", "Default folder order"),
             ("Window", "Open images at"),
@@ -781,5 +795,183 @@ fn window_settings_are_staged_until_saved() {
         );
         assert_eq!(store.read().unwrap().fit_window_to_image, action == "Save");
         draw(vec![]);
+    }
+}
+
+#[test]
+fn appearance_changes_on_save_and_follows_system_only_in_auto() {
+    use egui::Theme::{Dark, Light};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    let ctx = egui::Context::default();
+    ctx.options_mut(|opt| opt.fallback_theme = Light);
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let other = egui::Context::default();
+    let mut sibling = viewer(&other, Some(store.clone()));
+    sibling.session = Ok(None);
+    let mut draw = |system_theme, events| {
+        let input = egui::RawInput {
+            system_theme,
+            events,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, LARGE)),
+            ..Default::default()
+        };
+        ctx.test_ui(input, |ui| v.draw(ui, None))
+    };
+    for (system, expected) in [(None, Dark), (Some(Light), Light), (Some(Dark), Dark)] {
+        draw(system, vec![]);
+        assert_eq!(ctx.theme(), expected);
+    }
+    for dismiss in ["Cancel", "Escape", "Save"] {
+        draw(None, shortcut());
+        draw(None, vec![]);
+        let mut out = draw(None, vec![]);
+        for title in ["Appearance", "Light"] {
+            draw(None, click(label(&out, title).center()));
+            out = draw(None, vec![]);
+        }
+        assert_eq!(ctx.theme(), Dark);
+        assert!(!path.exists());
+        let events = if dismiss == "Escape" {
+            key(Key::Escape, Modifiers::NONE)
+        } else {
+            click(label(&out, dismiss).center())
+        };
+        draw(None, events);
+        draw(Some(Dark), vec![]);
+        if dismiss != "Save" {
+            assert_eq!(ctx.theme(), Dark);
+            assert!(!path.exists());
+        }
+    }
+    assert_eq!(ctx.theme(), Light);
+    assert_eq!(other.theme(), Dark);
+    let focused = frame(
+        &other,
+        &mut sibling,
+        LARGE,
+        vec![Event::WindowFocused(true)],
+    );
+    assert_eq!(other.theme(), Light);
+    focused.assert_contrast(Light, &["Drop images or folders", "Open File"]);
+    let restart = egui::Context::default();
+    let mut reopened = viewer(&restart, Some(store));
+    frame(&restart, &mut reopened, LARGE, vec![]);
+    assert_eq!(restart.theme(), Light);
+}
+
+#[test]
+fn appearance_keeps_menu_settings_and_about_legible() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.toml");
+        let mut v = viewer(&ctx, Some(Store::new(path)));
+        ctx.set_theme(theme);
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        v.gallery.visible = true;
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        let popup = [true, false].map(|pressed| Event::PointerButton {
+            pos: egui::pos2(150., 180.),
+            pressed,
+            button: egui::PointerButton::Secondary,
+            modifiers: Modifiers::NONE,
+        });
+        draw(popup.to_vec());
+        draw(vec![]);
+        let menu = draw(vec![]);
+        menu.assert_contrast(theme, &["Settings…", "Options"]);
+        draw(click(label(&menu, "Settings…").center()));
+        draw(vec![]);
+        let settings = draw(vec![]);
+        settings.assert_contrast(
+            theme,
+            &["Settings", "Loading", "Off (default)", "Cancel", "Save"],
+        );
+        draw(key(Key::Escape, Modifiers::NONE));
+        v.menu.open_about(&ctx);
+        frame(&ctx, &mut v, LARGE, vec![]);
+        let about = frame(&ctx, &mut v, LARGE, vec![]);
+        about.assert_contrast(theme, &["PureViewer", "GitHub", "Developed by", "Close"]);
+    }
+}
+
+#[test]
+fn appearance_keeps_progress_errors_and_prompts_legible() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        ctx.set_theme(theme);
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        v.gallery.visible = true;
+        v.show_file_info = true;
+        let dir = tempfile::tempdir().unwrap();
+        let mut roots: session::Roots = std::sync::Arc::new([(0, dir.path().to_owned())].into());
+        std::sync::Arc::get_mut(&mut roots).unwrap().depth = Depth::Limited(1);
+        v.opening.silent_folders(roots, None);
+        frame(&ctx, &mut v, LARGE, vec![]);
+        let gallery = frame(&ctx, &mut v, LARGE, vec![]);
+        gallery.assert_contrast(theme, &["1 of 4", "Snapshot", "Refresh"]);
+
+        let mut v = viewer(&ctx, None);
+        v.session = Ok(None);
+        let empty = frame(&ctx, &mut v, LARGE, vec![]);
+        empty.assert_contrast(theme, &["Drop images or folders", "Open File"]);
+        v.session = Err(loading::LoadError::new("bad.png".as_ref(), "Invalid image"));
+        v.copy.copy_path(&ctx, "bad.png".into());
+        let error = frame(&ctx, &mut v, LARGE, vec![]);
+        error.assert_contrast(theme, &["Invalid image", "bad.png", "Path copied"]);
+    }
+}
+
+#[test]
+fn appearance_changes_file_info_without_tinting_the_image_or_canvas() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "show_file_info = true\nbackground = 'white'").unwrap();
+    let ctx = egui::Context::default();
+    let store = Store::new(path);
+    let mut v = viewer(&ctx, Some(store.clone()));
+    v.background.for_window(Background::Custom([38, 89, 190]));
+    let image = dir.path().join("busy.png");
+    image::RgbaImage::from_fn(64, 32, |x, y| match (x + y) % 3 {
+        0 => image::Rgba([255; 4]),
+        1 => image::Rgba([0, 0, 0, 255]),
+        _ => image::Rgba([0; 4]),
+    })
+    .save(&image)
+    .unwrap();
+    v.session = Ok(Some(session::Session::single_file(image.clone())));
+    refresh::wait_for_image(&ctx, &mut v);
+    let mut texture = None;
+    use pureviewer::preferences::Appearance;
+    for (mode, theme) in [
+        (Appearance::Light, egui::Theme::Light),
+        (Appearance::Dark, egui::Theme::Dark),
+    ] {
+        let saved = store.read().unwrap().settings();
+        store
+            .save_settings(
+                saved,
+                pureviewer::preferences::Settings {
+                    appearance: mode,
+                    ..saved
+                },
+            )
+            .unwrap();
+        frame(&ctx, &mut v, LARGE, vec![Event::WindowFocused(true)]);
+        for _ in 0..15 {
+            frame(&ctx, &mut v, LARGE, vec![]);
+        }
+        let out = frame(&ctx, &mut v, LARGE, vec![]);
+        out.assert_contrast(theme, &[image.to_str().unwrap()]);
+        let mesh = preview::displayed_mesh(&out).unwrap();
+        assert_eq!(mesh.texture_id, *texture.get_or_insert(mesh.texture_id));
+        assert!(mesh.vertices.iter().all(|v| v.color == Color32::WHITE));
+        assert!(out.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Rect(r) if r.rect == ctx.content_rect() && r.fill == Color32::from_rgb(38, 89, 190)
+        )));
+        assert_eq!(store.read().unwrap().background, Background::White);
     }
 }

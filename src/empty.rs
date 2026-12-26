@@ -145,7 +145,11 @@ fn prompt(
                 crate::placeholder::drag_window(ui.ctx(), tiled);
             }
             let painter = ui.painter();
-            let muted = egui::Color32::from_gray(if response.hovered() { 220 } else { 165 });
+            let muted = if response.hovered() {
+                ui.visuals().strong_text_color()
+            } else {
+                ui.visuals().weak_text_color()
+            };
             let icon = egui::Rect::from_center_size(
                 center - egui::vec2(0., 29.) * scale,
                 egui::vec2(40., 31.) * scale,
@@ -166,7 +170,7 @@ fn prompt(
                 egui::Align2::CENTER_CENTER,
                 "Drop images or folders",
                 egui::FontId::proportional(18. * scale),
-                egui::Color32::WHITE,
+                ui.visuals().strong_text_color(),
             );
             let density = ui.ctx().pixels_per_point();
             let row = egui::Rect::from_min_size(

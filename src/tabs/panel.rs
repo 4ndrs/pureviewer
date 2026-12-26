@@ -521,11 +521,14 @@ fn tab_area() -> egui::Area {
 }
 
 fn backdrop(painter: &egui::Painter, bounds: Rect, pinned: bool) {
+    let visuals = &painter.ctx().global_style().visuals;
     painter.rect(
         bounds,
         16.,
-        Color32::from_rgba_unmultiplied(22, 22, 25, if pinned { 230 } else { 240 }),
-        (1., Color32::from_gray(62)),
+        visuals
+            .window_fill
+            .gamma_multiply(if pinned { 0.92 } else { 0.96 }),
+        visuals.window_stroke,
         egui::StrokeKind::Inside,
     );
 }
@@ -534,12 +537,16 @@ fn plus(painter: &egui::Painter, center: egui::Pos2) {
     for axis in [egui::Vec2::X, egui::Vec2::Y] {
         painter.line_segment(
             [center - axis * 6., center + axis * 6.],
-            (1.7, Color32::WHITE),
+            (
+                1.7,
+                painter.ctx().global_style().visuals.strong_text_color(),
+            ),
         );
     }
 }
 
 fn dot(painter: &egui::Painter, center: egui::Pos2, color: Color32, active: bool) {
+    let color = editor::marker(color, &painter.ctx().global_style().visuals);
     painter.circle(
         center,
         4.5,
@@ -557,6 +564,7 @@ fn row_button(
     pinned: bool,
 ) -> Option<Action> {
     let painter = ui.painter();
+    let visuals = ui.visuals();
     let center = row.left_center() + vec2(if pinned { 9. } else { 13. }, 0.);
     let start = center + vec2(18., 0.);
     let can_edit = tab.is_some() && row.width() > 57.;
@@ -579,14 +587,18 @@ fn row_button(
         painter.rect_filled(
             row,
             11.,
-            Color32::from_white_alpha(if response.hovered() { 35 } else { 20 }),
+            if response.hovered() {
+                visuals.widgets.hovered.weak_bg_fill
+            } else {
+                visuals.widgets.inactive.weak_bg_fill
+            },
         );
     }
     if focused {
         painter.rect_stroke(
             row,
             10.,
-            (1., Color32::LIGHT_BLUE),
+            (1., visuals.hyperlink_color),
             egui::StrokeKind::Inside,
         );
     }
@@ -604,7 +616,7 @@ fn row_button(
             );
             let bright = button.hovered();
             if bright {
-                painter.rect_filled(more, 9., Color32::from_white_alpha(26));
+                painter.rect_filled(more, 9., visuals.widgets.hovered.bg_fill);
             }
             painter.text(
                 more.center() - vec2(0., 3.),
@@ -612,9 +624,9 @@ fn row_button(
                 "…",
                 egui::FontId::proportional(18.),
                 if bright {
-                    Color32::WHITE
+                    visuals.strong_text_color()
                 } else {
-                    Color32::from_gray(174)
+                    visuals.text_color()
                 },
             );
             if button.clicked() || button.secondary_clicked() {
@@ -631,7 +643,7 @@ fn row_button(
             right -= width;
             let strip = Rect::from_min_size(egui::pos2(right, center.y - 15.), vec2(width, 30.));
             if tab.previews.is_empty() {
-                painter.rect_filled(strip, 5., Color32::from_white_alpha(13));
+                painter.rect_filled(strip, 5., visuals.widgets.inactive.bg_fill);
             }
             for (slot, &texture) in tab.previews.iter().take(slots).enumerate() {
                 let rect =
@@ -645,6 +657,7 @@ fn row_button(
                     se: right,
                 };
                 let uv = Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.));
+                painter.rect_filled(rect, corners, Color32::BLACK);
                 painter.add(
                     egui::epaint::RectShape::filled(rect, corners, Color32::WHITE)
                         .with_texture(texture, uv),
@@ -658,6 +671,7 @@ fn row_button(
                     egui::pos2(right + slot as f32 * 50., center.y - 24.),
                     vec2(48., 48.),
                 );
+                painter.rect_filled(rect, 0., Color32::BLACK);
                 painter.image(
                     texture,
                     rect,
@@ -674,7 +688,7 @@ fn row_button(
                     egui::Align2::RIGHT_CENTER,
                     &tab.count,
                     egui::FontId::proportional(11.),
-                    Color32::from_gray(187),
+                    visuals.weak_text_color(),
                 )
                 .left()
                 - 6.;
@@ -683,9 +697,9 @@ fn row_button(
         plus(painter, center);
     }
     let color = if active || tab.is_none() {
-        Color32::WHITE
+        visuals.strong_text_color()
     } else {
-        Color32::LIGHT_GRAY
+        visuals.text_color()
     };
     if right - start.x >= 14. {
         let mut job = egui::text::LayoutJob::simple(

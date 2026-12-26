@@ -1,4 +1,5 @@
 mod animation;
+mod appearance;
 mod background;
 mod clipboard;
 mod downscale;
@@ -465,12 +466,14 @@ struct ViewerConfig {
 impl ViewerConfig {
     fn viewer(&self, ctx: &egui::Context, viewport: egui::ViewportId) -> Viewer {
         ctx.plugin_or_default::<fonts::Fallback>();
+        appearance::configure(ctx);
         let mut prefetch = self.prefetch;
         let (show_file_info, tab_dots, background, custom, gallery_size, directory_sort) = self
             .store
             .as_ref()
             .and_then(|store| store.read().ok())
             .map(|p| {
+                appearance::apply(ctx, p.appearance);
                 prefetch = [p.prefetch_backward, p.prefetch_forward];
                 (
                     p.show_file_info,
@@ -630,6 +633,12 @@ impl Viewer {
         prefs: pureviewer::preferences::Settings,
         pending: settings::Pending,
     ) {
+        let previous_theme = ctx.theme();
+        appearance::apply(ctx, prefs.appearance);
+        if ctx.theme() != previous_theme {
+            // The root Ui and any controls already painted still use the old style.
+            ctx.request_discard("appearance changed");
+        }
         if self.tab_dots != prefs.tab_dots {
             self.tab_dots = prefs.tab_dots;
             ctx.request_repaint();
@@ -792,9 +801,9 @@ impl Viewer {
             self.opening
                 .submit(paths.for_gallery(self.gallery.visible), ctx);
         }
-        // Keep prompts and status text on black until an image is available.
+        // Use the interface surface until image view supplies its own canvas.
         let painter = ctx.layer_painter(egui::LayerId::background());
-        let base = painter.rect_filled(ctx.content_rect(), 0., Color32::BLACK);
+        let base = painter.rect_filled(ctx.content_rect(), 0., ui.visuals().panel_fill);
         if self.settings.is_none()
             && !self.menu.is_open()
             && !self.background.editing()
@@ -1297,6 +1306,13 @@ impl Viewer {
             return;
         }
         if self.gallery.visible {
+            // Keep the pixels behind transparent thumbnails independent of appearance.
+            if session.matches().len() > 0 {
+                painter.set(
+                    base,
+                    egui::Shape::rect_filled(ctx.content_rect(), 0., Color32::BLACK),
+                );
+            }
             self.loader.poll(ctx, Instant::now());
             let menu_active = menu_was_open || self.menu.is_open();
             self.gallery.draw(

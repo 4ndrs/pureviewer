@@ -1022,7 +1022,7 @@ closes both menus.
    margins, edge and corner resizing, shadows, and fullscreen entry
    and exit. Confirm that the window restores its bounds and clipping.
 4. Try the [single-window background examples](usage.md#keep-a-background-in-one-window).
-   Check that the empty prompt stays black until you open an image.
+   Check that the empty prompt follows [Appearance](#appearance) until you open an image.
    Verify **Background (This Window)** fits in a narrow menu. Apply a
    custom color, switch tabs and views, navigate, refresh, and replace
    the collection. Confirm that the color persists.
@@ -1107,8 +1107,8 @@ Use a disposable profile and a folder with enough images to scroll.
 1. Open **Settings…** in an empty window, the gallery and image view.
    Try Command+, on macOS or Ctrl+, on Linux, also while editing a gallery
    search. Plain comma should still step a paused animation backward.
-2. Switch between Loading, Gallery and Folders at normal size and in a
-   320 × 260 window at high display scale. Expect a fixed title above the
+2. Switch between all categories at normal size and in 600 × 240 and
+   320 × 260 windows at high display scale. Expect a fixed title above the
    controls, a sidebar or tabs, and a stationary footer. Scroll through
    Loading. Only the current category should scroll. Try 320 × 128, then
    shrink further. Enlarge the window and confirm your draft is intact.
@@ -1135,6 +1135,25 @@ Use a disposable profile and a folder with enough images to scroll.
    Check the saved spacing in a second window on focus and after restart.
 6. Change the image budget. Verify the restart notice and repeat the
    [reduced image check](#reduced-images) before and after a full restart.
+
+### Appearance
+
+1. On macOS and Wayland, start with a fresh profile. Check **Settings →
+   Appearance → Auto** at launch and after a system appearance change.
+   Expect Dark when the desktop reports no preference. Record whether
+   the platform reports live changes.
+2. Select Light or Dark and try Cancel and Escape. Check that the old
+   appearance remains. Save the choice, focus a second window, change
+   the system appearance and restart. Expect the saved choice throughout.
+3. In both appearances, inspect the empty prompt, recent images, menus
+   and submenus, Settings, About links, tabs and the tab editor. Verify
+   keyboard focus, selection and disabled controls stay distinguishable.
+4. Over bright, dark, busy and transparent images, check search and filters,
+   scrollbars, highlights, File Info, counts, refresh and sorting progress,
+   copy notices, slow loads and broken files. Check that toggling appearance
+   leaves image and thumbnail colors, zoom and transparency unchanged.
+   Check transparent previews in recent images and both tab layouts.
+   Repeat with a window opened with `--background '#2659BE'`.
 
 ## Directory prefetch
 

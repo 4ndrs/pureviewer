@@ -388,17 +388,7 @@ fn status(ctx: &egui::Context, message: &str) {
         egui::Order::Foreground,
         egui::Id::unique("copy image"),
     ));
-    let galley = painter.layout_no_wrap(
-        message.into(),
-        egui::FontId::proportional(14.),
-        egui::Color32::WHITE,
-    );
-    let rect = egui::Align2::CENTER_TOP.anchor_size(
-        ctx.content_rect().center_top() + egui::vec2(0., 10.),
-        galley.size(),
-    );
-    painter.rect_filled(rect.expand(5.), 4., egui::Color32::from_black_alpha(200));
-    painter.galley(rect.min, galley, egui::Color32::WHITE);
+    crate::appearance::notice(&painter, message);
 }
 
 enum Destination {

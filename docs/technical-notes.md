@@ -122,8 +122,15 @@ them again under the lock on Save. It writes changed fields together,
 preserving comments and unrelated edits. A busy lock or conflicting edit
 to the same field leaves the draft open. Changing nearby counts updates
 the decode queue for the current image and cancels obsolete requests.
-Windows reload these counts and the thumbnail size on focus. The image
-memory budget stays fixed for the lifetime of the process.
+Windows reload these counts, gallery preferences, tab dots and appearance
+on focus. The image memory budget stays fixed for the lifetime of the process.
+
+Auto uses the system theme supplied by egui. A desktop that supplies no
+theme uses Dark. Live changes depend on the platform forwarding theme
+events. Finder windows share one egui context, so a saved appearance can
+also reach another window on its next redraw. Image view supplies its own
+canvas. Gallery thumbnails, recent images and tab previews retain a black
+backing in either theme.
 
 The recent-image list is a separate local file. It stores absolute native
 path bytes and a generation used to reject records queued before clear or

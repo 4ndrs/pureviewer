@@ -1,4 +1,4 @@
-use eframe::egui::{self, Color32, Context, RichText, TextureHandle, Ui};
+use eframe::egui::{self, Context, RichText, TextureHandle, Ui};
 
 const EMAIL: &str = "me@4ndrs.dev";
 const LINK_SIZE: f32 = 14.;
@@ -21,19 +21,10 @@ impl About {
         let padding = (viewport.min_elem() / 12.).clamp(0., 20.) as i8;
         let size = (viewport - egui::Vec2::splat(2. * f32::from(padding) + 24.))
             .max(egui::Vec2::splat(1.));
-        let frame = egui::Frame::new()
-            .inner_margin(padding)
-            .corner_radius(12)
-            .fill(Color32::from_gray(32))
-            .stroke(egui::Stroke::new(1_f32, Color32::from_gray(58)));
+        let frame = crate::appearance::dialog(ctx).inner_margin(padding);
         let dialog = egui::Modal::new(egui::Id::unique("about"))
             .frame(frame)
             .show(ctx, |ui| {
-                let mut visuals = egui::Visuals::dark();
-                visuals.widgets.noninteractive.fg_stroke.color = Color32::from_gray(202);
-                visuals.weak_text_color = Some(Color32::from_gray(168));
-                visuals.hyperlink_color = Color32::from_rgb(150, 182, 221);
-                *ui.visuals_mut() = visuals;
                 ui.set_width(size.x.min(368.));
                 ui.set_max_height(size.y);
                 egui::ScrollArea::vertical()
@@ -98,11 +89,7 @@ impl About {
                     "https://github.com/4ndrs/pureviewer",
                 );
                 if horizontal {
-                    ui.label(
-                        RichText::new("·")
-                            .size(LINK_SIZE)
-                            .color(Color32::from_gray(110)),
-                    );
+                    ui.label(RichText::new("·").size(LINK_SIZE).weak());
                 }
                 ui.hyperlink_to(
                     RichText::new("Report an issue").size(LINK_SIZE),
@@ -134,7 +121,7 @@ fn link_row(ui: &mut Ui, labels: &[&str], add_contents: impl FnOnce(&mut Ui, boo
                 .layout_no_wrap(
                     label.to_owned(),
                     egui::FontId::proportional(LINK_SIZE),
-                    Color32::WHITE,
+                    ui.visuals().text_color(),
                 )
                 .size()
                 .x

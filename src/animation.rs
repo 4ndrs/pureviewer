@@ -667,11 +667,12 @@ impl Playback {
 
 pub fn mark(painter: &egui::Painter, rect: egui::Rect) {
     let painter = painter.with_clip_rect(rect);
+    let visuals = &painter.ctx().global_style().visuals;
     let center = rect.left_top() + egui::vec2(12., 12.);
     painter.rect_filled(
         egui::Rect::from_center_size(center, egui::Vec2::splat(18.)),
         4.,
-        egui::Color32::from_black_alpha(140),
+        crate::appearance::overlay(visuals).fill,
     );
     painter.add(egui::Shape::convex_polygon(
         vec![
@@ -679,7 +680,7 @@ pub fn mark(painter: &egui::Painter, rect: egui::Rect) {
             center + egui::vec2(5., 0.),
             center + egui::vec2(-3., 5.),
         ],
-        egui::Color32::WHITE,
+        visuals.strong_text_color(),
         egui::Stroke::NONE,
     ));
 }

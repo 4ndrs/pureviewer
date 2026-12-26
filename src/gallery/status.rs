@@ -44,12 +44,10 @@ fn summary(status: &FolderStatus) -> String {
 
 fn details(ui: &mut egui::Ui, status: &FolderStatus) {
     let multi = status.inputs.len() > 1;
-    let mut line = |text: String, gray| {
-        ui.label(
-            egui::RichText::new(text)
-                .color(Color32::from_gray(gray))
-                .size(12.),
-        );
+    let normal = ui.visuals().text_color();
+    let muted = ui.visuals().weak_text_color();
+    let mut line = |text: String, color| {
+        ui.label(egui::RichText::new(text).color(color).size(12.));
     };
     for (&input, coverage) in &status.inputs {
         let description = match coverage {
@@ -69,7 +67,7 @@ fn details(ui: &mut egui::Ui, status: &FolderStatus) {
             } else {
                 description
             },
-            221,
+            normal,
         );
     }
     line(
@@ -79,7 +77,7 @@ fn details(ui: &mut egui::Ui, status: &FolderStatus) {
             "F5 · Refresh"
         }
         .into(),
-        199,
+        muted,
     );
 }
 
@@ -91,7 +89,7 @@ fn button(ui: &mut egui::Ui, id: egui::Id, rect: Rect, text: &str, enabled: bool
         ui.painter().rect_stroke(
             rect.expand(1.),
             3.,
-            (1., Color32::LIGHT_BLUE),
+            (1., ui.visuals().hyperlink_color),
             egui::StrokeKind::Outside,
         );
     }
@@ -160,7 +158,10 @@ impl Gallery {
         status: &FolderStatus,
         checking: bool,
     ) -> bool {
-        let frame = crate::file_info::overlay_frame().inner_margin(egui::Margin::symmetric(8, 5));
+        let style = ui.ctx().global_style();
+        let visuals = &style.visuals;
+        let text_color = visuals.strong_text_color();
+        let frame = crate::appearance::overlay(visuals).inner_margin(egui::Margin::symmetric(8, 5));
         let window = ui.ctx().content_rect();
         let available = window.shrink(8.) - frame.total_margin();
         let mut painter = ui.painter().clone();
@@ -176,13 +177,13 @@ impl Gallery {
         } else {
             format!("{} folders need refresh", status.inputs.len())
         };
-        let natural = layout(&reserve, Color32::WHITE, f32::INFINITY).size().x;
+        let natural = layout(&reserve, text_color, f32::INFINITY).size().x;
         let column = natural.min((width - 15.).max(1.));
         // The second line of “Folder unavailable” can use the space
         // below the chevron, keeping the full word intact.
         let label = layout(
             &title,
-            Color32::WHITE,
+            text_color,
             if title == "Folder unavailable" {
                 (column + 15.).min(width)
             } else {
@@ -190,8 +191,8 @@ impl Gallery {
             },
         );
         let label_size = egui::vec2(column + 15., label.size().y);
-        let busy = layout("Checking…", Color32::from_gray(221), width);
-        let action = layout("Refresh", Color32::from_rgb(171, 216, 255), width);
+        let busy = layout("Checking…", visuals.text_color(), width);
+        let action = layout("Refresh", visuals.hyperlink_color, width);
         let action_size = busy.size().max(action.size()).max(egui::vec2(0., 20.));
         let stacked = label_size.x + 16. + action_size.x > width;
         let offset = if stacked {
@@ -204,7 +205,7 @@ impl Gallery {
         let progress = self
             .progress_label
             .take()
-            .map(|text| layout(&text, Color32::WHITE, panel_width));
+            .map(|text| layout(&text, text_color, panel_width));
         // A sort starting with no position above the controls can use
         // the disabled action. File check counts need their own row.
         let short = progress
@@ -217,7 +218,7 @@ impl Gallery {
                 } else {
                     cue
                 };
-                layout(&format!("{cue}…"), Color32::WHITE, width)
+                layout(&format!("{cue}…"), text_color, width)
             })
             .filter(|p| p.size().x <= action_size.x && p.size().y <= action_size.y);
         // A refresh can outlast initial discovery or begin a new sort. Keep
@@ -253,11 +254,7 @@ impl Gallery {
             return false;
         }
         let tallest = if status.inputs.len() == 1 {
-            let error = layout(
-                "Folder unavailable",
-                Color32::WHITE,
-                (column + 15.).min(width),
-            );
+            let error = layout("Folder unavailable", text_color, (column + 15.).min(width));
             row.y + (error.size().y - label_size.y.max(20.)).max(0.)
         } else {
             row.y
@@ -288,7 +285,7 @@ impl Gallery {
             painter.galley(
                 rect.min,
                 if checking || clicked { busy } else { action },
-                Color32::WHITE,
+                text_color,
             );
             clicked
         };
@@ -305,7 +302,7 @@ impl Gallery {
             && p.size().y <= slot.y
             && p.size().x <= rect.width()
         {
-            painter.galley(rect.min, p, Color32::WHITE);
+            painter.galley(rect.min, p, text_color);
         }
         let start = rect.min + egui::vec2(0., slot.y);
         let toggle = Rect::from_min_size(start, label_size.max(egui::vec2(0., 20.)));
@@ -332,16 +329,16 @@ impl Gallery {
         ];
         painter.add(egui::Shape::line(
             points.map(|v| arrow + rotation * v).into(),
-            (1.5, Color32::from_gray(211)),
+            (1.5, visuals.text_color()),
         ));
-        painter.galley(start, label, Color32::WHITE);
+        painter.galley(start, label, text_color);
         if !stacked {
             painter.text(
                 start + egui::vec2(label_size.x + 8., 8.),
                 egui::Align2::CENTER_CENTER,
                 "·",
                 egui::FontId::proportional(14.),
-                Color32::WHITE,
+                text_color,
             );
         }
         let refresh = Rect::from_min_size(start + offset, action_size);
@@ -356,7 +353,7 @@ impl Gallery {
             painter.hline(
                 rect.x_range(),
                 rect.bottom() + 5. + slide.y,
-                (1., Color32::from_white_alpha(48).gamma_multiply(fade)),
+                (1., visuals.window_stroke.color.gamma_multiply(fade)),
             );
             let mut child = ui.new_child(
                 egui::UiBuilder::new()

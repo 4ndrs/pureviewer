@@ -1142,7 +1142,7 @@ fn gallery_keeps_a_sharp_texture_through_small_resizes() {
 }
 
 #[test]
-fn gallery_marks_only_animated_gifs_with_a_white_play_triangle() {
+fn gallery_marks_only_animated_gifs_with_a_contrasting_play_triangle() {
     let dir = tempfile::tempdir().unwrap();
     let still = dir.path().join("still.gif");
     image::RgbaImage::new(4, 4).save(&still).unwrap();
@@ -1176,16 +1176,22 @@ fn gallery_marks_only_animated_gifs_with_a_white_play_triangle() {
         v.session = Ok(Some(session::Session::single_file(path)));
         v.gallery.visible = true;
         wait_for_gallery_texture(&ctx, &mut v, 4);
-        let out = gallery_page(&ctx, &mut v, 0.);
-        let marked = out.shapes.iter().any(|s| {
-            let egui::Shape::Path(p) = &s.shape else {
-                return false;
-            };
-            p.fill == Color32::WHITE
-                && p.points.len() == 3
-                && p.points.iter().all(|pt| pt.x < 40. && pt.y < 40.)
-        });
-        assert_eq!(marked, animated);
+        for (theme, color) in [
+            (egui::Theme::Light, Color32::BLACK),
+            (egui::Theme::Dark, Color32::WHITE),
+        ] {
+            ctx.set_theme(theme);
+            let out = gallery_page(&ctx, &mut v, 0.);
+            let marked = out.shapes.iter().any(|s| {
+                let egui::Shape::Path(p) = &s.shape else {
+                    return false;
+                };
+                p.fill == color
+                    && p.points.len() == 3
+                    && p.points.iter().all(|pt| pt.x < 40. && pt.y < 40.)
+            });
+            assert_eq!(marked, animated);
+        }
     }
 }
 

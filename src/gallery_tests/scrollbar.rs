@@ -392,3 +392,48 @@ fn wheel_invalidates_a_cell_press_before_release() {
     assert!(v.gallery.visible);
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
 }
+
+#[test]
+fn appearance_contrasts_the_highlight_and_scrollbar_against_bright_and_dark_tiles() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let ctx = egui::Context::default();
+        ctx.set_theme(theme);
+        let mut v = viewer(&ctx, None);
+        v.gallery.visible = true;
+        let out = frame(
+            &ctx,
+            &mut v,
+            512.,
+            vec![Event::PointerMoved(egui::pos2(511., 8.))],
+        );
+        let handle = thumb(&out).unwrap();
+        let tile = egui::Rect::from_min_max(egui::pos2(2., 2.), egui::pos2(254., 254.));
+        for rect in [tile, handle] {
+            let mut colors = vec![];
+            for s in &out.shapes {
+                if let egui::Shape::Rect(r) = &s.shape
+                    && r.rect == rect
+                {
+                    if r.stroke.width > 0. {
+                        colors.push(r.stroke.color);
+                    }
+                    if rect == handle {
+                        colors.push(r.fill);
+                    }
+                }
+            }
+            for backdrop in [Color32::WHITE, Color32::BLACK] {
+                assert!(
+                    colors
+                        .iter()
+                        .any(
+                            |&color| (backdrop.blend(color).intensity() - backdrop.intensity())
+                                .abs()
+                                > 0.65
+                        ),
+                    "{theme:?} {rect:?} {colors:?}"
+                );
+            }
+        }
+    }
+}

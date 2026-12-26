@@ -715,6 +715,12 @@ Right-click in the gallery, image view or empty window and choose
 Use Tab and Shift+Tab to move between controls. If the window is too small
 for Settings, enlarge it to continue editing or press Escape to cancel.
 
+- **Appearance** (shown as **Theme** in narrow windows) controls menus,
+  dialogs, tabs and overlays. The default, **Auto**, follows the system
+  at launch and as it changes. If no appearance is reported, it uses **Dark**.
+  Choose **Dark** or **Light** to keep one appearance. Images, thumbnails
+  and the [image background](#change-the-background) stay unchanged.
+  Native file dialogs follow the platform.
 - **Loading → Load nearby images** can speed up navigation by reading images
   ahead of time. This uses memory and can increase traffic on network drives.
   Set **Forward** to 2 and **Backward** to 1 to request the next two images
@@ -740,8 +746,8 @@ for Settings, enlarge it to continue editing or press Escape to cancel.
 
 **Fit window to image** waits up to 150 ms for the image dimensions. If the file is slow to open or the dimensions are unavailable, PureViewer opens at gallery size instead. The window keeps that size when the image appears. This applies only to this window. Your saved preference stays unchanged.
 
-Choose **Save** to apply nearby counts, thumbnail size and spacing, and tab
-dots to this window. Other windows pick them up on focus. **Cancel**, × or Escape
+Choose **Save** to apply appearance, nearby counts, thumbnail size and spacing,
+and tab dots to this window. Other windows pick them up on focus. **Cancel**, × or Escape
 discards unsaved edits. Escape closes an open choice list first. Clicking
 outside leaves unsaved edits open. If saving fails, the dialog keeps your
 edits so you can retry.
@@ -757,12 +763,14 @@ Create the parent directory if needed.
 | macOS | `~/Library/Application Support/PureViewer/preferences.toml` |
 
 ```toml
+appearance = "auto"
 memory_budget_mib = 512
 prefetch_backward = 0
 prefetch_forward = 0
 tab_dots = "gallery-and-empty"
 ```
 
+The other `appearance` choices are `"dark"` and `"light"`.
 The other `tab_dots` choices are `"always"` and `"auto-hide"`.
 
 Set the memory budget to a positive integer in MiB. The default is
@@ -792,8 +800,8 @@ _Choose a background from the image context menu._
 
 The background fills the margins and shows through transparent pixels.
 Switching backgrounds preserves the image, zoom, and pan. The empty
-prompt, loading screen, and error placeholder use black. By default, viewer
-windows reload the saved background when they regain focus. See
+prompt, loading screen and error placeholder follow [Appearance](#preferences).
+By default, viewer windows reload the saved background when they regain focus. See
 [transparency limits](technical-notes.md#window-transparency).
 
 ### Keep a background in one window
