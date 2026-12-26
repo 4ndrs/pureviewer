@@ -124,17 +124,11 @@ impl Recent {
             None
         };
         if let Some(message) = message {
-            ctx.layer_painter(egui::LayerId::new(
+            let painter = ctx.layer_painter(egui::LayerId::new(
                 egui::Order::Foreground,
                 egui::Id::unique("recent image settings"),
-            ))
-            .text(
-                ctx.content_rect().center_top() + egui::vec2(0., 8.),
-                egui::Align2::CENTER_TOP,
-                message,
-                egui::FontId::proportional(14.),
-                egui::Color32::WHITE,
-            );
+            ));
+            crate::appearance::notice(&painter, message);
         }
     }
 
@@ -241,8 +235,11 @@ impl Recent {
                                 Some((texture, _, _)) => {
                                     let size = texture.resolution_vec2();
                                     let size = size * (edge / size.x.max(size.y));
-                                    egui::Button::image(egui::Image::new((texture.id(), size)))
-                                        .min_size(egui::Vec2::splat(edge))
+                                    egui::Button::image(
+                                        egui::Image::new((texture.id(), size))
+                                            .bg_fill(egui::Color32::BLACK),
+                                    )
+                                    .min_size(egui::Vec2::splat(edge))
                                 }
                                 None => egui::Button::new(name.to_string_lossy())
                                     .truncate()

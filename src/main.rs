@@ -1,6 +1,9 @@
 mod animation;
+mod appearance;
 mod background;
 mod clipboard;
+#[cfg(any(test, target_os = "linux"))]
+mod desktop;
 mod downscale;
 mod empty;
 mod file_drag;
@@ -385,6 +388,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         #[cfg(target_os = "linux")]
         {
+            viewer.desktop.listen(cc.egui_ctx.clone());
             viewer.startup_monitor = startup_monitor;
             viewer.tiling = hyprland::Tiling::start(cc.egui_ctx.clone());
             viewer.drops = drops.map(|mut listener| {
@@ -465,12 +469,14 @@ struct ViewerConfig {
 impl ViewerConfig {
     fn viewer(&self, ctx: &egui::Context, viewport: egui::ViewportId) -> Viewer {
         ctx.plugin_or_default::<fonts::Fallback>();
+        appearance::configure(ctx);
         let mut prefetch = self.prefetch;
         let (show_file_info, tab_dots, background, custom, gallery_size, directory_sort) = self
             .store
             .as_ref()
             .and_then(|store| store.read().ok())
             .map(|p| {
+                appearance::apply(ctx, p.appearance);
                 prefetch = [p.prefetch_backward, p.prefetch_forward];
                 (
                     p.show_file_info,
@@ -484,6 +490,8 @@ impl ViewerConfig {
             .unwrap_or_default();
         Viewer {
             filter: None,
+            #[cfg(any(test, target_os = "linux"))]
+            desktop: Default::default(),
             #[cfg(target_os = "linux")]
             drops: None,
             #[cfg(target_os = "linux")]
@@ -530,6 +538,8 @@ impl ViewerConfig {
 }
 
 struct Viewer {
+    #[cfg(any(test, target_os = "linux"))]
+    desktop: desktop::Appearance,
     filter: Option<downscale::Filter>,
     tabs: tabs::Tabs,
     copy: clipboard::CopyImage,
@@ -572,8 +582,10 @@ struct Viewer {
 }
 
 impl eframe::App for Viewer {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(test, target_os = "linux"))]
     fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+        input.system_theme = input.system_theme.or_else(|| self.desktop.theme());
+        #[cfg(target_os = "linux")]
         if let Some(drops) = &self.drops {
             drops.forward(input);
         }
@@ -634,6 +646,12 @@ impl Viewer {
         prefs: pureviewer::preferences::Settings,
         pending: settings::Pending,
     ) {
+        let previous_theme = ctx.theme();
+        appearance::apply(ctx, prefs.appearance);
+        if ctx.theme() != previous_theme {
+            // The root Ui and any controls already painted still use the old style.
+            ctx.request_discard("appearance changed");
+        }
         if self.tab_dots != prefs.tab_dots {
             self.tab_dots = prefs.tab_dots;
             ctx.request_repaint();
@@ -796,9 +814,9 @@ impl Viewer {
             self.opening
                 .submit(paths.for_gallery(self.gallery.visible), ctx);
         }
-        // Keep prompts and status text on black until an image is available.
+        // Use the interface surface until image view supplies its own canvas.
         let painter = ctx.layer_painter(egui::LayerId::background());
-        let base = painter.rect_filled(ctx.content_rect(), 0., Color32::BLACK);
+        let base = painter.rect_filled(ctx.content_rect(), 0., ui.visuals().panel_fill);
         if self.settings.is_none()
             && !self.menu.is_open()
             && !self.background.editing()
@@ -1307,6 +1325,13 @@ impl Viewer {
             return;
         }
         if self.gallery.visible {
+            // Keep the pixels behind transparent thumbnails independent of appearance.
+            if session.matches().len() > 0 {
+                painter.set(
+                    base,
+                    egui::Shape::rect_filled(ctx.content_rect(), 0., Color32::BLACK),
+                );
+            }
             self.loader.poll(ctx, Instant::now());
             let menu_active = menu_was_open || self.menu.is_open();
             self.gallery.draw(

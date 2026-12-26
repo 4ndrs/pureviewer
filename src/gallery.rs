@@ -417,7 +417,8 @@ impl Gallery {
         let painter = ctx
             .layer_painter(egui::LayerId::background())
             .with_clip_rect(window);
-        let frame = crate::file_info::overlay_frame().inner_margin(egui::Margin::symmetric(8, 5));
+        let visuals = &ctx.global_style().visuals;
+        let frame = crate::appearance::overlay(visuals).inner_margin(egui::Margin::symmetric(8, 5));
         let available = window
             .with_min_y(window.top().max(previous.bottom()))
             .shrink(8.)
@@ -425,7 +426,7 @@ impl Gallery {
         let label = painter.layout(
             text,
             egui::FontId::proportional(14.),
-            Color32::WHITE,
+            visuals.strong_text_color(),
             available.width().max(1.),
         );
         let mut rect = Rect::from_min_size(available.min, label.size());
@@ -435,7 +436,7 @@ impl Gallery {
         }
         self.overlay_bounds = rect + frame.total_margin();
         painter.add(frame.paint(rect));
-        painter.galley(rect.min, label, Color32::WHITE);
+        painter.galley(rect.min, label, visuals.strong_text_color());
     }
 
     pub fn switch(
@@ -1055,7 +1056,7 @@ impl Gallery {
                     "No matches"
                 },
                 egui::FontId::proportional(16.),
-                Color32::LIGHT_GRAY,
+                ctx.global_style().visuals.text_color(),
             );
             return;
         }
@@ -1197,9 +1198,11 @@ impl Gallery {
         let painter = ctx
             .layer_painter(egui::LayerId::background())
             .with_clip_rect(window);
+        let style = ctx.global_style();
         for n in visible {
             self.tiles.paint(
                 &painter,
+                &style.visuals,
                 thumbnail_rect(grid.cell(n, self.offset), spacing),
                 session.occurrence(hits.session_index(n)),
                 selected == n,
@@ -1396,7 +1399,7 @@ impl Scrollbar {
         let style = ctx.global_style();
         let scroll = style.spacing.scroll;
         let visuals = &style.visuals;
-        let (width, color) = if expanded {
+        let (width, fade) = if expanded {
             painter.rect_filled(
                 self.track,
                 0.,
@@ -1404,37 +1407,26 @@ impl Scrollbar {
                     .extreme_bg_color
                     .gamma_multiply(scroll.active_background_opacity),
             );
-            (
-                scroll.bar_width,
-                visuals
-                    .widgets
-                    .hovered
-                    .fg_stroke
-                    .color
-                    .gamma_multiply(scroll.interact_handle_opacity),
-            )
+            (scroll.bar_width, 1.)
         } else {
             if age < 2. {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(2. - age));
             } else {
                 ctx.request_repaint();
             }
-            let fade = ((2.5 - age) * 2.).min(1.) as f32;
-            (
-                scroll.floating_width,
-                visuals
-                    .widgets
-                    .inactive
-                    .fg_stroke
-                    .color
-                    .gamma_multiply(scroll.active_handle_opacity * fade),
-            )
+            (scroll.floating_width, ((2.5 - age) * 2.).min(1.) as f32)
         };
         let rect = Rect::from_min_size(
             egui::pos2(self.track.right() - width, self.top(offset)),
             egui::vec2(width, self.length),
         );
-        painter.rect_filled(rect, visuals.widgets.hovered.corner_radius, color);
+        painter.rect(
+            rect,
+            visuals.widgets.hovered.corner_radius,
+            visuals.strong_text_color().gamma_multiply(fade),
+            (1., visuals.extreme_bg_color.gamma_multiply(fade)),
+            egui::StrokeKind::Outside,
+        );
     }
 
     fn contains(&self, pos: egui::Pos2) -> bool {
@@ -1531,6 +1523,7 @@ impl Tiles {
     fn paint(
         &self,
         painter: &egui::Painter,
+        visuals: &egui::Visuals,
         rect: Rect,
         occurrence: Occurrence,
         selected: bool,
@@ -1545,13 +1538,20 @@ impl Tiles {
                 }
             }
             Some(Tile::Failed) => {
+                painter.rect_filled(rect, 0., visuals.panel_fill);
                 let painter = painter.with_clip_rect(rect);
                 let r = Rect::from_center_size(rect.center(), Vec2::splat(18.));
-                painter.line_segment([r.left_top(), r.right_bottom()], (2., Color32::GRAY));
-                painter.line_segment([r.left_bottom(), r.right_top()], (2., Color32::GRAY));
+                painter.line_segment(
+                    [r.left_top(), r.right_bottom()],
+                    (2., visuals.weak_text_color()),
+                );
+                painter.line_segment(
+                    [r.left_bottom(), r.right_top()],
+                    (2., visuals.weak_text_color()),
+                );
             }
             None | Some(Tile::Retry(_) | Tile::Incomplete(_) | Tile::Unverified(_)) => {
-                painter.rect_filled(rect, 0., Color32::from_gray(48));
+                painter.rect_filled(rect, 0., visuals.widgets.inactive.weak_bg_fill);
                 if let Some(job) = self.active.iter().find(|job| {
                     job.occurrence == occurrence && !job.cancelled.load(Ordering::Relaxed)
                 }) {
@@ -1560,12 +1560,20 @@ impl Tiles {
             }
         }
         if selected {
-            painter.rect_stroke(
-                rect,
-                0.,
-                (2.0_f32.min(rect.width() * 0.5), Color32::LIGHT_GRAY),
-                egui::StrokeKind::Inside,
-            );
+            // The inner keyline keeps the highlight visible on matching image pixels.
+            let ink = if visuals.dark_mode {
+                Color32::LIGHT_GRAY
+            } else {
+                Color32::BLACK
+            };
+            for (width, color) in [(3.0_f32, visuals.extreme_bg_color), (2., ink)] {
+                painter.rect_stroke(
+                    rect,
+                    0.,
+                    (width.min(rect.width() * 0.5), color),
+                    egui::StrokeKind::Inside,
+                );
+            }
         }
     }
 }
@@ -2147,7 +2155,7 @@ fn gallery_wave_only_marks_active_visible_work_and_stops_repainting() {
             .shapes
             .iter()
             .filter(
-                |s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == Color32::from_gray(48))
+                |s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == ctx.global_style().visuals.widgets.inactive.weak_bg_fill)
             )
             .count(),
         2

@@ -1,7 +1,7 @@
 use eframe::egui::{self, Align, Color32, Context, Key, Layout, Rect, Ui, vec2};
 use pureviewer::{
     discovery::Sort,
-    preferences::{MIB, Settings, Store, THUMBNAIL_SIZES, THUMBNAIL_SPACINGS, TabDots},
+    preferences::{Appearance, MIB, Settings, Store, THUMBNAIL_SIZES, THUMBNAIL_SPACINGS, TabDots},
 };
 
 pub fn shortcut(ctx: &Context) -> bool {
@@ -21,6 +21,7 @@ enum Category {
     Gallery,
     Folders,
     Window,
+    Appearance,
 }
 
 #[derive(Clone, Copy)]
@@ -62,14 +63,11 @@ impl Dialog {
         let viewport = ctx.content_rect().size();
         let too_small = viewport.x < 236. || viewport.y < 128.;
         let short = viewport.y < 200. || too_small;
-        let margin = if short { 4 } else { 12 };
-        let inset = if short { 14. } else { 36. };
+        let small = short || viewport.x < 300.;
+        let margin = if small { 4 } else { 12 };
+        let inset = if small { 14. } else { 36. };
         let size = (viewport - egui::Vec2::splat(inset)).clamp(vec2(1., 1.), vec2(534., 484.));
-        let frame = egui::Frame::new()
-            .inner_margin(margin)
-            .corner_radius(11)
-            .fill(Color32::from_gray(32))
-            .stroke((1., Color32::from_gray(70)));
+        let frame = crate::appearance::dialog(ctx).inner_margin(margin);
         let response = egui::Modal::new(egui::Id::unique("Settings"))
             .frame(frame)
             .show(ctx, |ui| {
@@ -107,8 +105,6 @@ impl Dialog {
         pending: Pending,
     ) -> Option<Settings> {
         let mut saved = None;
-        ui.visuals_mut().widgets.noninteractive.fg_stroke.color = Color32::from_gray(215);
-        ui.visuals_mut().weak_text_color = Some(Color32::from_gray(178));
         for style in [egui::TextStyle::Body, egui::TextStyle::Button] {
             ui.style_mut()
                 .text_styles
@@ -117,7 +113,6 @@ impl Dialog {
         ui.set_min_size(size);
         ui.set_max_size(size);
         let area = ui.min_rect();
-        let compact = size.x < 480. || size.y < 190.;
         let control = if short { 20. } else { 26. };
         let gap = if short { 4. } else { 10. };
         let row = control + gap;
@@ -136,6 +131,17 @@ impl Dialog {
             }
         });
         let body = Rect::from_min_max(area.min + vec2(0., row), area.max - vec2(0., row + 2.));
+        let categories = [
+            (Category::Loading, "Loading"),
+            (Category::Gallery, "Gallery"),
+            (Category::Folders, "Folders"),
+            (Category::Window, "Window"),
+            (Category::Appearance, "Appearance"),
+        ];
+        let count = categories.len() as f32;
+        let spacing = 4.;
+        let gaps = (count - 1.) * spacing;
+        let compact = size.x < 480. || body.height() < count * control + gaps;
         let (nav, content) = if compact {
             let (top, bottom) = body.split_top_bottom_at_y(body.top() + control + 1.);
             (top, bottom.shrink2(vec2(0., gap * 0.6)))
@@ -145,7 +151,7 @@ impl Dialog {
         };
         for y in [body.top() - gap / 2., body.bottom() + gap / 2.] {
             ui.painter()
-                .hline(area.x_range(), y, (1., Color32::from_gray(60)));
+                .hline(area.x_range(), y, ui.visuals().window_stroke);
         }
         let mut tabs = region(
             ui,
@@ -156,27 +162,31 @@ impl Dialog {
                 Layout::top_down(Align::Min)
             },
         );
-        tabs.spacing_mut().item_spacing = vec2(4., 4.);
+        tabs.spacing_mut().item_spacing = egui::Vec2::splat(spacing);
         let width = if compact {
-            (nav.width() - 12.) / 4.
+            (nav.width() - gaps) / count
         } else {
             nav.width()
         };
-        for (category, title) in [
-            (Category::Loading, "Loading"),
-            (Category::Gallery, "Gallery"),
-            (Category::Folders, "Folders"),
-            (Category::Window, "Window"),
-        ] {
+        let font_size = if width < 50. {
+            tabs.spacing_mut().button_padding.x = 1.;
+            10.
+        } else if width < 65. {
+            11.
+        } else {
+            14.
+        };
+        for (category, title) in categories {
+            let title = if category == Category::Appearance && width < 78. {
+                "Theme"
+            } else {
+                title
+            };
             if tabs
                 .add_sized(
                     [width, control],
-                    egui::Button::new(egui::RichText::new(title).size(if compact && width < 65. {
-                        11.
-                    } else {
-                        14.
-                    }))
-                    .selected(category == self.category),
+                    egui::Button::new(egui::RichText::new(title).size(font_size))
+                        .selected(category == self.category),
                 )
                 .clicked()
             {
@@ -258,6 +268,7 @@ fn region(ui: &mut Ui, rect: Rect, layout: Layout) -> Ui {
 
 struct Draft {
     original: Settings,
+    appearance: Appearance,
     fit_window_to_image: bool,
     tab_dots: TabDots,
     forward: String,
@@ -271,6 +282,7 @@ struct Draft {
 impl Draft {
     fn new(original: Settings) -> Self {
         Self {
+            appearance: original.appearance,
             fit_window_to_image: original.fit_window_to_image,
             tab_dots: original.tab_dots,
             forward: original.forward.to_string(),
@@ -297,6 +309,7 @@ impl Draft {
             .filter(|n| *n > 0 && n.checked_mul(MIB).is_some())
             .ok_or("Enter a positive image budget in MiB.")?;
         Ok(Settings {
+            appearance: self.appearance,
             fit_window_to_image: self.fit_window_to_image,
             tab_dots: self.tab_dots,
             forward: count(&self.forward)?,
@@ -310,6 +323,20 @@ impl Draft {
 
     fn page(&mut self, ui: &mut Ui, category: Category) {
         match category {
+            Category::Appearance => {
+                ui.strong("Interface");
+                ui.horizontal_wrapped(|ui| {
+                    for (mode, title) in [
+                        (Appearance::Auto, "Auto"),
+                        (Appearance::Dark, "Dark"),
+                        (Appearance::Light, "Light"),
+                    ] {
+                        ui.radio_value(&mut self.appearance, mode, title);
+                    }
+                });
+                ui.weak("Auto follows the system and uses Dark when the system has no preference.");
+                ui.weak("Applies on Save. The image background stays the same.");
+            }
             Category::Window => {
                 choice(
                     ui,
@@ -397,7 +424,7 @@ impl Draft {
                 ui.weak("Off (default)");
             } else {
                 ui.colored_label(
-                    Color32::from_rgb(147, 206, 239),
+                    ui.visuals().hyperlink_color,
                     format!("{forward} ahead · {backward} behind"),
                 );
             }
@@ -506,7 +533,7 @@ fn strip(ui: &mut Ui, forward: usize, backward: usize) {
             painter.rect_stroke(
                 rect.expand(2.),
                 4.,
-                (1.5, Color32::WHITE),
+                (1.5, ui.visuals().strong_text_color()),
                 egui::StrokeKind::Inside,
             );
         }

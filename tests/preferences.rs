@@ -333,3 +333,33 @@ fn conflicting_tab_dot_choices_keep_the_first_saved_choice() {
     store.save_settings(first, second).unwrap();
     assert_eq!(store.read().unwrap().tab_dots, TabDots::AutoHide);
 }
+
+#[test]
+fn appearance_merges_unrelated_edits_and_rejects_competing_choices() {
+    use pureviewer::preferences::Appearance;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "other = 1\n").unwrap();
+    let store = Store::new(path.clone());
+    let original = store.read().unwrap().settings();
+    assert_eq!(original.appearance, Appearance::Auto);
+    let mut dark = original;
+    dark.appearance = Appearance::Dark;
+    let mut light = original;
+    light.appearance = Appearance::Light;
+    store.save_settings(original, light).unwrap();
+    assert!(store.save_settings(original, dark).is_err());
+    let mut other = original;
+    other.forward = 1;
+    store.save_settings(original, other).unwrap();
+    let saved = Store::new(path.clone()).read().unwrap();
+    assert_eq!(saved.appearance, Appearance::Light);
+    assert_eq!(saved.prefetch_forward, 1);
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("other = 1")
+    );
+    std::fs::write(&path, "appearance = 'dusk'").unwrap();
+    assert!(store.read().is_err());
+}

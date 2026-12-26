@@ -36,24 +36,29 @@ fn loading(ctx: &egui::Context, tiled: bool) {
         egui::Align2::CENTER_CENTER,
         "Loading…",
         FontId::proportional(19.),
-        Color32::WHITE,
+        ctx.global_style().visuals.strong_text_color(),
     );
 }
 
 pub fn show(ctx: &egui::Context, error: &LoadError, window: Rect, tiled: bool) {
     drag_window(ctx, tiled);
+    let visuals = &ctx.global_style().visuals;
     let painter = ctx.layer_painter(egui::LayerId::background());
     let width = (window.width() - 32.).max(1.);
     let reason = painter.layout(
         error.reason.to_owned(),
         FontId::proportional(19.),
-        Color32::WHITE,
+        visuals.strong_text_color(),
         width,
     );
     let font = FontId::proportional(15.);
     let row_height = painter.fonts_mut(|fonts| fonts.row_height(&font));
-    let mut job =
-        egui::text::LayoutJob::simple(error.filename.clone(), font, Color32::from_gray(180), width);
+    let mut job = egui::text::LayoutJob::simple(
+        error.filename.clone(),
+        font,
+        visuals.weak_text_color(),
+        width,
+    );
     // The slash extends six points above the normal icon box.
     let available = window.height() - reason.size().y;
     let (header, gap) = if available < 56. + 8. + row_height {
@@ -67,7 +72,7 @@ pub fn show(ctx: &egui::Context, error: &LoadError, window: Rect, tiled: bool) {
     let center = window.center();
     let top = center.y - (height + header) / 2.;
     let icon = egui::pos2(center.x, (top + 18.).max(window.top() + 24.));
-    let stroke = Stroke::new(2_f32, Color32::from_gray(165));
+    let stroke = Stroke::new(2_f32, visuals.weak_text_color());
     let frame = Rect::from_center_size(icon, vec2(44., 34.));
     painter.rect_stroke(frame, 4., stroke, egui::StrokeKind::Inside);
     painter.circle_filled(icon + vec2(-10., -7.), 3., stroke.color);
@@ -77,16 +82,13 @@ pub fn show(ctx: &egui::Context, error: &LoadError, window: Rect, tiled: bool) {
     line(vec2(1., 4.), vec2(10., -6.));
     line(vec2(10., -6.), vec2(21., 6.));
     let slash = [icon + vec2(-13., 20.), icon + vec2(13., -20.)];
-    painter.line_segment(slash, Stroke::new(7_f32, Color32::BLACK));
-    painter.line_segment(
-        slash,
-        Stroke::new(2.5_f32, Color32::from_rgb(255, 154, 120)),
-    );
+    painter.line_segment(slash, Stroke::new(7_f32, visuals.panel_fill));
+    painter.line_segment(slash, Stroke::new(2.5_f32, visuals.error_fg_color));
     let mut y = top + header;
     for text in [reason, name] {
         let pos = egui::pos2(center.x - text.size().x / 2., y);
         y += text.size().y + gap;
-        painter.galley(pos, text, Color32::WHITE);
+        painter.galley(pos, text, visuals.strong_text_color());
     }
 }
 
@@ -116,6 +118,7 @@ pub fn sort_cue(sort: pureviewer::discovery::Sort) -> &'static str {
 }
 
 pub fn status(ctx: &egui::Context, label: &str) {
+    let visuals = &ctx.global_style().visuals;
     let painter = ctx.layer_painter(egui::LayerId::new(
         egui::Order::Middle,
         egui::Id::unique("folder status"),
@@ -124,12 +127,16 @@ pub fn status(ctx: &egui::Context, label: &str) {
     let galley = painter.layout(
         label.to_owned(),
         FontId::proportional(14.),
-        Color32::WHITE,
+        visuals.strong_text_color(),
         (ctx.content_rect().width() - 20.).max(1.),
     );
     let rect = egui::Align2::RIGHT_TOP.anchor_size(position, galley.size());
-    painter.rect_filled(rect.expand(5.), 4., Color32::from_black_alpha(180));
-    painter.galley(rect.min, galley, Color32::WHITE);
+    painter.rect_filled(
+        rect.expand(5.),
+        4.,
+        crate::appearance::overlay(visuals).fill,
+    );
+    painter.galley(rect.min, galley, visuals.strong_text_color());
 }
 
 pub fn image_wait(ctx: &egui::Context, tiled: bool, elapsed: std::time::Duration) {
@@ -143,7 +150,7 @@ pub fn image_wait(ctx: &egui::Context, tiled: bool, elapsed: std::time::Duration
         elapsed.as_secs_f32(),
         9.,
         10.,
-        Color32::from_rgb(228, 228, 231),
+        ctx.global_style().visuals.text_color(),
     );
 }
 
@@ -202,7 +209,7 @@ pub fn thumbnail_wait(painter: &egui::Painter, rect: Rect, started: f64, settle:
         (now - due) as f32,
         6.,
         6.,
-        Color32::from_rgb(195, 195, 198),
+        painter.ctx().global_style().visuals.text_color(),
     );
 }
 

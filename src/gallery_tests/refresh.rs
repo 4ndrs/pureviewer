@@ -701,12 +701,12 @@ fn keyboard_discloses_scoped_snapshot_reasons_and_clears_after_recovery() {
 }
 
 pub(super) fn panel_rect(out: &crate::test_ui::TestOutput) -> egui::Rect {
+    let overlay = crate::appearance::overlay(&egui::Visuals::dark());
     out.shapes
         .iter()
         .find_map(|s| match &s.shape {
             egui::Shape::Rect(r)
-                if r.fill == crate::file_info::overlay_frame().fill
-                    && r.stroke.color == crate::file_info::overlay_frame().stroke.color =>
+                if r.fill == overlay.fill && r.stroke.color == overlay.stroke.color =>
             {
                 Some(r.rect)
             }

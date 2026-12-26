@@ -29,8 +29,29 @@ impl TabDots {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Appearance {
+    #[default]
+    Auto,
+    Dark,
+    Light,
+}
+
+impl Appearance {
+    pub const ALL: [Self; 3] = [Self::Auto, Self::Dark, Self::Light];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Dark => "dark",
+            Self::Light => "light",
+        }
+    }
+}
+
 pub struct Preferences {
     pub fit_window_to_image: bool,
+    pub appearance: Appearance,
     pub tab_dots: TabDots,
     pub directory_sort: Sort,
     pub show_file_info: bool,
@@ -54,6 +75,7 @@ pub struct Settings {
     pub thumbnail_size: u32,
     pub thumbnail_spacing: u32,
     pub fit_window_to_image: bool,
+    pub appearance: Appearance,
     pub tab_dots: TabDots,
     pub directory_sort: Sort,
 }
@@ -67,6 +89,7 @@ impl Preferences {
             thumbnail_size: self.thumbnail_size,
             thumbnail_spacing: self.thumbnail_spacing,
             fit_window_to_image: self.fit_window_to_image,
+            appearance: self.appearance,
             tab_dots: self.tab_dots,
             directory_sort: self.directory_sort,
         }
@@ -159,7 +182,15 @@ impl Store {
                 .find(|mode| Some(mode.name()) == item.as_str())
                 .ok_or_else(|| io::Error::other("invalid tab_dots"))?,
         };
+        let appearance = match doc.get("appearance") {
+            None => Appearance::Auto,
+            Some(item) => Appearance::ALL
+                .into_iter()
+                .find(|mode| Some(mode.name()) == item.as_str())
+                .ok_or_else(|| io::Error::other("invalid appearance"))?,
+        };
         Ok(Preferences {
+            appearance,
             tab_dots,
             fit_window_to_image,
             directory_sort,
@@ -203,7 +234,8 @@ impl Store {
         fn conflicts<T: Eq>(before: T, now: T, edit: T) -> bool {
             before != edit && before != now && now != edit
         }
-        if conflicts(original.tab_dots, current.tab_dots, draft.tab_dots)
+        if conflicts(original.appearance, current.appearance, draft.appearance)
+            || conflicts(original.tab_dots, current.tab_dots, draft.tab_dots)
             || conflicts(original.forward, current.forward, draft.forward)
             || conflicts(original.backward, current.backward, draft.backward)
             || conflicts(original.budget_mib, current.budget_mib, draft.budget_mib)
@@ -250,6 +282,9 @@ impl Store {
         }
         if draft.fit_window_to_image != original.fit_window_to_image {
             replace("fit_window_to_image", draft.fit_window_to_image.into());
+        }
+        if draft.appearance != original.appearance {
+            replace("appearance", draft.appearance.name().into());
         }
         if draft.tab_dots != original.tab_dots {
             replace("tab_dots", draft.tab_dots.name().into());

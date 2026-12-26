@@ -12,6 +12,15 @@ pub(super) const COLORS: [(&str, Color32); 8] = [
     ("Pearl", Color32::from_rgb(238, 238, 237)),
 ];
 
+// Retain the tab hue while keeping the pastel markers distinct from a light panel.
+pub(super) fn marker(color: Color32, visuals: &egui::Visuals) -> Color32 {
+    if visuals.dark_mode {
+        color
+    } else {
+        color.lerp_to_gamma(Color32::BLACK, 0.46)
+    }
+}
+
 pub(super) fn id() -> Id {
     Id::unique("edit collection tab")
 }
@@ -43,11 +52,7 @@ impl Editor {
             ctx.memory(|m| m.has_focus(field)) && ctx.input(|i| i.key_pressed(Key::Enter));
         let mut close = false;
         let mut cancel = ctx.input(|i| i.key_pressed(Key::Escape));
-        let frame = egui::Frame::new()
-            .inner_margin(margin)
-            .corner_radius(12)
-            .fill(Color32::from_gray(32))
-            .stroke((1., Color32::from_gray(73)));
+        let frame = crate::appearance::dialog(ctx).inner_margin(margin);
         let modal = egui::Modal::new(id())
             .frame(frame)
             .area(egui::Modal::default_area(id()).fade_in(false))
@@ -55,7 +60,6 @@ impl Editor {
                 if ui.is_sizing_pass() {
                     ctx.request_discard("measure tab editor");
                 }
-                *ui.visuals_mut() = egui::Visuals::dark();
                 ui.set_width(space.x.min(304.));
                 ui.spacing_mut().item_spacing = vec2(6., if compact { 4. } else { 10. });
                 egui::ScrollArea::vertical()
@@ -97,18 +101,22 @@ impl Editor {
                                     painter.circle_stroke(
                                         rect.center(),
                                         12.,
-                                        (1.5, Color32::WHITE),
+                                        (1.5, ui.visuals().strong_text_color()),
                                     );
                                 }
                                 if response.has_focus() || response.hovered() {
                                     painter.rect_stroke(
                                         rect,
                                         5.,
-                                        (1., Color32::LIGHT_BLUE),
+                                        (1., ui.visuals().hyperlink_color),
                                         egui::StrokeKind::Outside,
                                     );
                                 }
-                                painter.circle_filled(rect.center(), 9., color);
+                                painter.circle_filled(
+                                    rect.center(),
+                                    9.,
+                                    marker(color, ui.visuals()),
+                                );
                                 response
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                                     .on_hover_text(name);
@@ -120,7 +128,7 @@ impl Editor {
                                 .add(
                                     egui::Button::new(
                                         egui::RichText::new("Close tab")
-                                            .color(Color32::from_rgb(255, 177, 166)),
+                                            .color(ui.visuals().error_fg_color),
                                     )
                                     .frame(false),
                                 )
@@ -130,7 +138,7 @@ impl Editor {
                             save |= ui
                                 .add_enabled(
                                     !self.name.trim().is_empty(),
-                                    egui::Button::new("Save").fill(Color32::from_rgb(7, 94, 128)),
+                                    egui::Button::new("Save").selected(true),
                                 )
                                 .clicked();
                         });

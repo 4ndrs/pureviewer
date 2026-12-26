@@ -934,7 +934,7 @@ fn gallery_search_only_frames_the_outer_overlay() {
                 egui::Shape::Rect(r)
                     if r.rect.contains(text.center())
                         && r.stroke.width > 0.
-                        && r.stroke.color != Color32::LIGHT_GRAY =>
+                        && r.fill != Color32::TRANSPARENT =>
                 {
                     Some(r.rect)
                 }
@@ -1326,38 +1326,7 @@ fn gallery_search_text_contrasts_with_the_overlay_in_both_themes() {
             (&narrow, "one", "Aa"),
             (&hint, "Search filenames", "Match Case"),
         ] {
-            let center = label_rect(out, field).center();
-            assert!(out.shapes.iter().any(|s| matches!(&s.shape,
-                egui::Shape::Rect(r) if r.rect.contains(center) && r.fill == Color32::from_black_alpha(204)
-            )));
-            let colors = [field, case].map(|label| {
-                let text = out
-                    .shapes
-                    .iter()
-                    .find_map(|s| match &s.shape {
-                        egui::Shape::Text(t) if t.galley.text() == label => Some(t),
-                        _ => None,
-                    })
-                    .unwrap();
-                let color = text.galley.job.sections[0].format.color;
-                text.override_text_color
-                    .unwrap_or(if color == Color32::PLACEHOLDER {
-                        text.fallback_color
-                    } else {
-                        color
-                    })
-            });
-            for background in [Color32::WHITE, Color32::BLACK] {
-                let surface = background.blend(Color32::from_black_alpha(204));
-                let luminance = |color| egui::Rgba::from(color).intensity();
-                assert!(
-                    colors.iter().all(|&color| {
-                        (luminance(surface.blend(color)) + 0.05) / (luminance(surface) + 0.05)
-                            >= 4.5
-                    }),
-                    "{theme:?} {field} and {case}: {colors:?} on {surface:?}"
-                );
-            }
+            out.assert_contrast(theme, &[field, case, "Path", "Type"]);
         }
     }
 }

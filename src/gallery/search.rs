@@ -93,12 +93,7 @@ impl Bar {
             .movable(false)
             .show(ctx, |ui| {
                 ui.set_opacity(progress as f32);
-                // The translucent frame stays dark even in light appearance.
-                *ui.visuals_mut() = egui::Visuals {
-                    weak_text_color: Some(Color32::from_gray(170)),
-                    ..egui::Visuals::dark()
-                };
-                crate::file_info::overlay_frame()
+                crate::appearance::overlay(ui.visuals())
                     .corner_radius(16)
                     .inner_margin(7)
                     .show(ui, |ui| {

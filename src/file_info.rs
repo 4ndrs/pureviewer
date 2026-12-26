@@ -1,12 +1,5 @@
 use crate::{clipboard::CopyImage, loading::ImageMetadata};
-use eframe::egui::{self, Color32, Context, Event, PointerButton, Sense};
-
-pub fn overlay_frame() -> egui::Frame {
-    egui::Frame::new()
-        .fill(Color32::from_black_alpha(204))
-        .stroke(egui::Stroke::new(1.0_f32, Color32::from_white_alpha(48)))
-        .corner_radius(6)
-}
+use eframe::egui::{self, Context, Event, PointerButton, Sense};
 
 pub struct FileInfo<'a> {
     pub dimensions: [usize; 2],
@@ -101,7 +94,7 @@ impl Hud {
             .movable(false)
             .show(ctx, |ui| {
                 ui.set_max_width(max_width);
-                overlay_frame()
+                crate::appearance::overlay(ui.visuals())
                     .inner_margin(egui::Margin::symmetric(8, 5))
                     .show(ui, |ui| {
                         let font = egui::FontId::proportional(11.);
@@ -112,7 +105,11 @@ impl Hud {
                             };
                             let width = |text: &str| {
                                 ui.painter()
-                                    .layout_no_wrap(text.into(), font.clone(), Color32::WHITE)
+                                    .layout_no_wrap(
+                                        text.into(),
+                                        font.clone(),
+                                        ui.visuals().strong_text_color(),
+                                    )
                                     .size()
                                     .x
                             };
@@ -131,7 +128,7 @@ impl Hud {
                                     let mut job = egui::text::LayoutJob::simple(
                                         text,
                                         font.clone(),
-                                        Color32::WHITE,
+                                        ui.visuals().strong_text_color(),
                                         ui.available_width(),
                                     );
                                     job.wrap.max_rows = 2;
@@ -186,7 +183,7 @@ impl Hud {
                                     egui::Label::new(
                                         egui::RichText::new(details)
                                             .size(11.)
-                                            .color(Color32::from_gray(200)),
+                                            .color(ui.visuals().text_color()),
                                     )
                                     .selectable(false),
                                 );

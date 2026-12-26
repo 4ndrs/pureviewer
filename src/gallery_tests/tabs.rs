@@ -1524,12 +1524,13 @@ fn compact_dots_leave_the_empty_prompt_and_recent_heading_readable() {
     std::fs::write(&path, "tab_dots = 'always'\nremember_recent_images = true").unwrap();
     let store = pureviewer::preferences::Store::new(path);
     let photo = dir.path().join("example.png");
-    image::RgbImage::new(16, 16).save(&photo).unwrap();
+    image::RgbaImage::new(16, 16).save(&photo).unwrap();
     store
         .record_recent(store.history().unwrap().generation, &photo)
         .unwrap();
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, Some(store));
+    ctx.set_theme(egui::Theme::Light);
     for _ in 1..16 {
         shortcut(&ctx, &mut v, command(), Key::T);
     }
@@ -1543,6 +1544,15 @@ fn compact_dots_leave_the_empty_prompt_and_recent_heading_readable() {
             assert!(Instant::now() < deadline);
             std::thread::sleep(std::time::Duration::from_millis(2));
         };
+        let image = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.brush.is_some() => Some(r),
+                _ => None,
+            })
+            .expect("recent thumbnail");
+        assert_black_backing(&out, image.rect, image.corner_radius);
         let visible = dots(&out);
         assert!(visible.iter().any(|dot| dot.fill != Color32::TRANSPARENT));
         for name in ["Recent images", "Drop images or folders", "Open File"] {
@@ -1986,6 +1996,35 @@ fn holding_escape_cancels_the_edit_without_dismissing_the_list() {
     assert!(v.gallery.visible);
 }
 
+fn assert_black_backing(
+    frame: &crate::test_ui::TestOutput,
+    image: egui::Rect,
+    corners: egui::CornerRadius,
+) {
+    let backing = frame
+        .shapes
+        .iter()
+        .take_while(|s| !match &s.shape {
+            egui::Shape::Rect(r) => r.brush.is_some() && r.rect == image,
+            egui::Shape::Mesh(mesh) => mesh.calc_bounds() == image,
+            _ => false,
+        })
+        .filter_map(|s| match &s.shape {
+            egui::Shape::Rect(r)
+                if r.rect.contains(image.center()) && r.fill != Color32::TRANSPARENT =>
+            {
+                Some(r)
+            }
+            _ => None,
+        })
+        .last();
+    let backing = backing.expect("missing thumbnail backing");
+    assert_eq!(
+        (backing.rect, backing.corner_radius, backing.fill),
+        (image, corners, Color32::BLACK)
+    );
+}
+
 fn filmstrip(frame: &crate::test_ui::TestOutput) -> Vec<(egui::TextureId, egui::Rect)> {
     frame
         .shapes
@@ -2116,6 +2155,7 @@ fn filmstrip_survives_switch_without_the_file_or_gallery_texture() {
     // A tile larger than the offscreen allowance still supplies a filmstrip.
     image::RgbImage::new(180, 120).save(&path).unwrap();
     let ctx = egui::Context::default();
+    ctx.set_theme(egui::Theme::Light);
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = ViewerConfig {
         budget: memory::Budget::new(1 << 20),
@@ -2136,6 +2176,7 @@ fn filmstrip_survives_switch_without_the_file_or_gallery_texture() {
     let strip = filmstrip(&shown);
     assert_eq!(strip.len(), 1);
     assert_ne!(strip[0].0, original);
+    assert_black_backing(&shown, strip[0].1, egui::CornerRadius::ZERO);
     assert!(filmstrip(&draw_at(&ctx, &mut v, &[], egui::vec2(180., 135.))).is_empty());
     let again = draw_at(&ctx, &mut v, &[], size);
     assert_eq!(filmstrip(&again), strip);
@@ -2264,11 +2305,12 @@ fn pinned_panel_uses_a_rounded_three_preview_strip_with_two_point_gaps() {
     let path = dir.path().join("preferences.toml");
     std::fs::write(&path, "tab_dots = 'always'").unwrap();
     let ctx = egui::Context::default();
-    ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    ctx.set_theme(egui::Theme::Light);
+    ctx.global_style_mut(|s| s.animation_time = 0.);
     let files = (0..3).map(|i| {
         let photo = dir.path().join(format!("{i}.png"));
-        image::RgbImage::new(120, 60).save(&photo).unwrap();
+        image::RgbaImage::new(120, 60).save(&photo).unwrap();
         photo
     });
     v.session = Ok(Some(session::Session::synthetic_paths(files)));
@@ -2298,6 +2340,9 @@ fn pinned_panel_uses_a_rounded_three_preview_strip_with_two_point_gaps() {
     assert_eq!(strip.len(), 3);
     assert_eq!(strip[0].corner_radius.nw, 5);
     assert_eq!(strip[2].corner_radius.se, 5);
+    for preview in &strip {
+        assert_black_backing(&frame, preview.rect, preview.corner_radius);
+    }
     for pair in strip.windows(2) {
         assert_eq!(pair[1].rect.left() - pair[0].rect.right(), 2.);
     }
@@ -2460,4 +2505,23 @@ fn visible_gallery_can_reclaim_another_windows_inactive_filmstrip() {
     b.session = Ok(Some(session::Session::single_file(large)));
     b.gallery.visible = true;
     wait_for_gallery_texture(&ctx, &mut b, 256);
+}
+
+#[test]
+fn appearance_keeps_tab_labels_and_editor_actions_legible() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let ctx = egui::Context::default();
+        ctx.set_theme(theme);
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut v = viewer(&ctx, None);
+        draw(&ctx, &mut v, &[Key::G]);
+        shortcut(&ctx, &mut v, command(), Key::T);
+        let size = egui::vec2(512., 256.);
+        draw(&ctx, &mut v, &[Key::F6, Key::Home]);
+        let panel = draw_at(&ctx, &mut v, &[], size);
+        panel.assert_contrast(theme, &["New tab", "Selection"]);
+        draw(&ctx, &mut v, &[Key::Home, Key::F2]);
+        let edit = draw_at(&ctx, &mut v, &[], size);
+        edit.assert_contrast(theme, &["Edit tab", "Close tab", "Save", "Cancel"]);
+    }
 }
