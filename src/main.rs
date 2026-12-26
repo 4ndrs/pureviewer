@@ -15,6 +15,7 @@ mod gallery;
 mod gallery_frame;
 #[cfg(target_os = "linux")]
 mod hyprland;
+mod idle_pointer;
 mod loader;
 mod loading;
 #[cfg(target_os = "macos")]
@@ -535,6 +536,7 @@ impl ViewerConfig {
             #[cfg(target_os = "macos")]
             last_focus: None,
             filter: None,
+            idle_pointer: Default::default(),
             #[cfg(any(test, target_os = "linux"))]
             desktop: Default::default(),
             #[cfg(target_os = "linux")]
@@ -591,6 +593,7 @@ struct Viewer {
     #[cfg(any(test, target_os = "linux"))]
     desktop: desktop::Appearance,
     filter: Option<downscale::Filter>,
+    idle_pointer: idle_pointer::IdlePointer,
     recovery_generation: Option<i64>,
     tabs: tabs::Tabs,
     copy: clipboard::CopyImage,
@@ -821,6 +824,7 @@ impl Viewer {
         }
         // The overlays and empty prompt have now measured their content.
         self.paint_tab_dots(ui.ctx());
+        self.idle_pointer.update(ui.ctx());
         #[cfg(target_os = "macos")]
         macos::menus::publish(self, ui.ctx());
         // Let a path click supersede even an image result ready in this frame.
@@ -1551,6 +1555,16 @@ impl Viewer {
         if matches!(content, Content::Image(_) | Content::Error(_)) {
             self.gallery.clear_preview(ctx);
         }
+        // A new current image can spend several frames without a texture.
+        // Keep the same pointer deadline across that wait.
+        self.idle_pointer.on_canvas = matches!(
+            content,
+            Content::Image(_) | Content::Waiting(_) | Content::Loading(_)
+        ) && !menu_was_open
+            && !self.menu.is_open()
+            && self.settings.is_none()
+            && !self.picker.is_open()
+            && !self.background.editing();
         let (texture_id, image) = match content {
             Content::Image(texture) => (texture.id(), texture.resolution_vec2()),
             Content::Error(error)

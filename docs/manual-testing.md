@@ -1071,6 +1071,30 @@ no extension. See [search controls](usage.md#search-the-gallery).
    do not. Check that thumbnails, previews, animations and reduced
    fallback images still look as before.
 
+## Idle pointer in image view
+
+Run separately on macOS and native Wayland. Try a floating window,
+fullscreen and, on Wayland, a tiled window.
+
+1. Rest the pointer over a still image. Expect it to hide after two
+   seconds and the idle viewer to settle. Repeat over a playing animation.
+2. Let the pointer hide before each action. Move it, scroll to zoom, then
+   right-click to open the menu. Expect immediate visibility and a working
+   first input each time. Leave the menu open and move outside its bounds.
+   The pointer should stay visible.
+3. Zoom in, then hold the primary button for three seconds before and
+   during a pan. Expect the pointer to stay visible until two seconds
+   after release. Also check the file path, tab controls and Settings.
+4. With the pointer hidden, switch to the gallery by keyboard. Check
+   that it reappears and stays visible. Repeat by switching focus to a
+   second window, moving into another app and opening an empty tab.
+   Returning to the image should start a fresh two-second wait.
+5. In a collection of still images, let the pointer hide over the canvas.
+   Without moving it, press Space, Right, Left and Enter. Expect it to stay
+   hidden throughout each image change, including any loading delay.
+   Move the pointer, wait one second and press Right. Expect it to hide
+   about one second later.
+
 ## Window, zoom, and context menu
 
 1. Open a bright, opaque image against a dark desktop. Compare initial

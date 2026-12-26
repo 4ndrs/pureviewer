@@ -753,6 +753,14 @@ Each new collection starts in **Fit to Window**. As you resize the window
 or enter fullscreen, the whole image grows or shrinks to fit, staying centered
 and preserving its aspect ratio.
 
+In image view, the pointer hides after two seconds of inactivity over the
+canvas, including in fullscreen. Move it, click or scroll to bring it back.
+The first click or scroll still works. Browsing with the keyboard keeps
+a hidden pointer out of view and leaves the two-second timer running
+while the next image loads. The pointer stays visible while you hold a
+button or drag, over controls, in menus and dialogs, and in the gallery
+or an empty window.
+
 Press `1` to select **Actual Size**. It stays selected as you browse the
 collection until you press `0` to select **Fit to Window** again. Wheel,
 pinch, and keyboard zoom change only the current view. With actual size
