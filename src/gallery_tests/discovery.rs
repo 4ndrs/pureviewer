@@ -464,7 +464,12 @@ fn arriving_paths_preserve_gallery_scroll_and_the_open_image() {
     wait_for_label(&ctx, &mut v, "Loading… 4 images");
     click(&ctx, &mut v, 20.);
     assert!(!v.gallery.visible);
+    assert_eq!(
+        discovery_label(&gallery_frame(&ctx, &mut v)),
+        Some("Loading… 4 images")
+    );
     producer.write_all(b"five.png\0").unwrap();
+    wait_for_label(&ctx, &mut v, "Loading… 5 images");
     drop(producer);
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
     while v.stdin.is_some() {
@@ -472,6 +477,7 @@ fn arriving_paths_preserve_gallery_scroll_and_the_open_image() {
         assert!(Instant::now() < deadline);
     }
     assert!(!v.gallery.visible);
+    assert_eq!(discovery_label(&gallery_frame(&ctx, &mut v)), None);
     let session = v.session.unwrap().unwrap();
     assert_eq!(session.len(), 5);
     assert_eq!(session.current(), std::path::Path::new("two.png"));
@@ -595,6 +601,23 @@ fn fast_arrivals_skip_sort_progress_and_leave_no_repaint_timer() {
 }
 
 #[test]
+fn opening_a_thumbnail_keeps_the_live_sort_delay() {
+    let ctx = egui::Context::default();
+    let (mut v, send, release) = live_date_gallery(&ctx);
+    v.show_file_info = true;
+    send.send("slow.png".into()).unwrap();
+    gallery_frame_at(&ctx, &mut v, Some(2.));
+    click(&ctx, &mut v, 100.);
+    assert!(!v.gallery.visible);
+    let frame = gallery_frame_at(&ctx, &mut v, Some(2.149));
+    assert!(shows_position(&frame, "1 of 1"));
+    assert!(!shows_position(&frame, "Sorting… 1 / 2"));
+    let frame = gallery_frame_at(&ctx, &mut v, Some(2.150));
+    assert!(shows_position(&frame, "Sorting… 1 / 2"));
+    release.send(()).unwrap();
+}
+
+#[test]
 fn live_arrivals_keep_the_position_until_the_first_wait_reaches_150_ms() {
     let ctx = egui::Context::default();
     let (mut v, send, release) = live_date_gallery(&ctx);
@@ -636,6 +659,11 @@ fn after_eof_the_gallery_shows_applied_sort_progress_then_restores_the_position(
     assert_eq!(discovery_label(&frame), None);
     assert!(shows_position(&frame, "Sorting… 1 / 3"));
     assert!(!shows_position(&frame, "1 of 1"));
+    click(&ctx, &mut v, 100.);
+    assert!(!v.gallery.visible);
+    let image = gallery_frame(&ctx, &mut v);
+    assert!(shows_position(&image, "Sorting… 1 / 3"));
+    assert!(!shows_position(&image, "1 of 1"));
     release.send(()).unwrap();
     wait_for_cells(&ctx, &mut v, 2);
     let frame = gallery_frame(&ctx, &mut v);
