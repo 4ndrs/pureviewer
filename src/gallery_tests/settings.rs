@@ -1042,6 +1042,8 @@ fn appearance_changes_file_info_without_tinting_the_image_or_canvas() {
     let ctx = egui::Context::default();
     let store = Store::new(path);
     let mut v = viewer(&ctx, Some(store.clone()));
+    // Recent image recording and polling share the lock used by save_settings.
+    v.recent = recent::Recent::new(&ctx, egui::ViewportId::ROOT, memory::Budget::new(0), None);
     v.background.for_window(Background::Custom([38, 89, 190]));
     let image = dir.path().join("busy.png");
     image::RgbaImage::from_fn(64, 32, |x, y| match (x + y) % 3 {
