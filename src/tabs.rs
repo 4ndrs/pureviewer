@@ -378,6 +378,7 @@ impl Viewer {
 
 #[cfg(test)]
 mod recovery_tests {
+    mod update;
     use super::*;
     use crate::{Depth, OpenPaths, Sort, ViewerConfig, memory, test_ui::TestContext};
     use pureviewer::preferences::{Settings, Store};

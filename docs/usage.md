@@ -365,8 +365,8 @@ Names must contain text and be unique regardless of case or surrounding
 spaces. The save form shows how many empty tabs, pipelines and tabs
 with unsupported paths were skipped.
 
-A save keeps the original inputs, folder depth, search, sort, tab names
-and colors, tab order and active tab. Clear **Remember current image** to
+A save keeps the original inputs, folder options, Live Updates, search,
+sort, tab names and colors, tab order and active tab. Clear **Remember current image** to
 reopen without the saved image selection. Folders reopen with their
 current contents and Shuffle creates a fresh order. Missing inputs may
 show an error while you continue to use the other tabs.
@@ -378,10 +378,20 @@ choice takes precedence. If the image is gone, the first match is used.
 
 Select a saved gallery to add it to this window. The first collection
 uses the active tab if it is empty. The other collections go at the
-end in order, and any existing collections stay open. Use **…** beside
-a result to rename it or confirm deletion of the saved entry.
+end in order, and any existing collections stay open.
 
-Saved galleries open only when selected. The
+Use **…** beside a saved gallery to rename, delete or update it. Choose
+**Update from this window…** to replace its tabs and keep its name. The
+confirmation shows the old and proposed tab counts and any skipped tabs.
+It includes every reusable tab in this window, including tabs opened
+separately. Use **Remember current image** as in **Save all tabs…**. You
+need at least one reusable tab to update. Choose **Cancel** or press
+Escape to keep the saved tabs. If the library changed in another window
+or the write fails, PureViewer shows an error and keeps the last
+successful save.
+
+Opening a saved gallery and changing its tabs keeps the saved entry as it
+was until you explicitly update it. The
 [local saves file](technical-notes.md#saved-galleries-storage) is separate
 from recent images and automatic tab recovery.
 

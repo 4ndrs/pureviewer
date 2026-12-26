@@ -8,6 +8,7 @@ use eframe::egui::{self, Context, Key, Modifiers, Ui, vec2};
 enum Page {
     Search,
     Save(PreviousTabs),
+    Update(usize, PreviousTabs),
     Manage(usize),
     Rename(usize),
     Delete(usize),
@@ -20,6 +21,7 @@ enum Action {
     Rename(usize),
     Delete(usize),
     SaveAll,
+    Update(usize),
     Submit,
     New,
     Settings,
@@ -98,7 +100,7 @@ impl Viewer {
             previous_focus: ctx.memory(|m| m.focused()),
         };
         if command == Command::SaveAll {
-            dialog.save_all(self);
+            dialog.save_all(self, None);
         }
         self.tabs.saved = Some(dialog);
         consume(ctx);
@@ -107,7 +109,7 @@ impl Viewer {
 }
 
 impl Dialog {
-    fn save_all(&mut self, viewer: &Viewer) {
+    fn save_all(&mut self, viewer: &Viewer, target: Option<usize>) {
         let Ok(library) = &self.library else { return };
         let Some(group) = viewer.describe_tabs() else {
             self.error = Some(
@@ -115,8 +117,12 @@ impl Dialog {
             );
             return;
         };
-        self.name = library.suggest("My tab set");
-        self.page = Page::Save(group);
+        if let Some(i) = target {
+            self.page = Page::Update(i, group);
+        } else {
+            self.name = library.suggest("My tab set");
+            self.page = Page::Save(group);
+        }
     }
 
     pub(in crate::tabs) fn show(&mut self, ctx: &Context, viewer: &mut Viewer) -> bool {
@@ -160,7 +166,13 @@ impl Dialog {
                             Ok(_) => self.form(ui),
                         };
                         if let Some(message) = &self.error {
-                            ui.colored_label(ui.visuals().error_fg_color, message);
+                            let error = ui.colored_label(ui.visuals().error_fg_color, message);
+                            if !ui.is_sizing_pass() && std::mem::take(&mut self.start) {
+                                error.scroll_to_me_animation(
+                                    None,
+                                    egui::style::ScrollAnimation::none(),
+                                );
+                            }
                         }
                     });
             });
@@ -197,7 +209,8 @@ impl Dialog {
                 viewer.settings = Some(crate::settings::Dialog::open(ctx, viewer.store.as_ref()));
                 return false;
             }
-            Action::SaveAll => self.save_all(viewer),
+            Action::SaveAll => self.save_all(viewer, None),
+            Action::Update(i) => self.save_all(viewer, Some(i)),
             Action::Manage(i) => self.page = Page::Manage(i),
             Action::Rename(i) => {
                 self.name = self.library.as_ref().unwrap().items[i].name.clone();
@@ -212,6 +225,7 @@ impl Dialog {
             Action::Submit => {
                 let change = match &self.page {
                     Page::Save(group) => Change::Save(&self.name, group, self.remember),
+                    Page::Update(i, group) => Change::Update(*i, group, self.remember),
                     Page::Rename(i) => Change::Rename(*i, &self.name),
                     Page::Delete(i) => Change::Delete(*i),
                     _ => unreachable!(),
@@ -225,6 +239,9 @@ impl Dialog {
                     Ok(()) => {
                         viewer.restore_focus = self.previous_focus;
                         return false;
+                    }
+                    Err(e) if matches!(self.page, Page::Update(..)) => {
+                        self.error = Some(format!("Cannot update saved gallery. {e}"));
                     }
                     Err(e) => self.error = Some(e.to_string()),
                 }
@@ -311,6 +328,7 @@ impl Dialog {
         let mut action = None;
         let title = match self.page {
             Page::Save(_) => "Save all tabs",
+            Page::Update(..) => "Update saved gallery",
             Page::Manage(_) => "Saved gallery",
             Page::Rename(_) => "Rename saved gallery",
             Page::Delete(_) => "Delete saved gallery?",
@@ -339,19 +357,29 @@ impl Dialog {
             }
         }
         match &self.page {
-            Page::Manage(i) | Page::Delete(i) => {
+            Page::Delete(i) => {
                 ui.label(&items[*i].name);
+            }
+            Page::Manage(i) | Page::Update(i, _) => {
+                ui.add(egui::Label::new(&items[*i].name).truncate());
             }
             _ => {}
         }
         match &self.page {
-            Page::Save(group) => {
+            Page::Save(group) | Page::Update(_, group) => {
+                if let Page::Update(i, _) = self.page {
+                    ui.label(format!(
+                        "Replace {} with {} from this window?",
+                        tab_count(items[i].group.tabs.len()),
+                        tab_count(group.tabs.len())
+                    ));
+                    ui.small("Includes all reusable tabs, even those opened separately.");
+                }
                 details(ui, group);
                 if group.skipped > 0 {
                     ui.label(format!(
-                        "Skipped {} {} · Empty, piped or unsupported inputs",
-                        group.skipped,
-                        if group.skipped == 1 { "tab" } else { "tabs" }
+                        "Skipped {} · Empty, piped or unsupported inputs",
+                        tab_count(group.skipped)
                     ));
                 }
                 ui.checkbox(&mut self.remember, "Remember current image");
@@ -359,6 +387,18 @@ impl Dialog {
             }
             Page::Manage(i) => {
                 details(ui, &items[*i].group);
+                if ui
+                    .add_enabled(self.can_save, egui::Button::new("Update from this window…"))
+                    .clicked()
+                {
+                    action = Some(Action::Update(*i));
+                }
+                if !self.can_save {
+                    ui.small(format!(
+                        "No reusable tabs. Skipped {}.",
+                        tab_count(self.tab_count)
+                    ));
+                }
                 ui.horizontal_wrapped(|ui| {
                     if ui.button("Rename…").clicked() {
                         action = Some(Action::Rename(*i));
@@ -380,6 +420,7 @@ impl Dialog {
             }
             let (label, choice) = match self.page {
                 Page::Manage(i) => ("Add to this window", Action::Open(i)),
+                Page::Update(..) => ("Update", Action::Submit),
                 Page::Delete(_) => ("Delete", Action::Submit),
                 _ => ("Save", Action::Submit),
             };
@@ -388,6 +429,14 @@ impl Dialog {
             }
         });
         action
+    }
+}
+
+fn tab_count(count: usize) -> String {
+    if count == 1 {
+        "1 tab".to_owned()
+    } else {
+        format!("{count} tabs")
     }
 }
 
@@ -490,7 +539,7 @@ impl Row {
         ui: &mut Ui,
         library: &Library,
         current: Option<Action>,
-        tab_count: usize,
+        window_tabs: usize,
     ) -> Option<Action> {
         let width = ui.available_width();
         match *self {
@@ -531,12 +580,7 @@ impl Row {
                             ui.visuals().text_color(),
                         ),
                     );
-                    let tabs = item.group.tabs.len();
-                    let count = if tabs == 1 {
-                        "1 tab".to_owned()
-                    } else {
-                        format!("{tabs} tabs")
-                    };
+                    let count = tab_count(item.group.tabs.len());
                     let button = egui::Button::new(label)
                         .shortcut_text(count)
                         .truncate()
@@ -569,8 +613,8 @@ impl Row {
                     .selected(selected)
                     .frame_when_inactive(selected);
                 ui.add_enabled(enabled, button)
-                    .on_disabled_hover_text(if choice == Action::SaveAll && tab_count > 1 {
-                        format!("None of the {tab_count} tabs can be saved.")
+                    .on_disabled_hover_text(if choice == Action::SaveAll && window_tabs > 1 {
+                        format!("None of the {window_tabs} tabs can be saved.")
                     } else {
                         "This tab has no reusable inputs.".to_owned()
                     })
