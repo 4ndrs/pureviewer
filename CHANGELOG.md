@@ -4,6 +4,20 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.16.0]
+
+- Check **Include hidden files and folders** in **Open Folder Options…**
+  or pass `--include-hidden` with paths on the command line to discover
+  dot-prefixed images and subfolders within the chosen depth.
+- Turn on **Settings → Folders → Remember picker locations** to suggest
+  separate starting folders for **Open File** and **Open Folder** across
+  launches. This setting is off by default.
+- While a native file or folder picker is open, its window pauses tab
+  switching, opening and closing so the selection goes to the original tab.
+- On macOS, use **Command+V** to paste a path into **Go to Folder** in
+  either picker. The **Edit** menu also supports Cut, Copy and Select All
+  in the focused native text field.
+
 ## [0.15.0]
 
 - Choose **Save all tabs…** to save a named gallery or tab group with
