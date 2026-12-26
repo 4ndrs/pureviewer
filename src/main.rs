@@ -946,6 +946,7 @@ impl Viewer {
         let mut open_settings = false;
         let mut pick = None;
         let mut close = false;
+        self.menu.updates_paused = self.opening.updates_paused;
         let can_refresh = self.opening.can_refresh();
         if empty || self.session.is_err() {
             match self.menu.show_with_history(
@@ -960,6 +961,7 @@ impl Viewer {
                 },
                 self.background.settings(),
             ) {
+                Some(menu::Action::ToggleLiveUpdates) => self.opening.toggle_live_updates(ctx),
                 Some(menu::Action::TogglePin) => change_pin = true,
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 Some(menu::Action::Settings) => open_settings = true,
@@ -1016,6 +1018,7 @@ impl Viewer {
                     #[cfg(target_os = "linux")]
                     self.drops.as_ref(),
                 ),
+                Some(menu::Action::ToggleLiveUpdates) => self.opening.toggle_live_updates(ctx),
                 Some(menu::Action::TogglePin) => change_pin = true,
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 Some(menu::Action::Settings) => open_settings = true,
@@ -1043,6 +1046,7 @@ impl Viewer {
                 ),
                 Some(menu::Action::Sort(sort)) => chosen_sort = Some(sort),
                 Some(menu::Action::Reshuffle) => session.request_sort(Sort::Shuffle),
+                Some(menu::Action::ToggleLiveUpdates) => self.opening.toggle_live_updates(ctx),
                 Some(menu::Action::TogglePin) => change_pin = true,
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 Some(menu::Action::Settings) => open_settings = true,

@@ -908,6 +908,64 @@ fn appearance_changes_on_save_and_follows_system_only_in_auto() {
 }
 
 #[test]
+fn live_updates_pause_only_the_current_gallery_and_resume_with_catch_up() {
+    use super::tabs::{current, wait_until};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let add = |name| std::fs::copy("tests/images/red.png", root.join(name)).unwrap();
+    add("first.png");
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
+    let open = |v: &mut Viewer| {
+        v.replace_collection(&ctx, OpenPaths::new(root.into(), vec![], Depth::Shallow));
+        wait_until(&ctx, v, |v| v.opening.started_at().is_none());
+    };
+    let toggle = |v: &mut Viewer| {
+        let mut draw = |events| frame(&ctx, v, LARGE, events);
+        draw(
+            [true, false]
+                .map(|pressed| Event::PointerButton {
+                    pos: egui::pos2(150., 180.),
+                    pressed,
+                    button: egui::PointerButton::Secondary,
+                    modifiers: Modifiers::NONE,
+                })
+                .to_vec(),
+        );
+        draw(vec![]);
+        let menu = draw(vec![]);
+        draw(click(label(&menu, "Options").center()));
+        draw(vec![]);
+        let options = draw(vec![]);
+        draw(click(label(&options, "Live Updates").center()));
+        draw(vec![]);
+        draw(vec![])
+    };
+    open(&mut v);
+    label(&toggle(&mut v), "Live updates paused");
+    let hidden = frame(&ctx, &mut v, LARGE, key(Key::I, Modifiers::NONE));
+    assert!(!hidden.shapes.iter().any(
+        |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Live updates paused")
+    ));
+    tabs::shortcut(&ctx, &mut v, tabs::command(), Key::T);
+    open(&mut v);
+    add("second.png");
+    wait_until(&ctx, &mut v, |v| current(v).len() == 2);
+    tabs::shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    assert_eq!(current(&v).len(), 1);
+    assert!(!v.opening.settling());
+    toggle(&mut v);
+    wait_until(&ctx, &mut v, |v| {
+        !v.opening.refreshing() && current(v).len() == 2
+    });
+    assert!(v.opening.folder_status().is_none());
+    add("third.png");
+    wait_until(&ctx, &mut v, |v| current(v).len() == 3);
+}
+
+#[test]
 fn appearance_keeps_menu_settings_and_about_legible() {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let ctx = egui::Context::default();
@@ -927,7 +985,6 @@ fn appearance_keeps_menu_settings_and_about_legible() {
         draw(popup.to_vec());
         draw(vec![]);
         let menu = draw(vec![]);
-        // The gallery only offers Options on windows that support pinning.
         menu.assert_contrast(theme, &["Open", "Sort by", "Settings…"]);
         draw(click(label(&menu, "Sort by").center()));
         draw(vec![]);

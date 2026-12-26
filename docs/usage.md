@@ -150,6 +150,18 @@ as a **Snapshot**. You still get every readable image within the depth
 limit. Other covered folders keep updating. Shallow browsing uses
 separate watches.
 
+Right-click and uncheck **Options → Live Updates** to pause automatic
+folder changes in this tab. The initial scan still finishes. Other tabs
+can keep watching the same folders. With [Show File Info](#file-information)
+on, **Live updates paused** shows in both views. Refresh and Hard Refresh
+still work while paused. Check **Live Updates** again to catch up in the
+background and resume watching.
+
+New tabs start with updates on. You can turn them off in an empty tab or
+while viewing individual files to skip watching the next folder you open.
+The choice stays with the tab when you replace its contents, save a gallery
+or restore previous tabs.
+
 Press **F5** or choose **Refresh** from the right-click menu in the
 gallery or image view to check explicitly opened folders for missed
 changes. This includes empty folders and folders that become
@@ -168,8 +180,9 @@ counts appear if one folder catches up while another is still scanning.
 
 Click **Refresh** in the status panel to check all folders.
 The button shows **Checking…** while the scan runs. A sort can use this
-space for its progress cue. Refresh retries automatic updates and
-clears the warning when coverage returns. If the limit is still exceeded,
+space for its progress cue. When Live Updates is on, Refresh retries
+folder watches and clears the warning when coverage returns. If the
+limit is still exceeded,
 open a smaller tree or use a lower depth limit.
 
 Open the status with a click, or use Tab and Enter. For multiple folders,
@@ -190,7 +203,7 @@ usable grid. A surviving occurrence stays highlighted unless the
 Ordinary Refresh reuses cached images when their file metadata looks
 unchanged. If a replacement still looks stale, use **Hard Refresh** with
 **Ctrl+F5** on Linux or **Command+Shift+R** on macOS. It checks the same
-folders, retries folder watches and reloads the current image
+folders, retries watches when Live Updates is on and reloads the current image
 even when the name and metadata match. It discards this window’s cached
 previews and prefetched images and rebuilds thumbnails as they come into
 view. It cannot force a mounted filesystem to return fresh bytes.
@@ -289,7 +302,7 @@ occurrence, view, rotations, zoom and pan. Switching keeps the window
 size and pin setting. Closing a tab selects the next tab, or the previous
 one at the end. Closing the final tab closes the window.
 
-PureViewer tries to keep every folder tab watched. On return it checks
+PureViewer keeps watching inactive tabs with Live Updates on. On return it checks
 the names that changed while you were away. Quiet, fully watched folders
 skip a scan. If notifications were lost or a folder shows **Snapshot**,
 PureViewer checks for missed changes at the original depth. Press **F5**

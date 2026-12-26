@@ -885,6 +885,20 @@ no extension. See [search controls](usage.md#search-the-gallery).
    unavailable folder keeps its entries, the warning clears on recovery
    and a later save appears without another shortcut.
 
+### Pause updates in one tab
+
+1. Uncheck **Options → Live Updates** in an empty tab. Open a large folder
+   and check that discovery finishes. Press **i** to hide and show
+   **Live updates paused** in the gallery and image view.
+2. Open the same folder in a new tab. Add a picture and confirm that only
+   the new tab updates. Switch back and verify the search, sort, scroll
+   position and highlight. Use F5, then Hard Refresh after another edit.
+   Both should pick up changes and leave the first tab paused.
+3. Replace the first collection with several folders at a limited depth.
+   Save and reopen the tabs and try tab recovery. Check each tab’s choice.
+   Edit a nested folder while paused. Resume Live Updates and verify that
+   changes within the chosen depth appear, including a later save.
+
 ### Refresh recursive folders
 
 1. Put distinct copies of `same.png` under `tree/a/` and `tree/b/`.

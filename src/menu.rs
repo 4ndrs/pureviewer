@@ -33,6 +33,7 @@ pub enum Mode {
 pub struct Menu {
     pin: Option<Pin>,
     pin_row: bool,
+    pub updates_paused: bool,
     position: Option<egui::Pos2>,
     pub previous_focus: Option<egui::Id>,
     selected: usize,
@@ -58,6 +59,7 @@ pub enum Action {
     SetBackground(Background),
     CustomColor,
     ToggleFileInfo,
+    ToggleLiveUpdates,
     ToggleHistory,
     ClearHistory,
     CopyImage,
@@ -354,7 +356,7 @@ impl Menu {
             Mode::Error | Mode::Empty => &items[9..],
         };
 
-        let pin_only = matches!(mode, Mode::Collection(..))
+        let compact_options = matches!(mode, Mode::Collection(..))
             || matches!(mode, Mode::Empty | Mode::Error) && can_refresh;
         let opening = secondary_press(ctx);
         if self.position.is_none() || opening.is_some() {
@@ -367,6 +369,11 @@ impl Menu {
                 Action::ToggleFileInfo,
                 "Show File Info",
                 Some(show_file_info),
+            ),
+            (
+                Action::ToggleLiveUpdates,
+                "Live Updates",
+                Some(!self.updates_paused),
             ),
             (
                 Action::ToggleHistory,
@@ -385,19 +392,15 @@ impl Menu {
             ),
         ];
         let regular_count = options.len() - 1;
-        if self.pin_row && !pin_only {
-            // Place Pin before the history pair, after File Info when present.
+        if self.pin_row {
+            // Keep Pin first in gallery and empty tabs when supported.
             options[1..].rotate_right(1);
         }
-        let first = if pin_only {
-            regular_count
+        let options = if compact_options {
+            &options[1..2 + usize::from(self.pin_row)]
         } else {
-            usize::from(empty)
+            &options[usize::from(empty)..regular_count + usize::from(self.pin_row)]
         };
-        let options = &options[first..regular_count + usize::from(self.pin_row)];
-        if options.is_empty() && self.submenu == Some(Submenu::Options) {
-            self.submenu = None;
-        }
         let backgrounds = [
             (
                 Action::SetBackground(Background::Black),
@@ -502,7 +505,7 @@ impl Menu {
             }
             _ => {}
         }
-        if pin_only && self.pin_row {
+        if compact_options {
             items.push((Entry::Open(Submenu::Options), "Options", "▶", true));
         }
         if !matches!(mode, Mode::Empty) {
@@ -1521,6 +1524,16 @@ mod tests {
     }
 
     #[test]
+    fn live_updates_is_clickable_before_and_after_opening_an_image() {
+        for empty in [true, false] {
+            assert_eq!(
+                click_option("Options", "Live Updates", empty, true, 540.),
+                Some(Action::ToggleLiveUpdates)
+            );
+        }
+    }
+
+    #[test]
     fn pointer_opens_options_and_clicks_its_checkbox() {
         assert_eq!(
             click_option("Options", "Show File Info", false, true, 146.),
@@ -1665,6 +1678,7 @@ mod tests {
                             | "Open Folder"
                             | "Open Folder Options…"
                             | "Show File Info"
+                            | "Live Updates"
                             | "Remember Recent Images"
                             | "Clear Recent Images"
                             | "Black"
@@ -1688,8 +1702,8 @@ mod tests {
             labels.len(),
             if matches!(parent, "Background" | "Sort by") {
                 5
-            } else if empty {
-                2
+            } else if parent == "Options" && !empty {
+                4
             } else {
                 3
             }

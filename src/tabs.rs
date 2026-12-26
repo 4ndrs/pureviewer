@@ -650,6 +650,7 @@ mod recovery_tests {
                         inputs,
                         selected: Some((300, path)),
                         image_view: false,
+                        updates_paused: false,
                         name: None,
                         color: None,
                         filter: Some(crate::session::Filter {
@@ -855,7 +856,7 @@ mod recovery_tests {
     }
 
     #[test]
-    fn saved_and_recovered_tabs_keep_separate_hidden_choices_for_the_same_folder() {
+    fn saved_and_recovered_tabs_keep_hidden_and_live_updates_choices_for_the_same_folder() {
         let temp = tempfile::tempdir().unwrap();
         let config = config(Store::new(temp.path().join("preferences.toml")));
         let ctx = egui::Context::default();
@@ -863,9 +864,11 @@ mod recovery_tests {
         fs::create_dir_all(folder.join(".cache")).unwrap();
         fs::copy("tests/images/red.png", folder.join("visible.png")).unwrap();
         let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+        v.opening.toggle_live_updates(&ctx);
         for include_hidden in [false, true] {
             if include_hidden {
                 v.apply_tab_command(&ctx, Command::New);
+                assert!(!v.opening.updates_paused);
             }
             v.replace_collection(
                 &ctx,
@@ -892,12 +895,14 @@ mod recovery_tests {
                 reopened.add_saved(&ctx, serde_json::from_slice(&saved).unwrap());
             }
             settle(&ctx, &mut reopened);
+            assert!(!reopened.opening.updates_paused);
             assert_eq!(
                 reopened.session.as_ref().unwrap().as_ref().unwrap().len(),
                 2
             );
             reopened.apply_tab_command(&ctx, Command::Select(0));
             settle(&ctx, &mut reopened);
+            assert!(reopened.opening.updates_paused);
             assert_eq!(
                 reopened.session.as_ref().unwrap().as_ref().unwrap().len(),
                 1
