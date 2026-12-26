@@ -394,7 +394,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         #[cfg(target_os = "macos")]
         {
-            file_drag::install();
+            file_drag::install(&cc.egui_ctx);
             finder::attach(&cc.egui_ctx);
             Ok(Box::new(macos::Windows::new(
                 viewer,

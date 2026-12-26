@@ -405,6 +405,16 @@ the unbundled executable as `pureviewer` through NSWorkspace while the
 app menu uses PureViewer. On Wayland, the app requests an undecorated
 window and uses the app ID `pureviewer`.
 
+### macOS window dragging
+
+For a window move, PureViewer waits until the pointer travels beyond the
+click tolerance while the primary button is down. It gives AppKit the
+original mouse-down event from that window. By the time a frame finishes,
+the current AppKit event can have changed. Releasing the button, losing
+focus or starting another press cancels the pending move. When multiple
+primary presses arrive in one frame, PureViewer skips the window move
+because the request cannot identify which press started it.
+
 ### Wayland frame pacing
 
 A compositor can withhold frame callbacks while a window is hidden.

@@ -60,15 +60,7 @@ impl Source {
         viewport: &egui::ViewportInfo,
     ) -> Option<File> {
         #[cfg(target_os = "macos")]
-        let token = if cfg!(test) {
-            1
-        } else {
-            let origin = viewport.outer_rect?.min;
-            // SAFETY: native UI thread, returning only a generation number.
-            unsafe {
-                pureviewer_drag_press(pos.x.into(), pos.y.into(), origin.x.into(), origin.y.into())
-            }
-        };
+        let token = press_token(pos, viewport)?;
         #[cfg(target_os = "linux")]
         let token = {
             let _ = viewport;
@@ -140,6 +132,7 @@ impl Source {
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn pureviewer_install_drag();
+    fn pureviewer_move_window(token: u64);
     fn pureviewer_drag_active(token: u64) -> bool;
     fn pureviewer_drag_press(x: f64, y: f64, left: f64, top: f64) -> u64;
     fn pureviewer_start_drag(
@@ -152,7 +145,24 @@ unsafe extern "C" {
 }
 
 #[cfg(target_os = "macos")]
-pub fn install() {
+pub fn press_token(pos: egui::Pos2, viewport: &egui::ViewportInfo) -> Option<u64> {
+    if cfg!(test) {
+        return Some(1);
+    }
+    let origin = viewport.outer_rect?.min;
+    // SAFETY: native UI thread, returning only a generation number.
+    let token = unsafe {
+        pureviewer_drag_press(pos.x.into(), pos.y.into(), origin.x.into(), origin.y.into())
+    };
+    (token != 0).then_some(token)
+}
+
+#[cfg(target_os = "macos")]
+pub fn install(ctx: &egui::Context) {
     // SAFETY: called once by the native app creator on the main thread.
     unsafe { pureviewer_install_drag() };
+    crate::macos::window_drag::install(ctx, |token| {
+        // SAFETY: eframe processes viewport output on the AppKit thread.
+        unsafe { pureviewer_move_window(token) };
+    });
 }

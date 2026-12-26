@@ -78,6 +78,17 @@ uint64_t pureviewer_drag_press(double x, double y, double left, double top) {
     return generation;
 }
 
+void pureviewer_move_window(uint64_t token) {
+    // Defer until the Finder viewer and egui plugin locks have been released.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSEvent *event = press;
+        if (!event || token != generation || activeDrag ||
+            !event.window.isKeyWindow || !(NSEvent.pressedMouseButtons & 1)) return;
+        press = nil;
+        [event.window performWindowDragWithEvent:event];
+    });
+}
+
 // Render the cached, premultiplied thumbnail into a small owned bitmap before
 // returning to Rust. The drag can outlive the gallery cache.
 static NSImage *dragImage(const uint8_t *rgba, size_t width, size_t height) {
