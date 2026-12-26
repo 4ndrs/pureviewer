@@ -1,0 +1,468 @@
+<!doctype html>
+<!-- Throwaway #356. Compare View + Go, separate task menus and a contextual View via ?variant=A, B or C.
+     Open directly from disk. No app integration, file access, system clipboard writes or persistent state. -->
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PureViewer · macOS menus prototype</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;overflow:hidden;font:14px -apple-system,BlinkMacSystemFont,system-ui,sans-serif;color:#131c26;user-select:none;background:radial-gradient(ellipse at 90% 110%,#64b1ae,transparent 58%),radial-gradient(ellipse at 0 0,#e1f3fe,transparent 60%),linear-gradient(145deg,#95bfcf,#497399 74%) fixed;height:100dvh}
+button,input{font:inherit;color:inherit;border:0}
+button{background:none;cursor:pointer}
+button:focus-visible{outline:2px solid #67b9ff}
+button:disabled{opacity:.36;cursor:default}
+[hidden]{display:none!important}
+#bar,.menu,#sheet{background:rgba(248,250,253,.86);backdrop-filter:blur(32px) saturate(155%);-webkit-backdrop-filter:blur(32px) saturate(155%)}
+#bar{position:relative;display:flex;align-items:center;padding:0 12px;height:30px;z-index:5;box-shadow:0 1px 3px #12253f24;background-color:#f0f8ff66}
+#bar button{height:100%;padding:0 12px;font-weight:500;cursor:default}
+#bar button:first-of-type{font-weight:700}
+#bar [aria-expanded=true]{background:#10233622;border-radius:6px}
+#bar time{margin-left:auto;font-size:13px;font-weight:500;padding-right:6px}
+#apple{height:17px;width:18px;margin:0 12px 0 7px}
+.menu{position:fixed;z-index:6;border:1px solid #fbfdffaf;box-shadow:0 0 0 1px #19272f2b,0 12px 34px #00192e38,0 2px 6px #001e3226;border-radius:10px;padding:5px;min-width:220px;max-height:calc(100dvh - 130px);overflow:auto}
+.menu button{cursor:default;display:grid;grid-template-columns:19px 1fr auto;align-items:center;text-align:left;width:100%;padding:0 9px 0 4px;white-space:nowrap;line-height:26px;border-radius:5px}
+.menu button span{margin-left:27px;color:#19212a9e;text-align:right;font-size:13px}
+.menu button b{font-size:13px}
+.menu button:enabled:is(:hover,:focus-visible,.active){color:white;background:#087bf8;outline:none}
+.menu button:enabled:is(:hover,:focus-visible,.active) span{color:white}
+.menu hr{border:0;height:1px;background:#051e3f22;margin:5px 8px}
+#viewer{position:fixed;inset:calc(7vh + 18px) 11vw calc(7vh + 76px);display:grid;place-items:center;overflow:hidden;background:#17191c;color:#fafafa;box-shadow:0 0 0 1px #070d1866,0 24px 65px #00112066,0 4px 14px #00112035;border-radius:10px;container-type:size}
+#viewer.full{inset:30px 0 0;border-radius:0}
+#picture{display:block;width:100%;height:100%;position:absolute}
+#grid{position:absolute;inset:0;display:grid;align-content:start;gap:4px;padding:4px;overflow:auto}
+.cell{padding:0;aspect-ratio:1;position:relative}
+.cell svg{display:block;width:100%;height:100%;position:absolute;inset:0}
+.cell.selected{outline:3px solid #45a5ff;outline-offset:-3px;z-index:1}
+.cell:hover{opacity:.88}
+#dots,#info,#count,#search{position:absolute;background:#12161ad9;padding:9px 12px;border-radius:9px;z-index:2}
+#dots{left:8px;display:grid;padding:5px;gap:3px}
+#dots button{padding:2px;line-height:18px;color:#eff4ff;font-size:16px}
+#info{bottom:14px;left:14px;font-size:13px;line-height:1.55;white-space:pre-line}
+#count{left:14px;top:14px;font-variant-numeric:tabular-nums}
+#search{top:12px;width:min(55%,360px);padding:4px 12px;background:#171c22f7;border:1px solid #97a2af}
+input{user-select:text;padding:6px;background:white;border-radius:6px;width:100%}
+#search input{color:white;background:transparent;outline:0}
+#search:focus-within{box-shadow:0 0 0 3px #3489ec}
+#empty{text-align:center}
+#empty h2{font-size:20px;font-weight:500;margin:0 0 16px}
+#empty button,#sheet button{padding:7px 14px;margin:3px;border-radius:7px;background:#373b42}
+#empty #saved{display:block;margin:10px auto;background:none;color:#b7d9ff}
+#sheet{z-index:3;position:absolute;top:12%;color:#0e1b25;border-radius:16px;box-shadow:0 15px 44px #0005;padding:19px;width:min(380px,88%);text-align:right}
+#sheet label{display:block;text-align:left;font-weight:600}
+#sheet input{margin:12px 0 8px;font-weight:400;outline:3px solid #55a3f6}
+#sheet small{display:block;text-align:left;margin-bottom:16px;color:#48576a}
+#sheet button{background:white}
+#sheet #open{background:#087bf8;color:white}
+#switch{position:fixed;z-index:4;bottom:18px;left:50%;transform:translateX(-50%);padding:7px;display:flex;align-items:center;gap:4px;background:#101924f7;box-shadow:0 7px 28px #06142655,0 0 0 1px #ffffff38;color:#ecf0f6;border-radius:22px;white-space:nowrap}
+#switch button{padding:7px 12px;border-radius:15px;font-size:13px}
+#switch button:hover{background:#ffffff24}
+#switch [aria-pressed=true]{background:#edf5ff;color:#152735;font-weight:600}
+#switch strong{min-width:155px;text-align:center;font-size:13px}
+#switch .arrow{font-size:19px;line-height:20px}
+#switch i{height:20px;width:1px;background:#ffffff42;margin:0 5px}
+#note{position:fixed;bottom:80px;text-align:center;left:50%;transform:translateX(-50%);font-size:13px;color:white;background:#111b26ed;border:1px solid #fff3;box-shadow:0 6px 24px #17223040;padding:7px 14px;border-radius:24px;z-index:4}
+@media(max-width:770px){#switch{width:max-content;max-width:95vw;flex-wrap:wrap;justify-content:center}#switch i{display:none}#viewer{inset:60px 4vw 128px}#bar time{display:none}#bar{padding:0;overflow-x:auto}#bar button{padding:0 7px}#apple{flex:none;margin:0 5px}#note{bottom:119px}.menu{max-height:calc(100dvh - 160px)}}
+</style>
+<body>
+<nav id="bar" aria-label="PureViewer menus">
+  <svg id="apple" viewBox="0 0 18 20" aria-hidden="true"><path fill="currentColor" d="M9 5C9 2 11 0 13 0Q13 4 9 5M9 6C3 3 0 8 1 12C2 17 5 20 7 19Q9 18 11 19C13 20 16 17 17 14Q12 11 16 7Q14 4 9 6"/></svg>
+  <time>Fri 9:41 AM</time>
+</nav>
+<div class="menu" id="main" hidden></div>
+<div class="menu" id="sub" hidden></div>
+<main id="viewer">
+  <div id="picture"></div>
+  <div id="grid"></div>
+  <div id="empty">
+    <h2>Drop images or folders</h2>
+    <button data-do="file">Open File</button>
+    <button data-do="folder">Open Folder</button><button data-do="options" aria-label="Open Folder Options">⌄</button>
+    <button id="saved" data-do="saved">Saved galleries…</button>
+  </div>
+  <div id="dots"></div>
+  <div id="count"></div>
+  <div id="info"></div>
+  <div id="search"><input id="query" placeholder="Search filenames" aria-label="Gallery search" autocomplete="off"></div>
+  <div id="sheet" hidden>
+    <label><span id="pickerTitle"></span><input id="path" autocomplete="off"></label>
+    <small>Simulated picker · Choose Open to load a sample.</small>
+    <button data-do="cancel">Cancel</button><button id="open" data-do="accept">Open</button>
+  </div>
+</main>
+<output id="note" hidden></output>
+<footer id="switch" aria-label="Prototype controls">
+  <button class="arrow" data-step="-1" aria-label="Previous layout">←</button>
+  <strong id="layout"></strong>
+  <button class="arrow" data-step="1" aria-label="Next layout">→</button>
+  <i></i>
+  <button data-scene="image">Image</button>
+  <button data-scene="gallery">Gallery</button>
+  <button data-scene="empty">Empty</button>
+  <button data-scene="search">Search</button>
+  <button data-scene="finder" title="Single file opened in another window">Finder window</button>
+</footer>
+<script>
+const $ = id => document.getElementById(id)
+const layouts = { A:'View + Go', B:'Task menus', C:'Contextual View' }
+const url = new URL(location.href)
+let variant = Object.hasOwn(layouts,url.searchParams.get('variant')) ? url.searchParams.get('variant') : 'A'
+const names = ['Ridge.png','Dusk.png','Pines.png','Lake.png','Mist.png','Ridge North.png','Fjord.png','Lake South.png','Peaks.png','Morning.png','Glacier.png','Summit.png']
+const colors = [
+  ['#587e99','#ffc295','#fff4d2','#935d62','#173b4f','#0a2030'],
+  ['#633866','#fb8a62','#ffe398','#973754','#4d2c54','#201432'],
+  ['#527b7f','#fff2c6','#ffffed','#74a18b','#266767','#0b393c'],
+  ['#373c65','#e6a692','#fff5d5','#9d7890','#3b4465','#171e38']
+]
+// Small, deterministic landscape studies to keep each arrangement visually comparable.
+function landscape(k, crop=false) {
+  const [sky,haze,sun,far,mid,near] = colors[k%4]
+  const id = 'sky'+k+(crop?'g':'i')
+  let seed = 49+k*103
+  const rand = () => (seed=seed*16807%2147483647)/2147483647
+  function ridge(y,color,scale) {
+    let line = '', drift=0
+    const phase=rand()*6.28
+    for(let x=0;x<=1200;x+=5){
+      drift=drift*.92+(rand()-.5)*scale
+      line += x+','+Math.round(y+Math.sin(x/129+phase)*54+Math.cos(x/53+phase)*13+drift)+' '
+    }
+    return '<polygon points="0,800 '+line+'1200,800" fill="'+color+'"/>'
+  }
+  let trees=''
+  for(let i=0;i<240;i++){
+    const x=rand()*1200, y=645+Math.sin(x/228)*72, h=(25+rand()*120)*(1-x/1850)
+    trees+='<path transform="translate('+Math.floor(x)+' '+Math.floor(y)+') scale('+(h/100).toFixed(2)+')" d="M0 -100L-10 -52L-5 -55L-16 -23L-10 -26L-21 0H21L10 -26L16 -23L5 -55L10 -52Z"/>'
+  }
+  return `<svg width="100%" height="100%" viewBox="0 0 1200 800" preserveAspectRatio="xMidYMid ${crop?'slice':'meet'}">
+    <defs><linearGradient id="${id}" x2="0" y2="1"><stop stop-color="${sky}"/><stop offset=".54" stop-color="${haze}"/></linearGradient></defs>
+    <rect width="1200" height="800" fill="url(#${id})"/><circle cx="${770-k%4*112}" cy="${226+k%3*24}" r="81" fill="${sun}"/>
+    <g opacity=".43">${ridge(340,far,15)}</g>${ridge(406,far,11)}${ridge(495,mid,8)}
+    <g fill="${near}">${trees}<path d="M0 629 Q325 775 700 627T1200 579V800H0Z"/></g></svg>`
+}
+const sample = (mode='empty', index=0, single=false) => ({
+  mode, index, single, order:'Original Order', search:false, query:'', turns:{}, zoom:1,
+  files:single?[index]:names.map((_,i)=>i)
+})
+const windows = [
+  {name:'Alpine',tabs:[sample('image'),sample('gallery',2),sample()],active:0},
+  {name:'Dusk.png',tabs:[sample('image',1,true)],active:0}
+]
+let win = windows[0], picker = '', info = false, size=2, bg='Black', remember=true, recent=true
+let menu='', clip='Ridge', timer
+const tab = () => win.tabs[win.active]
+const text = () => ['path','query'].includes(document.activeElement.id) ? document.activeElement : null
+const results = () => tab().files.filter(i=>names[i].toLowerCase().includes(tab().query.toLowerCase()))
+const title = t => t.mode==='empty'?'Empty tab':t.single?names[t.index]:t.mode==='image'?names[t.index]:'Alpine'
+const backgrounds = {Black:'#000',White:'#fff',Checkerboard:'repeating-conic-gradient(#888 0 25%,#ccc 0 50%) 0 0/24px 24px',Transparent:'transparent'}
+function note(message){
+  clearTimeout(timer)
+  $('note').textContent=message
+  $('note').hidden=false
+  timer=setTimeout(()=>$('note').hidden=true,2500)
+}
+function menus(){
+  const t=tab(), input=text(), selection=input && input.selectionEnd>input.selectionStart
+  const free=!picker && !input, loaded=free && t.mode!=='empty', image=loaded && t.mode==='image', gallery=loaded && t.mode==='gallery'
+  const multiple=image && results().length>1, folder=loaded && !t.single, tabs=free && win.tabs.length>1
+  const row=(id,label,key='',enabled=free,checked=false,children)=>({id,label,key,enabled,checked,children})
+  const group=(label,items,enabled=free)=>row('',label,'›',enabled,false,items)
+  const app=[row('about','About PureViewer','',!picker),row('settings','Settings…','⌘,'),null,
+    group('Services',[row('','No Services Apply','',false)],true),null,
+    row('hide','Hide PureViewer','⌘H',true),row('others','Hide Others','⌥⌘H',true),row('all','Show All','',true),null,
+    row('quit','Quit PureViewer','⌘Q',true)]
+  const edit=[row('cut','Cut','⌘X',selection),row('copy','Copy','⌘C',selection),row('paste','Paste','⌘V',input && clip),row('select','Select All','⌘A',input && input.value)]
+  const copy=row('pixels','Copy Image','',loaded && results().length>0)
+  const open=[row('file','Open File…','⌘O'),row('folder','Open Folder…','⇧⌘O'),row('options','Open Folder Options…'),
+    group('Recent Images',[row('recent','Ridge.png','',free&&recent),null,row('remember','Remember Recent Images','',free,remember),row('clear','Clear Recent Images','',free&&recent)])]
+  const saved=[row('saved','Saved Galleries…','⌘K'),row('save','Save All Tabs…','',free && win.tabs.some(a=>a.mode!=='empty'))]
+  const refresh=[row('refresh','Refresh','F5',folder),row('hard','Hard Refresh','⇧⌘R',folder)]
+  const create=row('new','New Tab','⌘T'), close=row('close',win.tabs.length===1?'Close Last Tab and Window':'Close Tab','⌘W')
+  const closeWindow=row('window','Close Window','Q')
+  const list=[row('list','Show Tabs','F6',!picker),row('back','Previous Tab','⌃⇧⇥',tabs),row('forward','Next Tab','⌃⇥',tabs)]
+  const choices=win.tabs.map((a,i)=>row('tab'+i,title(a),'',free,i===win.active))
+  const windowMenu=[row('pin','Always on Top','⇧T',free&&!win.full,win.pin),null,...windows.map((w,i)=>row('win'+i,w.name,'',!picker,w===win))]
+  const toggle=row('toggle',t.mode==='gallery'?'Show Image':'Show Gallery','G',loaded&&results().length>0)
+  const find=row('find','Find in Gallery…','⌘F',gallery)
+  const nav=[row('prev','Previous Image','←',multiple),row('next','Next Image','→',multiple)]
+  const zoom=[row('plus','Zoom In','+',image),row('minus','Zoom Out','−',image),row('fit','Fit to Window','0',image,t.zoom===1),row('actual','Actual Size','1',image,t.zoom===2)]
+  const cells=[row('bigger','Larger Thumbnails','+',gallery&&size<5),row('smaller','Smaller Thumbnails','−',gallery&&size>0)]
+  const rotate=[row('left','Rotate Left','⇧R',image),row('right','Rotate Right','R',image)]
+  const backdrop=group('Background',[...Object.keys(backgrounds).map(c=>row('bg'+c,c,'',image,bg===c)),row('custom','Custom Color…')],image)
+  const playback=[row('pause','Pause','Space',false),row('restart','Restart','Home',false)]
+  const sort=group('Sort By',['Original Order','Name','Newest First','Oldest First','Shuffle'].map(s=>row('sort'+s,s,'',folder,t.order===s)),folder)
+  const details=row('info','Show File Info','I',loaded,info)
+  const full=row('full',win.full?'Exit Full Screen':'Enter Full Screen','F')
+  // A keeps command locations stable as the active tab changes.
+  if(variant==='A') return {
+    PureViewer:app, File:[create,null,...open,null,...saved,null,...refresh,null,close,closeWindow],
+    Edit:[...edit,null,copy,find],
+    View:[toggle,details,null,...zoom,null,...rotate,backdrop,group('Playback',playback,image),null,...cells,sort,null,full],
+    Go:[...nav,null,...list],Window:[group('Tabs',choices),null,...windowMenu]
+  }
+  // B keeps image and gallery commands visible together and puts each one in its domain.
+  if(variant==='B') return {
+    PureViewer:app,File:[...open,null,...refresh,null,closeWindow],Edit:edit,
+    View:[toggle,details,null,full],
+    Image:[copy,null,...nav,null,...zoom,...rotate,backdrop,null,...playback],
+    Gallery:[find,sort,null,...cells,null,...saved],
+    Tabs:[create,close,null,...list,null,...choices],Window:windowMenu
+  }
+  // C swaps the center of View in place. Shared collection controls stay at the top.
+  const context=t.mode==='gallery'?[find,...cells]:t.mode==='image'?[...nav,null,...zoom,...rotate,backdrop,group('Playback',playback)]:[]
+  return {
+    PureViewer:app, File:[create,null,...open,null,...saved,null,close,closeWindow],
+    Edit:[...edit,null,copy],
+    View:[toggle,details,sort,group('Refresh',refresh,folder),null,...context,...(context.length?[null]:[]),full],
+    Window:[...list,group('Tabs',choices),null,...windowMenu]
+  }
+}
+function hide(){
+  menu=''
+  $('main').hidden=$('sub').hidden=true
+  for(const a of document.querySelectorAll('#bar button')) a.setAttribute('aria-expanded','false')
+}
+function position(el,x,y){
+  el.hidden=false
+  el.style.left=Math.max(2,Math.min(x,innerWidth-el.offsetWidth-4))+'px'
+  el.style.top=Math.max(30,Math.min(y,innerHeight-el.offsetHeight-95))+'px'
+}
+function renderMenu(el,items){
+  el.replaceChildren()
+  for(const item of items){
+    if(!item){el.append(document.createElement('hr'));continue}
+    const a=document.createElement('button')
+    a.disabled=!item.enabled
+    a.innerHTML='<b>'+(item.checked?'✓':'')+'</b>'+item.label+'<span>'+item.key+'</span>'
+    el.append(a)
+    if(el===$('main')) a.onmouseenter=()=>{
+      $('sub').hidden=true
+      el.querySelector('.active')?.classList.remove('active')
+      if(item.enabled && item.children){
+        a.classList.add('active')
+        const r=a.getBoundingClientRect()
+        renderMenu($('sub'),item.children)
+        position($('sub'),r.right+2,r.top-6)
+        if($('sub').getBoundingClientRect().left<r.right && r.left>$('sub').offsetWidth)
+          position($('sub'),r.left-$('sub').offsetWidth-2,r.top-6)
+      }
+    }
+    a.onclick=item.children?a.onmouseenter:()=>run(item.id,item.label)
+  }
+}
+function showMenu(key){
+  hide()
+  const a=[...$('bar').querySelectorAll('button')].find(b=>b.textContent===key)
+  if(!a)return
+  menu=key
+  a.setAttribute('aria-expanded','true')
+  renderMenu($('main'),menus()[key])
+  position($('main'),a.getBoundingClientRect().left,30)
+}
+function switchLayout(delta){
+  const v=Object.keys(layouts)
+  variant=v[(v.indexOf(variant)+delta+v.length)%v.length]
+  url.searchParams.set('variant',variant)
+  try{history.replaceState(null,'',url)}catch{location.search=url.search;return}
+  $('layout').textContent=variant+' · '+layouts[variant]
+  $('bar').querySelectorAll('button').forEach(b=>b.remove())
+  const options=menus()
+  for(const key of Object.keys(options)){
+    const a=document.createElement('button')
+    a.textContent=key
+    a.onmouseenter=()=>{if(menu && menu!==key)showMenu(key)}
+    a.onclick=()=>menu===key?hide():showMenu(key)
+    $('bar').insertBefore(a,$('bar').lastElementChild)
+  }
+  const shared=menu && menu!=='View' && Object.hasOwn(options,menu)
+  const primary=variant==='B'?(tab().mode==='gallery'?'Gallery':'Image'):'View'
+  showMenu(shared?menu:primary)
+}
+function draw(){
+  const t=tab(), gallery=t.mode==='gallery', image=t.mode==='image', matches=results()
+  $('viewer').classList.toggle('full',!!win.full)
+  $('viewer').style.background=image?backgrounds[bg]:'#17191c'
+  $('empty').hidden=t.mode!=='empty'
+  $('grid').hidden=!gallery
+  $('picture').hidden=!image
+  $('search').hidden=!(gallery&&t.search)
+  $('query').value=t.query
+  $('sheet').hidden=!picker
+  $('count').hidden=!info||t.mode==='empty'||!matches.length
+  $('count').textContent=(matches.indexOf(t.index)+1)+' of '+matches.length
+  $('info').hidden=!info||!image
+  $('info').textContent='/Samples/'+names[t.index]+'\n2400 × 1600   ·   PNG'
+  if(image){
+    const angle=t.turns[t.index]||0
+    $('picture').innerHTML=landscape(t.index)
+    $('picture').style.transform='rotate('+angle+'deg) scale('+t.zoom+')'
+    $('picture').style.width=angle%180?'100cqh':'100%'
+    $('picture').style.height=angle%180?'100cqw':'100%'
+  }
+  if(gallery){
+    $('grid').style.gridTemplateColumns='repeat('+[6,5,4,3,2,1][size]+',1fr)'
+    $('grid').innerHTML=matches.map(i=>`<button data-cell="${i}" title="${names[i]}" class="cell ${t.index===i?'selected':''}">${landscape(i,true)}</button>`).join('')
+    if(!matches.length)$('grid').textContent='No matches'
+  }
+  $('dots').hidden=image
+  $('dots').innerHTML=win.tabs.map((a,i)=>`<button title="${title(a)}" data-do="tab${i}">${i===win.active?'●':'○'}</button>`).join('')+'<button data-do="new" title="New tab">+</button>'
+  const scene=win===windows[1]?'finder':gallery&&t.search?'search':t.mode
+  for(const a of document.querySelectorAll('[data-scene]')) a.setAttribute('aria-pressed',a.dataset.scene===scene)
+}
+function scene(which){
+  const was=menu
+  hide()
+  text()?.blur()
+  picker=''
+  win=windows[Number(which==='finder')]
+  if(which!=='finder'){
+    const mode=which==='search'?'gallery':which
+    win.active=win.tabs.findIndex(a=>a.mode===mode&&!a.single)
+    if(win.active===-1)win.active=win.tabs.push(sample(mode))-1
+    if(mode==='gallery'){
+      tab().query=which==='search'?'Ridge':''
+      tab().search=which==='search'
+      tab().index=0
+    }
+  }
+  draw()
+  if(which==='search'){
+    $('query').focus()
+    $('query').select()
+    draw()
+    showMenu('Edit')
+  }else if(was)showMenu(was)
+  if(which==='finder')note('Finder opened Dusk.png in a second window')
+}
+function run(id,label){
+  const t=tab(), input=text()
+  hide()
+  if(['select','cut','copy','paste'].includes(id)){
+    input.focus()
+    if(id==='select')input.select()
+    else {
+      if(id!=='paste')clip=input.value.slice(input.selectionStart,input.selectionEnd)
+      if(id!=='copy'){
+        input.setRangeText(id==='paste'?clip:'',input.selectionStart,input.selectionEnd,'end')
+        input.dispatchEvent(new Event('input'))
+      }
+      note('Sample clipboard · '+label)
+    }
+    return
+  }
+  if(id.startsWith('tab'))win.active=Number(id.slice(3))
+  else if(id.startsWith('win'))win=windows[Number(id.slice(3))]
+  else if(id.startsWith('bg'))bg=id.slice(2)
+  else if(id.startsWith('sort')){
+    t.order=id.slice(4)
+    t.files=sample().files
+    if(t.order==='Name')t.files.sort((a,b)=>names[a].localeCompare(names[b]))
+    if(t.order==='Newest First')t.files.reverse()
+    if(t.order==='Shuffle')t.files=[t.index,...t.files.filter(i=>i!==t.index).sort(()=>Math.random()-.5)]
+    note(t.order)
+  }else switch(id){
+    case 'file':case 'folder':case 'options':
+      picker=id
+      $('pickerTitle').textContent=id==='file'?'Open File · Go to Folder':'Open Folder · Go to Folder'
+      $('path').value='/Samples/'
+      draw()
+      $('path').focus()
+      $('path').select()
+      showMenu('Edit')
+      return
+    case 'accept':win.tabs[win.active]=picker==='file'?sample('image',1,true):sample('gallery');picker='';break
+    case 'cancel':picker='';break
+    case 'list':$('dots').hidden=false;note('Choose a tab on the left');return
+    case 'new':win.active=win.tabs.push(sample())-1;break
+    case 'back':case 'forward':win.active=(win.active+win.tabs.length+(id==='back'?-1:1))%win.tabs.length;break
+    case 'close':
+      if(win.tabs.length===1){note('Would close the last tab and its window');return}
+      win.tabs.splice(win.active,1)
+      win.active=Math.min(win.active,win.tabs.length-1)
+      break
+    case 'find':t.search=true;draw();$('query').focus();$('query').select();draw();return
+    case 'toggle':t.mode=t.mode==='gallery'?'image':'gallery';break
+    case 'next':case 'prev':{
+      const items=results()
+      t.index=items[(items.indexOf(t.index)+items.length+(id==='next'?1:-1))%items.length]
+      if(t.zoom!==2)t.zoom=1
+      break
+    }
+    case 'fit':t.zoom=1;break
+    case 'actual':t.zoom=2;break
+    case 'plus':t.zoom*=1.25;break
+    case 'minus':t.zoom/=1.25;break
+    case 'left':case 'right':t.turns[t.index]=(t.turns[t.index]||0)+(id==='left'?-90:90);break
+    case 'bigger':size++;break
+    case 'smaller':size--;break
+    case 'pin':win.pin=!win.pin;note('Always on Top '+(win.pin?'on':'off'));break
+    case 'full':win.full=!win.full;win.pin=false;break
+    case 'info':info=!info;break
+    case 'remember':remember=!remember;recent=false;break
+    case 'clear':recent=false;break
+    case 'recent':win.tabs[win.active]=sample('image',0,true);break
+    default:note('Simulated · '+(label||{saved:'Saved Galleries…',list:'Show Tabs'}[id]));return
+  }
+  input?.blur()
+  draw()
+}
+$('query').oninput=()=>{
+  tab().query=$('query').value
+  if(!results().includes(tab().index))tab().index=results()[0]??0
+  draw()
+}
+let wasSearching=false
+document.addEventListener('mousedown',e=>{
+  wasSearching=text()===$('query')
+  if(e.target.closest('#bar,.menu,#switch')){e.preventDefault();return}
+  hide()
+})
+document.addEventListener('click',e=>{
+  const a=e.target.closest('button')
+  if(!a)return
+  const d=a.dataset
+  if(d.step)switchLayout(Number(d.step))
+  if(d.scene)scene(d.scene)
+  if(d.do && (!picker || ['accept','cancel'].includes(d.do)))run(d.do,a.textContent)
+  if(d.cell && !picker){
+    tab().index=Number(d.cell)
+    if(!wasSearching)tab().mode='image'
+    draw()
+  }
+})
+document.addEventListener('keydown',e=>{
+  const k=e.key
+  if(!text() && (k==='ArrowLeft'||k==='ArrowRight') && !e.metaKey && !e.ctrlKey && !e.altKey){
+    e.preventDefault()
+    switchLayout(k==='ArrowLeft'?-1:1)
+    return
+  }
+  if(k==='Escape'){
+    if(menu)hide()
+    else if(picker)run('cancel')
+    else if(tab().mode==='gallery' && tab().search){$('query').blur();tab().query='';tab().search=false;draw()}
+    else if(win.full)run('full')
+    else if(tab().mode==='image')run('toggle')
+    return
+  }
+  if(menu)hide()
+  if(text()){
+    if(k==='ArrowDown' && !picker){$('query').blur();draw();return}
+    if(k==='Enter' && picker){run('accept');return}
+    if(k==='Enter' && results().length){run('toggle');return}
+    if(!e.metaKey)return
+  }
+  if(picker && !text())return
+  let key=(e.ctrlKey?'⌃':'')+(e.altKey?'⌥':'')+(e.shiftKey&&k!=='+'?'⇧':'')+(e.metaKey?'⌘':'')+
+    ({Tab:'⇥','-':'−',ArrowUp:'+',ArrowDown:'−','/':'⌘F',Enter:tab().mode==='gallery'?'G':'→'}[k]||k.toUpperCase())
+  const items=Object.values(menus()).flat().filter(Boolean)
+  const match=items.concat(items.flatMap(a=>a.children||[]).filter(Boolean)).find(a=>a.enabled&&a.key===key)
+  if(match){e.preventDefault();run(match.id,match.label)}
+})
+window.onresize=()=>{if(menu)showMenu(menu)}
+draw()
+switchLayout(0)
+note('← → compare layouts · Choose menu items to simulate commands')
+</script>
+</body>
+</html>
