@@ -26,6 +26,11 @@ fn main() {
                 .file("src/clipboard.m")
                 .compile("clipboard");
             cc::Build::new().file("src/finder.m").compile("finder");
+            println!("cargo:rerun-if-changed=src/edit_menu.m");
+            cc::Build::new()
+                .file("src/edit_menu.m")
+                .flag("-fobjc-arc")
+                .compile("edit_menu");
             println!("cargo:rerun-if-changed=src/file_drag.m");
             cc::Build::new()
                 .file("src/file_drag.m")

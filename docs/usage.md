@@ -25,6 +25,10 @@ shows **Open File** and **Open Folder** as buttons.
   how far to look before selecting folders. Use ↑ and ↓ to highlight
   a choice, Enter to select it and Escape to cancel.
 
+On macOS, press Command+Shift+G in either picker to open **Go to Folder**.
+Use Command+V to paste a path. The **Edit** menu also offers Cut, Copy
+and Select All for the focused native text field.
+
 Each chosen folder is level 1. **This folder only**
 opens direct images. **One level down** includes immediate subfolders
 (`--max-depth 2`), and **Two levels down** includes their subfolders too

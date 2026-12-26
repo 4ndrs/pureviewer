@@ -66,6 +66,40 @@ fn gallery_search_focus_filters_the_grid_and_down_leaves_the_outline_in_place() 
 }
 
 #[test]
+fn gallery_search_edits_text_without_copying_an_image() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Paste("hidden".into())]);
+    let select_all = Event::Key {
+        key: Key::A,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    let copied = frame(&ctx, &mut v, vec![select_all, Event::Copy]);
+    assert!(
+        copied
+            .platform_output
+            .commands
+            .contains(&egui::OutputCommand::CopyText("hidden".into()))
+    );
+    let cut = frame(&ctx, &mut v, vec![Event::Cut]);
+    assert!(
+        cut.platform_output
+            .commands
+            .contains(&egui::OutputCommand::CopyText("hidden".into()))
+    );
+    frame(&ctx, &mut v, vec![Event::Paste("three".into())]);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    assert!(!v.gallery.visible);
+    assert_eq!(v.session.unwrap().unwrap().index(), 2);
+    assert!(v.copy.copied.is_none());
+}
+
+#[test]
 fn gallery_search_protects_shortcuts_and_opens_only_a_highlighted_match() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
@@ -505,7 +539,7 @@ fn gallery_search_keeps_drag_and_copy_on_the_pressed_filtered_occurrence() {
     .map(Some);
     draw(&ctx, &mut v, &[Key::G]);
     frame(&ctx, &mut v, vec![press(Key::Slash)]);
-    frame(&ctx, &mut v, vec![Event::Text(".png".into())]);
+    frame(&ctx, &mut v, vec![Event::Paste(".png".into())]);
     // The target may have uploaded before filtering moved it into cell two.
     let deadline = Instant::now() + std::time::Duration::from_secs(3);
     while !frame(&ctx, &mut v, vec![]).shapes.iter().any(|s| {

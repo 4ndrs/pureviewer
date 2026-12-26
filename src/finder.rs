@@ -17,6 +17,12 @@ pub fn install() {
 }
 
 pub fn attach(ctx: &egui::Context) {
+    unsafe extern "C" {
+        fn pureviewer_install_edit_menu();
+    }
+    // SAFETY: the root viewer attaches on the main thread after winit
+    // creates its application menu. Finder windows share that menu.
+    unsafe { pureviewer_install_edit_menu() };
     ROOT.with(|root| {
         let _ = root.set(ctx.clone());
     });

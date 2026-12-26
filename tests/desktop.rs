@@ -40,3 +40,27 @@ fn desktop_icon_is_a_square_transparent_png() {
     assert_eq!((icon.width(), icon.height()), (512, 512));
     assert_eq!(icon.to_rgba8().get_pixel(0, 0)[3], 0);
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_edit_menu_preserves_app_commands_and_routes_shortcuts_once() {
+    // AppKit menus must be exercised on the main thread.
+    let dir = tempfile::tempdir().unwrap();
+    let test = dir.path().join("edit-menu");
+    assert!(
+        std::process::Command::new("clang")
+            .args([
+                "-fobjc-arc",
+                "-framework",
+                "AppKit",
+                "tests/edit_menu.m",
+                "src/edit_menu.m",
+                "-o"
+            ])
+            .arg(&test)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(std::process::Command::new(test).status().unwrap().success());
+}
