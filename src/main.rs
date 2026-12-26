@@ -645,7 +645,7 @@ impl Viewer {
     }
 
     fn replace_collection(&mut self, ctx: &egui::Context, paths: OpenPaths) {
-        self.gallery.forget_filmstrip(ctx, &self.session);
+        self.gallery.forget_tab(ctx, &self.session);
         self.gallery.clear_preview(ctx);
         self.gallery.close(ctx);
         self.gallery.reset_search(ctx);
@@ -1374,7 +1374,7 @@ impl Viewer {
             Content::Image(texture) => (texture.id(), texture.resolution_vec2()),
             Content::Error(error)
                 if error.budget_shortfall.is_some()
-                    && (self.gallery.evict_filmstrips(ctx)
+                    && (self.gallery.evict_cached_tabs(ctx)
                         || preview.is_some()
                         || (self.retry_after_gallery && !self.gallery.draining())) =>
             {

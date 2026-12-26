@@ -349,14 +349,18 @@ During a scrollbar drag the grid keeps painting cached cells. New thumbnail
 jobs resume on release or after 100 ms without movement. Wheel scrolling
 has no such delay.
 
-Scrolling back can reuse up to 256 nearby offscreen thumbnails per window.
-Their reservations total at most one eighth of the shared budget or 64 MiB,
-whichever is smaller. On a budget miss the window releases its offscreen
-textures and retries the visible image after those textures retire, even
-if an unrelated read is blocked. Further attempts wait for an event that
-can free memory, such as a competing decode finishing. Other windows may
-still hold memory. Leaving the gallery, replacing the session or changing
-the thumbnail pixel size clears the cache. Opening a cell can transfer
+Each window keeps up to 256 offscreen thumbnails, using at most one eighth
+of the shared budget or 64 MiB, whichever is smaller. Nearby cells in the
+active gallery take priority. The remaining space holds previously visible
+cells from the most recently visited tabs first.
+
+On a budget miss the gallery releases nearby offscreen textures, unverified
+tiles and cached tab textures across windows. It retries the visible image
+after those textures retire, even if an unrelated read is blocked. Further
+attempts wait for an event that can free memory, such as a competing decode
+finishing. Other windows may still hold memory. Entering image view, replacing
+the session or changing the requested pixel size clears the active gallery’s
+tiles. Opening a cell can transfer
 its texture and reservation to image view until the current request ends.
 A failed thumbnail keeps its position. Returning to the gallery retries it.
 
@@ -441,9 +445,17 @@ the final window closes.
 Each window draws one [active tab](usage.md#collection-tabs). Switching
 keeps the session and its gallery position in memory. The window cancels
 outstanding image and thumbnail requests, stops playback and releases
-full image and gallery textures after painting. Inactive tabs retain path
-indexes and search results outside the pixel budget. Large collections
-increase memory use even when their images are no longer displayed.
+full images after painting. Only the visible gallery page is eligible for
+the window’s offscreen allowance. Closing a tab releases its textures.
+Inactive tabs retain path indexes and search results outside the pixel
+budget. Large collections increase memory use even when hidden.
+
+Returning to a gallery checks retained cells only as they become visible.
+The same four worker slots check file identity, length and timestamps
+before reuse, including in fully watched folders. Until then, cells show
+a placeholder. A matching version and pixel size avoid another decode and
+texture upload. A mismatch or missing version triggers a normal load.
+Folder changes and Hard Refresh still invalidate the affected cells.
 
 Each accepted gallery thumbnail can supply a filtered center crop for the
 tab list. The viewer displays 92 × 92 pixel crops in 48-point squares.

@@ -204,7 +204,7 @@ impl Viewer {
                     return self.apply_tab_command(ctx, Command::Close);
                 }
                 let removed = tabs.inactive.remove(tabs.inactive_slot(index));
-                self.gallery.forget_filmstrip(ctx, &removed.session);
+                self.gallery.forget_tab(ctx, &removed.session);
                 tabs.active -= usize::from(index < tabs.active);
                 tabs.panel.selected(tabs.active);
                 return false;
@@ -253,16 +253,26 @@ impl Viewer {
             session.suspend_sort();
         }
         self.opening.suspend();
+        let gallery = self.gallery.switch(
+            ctx,
+            next.gallery,
+            self.session
+                .as_ref()
+                .ok()
+                .and_then(Option::as_ref)
+                .filter(|_| command != Command::Close),
+            next.session.as_ref().ok().and_then(Option::as_ref),
+        );
         let current = Tab {
             appearance: std::mem::replace(&mut tabs.appearance, next.appearance),
             opening: std::mem::replace(&mut self.opening, next.opening),
             startup: std::mem::replace(&mut self.startup, next.startup),
             stdin: std::mem::replace(&mut self.stdin, next.stdin),
             session: std::mem::replace(&mut self.session, next.session),
-            gallery: self.gallery.switch(ctx, next.gallery),
+            gallery,
         };
         if command == Command::Close {
-            self.gallery.forget_filmstrip(ctx, &current.session);
+            self.gallery.forget_tab(ctx, &current.session);
         } else {
             tabs.inactive
                 .insert(tabs.active - usize::from(index < tabs.active), current);

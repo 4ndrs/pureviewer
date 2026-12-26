@@ -181,6 +181,13 @@ Wayland. Check both a floating window and a tiled window where available.
     should leave it open and F6 should still open the list.
     In an empty tab check the drop
     hint, Open File button and Recent images heading remain readable.
+13. Let two galleries finish loading at the same window and thumbnail size.
+    Alternate with Ctrl+Tab. Check that unchanged thumbnails return quickly
+    after a brief file check. Replace one visible image while its tab is
+    inactive. Return and check for the new pixels, then use Hard Refresh
+    and check that the visible page reloads. Repeat with many tabs and a
+    low memory limit. Older pages may reload. Verify scrolling and opening
+    a large image still work after closing an inactive tab.
 
 ## Recent images
 

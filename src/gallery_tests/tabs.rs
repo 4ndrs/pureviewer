@@ -1574,7 +1574,11 @@ fn closing_the_inactive_row_keeps_the_current_tab_and_closing_the_last_exits() {
     ctx.global_style_mut(|s| s.animation_time = 0.);
     let mut v = viewer(&ctx, None);
     v.tab_dots = pureviewer::preferences::TabDots::AutoHide;
-    draw(&ctx, &mut v, &[Key::G]);
+    v.session = Ok(Some(session::Session::single_file(
+        "tests/images/corners-rotate.png".into(),
+    )));
+    v.gallery.visible = true;
+    let original = wait_for_gallery_texture(&ctx, &mut v, 2);
     shortcut(&ctx, &mut v, command(), Key::T);
     let mut frame = draw_at(&ctx, &mut v, &[Key::F6], egui::vec2(512., 256.));
     for last in [false, true] {
@@ -1585,8 +1589,9 @@ fn closing_the_inactive_row_keeps_the_current_tab_and_closing_the_last_exits() {
         let result = click_panel(&ctx, &mut v, close);
         assert_eq!(closed(&result), last);
         if !last {
+            assert!(result.textures_delta.free.contains(&original));
             frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
-            assert!(label(&frame, "Selection").is_none());
+            assert!(label(&frame, "corners-rotate.png").is_none());
             assert!(label(&frame, "Open File").is_some());
         }
     }
@@ -1805,17 +1810,134 @@ fn filmstrip(frame: &crate::test_ui::TestOutput) -> Vec<(egui::TextureId, egui::
 }
 
 #[test]
+fn a_watched_gallery_reuses_the_visible_texture_until_hard_refresh() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.bmp");
+    image::RgbImage::new(192, 192).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.replace_collection(
+        &ctx,
+        OpenPaths::new(dir.path().into(), vec![], Depth::Shallow),
+    );
+    let original = wait_for_gallery_texture(&ctx, &mut v, 192);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    wait_until(&ctx, &mut v, |v| !v.gallery.draining());
+    let restored = gallery_page(&ctx, &mut v, 0.);
+    assert!(restored.shapes.iter().any(|s| matches!(&s.shape,
+        egui::Shape::Mesh(mesh) if mesh.texture_id == original)));
+    super::refresh::hard_refresh(&ctx, &mut v);
+    assert_ne!(wait_for_gallery_texture(&ctx, &mut v, 192), original);
+}
+
+#[test]
+fn a_blocked_replacement_cannot_pin_the_old_tile_or_prevent_a_visible_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("slow.bmp");
+    let large = dir.path().join("large.bmp");
+    image::RgbImage::new(47, 47).save(&path).unwrap();
+    // The full decode of the second image needs the entire budget.
+    image::RgbaImage::new(256, 256).save(&large).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = ViewerConfig {
+        budget: memory::Budget::new(1 << 20),
+        store: None,
+        prefetch: [0; 2],
+        alpha: false,
+    }
+    .viewer(&ctx, egui::ViewportId::ROOT);
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        [path.clone(), large].into_iter(),
+    )));
+    v.gallery.visible = true;
+    let original = wait_for_gallery_texture(&ctx, &mut v, 47);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    std::fs::remove_file(&path).unwrap();
+    let (_, opened) = blocked_path(dir.path());
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    let writer = opened.recv_timeout(Duration::from_secs(2)).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+        assert!(
+            !frame.shapes.iter().any(
+                |s| matches!(&s.shape, egui::Shape::Mesh(mesh) if mesh.texture_id == original)
+            )
+        );
+        if frame
+            .uploads()
+            .any(|(_, d)| d.image.resolution() == [256, 256])
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the replaced tile blocked the visible decode"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    shortcut(&ctx, &mut v, command(), Key::T);
+    std::fs::remove_file(&path).unwrap();
+    image::RgbImage::new(53, 53).save(&path).unwrap();
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    drop(writer);
+    wait_for_gallery_texture(&ctx, &mut v, 53);
+}
+
+#[test]
+fn scrolling_the_active_gallery_has_priority_over_an_inactive_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.bmp");
+    image::RgbImage::new(256, 256).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    // Exactly one 256 px tile fits the window's 512 KiB offscreen allowance.
+    let mut v = ViewerConfig {
+        budget: memory::Budget::new(4 << 20),
+        store: None,
+        prefetch: [0; 2],
+        alpha: false,
+    }
+    .viewer(&ctx, egui::ViewportId::ROOT);
+    v.session = Ok(Some(session::Session::single_file(path.clone())));
+    v.gallery.visible = true;
+    let inactive = wait_for_gallery_texture(&ctx, &mut v, 256);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        [path.clone(), path].into_iter(),
+    )));
+    v.gallery.visible = true;
+    let active = wait_for_gallery_texture(&ctx, &mut v, 256);
+    let scrolled = gallery_page(&ctx, &mut v, -1.);
+    assert!(scrolled.textures_delta.free.contains(&inactive));
+    assert!(!scrolled.textures_delta.free.contains(&active));
+    let back = gallery_page(&ctx, &mut v, 1.);
+    assert!(
+        back.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Mesh(mesh) if mesh.texture_id == active))
+    );
+}
+
+#[test]
 fn filmstrip_survives_switch_without_the_file_or_gallery_texture() {
     let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("photo.png");
-    image::RgbImage::new(120, 60).save(&path).unwrap();
+    let path = dir.path().join("photo.bmp");
+    // A tile larger than the offscreen allowance still supplies a filmstrip.
+    image::RgbImage::new(180, 120).save(&path).unwrap();
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
-    let mut v = viewer(&ctx, None);
+    let mut v = ViewerConfig {
+        budget: memory::Budget::new(1 << 20),
+        store: None,
+        alpha: false,
+        prefetch: [0; 2],
+    }
+    .viewer(&ctx, egui::ViewportId::ROOT);
     v.tab_dots = pureviewer::preferences::TabDots::AutoHide;
     v.session = Ok(Some(session::Session::single_file(path.clone())));
     v.gallery.visible = true;
-    let original = wait_for_gallery_texture(&ctx, &mut v, 60);
+    let original = wait_for_gallery_texture(&ctx, &mut v, 120);
     std::fs::remove_file(path).unwrap();
     let switched = shortcut(&ctx, &mut v, command(), Key::T);
     assert!(switched.textures_delta.free.contains(&original));
@@ -1830,7 +1952,7 @@ fn filmstrip_survives_switch_without_the_file_or_gallery_texture() {
     assert!(
         !again
             .uploads()
-            .any(|(_, d)| d.image.resolution() == [92, 92])
+            .any(|(_, d)| d.image.resolution() == [30, 30])
     );
     click_panel(&ctx, &mut v, strip[0].1.center());
     assert!(v.gallery.visible);
@@ -1903,11 +2025,13 @@ fn forty_tabs_share_a_filmstrip_allowance_without_blocking_visible_tiles() {
         wait_for_gallery_texture(&ctx, &mut v, 47);
         shortcut(&ctx, &mut v, command(), Key::T);
     }
-    // A 16 KiB allowance fits two 7,200-byte previews, with no full tiles.
+    // Two 7,200-byte filmstrip samples and seven 17,672-byte tiles fit
+    // their respective 16 KiB and 128 KiB limits across all 40 tabs.
     let frame = draw_at(&ctx, &mut v, &[Key::F6, Key::Home], egui::vec2(512., 300.));
     assert_eq!(filmstrip(&frame).len(), 2);
-    assert!(budget.reserve(budget.limit() - 14400).is_some());
-    assert!(budget.reserve(budget.limit() - 14399).is_none());
+    let used = 2 * 7200 + 7 * 17672;
+    assert!(budget.reserve(budget.limit() - used).is_some());
+    assert!(budget.reserve(budget.limit() - used + 1).is_none());
 
     // A second viewer sharing the same image budget cannot exceed the quota.
     let other_ctx = egui::Context::default();

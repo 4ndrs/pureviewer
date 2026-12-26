@@ -12,13 +12,17 @@ struct Frame {
     hold: [Reservation; 2],
 }
 
-type Frames = Mutex<Vec<Frame>>;
+#[derive(Default)]
+struct Window {
+    frames: Mutex<Vec<Frame>>,
+    warm: Mutex<Vec<Warm>>,
+}
 
 // Windows share a renderer and image budget. Keep weak registrations so
-// a pressure miss can retire idle windows' samples in the requesting paint.
+// a pressure miss can retire idle windows' samples and thumbnails in the requesting paint.
 pub(crate) struct Pool {
     allowance: Budget,
-    windows: Mutex<Vec<Weak<Frames>>>,
+    windows: Mutex<Vec<Weak<Window>>>,
 }
 
 impl Pool {
@@ -30,41 +34,51 @@ impl Pool {
     }
 
     pub(super) fn register(&self) -> Filmstrips {
-        let frames = Arc::new(Mutex::new(Vec::new()));
+        let window = Arc::new(Window::default());
         let mut windows = self.windows.lock().unwrap();
         windows.retain(|w| w.strong_count() > 0);
-        windows.push(Arc::downgrade(&frames));
+        windows.push(Arc::downgrade(&window));
         Filmstrips {
-            frames,
+            window,
             retired: Vec::new(),
         }
     }
 }
 
 pub(super) struct Filmstrips {
-    frames: Arc<Frames>,
-    pub(super) retired: Vec<(u64, [Reservation; 2])>,
+    window: Arc<Window>,
+    pub(super) retired: Vec<(u64, Reservation)>,
 }
 
 impl Filmstrips {
+    pub(super) fn warm(&self) -> std::sync::MutexGuard<'_, Vec<Warm>> {
+        self.window.warm.lock().unwrap()
+    }
+
     pub(super) fn remove(&mut self, ctx: &egui::Context, discard: impl Fn(Occurrence) -> bool) {
         self.remove_if(ctx, |frame| discard(frame.occurrence));
     }
 
     fn remove_if(&mut self, ctx: &egui::Context, discard: impl Fn(&Frame) -> bool) {
-        let mut frames = self.frames.lock().unwrap();
+        let mut frames = self.window.frames.lock().unwrap();
         for frame in frames.extract_if(.., |frame| discard(frame)) {
-            self.retired.push((ctx.cumulative_frame_nr(), frame.hold));
+            self.retired
+                .extend(frame.hold.map(|hold| (ctx.cumulative_frame_nr(), hold)));
             ctx.request_repaint();
         }
     }
 
     pub(super) fn evict(&mut self, ctx: &egui::Context, budget: &Budget) -> bool {
         let windows = budget.filmstrips().windows.lock().unwrap();
-        for frames in windows.iter().filter_map(Weak::upgrade) {
-            for frame in frames.lock().unwrap().drain(..) {
+        for window in windows.iter().filter_map(Weak::upgrade) {
+            for entry in window.warm.lock().unwrap().drain(..) {
+                self.retired
+                    .push((ctx.cumulative_frame_nr(), entry.image.hold));
+            }
+            for frame in window.frames.lock().unwrap().drain(..) {
                 ctx.request_repaint_of(frame.viewport);
-                self.retired.push((ctx.cumulative_frame_nr(), frame.hold));
+                self.retired
+                    .extend(frame.hold.map(|hold| (ctx.cumulative_frame_nr(), hold)));
             }
         }
         if self.retired.is_empty() {
@@ -108,7 +122,7 @@ impl Filmstrips {
             return;
         }
         let mut count = 0;
-        for frame in self.frames.lock().unwrap().iter() {
+        for frame in self.window.frames.lock().unwrap().iter() {
             if frame.occurrence == occurrence {
                 return;
             }
@@ -135,7 +149,7 @@ impl Filmstrips {
         let filtered = image::imageops::thumbnail(&*square, side, side);
         let crop = egui::ColorImage::from_rgba_premultiplied([side as usize; 2], &filtered);
         drop(filtered);
-        self.frames.lock().unwrap().push(Frame {
+        self.window.frames.lock().unwrap().push(Frame {
             viewport: ctx.viewport_id(),
             occurrence,
             version: thumbnail.version,
@@ -163,27 +177,42 @@ impl Gallery {
     pub fn refresh_filmstrip(&mut self, ctx: &egui::Context, session: &Session) {
         self.tiles.filmstrips.remove(ctx, |id| {
             id.0 == session.session_id
-                && !matches!(self.tiles.loaded.get(&id), Some(Tile::Image(_)))
+                && !matches!(
+                    self.tiles.loaded.get(&id),
+                    Some(Tile::Image(_) | Tile::Unverified(_))
+                )
         });
     }
 
-    pub fn evict_filmstrips(&mut self, ctx: &egui::Context) -> bool {
+    pub fn evict_cached_tabs(&mut self, ctx: &egui::Context) -> bool {
         self.tiles.filmstrips.evict(ctx, &self.tiles.budget)
     }
 
-    pub fn forget_filmstrip(
+    pub fn forget_tab(
         &mut self,
         ctx: &egui::Context,
         session: &Result<Option<Session>, crate::loading::LoadError>,
     ) {
         if let Ok(Some(s)) = session {
             self.tiles.filmstrips.remove(ctx, |id| id.0 == s.session_id);
+            for entry in self
+                .tiles
+                .filmstrips
+                .warm()
+                .extract_if(.., |w| w.occurrence.0 == s.session_id)
+            {
+                self.tiles
+                    .retired
+                    .push((ctx.cumulative_frame_nr(), entry.image.hold));
+                ctx.request_repaint();
+            }
         }
     }
 
     pub fn filmstrip(&self, session: &Session) -> Vec<egui::TextureId> {
         self.tiles
             .filmstrips
+            .window
             .frames
             .lock()
             .unwrap()
@@ -212,13 +241,13 @@ fn a_cancelled_delivery_cannot_restore_an_invalidated_filmstrip() {
         cancelled: Default::default(),
     });
     gallery.arrived(&ctx, occurrence);
-    send.send(Ok(Thumbnail {
+    send.send(Delivery::Decoded(Ok(Thumbnail {
         image: egui::ColorImage::filled([8, 8], Color32::RED),
         hold: budget.reserve(512).unwrap(),
         original: None,
         version: None,
         animated: false,
-    }))
+    })))
     .unwrap();
     let frame = ctx.test_pass(Default::default(), |ctx| {
         gallery.open_current(ctx, &session)

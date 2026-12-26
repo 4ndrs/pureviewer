@@ -300,7 +300,7 @@ fn overlapping_refreshes_keep_a_large_gallery_stable_under_the_menu_and_include_
     );
 }
 
-fn hard_refresh(ctx: &egui::Context, v: &mut Viewer) -> crate::test_ui::TestOutput {
+pub(super) fn hard_refresh(ctx: &egui::Context, v: &mut Viewer) -> crate::test_ui::TestOutput {
     #[cfg(target_os = "macos")]
     let (key, modifiers) = (
         Key::R,
