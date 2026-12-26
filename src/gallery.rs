@@ -90,6 +90,8 @@ enum CellClick {
 }
 
 struct CellPress {
+    #[cfg(any(target_os = "linux", test))]
+    tile: Rect,
     file: Option<crate::file_drag::File>,
     moved: bool,
     click: CellClick,
@@ -840,7 +842,7 @@ impl Gallery {
         tiled: bool,
         reveal: bool,
         allow_click: bool,
-        cell_at: impl Fn(egui::Pos2, f32) -> Option<(usize, Option<&'a std::path::Path>)>,
+        cell_at: impl Fn(egui::Pos2, f32) -> Option<(usize, Rect, Option<&'a std::path::Path>)>,
     ) -> Option<(usize, CellClick)> {
         // A frame can contain several releases. Apply egui's click limits to
         // each gesture since primary_clicked() describes the whole frame.
@@ -916,27 +918,26 @@ impl Gallery {
                         }
                         let cancelled = last_wheel.is_some_and(|wheel| index < wheel);
                         let modified = crate::window::drag_modifier(modifiers);
-                        self.pressed_cell =
-                            cell_at(pos, self.offset)
-                                .filter(|_| !modified)
-                                .map(|(index, path)| CellPress {
-                                    file: path
-                                        .filter(|_| !cancelled && modifiers.is_none())
-                                        .and_then(|path| {
-                                            self.drag.press(path, pos, input.viewport())
-                                        }),
-                                    moved: cancelled,
-                                    click: if focus_only {
-                                        CellClick::FocusWindow
-                                    } else if editing {
-                                        CellClick::Highlight
-                                    } else {
-                                        CellClick::Open
-                                    },
-                                    index,
-                                    origin: pos,
-                                    time: input.time,
-                                });
+                        self.pressed_cell = cell_at(pos, self.offset).filter(|_| !modified).map(
+                            |(index, _tile, path)| CellPress {
+                                #[cfg(any(target_os = "linux", test))]
+                                tile: _tile,
+                                file: path
+                                    .filter(|_| !cancelled && modifiers.is_none())
+                                    .and_then(|path| self.drag.press(path, pos, input.viewport())),
+                                moved: cancelled,
+                                click: if focus_only {
+                                    CellClick::FocusWindow
+                                } else if editing {
+                                    CellClick::Highlight
+                                } else {
+                                    CellClick::Open
+                                },
+                                index,
+                                origin: pos,
+                                time: input.time,
+                            },
+                        );
                         start_drag =
                             !cancelled && (modified || (!tiled && self.pressed_cell.is_none()));
                     }
@@ -973,7 +974,7 @@ impl Gallery {
                             && input.time - press.time <= limits.max_click_duration
                             && press.origin.distance(pos) <= limits.max_click_dist
                             && cell_at(pos, self.offset)
-                                .is_some_and(|(index, _)| index == press.index)
+                                .is_some_and(|(index, ..)| index == press.index)
                         {
                             editing = false;
                             match press.click {
@@ -1091,10 +1092,13 @@ impl Gallery {
                 if !window.contains(pos) || search.contains(pos) {
                     return None;
                 }
-                grid.rows(hits.len(), offset)
-                    .find(|&n| thumbnail_rect(grid.cell(n, offset), spacing).contains(pos))
-                    .map(|n| hits.session_index(n))
-                    .map(|n| (n, session.drag_file(n)))
+                grid.rows(hits.len(), offset).find_map(|n| {
+                    let tile = thumbnail_rect(grid.cell(n, offset), spacing);
+                    tile.contains(pos).then(|| {
+                        let index = hits.session_index(n);
+                        (index, tile, session.drag_file(index))
+                    })
+                })
             })
             && let Some(position) = hits.position(n)
         {
@@ -1138,7 +1142,17 @@ impl Gallery {
             && !self.held_cells.contains_key(&press.index)
         {
             let preview = self.tiles.drag_preview(session, press.index, &file.path);
-            self.drag.start(ctx, file, preview);
+            self.drag.start(
+                ctx,
+                file,
+                preview.map(|p| crate::file_drag::Preview {
+                    image: &p.pixels,
+                    #[cfg(any(target_os = "linux", test))]
+                    bounds: press.tile.translate(-press.origin.to_vec2()),
+                    #[cfg(any(target_os = "linux", test))]
+                    uv: p.crop(),
+                }),
+            );
             // On handoff the system owns mouse-up and start clears the button.
             if !ctx.input(|i| i.pointer.primary_down()) {
                 self.pressed_cell = None;
@@ -1507,12 +1521,11 @@ impl Tiles {
         session: &Session,
         index: usize,
         path: &std::path::Path,
-    ) -> Option<&egui::ColorImage> {
+    ) -> Option<&Preview> {
         let Tile::Image(tile) = self.loaded.get(&session.occurrence(index))? else {
             return None;
         };
-        (self.order == Some(session.order_id) && session.image(index) == path)
-            .then_some(&tile.pixels)
+        (self.order == Some(session.order_id) && session.image(index) == path).then_some(tile)
     }
 
     fn paint(
@@ -1526,12 +1539,7 @@ impl Tiles {
         match self.loaded.get(&occurrence) {
             Some(Tile::Image(preview)) => {
                 let texture = &preview.texture;
-                painter.image(
-                    texture.id(),
-                    rect,
-                    center_crop(preview.original.unwrap_or(Vec2::splat(1.))),
-                    Color32::WHITE,
-                );
+                painter.image(texture.id(), rect, preview.crop(), Color32::WHITE);
                 if preview.animated {
                     crate::animation::mark(painter, rect);
                 }
@@ -1562,7 +1570,7 @@ impl Tiles {
     }
 }
 
-fn center_crop(size: Vec2) -> Rect {
+pub(crate) fn center_crop(size: Vec2) -> Rect {
     let edge = size.min_elem();
     Rect::from_center_size(egui::pos2(0.5, 0.5), Vec2::splat(edge) / size)
 }
@@ -1575,6 +1583,12 @@ struct Preview {
     original: Option<Vec2>,
     version: Option<crate::loading::SourceVersion>,
     animated: bool,
+}
+
+impl Preview {
+    fn crop(&self) -> Rect {
+        center_crop(self.original.unwrap_or(Vec2::splat(1.)))
+    }
 }
 
 struct Thumbnail {

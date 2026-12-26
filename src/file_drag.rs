@@ -1,6 +1,11 @@
 use eframe::egui;
 use std::path::{Path, PathBuf};
 
+#[cfg(any(target_os = "linux", test))]
+mod icon;
+#[cfg(any(target_os = "linux", test))]
+pub use icon::Icon;
+
 #[derive(Default)]
 pub struct Source {
     #[cfg(target_os = "macos")]
@@ -13,6 +18,17 @@ pub struct Source {
     pub accept: bool,
     #[cfg(test)]
     pub preview: Option<egui::ColorImage>,
+    #[cfg(test)]
+    pub icon: Option<Icon>,
+}
+
+#[derive(Clone, Copy)]
+pub struct Preview<'a> {
+    pub image: &'a egui::ColorImage,
+    #[cfg(any(target_os = "linux", test))]
+    pub bounds: egui::Rect,
+    #[cfg(any(target_os = "linux", test))]
+    pub uv: egui::Rect,
 }
 
 pub struct File {
@@ -68,7 +84,7 @@ impl Source {
         })
     }
 
-    pub fn start(&mut self, ctx: &egui::Context, file: File, preview: Option<&egui::ColorImage>) {
+    pub fn start(&mut self, ctx: &egui::Context, file: File, preview: Option<Preview<'_>>) {
         let Ok(path) = std::path::absolute(file.path) else {
             return;
         };
@@ -82,7 +98,8 @@ impl Source {
         }
         #[cfg(test)]
         {
-            self.preview = preview.cloned();
+            self.preview = preview.map(|p| p.image.clone());
+            self.icon = preview.and_then(Icon::new);
         }
         #[cfg(test)]
         self.offered.push(path.clone());
@@ -97,8 +114,8 @@ impl Source {
             let Ok(path) = CString::new(path.as_os_str().as_bytes()) else {
                 return;
             };
-            let (rgba, [width, height]) = preview.map_or((std::ptr::null(), [0; 2]), |image| {
-                (image.as_raw().as_ptr(), image.resolution())
+            let (rgba, [width, height]) = preview.map_or((std::ptr::null(), [0; 2]), |p| {
+                (p.image.as_raw().as_ptr(), p.image.resolution())
             });
             // SAFETY: main thread. AppKit copies the path and premultiplied RGBA
             // pixels (width * height * 4 bytes, if present) before returning.

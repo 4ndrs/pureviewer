@@ -2078,6 +2078,11 @@ fn gallery_drag_shows_the_cached_pressed_picture_but_offers_the_original_file() 
     let preview = v.gallery.drag.preview.as_ref().expect("pressed picture");
     assert_eq!(preview.resolution(), [320, 160]);
     assert_eq!(preview[(0, 0)].to_array(), [128, 0, 0, 128]);
+    // The second tile starts at (258, 2), with two points of inset on each side.
+    // Motion crossed into another tile before the native handoff.
+    let icon = v.gallery.drag.icon.as_ref().unwrap();
+    assert_eq!(icon.edge, 252);
+    assert_eq!(icon.offset, [-92, -98]);
     assert!(v.gallery.visible);
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
 }

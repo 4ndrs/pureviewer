@@ -816,10 +816,14 @@ no extension. See [search controls](usage.md#search-the-gallery).
    Start dragging from the partial row and pause over another cell before
    leaving the window. On both platforms, check that the drag image shows the
    loaded picture you pressed with the correct orientation and proportions.
-   On Wayland, repeat at different display scales. Check the preview stays
-   beside the pointer at a readable size and disappears on every release
-   or cancellation. Try a thumbnail still loading. The drag should start
-   without waiting for a preview.
+   On Wayland, try small and large cells, different gap settings and
+   integer and fractional display scales. Grab near a corner and near the
+   center of wide, tall and transparent images. Check that the full square
+   preview matches the tile’s size and crop, the grabbed point stays under
+   the pointer, and transparent areas stay clear. Compare the feel with the
+   previous small preview on a real desktop. Check that the icon disappears
+   on every release or cancellation. Try a thumbnail still loading. The drag
+   should start without waiting for a preview.
    Continue into an offline Firefox drop page that prevents navigation
    and reports file count, name, size and SHA-256 from the dropped bytes
    without uploading them. Expect one original file matching all recorded
