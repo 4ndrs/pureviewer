@@ -535,13 +535,7 @@ fn inserting_a_folder_segment_above_the_viewport_keeps_the_highlight_on_screen()
     changes.send(root.join("new.png").into()).unwrap();
     let frame = draw_at(&ctx, &mut v, &[], size);
     assert_eq!(v.session.unwrap().unwrap().index(), 2);
-    assert!(
-        frame
-            .shapes
-            .iter()
-            .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
-        if r.stroke.color == egui::Color32::LIGHT_GRAY && s.clip_rect.contains_rect(r.rect)))
-    );
+    assert_eq!(outline(&frame), ctx.content_rect());
 }
 
 #[test]

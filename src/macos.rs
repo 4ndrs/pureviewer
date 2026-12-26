@@ -5,6 +5,15 @@ use crate::{Viewer, ViewerConfig, finder};
 use eframe::egui::{self, ViewportCommand, ViewportId};
 use std::sync::{Arc, Mutex};
 
+pub fn gallery_shadow(enabled: bool) {
+    unsafe extern "C" {
+        fn pureviewer_gallery_shadow(enabled: bool);
+    }
+    // SAFETY: the paint callback supplies a current drawable. The bridge
+    // checks the AppKit thread and never retains the associated window.
+    unsafe { pureviewer_gallery_shadow(enabled) }
+}
+
 pub fn reduce_motion() -> bool {
     unsafe extern "C" {
         fn pureviewer_reduce_motion() -> bool;

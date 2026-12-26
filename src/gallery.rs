@@ -145,6 +145,7 @@ pub struct Gallery {
     writer: PreferenceWriter<u32>,
     size: u32,
     pub spacing: u32,
+    pub frame_enabled: bool,
     wheel: f32,
     offset: f32,
     follow_top: bool,
@@ -159,10 +160,12 @@ pub struct Gallery {
 
 impl Gallery {
     pub fn new(store: Option<Store>, budget: Budget) -> Self {
-        let (size, spacing) = store
+        let (size, spacing, frame_enabled) = store
             .as_ref()
             .and_then(|s| s.read().ok())
-            .map_or((256, 4), |p| (p.thumbnail_size, p.thumbnail_spacing));
+            .map_or((256, 4, true), |p| {
+                (p.thumbnail_size, p.thumbnail_spacing, p.gallery_frame)
+            });
         Self {
             snapshot: false,
             progress_label: None,
@@ -194,6 +197,7 @@ impl Gallery {
             writer: PreferenceWriter::new(store, size, Store::try_set_thumbnail_size),
             size,
             spacing,
+            frame_enabled,
             wheel: 0.,
             offset: 0.,
             follow_top: true,
@@ -416,6 +420,24 @@ impl Gallery {
         }
     }
 
+    fn status_offset(&self, ctx: &egui::Context, bounds: Rect) -> Vec2 {
+        if !self.visible {
+            return Vec2::ZERO;
+        }
+        let search = self.search_bounds();
+        let bottom = if search.expand(8.).x_range().intersects(bounds.x_range()) {
+            search.bottom()
+        } else if let Some(bottom) = self
+            .frame(ctx)
+            .and_then(|frame| frame.overlapping_controls(bounds))
+        {
+            bottom
+        } else {
+            return Vec2::ZERO;
+        };
+        egui::vec2(0., (bottom + 8. - bounds.top()).max(0.))
+    }
+
     pub fn overlay(&mut self, ctx: &egui::Context, text: String) {
         self.overlay_after(ctx, text, Rect::NOTHING);
     }
@@ -442,10 +464,7 @@ impl Gallery {
             available.width().max(1.),
         );
         let mut rect = Rect::from_min_size(available.min, label.size());
-        let search = self.search_bounds();
-        if self.visible && search.expand(8.).intersects(rect + frame.total_margin()) {
-            rect = rect.translate(Vec2::new(0., search.bottom() - window.top()));
-        }
+        rect = rect.translate(self.status_offset(ctx, rect + frame.total_margin()));
         self.overlay_bounds = rect + frame.total_margin();
         painter.add(frame.paint(rect));
         painter.galley(rect.min, label, visuals.strong_text_color());
@@ -743,12 +762,13 @@ impl Gallery {
         if self.follow_top {
             self.offset = 0.;
         } else {
-            let grid = Grid::new(
-                Rect::from_min_size(egui::Pos2::ZERO, self.viewport),
-                self.size,
-            );
+            let grid = self.grid(Rect::from_min_size(egui::Pos2::ZERO, self.viewport));
             self.align_anchor(session, &grid);
         }
+    }
+
+    fn grid(&self, window: Rect) -> Grid {
+        Grid::new(window, self.size, self.spacing, self.frame_enabled)
     }
 
     fn align_anchor(&mut self, session: &Session, grid: &Grid) {
@@ -769,9 +789,11 @@ impl Gallery {
             window,
             columns,
             edge,
+            ..
         } = *grid;
         let count = session.matches().len();
-        let mut reveal = self.viewport != window.size();
+        let mut reveal =
+            self.viewport != window.size() || self.anchor.is_some_and(|a| a.edge != edge);
         if reveal && !self.follow_top {
             self.align_anchor(session, grid);
             if let Some(anchor) = self.anchor
@@ -823,11 +845,11 @@ impl Gallery {
                         0
                     }
                     Key::End => {
-                        self.offset = count.div_ceil(columns) as f32 * edge - window.height();
+                        self.offset = grid.height(count) - window.height();
                         count - 1
                     }
                     Key::PageUp | Key::PageDown => {
-                        let page = ((window.height() / edge) as usize).max(1);
+                        let page = (((window.height() + grid.gap) / edge) as usize).max(1);
                         let row = index / columns;
                         let target = if *key == Key::PageUp {
                             row.saturating_sub(page)
@@ -1048,7 +1070,7 @@ impl Gallery {
         session: &Session,
         pos: egui::Pos2,
     ) -> Option<(usize, crate::loading::SourceVersion)> {
-        let grid = Grid::new(ctx.content_rect(), self.size);
+        let grid = self.grid(ctx.content_rect());
         if !self.visible
             || self.viewport != grid.window.size()
             || self.was_empty
@@ -1062,7 +1084,7 @@ impl Gallery {
             .tiles
             .visible
             .clone()
-            .find(|&n| thumbnail_rect(grid.cell(n, self.offset), self.spacing).contains(pos))?;
+            .find(|&n| grid.tile(n, self.offset).contains(pos))?;
         let index = session.matches().session_index(index);
         self.copy_target(session, index)
     }
@@ -1090,7 +1112,7 @@ impl Gallery {
         let old_offset = self.offset;
         self.resize(ctx);
         let window = ctx.content_rect();
-        let grid = Grid::new(window, self.size);
+        let grid = self.grid(window);
         if session.matches().len() == 0 {
             self.tiles.keep(ctx, None, 0..0);
             self.was_empty = true;
@@ -1135,14 +1157,13 @@ impl Gallery {
             self.scrollbar.grab = None;
         }
         let search = self.search_bounds();
-        let spacing = self.spacing;
         if let Some((n, click)) =
             self.pointer_input(ctx, &bar, tiled, reveal, allow_click, |pos, offset| {
                 if !window.contains(pos) || search.contains(pos) {
                     return None;
                 }
                 grid.rows(hits.len(), offset).find_map(|n| {
-                    let tile = thumbnail_rect(grid.cell(n, offset), spacing);
+                    let tile = grid.tile(n, offset);
                     tile.contains(pos).then(|| {
                         let index = hits.session_index(n);
                         (index, tile, session.drag_file(index))
@@ -1221,6 +1242,14 @@ impl Gallery {
                 .is_some_and(|a| a.occurrence == session.current_occurrence());
             let index = if (reveal || keep_selected) && self.offset == before_pointer {
                 selected
+            } else if self.offset == before_pointer
+                && let Some(anchor) = self.anchor
+                && let Some(index) = session.match_position_of(anchor.occurrence)
+                && visible.contains(&index)
+            {
+                // A shorter last row can clamp the scroll position during
+                // reflow. Keep the same occurrence even if it changed column.
+                index
             } else {
                 visible.start
             };
@@ -1234,7 +1263,9 @@ impl Gallery {
         // Round the painted edge up so small resizes can reuse sharp textures
         // instead of cancelling every visible decode on each pixel of movement.
         // Size the cache for Compact so spacing changes reuse the same textures.
-        let edge = thumbnail_rect(grid.cell(0, 0.), 4).width();
+        let edge = Grid::new(window, self.size, 4, self.frame_enabled)
+            .tile(0, 0.)
+            .width();
         let pixels =
             ((edge * ctx.pixels_per_point()).ceil().clamp(1., 1024.) as u32).next_multiple_of(32);
 
@@ -1248,12 +1279,13 @@ impl Gallery {
             .with_clip_rect(window);
         let style = ctx.global_style();
         for n in visible {
+            let tile = grid.tile(n, self.offset);
             self.tiles.paint(
                 &painter,
                 &style.visuals,
-                thumbnail_rect(grid.cell(n, self.offset), spacing),
+                tile,
                 session.occurrence(hits.session_index(n)),
-                selected == n,
+                (selected == n).then(|| grid.highlight(tile, painter.pixels_per_point())),
                 self.scrollbar.defer_until,
             );
         }
@@ -1424,7 +1456,7 @@ impl Scrollbar {
     fn new(ctx: &egui::Context, grid: &Grid, count: usize) -> Self {
         let window = grid.window;
         let height = window.height();
-        let content = count.div_ceil(grid.columns) as f32 * grid.edge;
+        let content = grid.height(count);
         let track = window.with_min_x(window.right() - ctx.global_style().spacing.scroll.bar_width);
         Self {
             track,
@@ -1498,16 +1530,28 @@ struct Grid {
     window: Rect,
     columns: usize,
     edge: f32,
+    gap: f32,
+    inset: f32,
 }
 impl Grid {
-    fn new(window: Rect, size: u32) -> Self {
+    fn new(window: Rect, size: u32, spacing: u32, framed: bool) -> Self {
         let width = window.width().max(1.);
         let columns = (width / size as f32).round().max(1.) as usize;
-        let edge = width / columns as f32;
+        // A framed row has one fewer gap than tiles. Include the missing
+        // trailing gap in the pitch so every row shares the same squares.
+        let gap = if framed { spacing as f32 } else { 0. };
+        let edge = (width + gap) / columns as f32;
+        let inset = if framed {
+            0.
+        } else {
+            (spacing as f32).min((edge - 4.).max(0.)) * 0.5
+        };
         Self {
             window,
             columns,
             edge,
+            gap,
+            inset,
         }
     }
     fn clamp_offset(&self, index: usize, scroll: &mut f32, reveal: bool, max_offset: f32) {
@@ -1515,12 +1559,13 @@ impl Grid {
             window,
             columns,
             edge,
+            ..
         } = *self;
         let mut offset = *scroll;
 
         if reveal {
             let top = (index / columns) as f32 * edge;
-            let bottom_aligned = top + edge - window.height();
+            let bottom_aligned = top + edge - self.gap - window.height();
             offset = offset.clamp(top.min(bottom_aligned), top.max(bottom_aligned));
         }
         *scroll = offset.clamp(0., max_offset);
@@ -1531,8 +1576,9 @@ impl Grid {
             window,
             columns,
             edge,
+            ..
         } = *self;
-        let start = (offset / edge).floor() as usize * columns;
+        let start = ((offset + self.gap) / edge).floor() as usize * columns;
         let end = (((offset + window.height()) / edge).ceil() as usize * columns).min(count);
         start..end
     }
@@ -1541,6 +1587,7 @@ impl Grid {
             window,
             columns,
             edge,
+            ..
         } = *self;
         let pos = egui::pos2(
             window.left() + (n % columns) as f32 * edge,
@@ -1548,11 +1595,29 @@ impl Grid {
         );
         Rect::from_min_size(pos, Vec2::splat(edge))
     }
-}
-fn thumbnail_rect(cell: Rect, spacing: u32) -> Rect {
-    // Leave room for the selection stroke even in a tiny window.
-    let gap = (spacing as f32).min((cell.width() - 4.).max(0.));
-    cell.shrink(gap * 0.5)
+    fn height(&self, count: usize) -> f32 {
+        (count.div_ceil(self.columns) as f32 * self.edge - self.gap).max(0.)
+    }
+    fn highlight(&self, mut tile: Rect, scale: f32) -> Rect {
+        // Push both strokes past the clip on flush sides only. Compare in
+        // physical pixels so fractional pitches do not leave a stray line.
+        if self.gap > 0. {
+            for axis in 0..2 {
+                if (tile.min[axis] * scale).round() <= (self.window.min[axis] * scale).round() {
+                    tile.min[axis] -= 4.;
+                }
+                if (tile.max[axis] * scale).round() >= (self.window.max[axis] * scale).round() {
+                    tile.max[axis] += 4.;
+                }
+            }
+        }
+        tile
+    }
+
+    fn tile(&self, n: usize, offset: f32) -> Rect {
+        let cell = self.cell(n, offset);
+        Rect::from_min_size(cell.min, Vec2::splat(self.edge - self.gap)).shrink(self.inset)
+    }
 }
 
 impl Tiles {
@@ -1574,7 +1639,7 @@ impl Tiles {
         visuals: &egui::Visuals,
         rect: Rect,
         occurrence: Occurrence,
-        selected: bool,
+        highlight: Option<Rect>,
         settle: f64,
     ) {
         match self.loaded.get(&occurrence) {
@@ -1607,7 +1672,7 @@ impl Tiles {
                 }
             }
         }
-        if selected {
+        if let Some(highlight) = highlight {
             // The inner keyline keeps the highlight visible on matching image pixels.
             let ink = if visuals.dark_mode {
                 Color32::LIGHT_GRAY
@@ -1616,7 +1681,7 @@ impl Tiles {
             };
             for (width, color) in [(3.0_f32, visuals.extreme_bg_color), (2., ink)] {
                 painter.rect_stroke(
-                    rect,
+                    highlight,
                     0.,
                     (width.min(rect.width() * 0.5), color),
                     egui::StrokeKind::Inside,
@@ -2215,9 +2280,9 @@ fn gallery_wave_only_marks_active_visible_work_and_stops_repainting() {
     assert!(!delay.is_zero() && delay <= Duration::from_millis(200));
     assert!(dots(&frame(0.349)).is_empty());
     let resting = vec![
-        egui::pos2(116., 128.),
-        egui::pos2(128., 128.),
-        egui::pos2(140., 128.),
+        egui::pos2(115., 127.),
+        egui::pos2(127., 127.),
+        egui::pos2(139., 127.),
     ];
     assert_eq!(dots(&frame(0.350)), resting);
     let rising = frame(0.602);
@@ -2226,7 +2291,7 @@ fn gallery_wave_only_marks_active_visible_work_and_stops_repainting() {
         Duration::ZERO
     );
     let wave = dots(&rising);
-    assert_eq!(wave[0].y, 122.);
+    assert_eq!(wave[0].y, 121.);
     assert!(wave[0].y < wave[1].y && wave[1].y < wave[2].y);
     ctx.global_style_mut(|style| style.animation_time = 0.);
     assert!(dots(&frame(0.7)).is_empty());

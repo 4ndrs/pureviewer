@@ -550,6 +550,16 @@ empty window also opens at gallery size. Resizing an empty window or an
 image view leaves the gallery preference alone. See
 [window sizing](technical-notes.md#loading-and-window-sizing) for platform limits.
 
+By default, the windowed gallery has rounded corners and a thin white
+outline, with thumbnails flush to the edges. The selection outline appears
+only along thumbnail sides away from the window edge, and the window outline
+remains visible. Drag the grip at the top center to
+move a floating window. In short windows, the grip can move beside the
+search field. Click the top-right × to close the window. The
+frame and controls disappear in fullscreen and image view. Turn off
+**Settings → Window → Style gallery window** to restore the inset and
+hide the frame and controls.
+
 Press `g` to switch views without changing the window size. In windowed
 image view, Escape also opens the gallery, even for a single file or an
 image that is still loading or failed to open. If a path appears more
@@ -642,9 +652,9 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   keeps the thumbnail’s size and square crop, with the point you grabbed
   under the pointer. Dropping back into the same viewer leaves the grid
   open. You can cancel with Escape where supported.
-- Left-drag empty space around, between or below thumbnails to move the
-  gallery window. To start over a thumbnail, hold
-  Command on macOS or Alt on Linux while starting the drag.
+- Left-drag gaps or other empty space to move a floating gallery window.
+  To start over a thumbnail, hold Command on macOS or Alt on Linux
+  while starting the drag.
 - Use `+` and `-`, Ctrl+scroll on Linux or Command+scroll on macOS to change
   the preferred square cell size. PureViewer saves `thumbnail_size` in
   preferences. Choose 128, 192, 256 (default), 320, 384 or 512 logical
@@ -654,9 +664,8 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
 - Choose **Settings → Gallery → Spacing** to change the gap between
   thumbnails. **Compact** (4 pt) is the default. **Comfortable** (8 pt)
   and **Spacious** (16 pt) give you more room to drag the window.
-  The thumbnails shrink inside their cells, keeping the same rows,
-  columns and scroll position. PureViewer saves the gap in logical
-  points as `thumbnail_spacing`.
+  Changing spacing keeps the column count and the current scroll anchor.
+  PureViewer saves the gap in logical points as `thumbnail_spacing`.
 
 ### Search the gallery
 
@@ -670,7 +679,9 @@ session and picks up new matches as images arrive.
 Use the sliders button on the right to adjust filters. The panel stays
 open while you make changes. Use Tab or Shift+Tab to move between
 controls and Space to toggle one. From a nonempty field, the first Tab
-reaches **Clear text** and the next reaches the sliders.
+reaches **Clear text** and the next reaches the sliders. When space is
+tight, the field hides **Clear text** and Tab reaches the sliders directly.
+Select all the text and press Backspace to clear it.
 
 - **Path** includes the folder names in the stored path.
 - **Match Case** makes capitalization matter.
@@ -906,6 +917,8 @@ for Settings, enlarge it to continue editing or press Escape to cancel.
 - **Folders** sets the [sort order](#sort-a-collection) for the next single
   folder. Your current collection keeps its order. An explicit `--sort`
   still takes priority.
+- **Window → Style gallery window** is on by default. See the
+  [thumbnail gallery](#thumbnail-gallery) for its controls.
 - **Window → Restore previous tabs** enables [recovery](#restore-previous-tabs).
 - **Window → Tab dots** controls the [collection tab strip](#collection-tabs).
   **Gallery and empty tabs** is the default. Choose **Always** to keep
@@ -921,8 +934,8 @@ for Settings, enlarge it to continue editing or press Escape to cancel.
 **Fit window to image** waits up to 150 ms for the image dimensions. If the file is slow to open or the dimensions are unavailable, PureViewer opens at gallery size instead. The window keeps that size when the image appears. This applies only to this window. Your saved preference stays unchanged.
 
 Choose **Save** to apply appearance, nearby counts, thumbnail size and spacing,
-and tab dots to this window. Other windows pick them up on focus. **Cancel**, × or Escape
-discards unsaved edits. Escape closes an open choice list first. Clicking
+gallery styling and tab dots to this window. Other windows pick them up on focus.
+**Cancel**, × or Escape discards unsaved edits. Escape closes an open choice list first. Clicking
 outside leaves unsaved edits open. If saving fails, the dialog keeps your
 edits so you can retry.
 

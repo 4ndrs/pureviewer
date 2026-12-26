@@ -826,7 +826,7 @@ fn returning_after_a_shared_thumbnail_resize_reflows_around_the_highlight() {
     draw(&ctx, &mut v, &[Key::Plus, Key::Plus]);
     let restored = shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
     assert_eq!(current(&v).index(), 3);
-    assert_eq!(outline(&restored).width(), 508.);
+    assert_eq!(outline(&restored).width(), 512.);
     assert!(outline(&restored).contains(ctx.content_rect().center()));
 }
 

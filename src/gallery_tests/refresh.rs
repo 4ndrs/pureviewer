@@ -239,7 +239,7 @@ fn unavailable_folder_keeps_the_gallery_and_a_refresh_retry_clears_the_warning()
                 frame.shapes.iter().any(|s| {
                     matches!(&s.shape, egui::Shape::Text(t)
                         if t.galley.text() == label
-                            && (label != count || (t.pos.x < 24. && t.pos.y < 24.))
+                            && (label != count || (t.pos.x < 24. && (40. ..64.).contains(&t.pos.y)))
                             && window.contains_rect(t.visual_bounding_rect()))
                 })
             };

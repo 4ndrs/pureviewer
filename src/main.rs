@@ -12,6 +12,7 @@ mod file_info;
 mod finder;
 mod fonts;
 mod gallery;
+mod gallery_frame;
 #[cfg(target_os = "linux")]
 mod hyprland;
 mod loader;
@@ -240,6 +241,27 @@ fn parse_launch(
     ))
 }
 
+fn base_viewport() -> Result<egui::ViewportBuilder, Box<dyn std::error::Error>> {
+    let viewport = egui::ViewportBuilder::default()
+        .with_app_id("pureviewer")
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_mouse_passthrough(false)
+        .with_resizable(true)
+        .with_inner_size(LOADING_SIZE);
+    #[cfg(target_os = "macos")]
+    let viewport = viewport
+        .with_has_shadow(false)
+        .with_fullsize_content_view(true)
+        .with_title_shown(false)
+        .with_titlebar_shown(false)
+        .with_titlebar_buttons_shown(false)
+        .with_icon(eframe::icon_data::from_png_bytes(include_bytes!(
+            "../pureviewer.png"
+        ))?);
+    Ok(viewport)
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let requested_at = Instant::now();
     let (launch, background) = parse_launch(std::env::args_os().skip(1)).unwrap_or_else(|error| {
@@ -295,22 +317,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             || initial_selection
                 .as_ref()
                 .is_some_and(|paths| paths.single_path().is_none()));
-    let viewport = egui::ViewportBuilder::default()
-        .with_app_id("pureviewer")
-        .with_decorations(cfg!(target_os = "macos"))
-        .with_transparent(true)
-        .with_mouse_passthrough(false)
-        .with_resizable(true)
-        .with_inner_size(LOADING_SIZE);
-    #[cfg(target_os = "macos")]
-    let viewport = viewport
-        .with_fullsize_content_view(true)
-        .with_title_shown(false)
-        .with_titlebar_shown(false)
-        .with_titlebar_buttons_shown(false)
-        .with_icon(eframe::icon_data::from_png_bytes(include_bytes!(
-            "../pureviewer.png"
-        ))?);
+    let viewport = base_viewport()?;
     #[cfg(target_os = "linux")]
     let event_loop = winit::event_loop::EventLoop::with_user_event().build()?;
     #[cfg(target_os = "linux")]
@@ -535,6 +542,7 @@ impl ViewerConfig {
             #[cfg(target_os = "linux")]
             tiling: Default::default(),
             gallery: gallery::Gallery::new(self.store.clone(), self.budget.clone()),
+            close_pressed: false,
             #[cfg(target_os = "macos")]
             always_on_top: Default::default(),
             #[cfg(target_os = "macos")]
@@ -577,6 +585,7 @@ impl ViewerConfig {
 }
 
 struct Viewer {
+    close_pressed: bool,
     #[cfg(target_os = "macos")]
     last_focus: Option<Instant>,
     #[cfg(any(test, target_os = "linux"))]
@@ -712,6 +721,7 @@ impl Viewer {
         }
         self.prefetch = [prefs.backward, prefs.forward];
         self.gallery.spacing = prefs.thumbnail_spacing;
+        self.gallery.frame_enabled = prefs.gallery_frame;
         if !pending.thumbnail {
             self.gallery.apply_thumbnail_size(prefs.thumbnail_size);
         }
@@ -794,6 +804,9 @@ impl Viewer {
         self.file_info_hud.top = None;
         self.picker.prompt_bounds = None;
         self.draw_with_window(ui, frame, layout, live_resize);
+        let gallery_frame = self.gallery.frame(ui.ctx());
+        self.close_pressed &= gallery_frame.is_some();
+        gallery_frame::paint(ui.ctx(), gallery_frame);
         if self.show_file_info
             && let Some(status) = self.opening.folder_status()
         {
@@ -936,6 +949,14 @@ impl Viewer {
                 eprintln!("Cannot save PureViewer file path preference: {error}");
             }
         };
+        let mut close = self.gallery.frame(ctx).is_some_and(|frame| {
+            let blocked = menu_was_open
+                || self.background.editing()
+                || self.picker.is_open()
+                || egui::Popup::is_any_open(ctx)
+                || ctx.memory(|m| m.top_modal_layer().is_some());
+            frame.input(ctx, managed, blocked, &mut self.close_pressed)
+        });
         let image_menu_active = !self.initial_load && self.loader.showing_image();
         if let Ok(Some(session)) = &self.session
             && let Some(pos) = menu::secondary_press(ctx)
@@ -960,7 +981,6 @@ impl Viewer {
         let mut chosen_sort = None;
         let mut open_settings = false;
         let mut pick = None;
-        let mut close = false;
         self.menu.updates_paused = self.opening.updates_paused;
         let can_refresh = self.opening.can_refresh();
         let mode = if empty {

@@ -701,7 +701,7 @@ fn gallery_spacing_changes_on_save_and_focus_without_moving_the_highlight() {
         key(Key::G, Modifiers::NONE),
     ));
     let mut v = viewer(&ctx, Some(store.clone()));
-    let size = vec2(320., 260.);
+    let size = vec2(480., 260.);
     let mut draw = |events| frame(&ctx, &mut v, size, events);
     draw(key(Key::G, Modifiers::NONE));
     let before = outline(&draw(key(Key::End, Modifiers::NONE)));
@@ -730,9 +730,13 @@ fn gallery_spacing_changes_on_save_and_focus_without_moving_the_highlight() {
         if action == "Cancel" {
             assert_eq!(after, before);
         } else {
-            assert_eq!(after, before.shrink(6.));
+            assert_eq!(
+                after,
+                Rect::from_min_size(egui::pos2(248., 28.), vec2(232., 232.))
+            );
         }
     }
+    let spacious = Rect::from_min_size(Pos2::ZERO, vec2(228., 228.));
     assert_eq!(v.session.unwrap().unwrap().index(), 3);
     assert_eq!(
         outline(&frame(&other_ctx, &mut other, LARGE, vec![])),
@@ -745,7 +749,7 @@ fn gallery_spacing_changes_on_save_and_focus_without_moving_the_highlight() {
             LARGE,
             vec![Event::WindowFocused(true)]
         )),
-        compact.shrink(6.)
+        spacious
     );
     let ctx = egui::Context::default();
     let mut reopened = viewer(&ctx, Some(store));
@@ -756,7 +760,7 @@ fn gallery_spacing_changes_on_save_and_focus_without_moving_the_highlight() {
             LARGE,
             key(Key::G, Modifiers::NONE)
         )),
-        compact.shrink(6.)
+        spacious
     );
 }
 
@@ -775,6 +779,7 @@ fn window_settings_are_staged_until_saved() {
             "Window",
             "Gallery size",
             "Fit window to image",
+            "Style gallery window",
             "Gallery and empty tabs",
             "Always",
         ] {
@@ -789,12 +794,14 @@ fn window_settings_are_staged_until_saved() {
             pureviewer::preferences::TabDots::GalleryAndEmpty
         );
         assert!(!store.read().unwrap().fit_window_to_image);
+        assert!(store.read().unwrap().gallery_frame);
         draw(click(label(&out, action).center()));
         assert_eq!(
             store.read().unwrap().tab_dots == pureviewer::preferences::TabDots::Always,
             action == "Save"
         );
         assert_eq!(store.read().unwrap().fit_window_to_image, action == "Save");
+        assert_eq!(store.read().unwrap().gallery_frame, action == "Cancel");
         draw(vec![]);
     }
 }

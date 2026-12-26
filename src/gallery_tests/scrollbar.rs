@@ -34,12 +34,12 @@ fn frame(
 
 #[test]
 fn adding_a_column_keeps_the_visible_fraction_of_a_clipped_row() {
-    // At 639 points, 69.5 of the 319.5-point row remain visible. At 640,
-    // the same fraction ends at y=46.4, with occurrence 20 in column three.
-    // At 383 points, 123 of 383 points remain, becoming 61.7 at 384.
+    // At 639 points, 91.5 of the 321.5-point row remain, including the gap.
+    // At 640 the same fraction ends at y=61.1, with the gap centered at 59.1.
+    // At 383 points, 143 of 387 points remain, becoming 71.7 at 384.
     for (width, height, count, scroll, x, boundary, index, columns) in [
-        (639., 600., 100, 3445., 500., 46., 20, 3),
-        (383., 256., 20, 1792., 45., 62., 4, 2),
+        (639., 600., 100, 3445., 500., 59., 20, 3),
+        (383., 256., 20, 1792., 45., 70., 4, 2),
     ] {
         for (y, expected) in [(boundary - 3., index), (boundary + 3., index + columns)] {
             let ctx = egui::Context::default();
@@ -84,10 +84,10 @@ fn gallery_resize_keeps_the_scrolled_occurrence_until_keyboard_navigation() {
         let mut v = viewer(&ctx, None);
         v.gallery.visible = true;
         if keyboard {
-            frame(&ctx, &mut v, 256., vec![button(255., 255., true)]);
-            frame(&ctx, &mut v, 256., vec![button(255., 255., false)]);
+            frame(&ctx, &mut v, 256., vec![button(251., 251., true)]);
+            frame(&ctx, &mut v, 256., vec![button(251., 251., false)]);
         } else {
-            gallery_page(&ctx, &mut v, -3.);
+            gallery_page(&ctx, &mut v, -4.);
         }
         // The last occurrence moves into the second column, then back.
         for width in [257., 512., 256.] {
@@ -97,7 +97,7 @@ fn gallery_resize_keeps_the_scrolled_occurrence_until_keyboard_navigation() {
         assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
         if keyboard {
             let out = draw_at(&ctx, &mut v, &[Key::ArrowRight], egui::Vec2::splat(256.));
-            assert_eq!(outline(&out), ctx.content_rect().shrink(2.));
+            assert_eq!(outline(&out), ctx.content_rect());
         } else {
             click(&ctx, &mut v, 45.);
             assert_eq!(v.session.unwrap().unwrap().index(), 3);
@@ -159,7 +159,7 @@ fn a_full_change_queue_keeps_the_scrollbar_drag_until_release() {
         changes.send(path.into()).unwrap();
     }
     frame(&ctx, &mut v, 512., vec![]);
-    frame(&ctx, &mut v, 512., vec![button(511., 8., true)]);
+    frame(&ctx, &mut v, 512., vec![button(509., 8., true)]);
     for index in 0..256 {
         changes
             .send(PathBuf::from(format!("new{index}.png")).into())
@@ -187,10 +187,10 @@ fn thumb_follows_drag_through_resize_and_discovery() {
         &ctx,
         &mut v,
         512.,
-        vec![Event::PointerMoved(egui::pos2(511., 8.))],
+        vec![Event::PointerMoved(egui::pos2(509., 8.))],
     );
     assert_eq!(thumb(&out).unwrap().top(), 0.);
-    frame(&ctx, &mut v, 512., vec![button(511., 8., true)]);
+    frame(&ctx, &mut v, 512., vec![button(509., 8., true)]);
     let out = frame(
         &ctx,
         &mut v,
@@ -231,9 +231,9 @@ fn measure_scrollbar_scrub() {
     for i in 0..=120 {
         let start = Instant::now();
         let event = if i == 0 {
-            button(511., 8., true)
+            button(509., 8., true)
         } else {
-            Event::PointerMoved(egui::pos2(511., 8. + 1.8 * i as f32))
+            Event::PointerMoved(egui::pos2(509., 8. + 1.8 * i as f32))
         };
         let out = frame(&ctx, &mut v, 512., vec![event]);
         elapsed += start.elapsed();
@@ -276,7 +276,7 @@ fn release_before_wheel_in_one_frame_ends_drag() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
     v.gallery.visible = true;
-    frame(&ctx, &mut v, 512., vec![button(511., 8., true)]);
+    frame(&ctx, &mut v, 512., vec![button(509., 8., true)]);
     frame(
         &ctx,
         &mut v,
@@ -323,7 +323,7 @@ fn thumb_fades_after_wheel_scroll_and_hides_when_rows_fit() {
         &ctx,
         &mut v,
         512.,
-        vec![Event::PointerMoved(egui::pos2(511., 8.))],
+        vec![Event::PointerMoved(egui::pos2(509., 8.))],
     );
     assert!(thumb(&out).unwrap().width() > thin.width());
     let out = ctx.test_ui(
@@ -354,7 +354,7 @@ fn wheel_momentum_does_not_drop_a_scrollbar_press() {
         &mut v,
         512.,
         vec![
-            button(511., 8., true),
+            button(509., 8., true),
             Event::MouseWheel {
                 phase: egui::TouchPhase::Move,
                 source: egui::MouseWheelSource::Unknown,
@@ -404,15 +404,15 @@ fn appearance_contrasts_the_highlight_and_scrollbar_against_bright_and_dark_tile
             &ctx,
             &mut v,
             512.,
-            vec![Event::PointerMoved(egui::pos2(511., 8.))],
+            vec![Event::PointerMoved(egui::pos2(509., 8.))],
         );
         let handle = thumb(&out).unwrap();
-        let tile = egui::Rect::from_min_max(egui::pos2(2., 2.), egui::pos2(254., 254.));
+        let tile = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(254., 254.));
         for rect in [tile, handle] {
             let mut colors = vec![];
             for s in &out.shapes {
                 if let egui::Shape::Rect(r) = &s.shape
-                    && r.rect == rect
+                    && r.rect.intersect(s.clip_rect) == rect
                 {
                     if r.stroke.width > 0. {
                         colors.push(r.stroke.color);
