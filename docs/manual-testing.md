@@ -52,6 +52,20 @@ empty window for each selection.
    picker result cannot replace the dropped image. Check that dropping a
    file still opens just that image and lowercase `q` quits an empty window.
 
+## Editing paths in macOS pickers
+
+1. Copy a synthetic folder path. In **Open File**, press Command+Shift+G
+   and then Command+V. Expect the path once, with no beep. Try Command+A,
+   Command+C, Command+X and Command+V to select, copy, cut and restore it.
+2. Cancel, reopen and use **Edit → Paste**. Navigate to the folder and
+   open a file. Repeat with **Open Folder** in a second window opened
+   through Finder. Check that cancellation preserves the collection,
+   only the initiating window changes on success and **Edit** appears once.
+3. In gallery search, paste, select all, copy and cut a query. Check
+   that only the query changes. Leave search and use **Copy Image** on
+   a thumbnail. Verify the image pastes into an image editor. Check that
+   the application menu still offers Hide and Quit and both shortcuts work.
+
 ## Tabs during native file and folder selection
 
 With two tabs open, try both **Open File** and **Open Folder**. If the
