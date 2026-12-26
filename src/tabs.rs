@@ -387,7 +387,8 @@ mod recovery_tests {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("preferences.toml"));
         let ctx = egui::Context::default();
-        let config = config(store);
+        store.set_history(false).unwrap();
+        let config = config(store.clone());
         let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
         for i in 0..2 {
             if i > 0 {
@@ -399,9 +400,24 @@ mod recovery_tests {
             );
             settle(&ctx, &mut v);
         }
-        v.save_recovery();
-        let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
-        for size in [egui::vec2(320., 160.), egui::vec2(240., 140.)] {
+        assert!(v.save_recovery());
+        drop(v);
+        for (size, with_recent) in [
+            (egui::vec2(320., 160.), false),
+            (egui::vec2(240., 140.), false),
+            (egui::vec2(480., 320.), true),
+        ] {
+            let generation = store.set_history_generation(with_recent).unwrap();
+            if with_recent {
+                store
+                    .record_recent(
+                        generation,
+                        &fs::canonicalize("tests/images/red.png").unwrap(),
+                    )
+                    .unwrap();
+            }
+            let ctx = egui::Context::default();
+            let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
             let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, size);
             let draw = |viewer: &mut Viewer| {
                 ctx.test_ui(
@@ -413,7 +429,25 @@ mod recovery_tests {
                 )
             };
             draw(&mut v);
-            let out = draw(&mut v);
+            let start = Instant::now();
+            let (out, recent) = loop {
+                let frame = draw(&mut v);
+                let heading = frame.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "Recent images" => {
+                        Some(t.visual_bounding_rect())
+                    }
+                    _ => None,
+                });
+                if !with_recent || heading.is_some() {
+                    break (frame, heading);
+                }
+                assert!(
+                    start.elapsed().as_secs() < 5,
+                    "Recent images did not appear"
+                );
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            };
+            assert_eq!(recent.is_some(), with_recent);
             for label in [
                 "Saved galleries…",
                 "Restore previous tabs",
@@ -439,8 +473,14 @@ mod recovery_tests {
                         })
                         .min_by(|a, b| a.area().total_cmp(&b.area()))
                         .expect("saved galleries button");
-                    let above = button.top() - (bounds.bottom() - 30.);
-                    let below = bounds.bottom() - button.bottom();
+                    // The button's strip sits above any recent thumbnails.
+                    if let Some(heading) = recent {
+                        assert!(bounds.contains_rect(heading) && clip.bottom() <= heading.top());
+                    } else {
+                        assert_eq!(clip.bottom(), bounds.bottom());
+                    }
+                    let above = button.top() - clip.top();
+                    let below = clip.bottom() - button.bottom();
                     assert!(
                         above > 0. && (above - below).abs() <= 1.,
                         "button {button:?}, above={above}, below={below}"
