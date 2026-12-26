@@ -14,6 +14,7 @@ mod fonts;
 mod gallery;
 #[cfg(target_os = "linux")]
 mod hyprland;
+mod idle_pointer;
 mod loader;
 mod loading;
 #[cfg(target_os = "macos")]
@@ -528,6 +529,7 @@ impl ViewerConfig {
             #[cfg(target_os = "macos")]
             last_focus: None,
             filter: None,
+            idle_pointer: Default::default(),
             #[cfg(any(test, target_os = "linux"))]
             desktop: Default::default(),
             #[cfg(target_os = "linux")]
@@ -582,6 +584,7 @@ struct Viewer {
     #[cfg(any(test, target_os = "linux"))]
     desktop: desktop::Appearance,
     filter: Option<downscale::Filter>,
+    idle_pointer: idle_pointer::IdlePointer,
     recovery_generation: Option<i64>,
     tabs: tabs::Tabs,
     copy: clipboard::CopyImage,
@@ -808,6 +811,7 @@ impl Viewer {
         }
         // The overlays and empty prompt have now measured their content.
         self.paint_tab_dots(ui.ctx());
+        self.idle_pointer.update(ui.ctx());
         #[cfg(target_os = "macos")]
         macos::menus::publish(self, ui.ctx());
         // Let a path click supersede even an image result ready in this frame.
@@ -1575,6 +1579,11 @@ impl Viewer {
         let scale = ctx.pixels_per_point();
         let window = ctx.content_rect();
         painter.set(base, self.background.paint(ctx));
+        self.idle_pointer.on_canvas = !menu_was_open
+            && !self.menu.is_open()
+            && self.settings.is_none()
+            && !self.picker.is_open()
+            && !self.background.editing();
         if self.show_file_info
             && let Some(info) = self.loader.file_info()
         {
