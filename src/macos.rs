@@ -126,6 +126,22 @@ impl eframe::App for Windows {
         if let (Some(filter), Some(gl)) = (self.filter.take(), gl) {
             filter.destroy(gl);
         }
+        // AppKit quits all remaining viewers together. Pick one while
+        // their tabs are still intact, independent of cleanup order.
+        {
+            let children: Vec<_> = self
+                .children
+                .iter()
+                .map(|c| c.viewer.lock().unwrap())
+                .collect();
+            let mut candidates: Vec<_> = self
+                .root
+                .iter()
+                .chain(children.iter().filter_map(|v| v.as_ref()))
+                .collect();
+            candidates.sort_by_key(|v| std::cmp::Reverse(v.last_focus));
+            candidates.into_iter().any(Viewer::save_recovery);
+        }
         if let Some(root) = &mut self.root {
             root.on_exit(None);
         }
@@ -166,23 +182,37 @@ impl eframe::App for Windows {
                 .is_some_and(|p| p.fit_window_to_image);
         if std::mem::take(&mut self.bare)
             && let Some(root) = &mut self.root
-            && let Some((start, paths)) = requests.next()
         {
-            root.startup = Some(paths);
-            root.requested_size = true;
+            // A cold Finder request has priority over ordinary recovery.
+            let start = if let Some((start, paths)) = requests.next() {
+                root.startup = Some(paths);
+                root.requested_size = true;
+                Some(start)
+            } else {
+                root.restore_previous_tabs(ctx);
+                None
+            };
             // Only the very first pass can reuse the hidden, empty launch window.
-            if let Some(window) = frame.winit_window() {
-                let dimensions = if !fit {
-                    crate::StartupSize::Gallery
-                } else if let Some((path, _)) = root
-                    .startup
-                    .as_ref()
-                    .and_then(crate::OpenPaths::single_path)
-                {
-                    crate::startup::Probe::file(start, path.to_owned(), self.config.budget.clone())
+            if (start.is_some() || root.opening.restored.is_some())
+                && let Some(window) = frame.winit_window()
+            {
+                let dimensions = if let Some(start) = start.filter(|_| fit) {
+                    if let Some((path, _)) = root
+                        .startup
+                        .as_ref()
+                        .and_then(crate::OpenPaths::single_path)
+                    {
+                        crate::startup::Probe::file(
+                            start,
+                            path.to_owned(),
+                            self.config.budget.clone(),
+                        )
                         .wait()
+                    } else {
+                        root.first_selection(ctx, start, self.config.budget.clone())
+                    }
                 } else {
-                    root.first_selection(ctx, start, self.config.budget.clone())
+                    crate::StartupSize::Gallery
                 };
                 let viewport =
                     opening_viewport(Default::default(), dimensions, root.gallery_size.preferred);
@@ -281,6 +311,7 @@ impl eframe::App for Windows {
         // while other viewers are open.
         if ready_to_close(ctx, self.root.as_ref()) {
             if let Some(root) = &mut self.root {
+                root.save_recovery();
                 root.always_on_top.set(ctx, false);
                 // A visible child can keep the hidden root's UI ticking
                 // without Glow painting it. In that case the frees are
@@ -329,6 +360,7 @@ impl eframe::App for Windows {
                     let mut state = state.lock().unwrap();
                     if ready_to_close(ctx, state.as_ref()) {
                         if let Some(mut viewer) = state.take() {
+                            viewer.save_recovery();
                             let retired = viewer.loader.close_window(ctx);
                             closing.lock().unwrap().extend(retired);
                         }
@@ -879,6 +911,85 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         assert_eq!(store.history().unwrap().paths, [path]);
+    }
+
+    #[test]
+    fn quit_restores_the_last_focused_eligible_window_and_finder_wins_cold_launch() {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
+        let mut settings = store.read().unwrap().settings();
+        let before = settings;
+        settings.restore_previous_tabs = true;
+        store.save_settings(before, settings).unwrap();
+        let launch = || {
+            let mut windows = app(&ctx, None, None);
+            windows.config.store = Some(store.clone());
+            windows.root = Some(windows.config.viewer(&ctx, ViewportId::ROOT));
+            windows
+        };
+        let mut windows = launch();
+        open("tests/images/red.png");
+        open("tests/images/corners-rotate.png");
+        draw(&ctx, &mut windows, false);
+        let prepare = |v: &mut Viewer, path: &str| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(4);
+            for new in [false, true] {
+                if new {
+                    ctx.test_ui(
+                        egui::RawInput {
+                            events: [true, false]
+                                .map(|pressed| egui::Event::Key {
+                                    key: egui::Key::T,
+                                    modifiers: egui::Modifiers::COMMAND,
+                                    pressed,
+                                    repeat: false,
+                                    physical_key: None,
+                                })
+                                .into(),
+                            ..Default::default()
+                        },
+                        |ui| v.draw(ui, None),
+                    );
+                    v.replace_collection(&ctx, OpenPaths::new(path.into(), vec![], Depth::Shallow));
+                }
+                loop {
+                    ctx.test_ui(Default::default(), |ui| v.draw(ui, None));
+                    if matches!(v.session, Ok(Some(_))) {
+                        break;
+                    }
+                    assert!(std::time::Instant::now() < deadline);
+                }
+            }
+            ctx.test_ui(
+                egui::RawInput {
+                    events: vec![egui::Event::WindowFocused(true)],
+                    ..Default::default()
+                },
+                |ui| v.draw(ui, None),
+            );
+        };
+        prepare(
+            windows.children[0].viewer.lock().unwrap().as_mut().unwrap(),
+            "tests/images/corners-rotate.png",
+        );
+        prepare(windows.root.as_mut().unwrap(), "tests/images/red.png");
+        windows.on_exit(None);
+        let mut finder = launch();
+        open("tests/images/corners-rotate.png");
+        draw(&ctx, &mut finder, false);
+        let requested = finder.root.as_ref().unwrap();
+        assert_eq!(
+            requested.opening.name.as_deref(),
+            Some("corners-rotate.png")
+        );
+        assert!(requested.opening.restored.is_none());
+        let mut ordinary = launch();
+        draw(&ctx, &mut ordinary, false);
+        assert_eq!(
+            ordinary.root.unwrap().opening.name.as_deref(),
+            Some("red.png")
+        );
     }
 
     #[test]

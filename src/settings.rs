@@ -269,6 +269,7 @@ fn region(ui: &mut Ui, rect: Rect, layout: Layout) -> Ui {
 struct Draft {
     original: Settings,
     appearance: Appearance,
+    restore_previous_tabs: bool,
     fit_window_to_image: bool,
     tab_dots: TabDots,
     forward: String,
@@ -283,6 +284,7 @@ impl Draft {
     fn new(original: Settings) -> Self {
         Self {
             appearance: original.appearance,
+            restore_previous_tabs: original.restore_previous_tabs,
             fit_window_to_image: original.fit_window_to_image,
             tab_dots: original.tab_dots,
             forward: original.forward.to_string(),
@@ -310,6 +312,8 @@ impl Draft {
             .ok_or("Enter a positive image budget in MiB.")?;
         Ok(Settings {
             appearance: self.appearance,
+            restore_previous_tabs: self.restore_previous_tabs,
+            recovery_generation: self.original.recovery_generation,
             fit_window_to_image: self.fit_window_to_image,
             tab_dots: self.tab_dots,
             forward: count(&self.forward)?,
@@ -364,6 +368,9 @@ impl Draft {
                     .into()
                 });
                 ui.weak("Applies here on Save. Other windows update when focused.");
+                ui.separator();
+                ui.checkbox(&mut self.restore_previous_tabs, "Restore previous tabs");
+                ui.weak("Keep paths, searches and tab details locally for the last window with two or more collections. Empty tabs and pipes are skipped. Turn off and Save to clear.");
             }
             Category::Loading => self.loading(ui),
             Category::Gallery => {

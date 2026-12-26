@@ -187,6 +187,9 @@ impl Arrivals {
 
 #[derive(Default)]
 pub struct Opening {
+    pub inputs: Option<OpenPaths>,
+    pub restored: Option<u64>,
+    pub selection: Option<(usize, std::path::PathBuf)>,
     pub name: Option<String>,
     inactive: bool,
     resume_at: Option<f64>,
@@ -364,6 +367,28 @@ impl Opening {
     }
 
     pub fn submit_to(&mut self, paths: OpenPaths, repaint: crate::window::Repaint) {
+        self.queue(paths, None, None);
+        self.start_latest(repaint);
+    }
+
+    pub fn reopen(
+        &mut self,
+        paths: OpenPaths,
+        id: u64,
+        selection: Option<(usize, std::path::PathBuf)>,
+    ) {
+        self.queue(paths, Some(id), selection);
+    }
+
+    fn queue(
+        &mut self,
+        paths: OpenPaths,
+        restored: Option<u64>,
+        selection: Option<(usize, std::path::PathBuf)>,
+    ) {
+        self.inputs = Some(paths.clone());
+        self.restored = restored;
+        self.selection = selection;
         self.resume_at = None;
         self.cached = Default::default();
         self.refresh = None;
@@ -383,10 +408,9 @@ impl Opening {
                 .into_owned()
         });
         self.latest = Some(paths);
-        self.start_latest(repaint);
     }
 
-    fn start_latest(&mut self, repaint: crate::window::Repaint) {
+    pub fn start_latest(&mut self, repaint: crate::window::Repaint) {
         // A tab can close while its thread is in a blocked filesystem call.
         // Count the worker until it returns, independent of its receiver.
         let Some(slot) = Slot::acquire(&self.discovery_slots, MAX_DISCOVERIES, repaint.clone())
@@ -398,6 +422,7 @@ impl Opening {
         };
         let (sender, result) = mpsc::sync_channel(16);
         let first = paths.first.clone();
+        let selection = self.selection.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let watch_workers = self.watch_workers.for_discovery();
@@ -415,14 +440,24 @@ impl Opening {
             };
             let mut watching = None;
             let mut watch_repaint = Some(watch_repaint);
+            // Resolve a saved occurrence on the worker, before publishing a
+            // different image or adding that temporary selection to Recent.
+            let open_gallery = selection.is_none() || paths.gallery;
+            let mut batch = |entries| send(Message::Batch(entries));
             let mut opened = paths.discover_watched(
                 &worker_cancelled,
                 store.as_ref(),
-                Some(&mut |batch| send(Message::Batch(batch))),
+                if selection.is_none() {
+                    Some(&mut batch)
+                } else {
+                    None
+                },
                 |progress| {
                     match progress {
                         DiscoveryProgress::Folder => {
-                            send(Message::Folder);
+                            if open_gallery {
+                                send(Message::Folder);
+                            }
                             #[cfg(test)]
                             if let Some(wait) = resume_after_folder.take() {
                                 // Dropping the sender also releases discovery on test panic.
@@ -462,6 +497,15 @@ impl Opening {
                 && let Ok(Some(session)) = &mut opened
             {
                 session.enable_roots(roots);
+            }
+            if let Some((source, path)) = selection
+                && let Ok(Some(session)) = &mut opened
+                && let Some(index) = session
+                    .position_of((session.session_id, source))
+                    .filter(|&i| session.image(i) == path)
+                    .or_else(|| (0..session.len()).find(|&i| session.image(i) == path))
+            {
+                session.select(index);
             }
             send(Message::Done(opened.map(|s| s.map(Box::new))));
         });
@@ -600,7 +644,7 @@ impl Opening {
                 }
             }
         }
-        if self.latest.is_some() && !self.inactive {
+        if self.latest.is_some() && (!self.inactive || self.restored.is_some()) {
             self.start_latest(crate::window::Repaint::current(ctx));
         }
         update

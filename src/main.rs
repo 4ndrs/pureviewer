@@ -314,6 +314,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         fit_window && !gallery,
         requested_at,
     );
+    #[cfg(target_os = "linux")]
+    let requested_input = initial_selection.is_some() || stdin.is_some();
     let requested_size =
         cfg!(target_os = "linux") || initial_selection.is_some() || stdin.is_some();
     #[cfg(target_os = "macos")]
@@ -399,6 +401,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         #[cfg(target_os = "linux")]
         {
+            if !requested_input {
+                viewer.restore_previous_tabs(&cc.egui_ctx);
+            }
             viewer.desktop.listen(cc.egui_ctx.clone());
             viewer.startup_monitor = startup_monitor;
             viewer.tiling = hyprland::Tiling::start(cc.egui_ctx.clone());
@@ -482,12 +487,14 @@ impl ViewerConfig {
         ctx.plugin_or_default::<fonts::Fallback>();
         appearance::configure(ctx);
         let mut prefetch = self.prefetch;
+        let mut recovery_generation = None;
         let (show_file_info, tab_dots, background, custom, gallery_size, directory_sort) = self
             .store
             .as_ref()
             .and_then(|store| store.read().ok())
             .map(|p| {
                 appearance::apply(ctx, p.appearance);
+                recovery_generation = p.restore_previous_tabs.then_some(p.recovery_generation);
                 prefetch = [p.prefetch_backward, p.prefetch_forward];
                 (
                     p.show_file_info,
@@ -500,6 +507,8 @@ impl ViewerConfig {
             })
             .unwrap_or_default();
         Viewer {
+            #[cfg(target_os = "macos")]
+            last_focus: None,
             filter: None,
             #[cfg(any(test, target_os = "linux"))]
             desktop: Default::default(),
@@ -517,6 +526,7 @@ impl ViewerConfig {
             restore_focus: None,
             preference_notice_until: 0.,
             copy: clipboard::CopyImage::new(self.budget.clone()),
+            recovery_generation,
             tabs: Default::default(),
             session: Ok(None),
             startup: None,
@@ -549,9 +559,12 @@ impl ViewerConfig {
 }
 
 struct Viewer {
+    #[cfg(target_os = "macos")]
+    last_focus: Option<Instant>,
     #[cfg(any(test, target_os = "linux"))]
     desktop: desktop::Appearance,
     filter: Option<downscale::Filter>,
+    recovery_generation: Option<i64>,
     tabs: tabs::Tabs,
     copy: clipboard::CopyImage,
     startup: Option<OpenPaths>,
@@ -606,6 +619,8 @@ impl eframe::App for Viewer {
         if let (Some(filter), Some(gl)) = (self.filter.take(), gl) {
             filter.destroy(gl);
         }
+        #[cfg(target_os = "linux")]
+        self.save_recovery();
         self.recent.flush_on_exit();
     }
 
@@ -657,6 +672,10 @@ impl Viewer {
         prefs: pureviewer::preferences::Settings,
         pending: settings::Pending,
     ) {
+        self.recovery_generation = prefs
+            .restore_previous_tabs
+            .then_some(prefs.recovery_generation);
+        self.tabs.recovery_available = None;
         let previous_theme = ctx.theme();
         appearance::apply(ctx, prefs.appearance);
         if ctx.theme() != previous_theme {
@@ -743,6 +762,10 @@ impl Viewer {
         let live_resize = Some(macos::take_live_resize(ui.ctx()));
         #[cfg(not(target_os = "macos"))]
         let live_resize = None;
+        #[cfg(target_os = "macos")]
+        if ui.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
+            self.last_focus = Some(Instant::now());
+        }
         self.file_info_hud.top = None;
         self.picker.prompt_bounds = None;
         self.draw_with_window(ui, frame, layout, live_resize);
@@ -1245,9 +1268,12 @@ impl Viewer {
             Ok(None) => {
                 self.loader.poll(ctx, Instant::now());
                 let menu_active = menu_was_open || self.menu.is_open();
-                let choice = self
-                    .recent
-                    .show(ui, menu_active)
+                let recent = self.recent.show(ui, menu_active);
+                if self.recovery_button(ui, menu_active || self.picker.is_open()) {
+                    self.restore_previous_tabs(ui.ctx());
+                    return;
+                }
+                let choice = recent
                     .map(|path| {
                         self.picker.supersede(ui.ctx());
                         OpenPaths::new(path, vec![], Depth::Shallow)
@@ -1258,6 +1284,7 @@ impl Viewer {
                     });
                 if let Some(paths) = choice {
                     if !paths.gallery && paths.single_path().is_some() {
+                        self.opening.inputs = Some(paths.clone());
                         self.session = Ok(Some(session::Session::single_file(paths.first)));
                     } else {
                         self.replace_collection(ui.ctx(), paths);

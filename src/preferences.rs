@@ -50,6 +50,8 @@ impl Appearance {
 }
 
 pub struct Preferences {
+    pub restore_previous_tabs: bool,
+    pub recovery_generation: i64,
     pub fit_window_to_image: bool,
     pub appearance: Appearance,
     pub tab_dots: TabDots,
@@ -74,6 +76,8 @@ pub struct Settings {
     pub budget_mib: u64,
     pub thumbnail_size: u32,
     pub thumbnail_spacing: u32,
+    pub restore_previous_tabs: bool,
+    pub recovery_generation: i64,
     pub fit_window_to_image: bool,
     pub appearance: Appearance,
     pub tab_dots: TabDots,
@@ -88,6 +92,8 @@ impl Preferences {
             budget_mib: self.memory_budget_mib,
             thumbnail_size: self.thumbnail_size,
             thumbnail_spacing: self.thumbnail_spacing,
+            restore_previous_tabs: self.restore_previous_tabs,
+            recovery_generation: self.recovery_generation,
             fit_window_to_image: self.fit_window_to_image,
             appearance: self.appearance,
             tab_dots: self.tab_dots,
@@ -189,7 +195,18 @@ impl Store {
                 .find(|mode| Some(mode.name()) == item.as_str())
                 .ok_or_else(|| io::Error::other("invalid appearance"))?,
         };
+        let restore_previous_tabs = match doc.get("restore_previous_tabs") {
+            None => false,
+            Some(item) => item
+                .as_bool()
+                .ok_or_else(|| io::Error::other("expected boolean restore_previous_tabs"))?,
+        };
         Ok(Preferences {
+            restore_previous_tabs,
+            recovery_generation: doc
+                .get("recovery_generation")
+                .and_then(|v| v.as_integer())
+                .unwrap_or_default(),
             appearance,
             tab_dots,
             fit_window_to_image,
@@ -259,6 +276,8 @@ impl Store {
                 "Settings changed elsewhere. Reopen Settings to review.",
             ));
         }
+        let clearing = original.restore_previous_tabs && !draft.restore_previous_tabs;
+        let rollback = clearing.then(|| doc.clone());
         let mut replace = |key: &str, value: toml_edit::Value| {
             Self::replace_value(&mut doc, key, value);
         };
@@ -280,6 +299,13 @@ impl Store {
                 i64::from(draft.thumbnail_spacing).into(),
             );
         }
+        if draft.restore_previous_tabs != original.restore_previous_tabs {
+            replace("restore_previous_tabs", draft.restore_previous_tabs.into());
+            // Serialize clearing with every exit writer, including other processes.
+            if !draft.restore_previous_tabs {
+                replace("recovery_generation", fastrand::i64(..).into());
+            }
+        }
         if draft.fit_window_to_image != original.fit_window_to_image {
             replace("fit_window_to_image", draft.fit_window_to_image.into());
         }
@@ -294,6 +320,15 @@ impl Store {
         }
         let saved = Self::parse(&doc)?.settings();
         self.write_document(&doc)?;
+        // Commit preferences before deleting the last good record. If
+        // deletion fails, roll the edit back while still holding the lock.
+        if let Some(previous) = rollback
+            && let Err(error) = std::fs::remove_file(self.0.with_file_name("previous-tabs.json"))
+            && error.kind() != io::ErrorKind::NotFound
+        {
+            self.write_document(&previous)?;
+            return Err(error);
+        }
         Ok(saved)
     }
 
@@ -470,3 +505,184 @@ pub use background::{Background, hex_color, parse_color};
 
 mod history;
 pub use history::History;
+
+#[test]
+fn previous_tabs_are_private_opt_in_atomic_and_cleared_on_disable() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let saved = dir.path().join("previous-tabs.json");
+    let named = dir.path().join("saved-tabs.json");
+    fs::write(&named, "named").unwrap();
+    let off = store.read().unwrap().settings();
+    assert!(!off.restore_previous_tabs);
+    store
+        .save_previous_tabs(off.recovery_generation, b"ignored")
+        .unwrap();
+    assert!(!saved.exists());
+    let on = store
+        .save_settings(
+            off,
+            Settings {
+                restore_previous_tabs: true,
+                ..off
+            },
+        )
+        .unwrap();
+    store
+        .save_previous_tabs(on.recovery_generation, b"good")
+        .unwrap();
+    assert_eq!(
+        fs::metadata(&saved).unwrap().permissions().mode() & 0o077,
+        0
+    );
+    assert!(
+        store
+            .save_previous_tabs(on.recovery_generation, &vec![0; 2_000_000])
+            .is_err()
+    );
+    assert_eq!(store.previous_tabs().unwrap().unwrap(), b"good");
+    store.save_settings(on, off).unwrap();
+    store
+        .save_previous_tabs(on.recovery_generation, b"late exit")
+        .unwrap();
+    assert!(!saved.exists());
+    store.save_settings(off, on).unwrap();
+    store
+        .save_previous_tabs(on.recovery_generation, b"stale")
+        .unwrap();
+    assert!(store.previous_tabs().unwrap().is_none());
+    assert_eq!(fs::read(named).unwrap(), b"named");
+}
+
+const MAX_PREVIOUS_TABS_BYTES: usize = 1024 * 1024;
+impl Store {
+    pub fn previous_tabs(&self) -> io::Result<Option<Vec<u8>>> {
+        use std::io::Read;
+        if !self.read()?.restore_previous_tabs {
+            return Ok(None);
+        }
+        use std::os::unix::fs::OpenOptionsExt;
+        let file = match std::fs::File::options()
+            .read(true)
+            .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
+            .open(self.0.with_file_name("previous-tabs.json"))
+        {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            other => other?,
+        };
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::other("Expected a regular recovery file"));
+        }
+        let mut bytes = vec![];
+        file.take(MAX_PREVIOUS_TABS_BYTES as u64 + 1)
+            .read_to_end(&mut bytes)?;
+        if bytes.len() > MAX_PREVIOUS_TABS_BYTES {
+            return Err(io::Error::other("Recovery file too large"));
+        }
+        Ok(Some(bytes))
+    }
+
+    pub fn save_previous_tabs(&self, generation: i64, bytes: &[u8]) -> io::Result<()> {
+        use std::io::Write;
+        if bytes.len() > MAX_PREVIOUS_TABS_BYTES {
+            return Err(io::Error::other("Recovery file too large"));
+        }
+        // Another process can hold the preferences lock throughout
+        // shutdown. Give a concurrent exit a chance to finish, then leave
+        // the earlier record alone and release the closing window.
+        let lock = self.lock_file()?;
+        let started = std::time::Instant::now();
+        loop {
+            match lock.try_lock() {
+                Ok(()) => break,
+                Err(std::fs::TryLockError::WouldBlock)
+                    if started.elapsed() < std::time::Duration::from_millis(100) =>
+                {
+                    std::thread::sleep(std::time::Duration::from_millis(5))
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+        let current = self.read()?;
+        if !current.restore_previous_tabs || current.recovery_generation != generation {
+            return Ok(());
+        }
+        let mut tmp = tempfile::NamedTempFile::new_in(self.0.parent().unwrap())?;
+        tmp.write_all(bytes)?;
+        tmp.flush()?;
+        tmp.persist(self.0.with_file_name("previous-tabs.json"))?;
+        Ok(())
+    }
+}
+
+#[test]
+fn failed_clear_reports_the_problem_and_concurrent_exits_keep_a_complete_record() {
+    use std::{fs, thread};
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path().join("preferences.toml"));
+    let off = store.read().unwrap().settings();
+    let on = store
+        .save_settings(
+            off,
+            Settings {
+                restore_previous_tabs: true,
+                ..off
+            },
+        )
+        .unwrap();
+    let path = temp.path().join("previous-tabs.json");
+    fs::create_dir(&path).unwrap();
+    assert!(store.save_settings(on, off).is_err());
+    assert!(store.read().unwrap().restore_previous_tabs);
+    fs::remove_dir(&path).unwrap();
+    thread::scope(|scope| {
+        for byte in [1, 2] {
+            let other = store.clone();
+            scope.spawn(move || {
+                other
+                    .save_previous_tabs(on.recovery_generation, &vec![byte; 65536])
+                    .unwrap()
+            });
+        }
+    });
+    let saved = store.previous_tabs().unwrap().unwrap();
+    assert!(saved == vec![1; 65536] || saved == vec![2; 65536]);
+}
+
+#[test]
+fn busy_preferences_cannot_stall_exit_or_replace_previous_tabs() {
+    use std::{sync::mpsc, time::Duration};
+    let temp = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path().join("preferences.toml"));
+    let off = store.read().unwrap().settings();
+    let on = store
+        .save_settings(
+            off,
+            Settings {
+                restore_previous_tabs: true,
+                ..off
+            },
+        )
+        .unwrap();
+    store
+        .save_previous_tabs(on.recovery_generation, b"good")
+        .unwrap();
+    let other = store.clone();
+    let (sent, received) = mpsc::channel();
+    store
+        .with_history_enabled(|| {
+            std::thread::spawn(move || {
+                let _ = sent.send(other.save_previous_tabs(on.recovery_generation, b"late"));
+            });
+            assert!(
+                received
+                    .recv_timeout(Duration::from_secs(2))
+                    .expect("window close stalled")
+                    .is_err()
+            );
+            Ok(())
+        })
+        .unwrap();
+    assert_eq!(store.previous_tabs().unwrap().unwrap(), b"good");
+}

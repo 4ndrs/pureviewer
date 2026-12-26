@@ -327,7 +327,7 @@ impl SelectionEntries {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OpenPaths {
     pub first: PathBuf,
     remaining: Vec<PathBuf>,
@@ -373,6 +373,24 @@ impl OpenPaths {
             sort: None,
             gallery: false,
         }
+    }
+
+    pub fn absolute(&self, base: &Path) -> Self {
+        Self::new(
+            base.join(&self.first),
+            self.remaining.iter().map(|p| base.join(p)).collect(),
+            self.depth,
+        )
+        .sorted(self.sort)
+        .for_gallery(self.gallery)
+    }
+
+    pub fn utf8_paths(&self) -> bool {
+        self.first.to_str().is_some() && self.remaining.iter().all(|p| p.to_str().is_some())
+    }
+
+    pub fn absolute_paths(&self) -> bool {
+        self.first.is_absolute() && self.remaining.iter().all(|p| p.is_absolute())
     }
 
     pub fn single_path(&self) -> Option<(&Path, Depth)> {
