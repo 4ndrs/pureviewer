@@ -590,12 +590,12 @@ impl Menu {
                                 Entry::Open(submenu) => {
                                     self.submenu = Some(submenu);
                                     self.child_active = true;
-                                    moved = true;
                                     self.option_selected = 0;
                                 }
                                 Entry::Run(command) if *key == Key::Enter => action = Some(command),
                                 _ => continue,
                             }
+                            moved = true;
                             break;
                         }
                         _ => continue,
@@ -1099,6 +1099,48 @@ mod tests {
         assert_eq!(
             draw(vec![press(Key::Enter)]).1,
             Some(Action::ToggleFileInfo)
+        );
+    }
+
+    #[test]
+    fn enter_activates_settings_while_the_options_submenu_is_still_visible() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        let mut draw = |time, events| {
+            let mut action = None;
+            let out = ctx.test_pass(
+                RawInput {
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| action = menu.show(ctx, false),
+            );
+            (out, action)
+        };
+        draw(
+            0.,
+            vec![
+                open(),
+                Event::PointerButton {
+                    pos: pos2(100., 100.),
+                    button: PointerButton::Secondary,
+                    pressed: false,
+                    modifiers: Modifiers::NONE,
+                },
+            ],
+        );
+        let menu = draw(0.01, vec![]).0;
+        let options = center(&menu, "Options").unwrap();
+        let settings = center(&menu, "Settings…").unwrap();
+        draw(0.02, vec![Event::PointerMoved(options)]);
+        draw(0.12, vec![]);
+        draw(0.13, vec![]);
+        let crossing = draw(0.14, vec![Event::PointerMoved(settings)]).0;
+        assert!(center(&crossing, "Show File Info").is_some());
+        assert_eq!(
+            draw(0.15, vec![press(Key::Enter)]).1,
+            Some(Action::Settings)
         );
     }
 
