@@ -4,6 +4,15 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.18.0]
+
+- Right-click in image view, the gallery or an empty window to open a
+  classic menu with a consistent layout. **About PureViewer** is also
+  available from a gallery thumbnail or gap.
+- On macOS, use the native menu bar to open files and folders, find images
+  in the gallery, and switch views. Commands apply to the focused
+  PureViewer window and its active tab.
+
 ## [0.17.0]
 
 - Drag a tab dot or row up or down to reorder tabs in the current window.
