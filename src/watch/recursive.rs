@@ -714,7 +714,10 @@ impl WatchWorkers {
         let workers = self.pool.workers()?;
         let (mut watch, send) = Watch::channel();
         let (emit, arrivals) = mpsc::sync_channel(256);
-        let pending = Arc::new(Mutex::new(Pending::default()));
+        let pending = Arc::new(Mutex::new(Pending {
+            options: roots.options,
+            ..Default::default()
+        }));
         let ready = workers.ready(self.paused);
         let (status, received) = mpsc::channel();
         let signals = Arc::new(Signals::default());
@@ -730,7 +733,7 @@ impl WatchWorkers {
                 pending: pending.clone(),
                 ready: ready.clone(),
                 send: emit,
-                depth: roots.depth,
+                depth: roots.options.depth,
                 signals: signals.clone(),
                 routes: Mutex::default(),
                 repaint: repaint.clone(),
@@ -740,7 +743,7 @@ impl WatchWorkers {
         });
         watch.registration.recursive = Some(Client {
             registry: Arc::downgrade(&registry),
-            depth: roots.depth,
+            depth: roots.options.depth,
             devices: roots,
         });
         watch.trees = Some(Updates {
@@ -774,7 +777,7 @@ mod tests {
         let other = tempfile::tempdir().unwrap();
         let mut roots =
             crate::session::RootSet::from([(0, first.path().into()), (1, other.path().into())]);
-        roots.depth = Depth::Recursive;
+        roots.options.depth = Depth::Recursive;
         let watch = WatchWorkers::default()
             .recursive(Arc::new(roots), Repaint::current(&Default::default()))
             .unwrap();
@@ -814,7 +817,7 @@ mod tests {
         let alias = root.join("alias");
         std::os::unix::fs::symlink(root, &alias).unwrap();
         let mut roots = crate::session::RootSet::from([(0, root.to_owned()), (1, alias.clone())]);
-        roots.depth = Depth::Recursive;
+        roots.options.depth = Depth::Recursive;
         let watch = WatchWorkers::default()
             .recursive(Arc::new(roots), Repaint::current(&Default::default()))
             .unwrap();
@@ -856,7 +859,7 @@ mod tests {
             (1, nested.clone()),
             (2, other.path().to_owned()),
         ]);
-        roots.depth = Depth::Recursive;
+        roots.options.depth = Depth::Recursive;
         let watch = WatchWorkers::default()
             .recursive(Arc::new(roots), Repaint::current(&Default::default()))
             .unwrap();
@@ -895,7 +898,7 @@ mod tests {
         let budget = Budget::new(1);
         let window = |path: &Path| {
             let mut roots = crate::session::RootSet::from([(0, path.to_owned())]);
-            roots.depth = Depth::Recursive;
+            roots.options.depth = Depth::Recursive;
             WatchWorkers {
                 budget: budget.clone(),
                 ..Default::default()
@@ -933,7 +936,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
         let mut roots = crate::session::RootSet::from([(0, root.to_owned())]);
-        roots.depth = Depth::Recursive;
+        roots.options.depth = Depth::Recursive;
         let watch = WatchWorkers::default()
             .recursive(Arc::new(roots), Repaint::current(&Default::default()))
             .unwrap();

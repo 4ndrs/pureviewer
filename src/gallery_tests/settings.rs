@@ -960,7 +960,7 @@ fn appearance_keeps_progress_errors_and_prompts_legible() {
         v.show_file_info = true;
         let dir = tempfile::tempdir().unwrap();
         let mut roots: session::Roots = std::sync::Arc::new([(0, dir.path().to_owned())].into());
-        std::sync::Arc::get_mut(&mut roots).unwrap().depth = Depth::Limited(1);
+        std::sync::Arc::get_mut(&mut roots).unwrap().options.depth = Depth::Limited(1);
         v.opening.silent_folders(roots, None);
         frame(&ctx, &mut v, LARGE, vec![]);
         let gallery = frame(&ctx, &mut v, LARGE, vec![]);

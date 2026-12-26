@@ -4,7 +4,7 @@ use eframe::egui::{self, Context, Key, Ui};
 #[derive(Default)]
 pub(super) struct Options {
     selected: usize,
-    include_direct: bool,
+    pub(super) include_hidden: bool,
     custom: Option<Custom>,
 }
 
@@ -22,20 +22,13 @@ pub(super) enum Outcome {
 
 const PRESETS: [(&str, Option<Depth>); 5] = [
     ("This folder only", Some(Depth::Shallow)),
-    ("All subfolders", Some(Depth::Recursive)),
     ("One level down", Some(Depth::Limited(2))),
     ("Two levels down", Some(Depth::Limited(3))),
+    ("All subfolders", Some(Depth::Recursive)),
     ("Custom depth…", None),
 ];
 
 impl Options {
-    pub fn new(include_direct: bool) -> Self {
-        Self {
-            include_direct,
-            ..Default::default()
-        }
-    }
-
     pub fn show(&mut self, ctx: &Context) -> Outcome {
         let size = (ctx.content_rect().size() - egui::Vec2::splat(18.)).max(egui::Vec2::splat(1.));
         let id = egui::Id::unique(("folder depth", self.custom.is_some()));
@@ -54,7 +47,7 @@ impl Options {
         });
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
         let modal = egui::Modal::new(id).show(ctx, |ui| {
-            ui.set_width(size.x.min(204.));
+            ui.set_width(size.x.min(260.));
             ui.set_max_height(size.y);
             egui::ScrollArea::vertical()
                 .min_scrolled_height(1.)
@@ -72,25 +65,26 @@ impl Options {
     }
 
     fn presets(&mut self, ui: &mut Ui) -> Outcome {
-        let presets = &PRESETS[usize::from(!self.include_direct)..];
+        let presets = &PRESETS;
+        let hidden = ui.checkbox(&mut self.include_hidden, "Include hidden files and folders");
+        ui.separator();
         // Enter follows the highlighted row. Consume it before egui can also
         // activate a button that held focus during arrow-key navigation.
+        let checkbox_focused = hidden.has_focus();
         let (down, up, enter) = ui.input_mut(|i| {
             (
                 i.key_pressed(Key::ArrowDown),
                 i.key_pressed(Key::ArrowUp),
-                i.consume_key(egui::Modifiers::NONE, Key::Enter),
+                !checkbox_focused && i.consume_key(egui::Modifiers::NONE, Key::Enter),
             )
         });
         if down || up {
+            hidden.surrender_focus();
             self.selected =
                 (self.selected + if down { 1 } else { presets.len() - 1 }) % presets.len();
         }
         let mut clicked = None;
         for (index, (label, _)) in presets.iter().copied().enumerate() {
-            if self.include_direct && index == 1 {
-                ui.separator();
-            }
             let selected = index == self.selected;
             let response = ui.add(
                 egui::Button::new(label)
@@ -124,7 +118,7 @@ impl Options {
             });
             ui.ctx().request_repaint();
         }
-        ui.weak("The chosen folder is level 1");
+        ui.weak("Applies to every selected folder. Each starts at level 1. Only names starting with a dot count as hidden.");
         Outcome::Open
     }
 }

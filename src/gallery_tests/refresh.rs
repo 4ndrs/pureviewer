@@ -96,6 +96,35 @@ pub(super) fn wait_for_image(ctx: &egui::Context, v: &mut Viewer) {
     }
 }
 
+#[test]
+fn include_hidden_survives_refresh_and_hard_refresh_after_missed_events() {
+    for hard in [false, true] {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.gallery.visible = true;
+        v.session = session::Session::open(root.to_owned()).map(Some);
+        let mut roots: session::RootSet = [(0, root.to_owned())].into();
+        roots.options.include_hidden = true;
+        v.opening.silent_folders(roots.into(), Some(Sort::Original));
+        let path = root.join(".cache-entry");
+        std::fs::copy("tests/images/red.png", &path).unwrap();
+        if hard {
+            hard_refresh(&ctx, &mut v);
+        } else {
+            draw(&ctx, &mut v, &[Key::F5]);
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while v.opening.refreshing() {
+            gallery_page(&ctx, &mut v, 0.);
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert_eq!(v.session.unwrap().unwrap().current(), path);
+    }
+}
+
 fn silent_gallery(ctx: &egui::Context, root: &std::path::Path) -> Viewer {
     let roots: session::Roots = std::sync::Arc::new([(0, root.to_owned())].into());
     let mut v = viewer(ctx, None);
@@ -724,7 +753,7 @@ fn narrow_gallery_refresh_click_stays_below_search_and_does_not_open_a_cell() {
     v.gallery.visible = true;
     v.show_file_info = true;
     let mut roots: session::Roots = std::sync::Arc::new([(0, dir.path().to_owned())].into());
-    std::sync::Arc::get_mut(&mut roots).unwrap().depth = Depth::Limited(1);
+    std::sync::Arc::get_mut(&mut roots).unwrap().options.depth = Depth::Limited(1);
     v.opening.silent_folders(roots, None);
     let size = egui::vec2(210., 220.);
     draw_at(&ctx, &mut v, &[Key::Slash], size);

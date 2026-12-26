@@ -32,6 +32,7 @@ fn explicit_help_prints_usage_and_exits() {
     assert!(help.contains("shuffle always waits"));
     assert!(help.contains("full input"));
     assert!(help.contains("directory_sort"));
+    assert!(help.contains("--include-hidden"));
     assert!(help.contains("--max-depth N"));
     assert!(help.contains("--max-depth 0 favorite.jpg root/"));
     assert!(help.contains("--max-depth 2 root/"));

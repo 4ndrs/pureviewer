@@ -40,7 +40,7 @@ mod window;
 
 use eframe::egui::{self, Color32, ViewportCommand};
 use loader::{Content, Loader};
-use pureviewer::discovery::{Depth, Sort};
+use pureviewer::discovery::{Depth, FolderOptions, Sort};
 use pureviewer::preferences::Background;
 use session::OpenPaths;
 use std::{path::PathBuf, time::Instant};
@@ -58,6 +58,8 @@ const USAGE: &str = "Usage: pureviewer [-g|--gallery] [-r|--recursive] [image-or
 A single directory opens in the gallery, including with -r.
 Use -g or --gallery for thumbnails with other inputs. Combine with recursion as -rg.
 Use -r or --recursive to browse nested images in the supplied directories.
+Use --include-hidden to include dot-prefixed files and folders at the chosen depth
+for all supplied directories. Requires paths and cannot be used with stdin.
 Use --max-depth N once to limit recursion to N steps from each path. Implies -r.
 0 keeps explicit files only. 1 includes direct children. 2 adds one folder level.
 Give N as a separate decimal number from 0 to 4294967295.
@@ -88,7 +90,7 @@ enum Launch {
     Help,
     Version,
     Stdin(bool, u8, Sort),
-    Open(bool, Depth, PathBuf, Vec<PathBuf>, Option<Sort>),
+    Open(bool, FolderOptions, PathBuf, Vec<PathBuf>, Option<Sort>),
 }
 
 #[derive(Debug, PartialEq)]
@@ -139,6 +141,7 @@ fn parse_launch(
     let mut background = None;
     let mut gallery = false;
     let mut depth = Depth::Shallow;
+    let mut include_hidden = false;
     let mut sort = None;
     let mut nul = false;
     let mut paths = Vec::new();
@@ -152,6 +155,7 @@ fn parse_launch(
                 }
             }
             b"-g" | b"--gallery" => gallery = true,
+            b"--include-hidden" => include_hidden = true,
             b"--max-depth" => {
                 if matches!(depth, Depth::Limited(_)) {
                     return Err(CliError::Reason("--max-depth can only be used once"));
@@ -189,7 +193,11 @@ fn parse_launch(
                 {
                     return Err(CliError::Reason("--max-depth cannot be used with stdin"));
                 }
-                if !paths.is_empty() || depth != Depth::Shallow || args.peek().is_some() {
+                if include_hidden
+                    || !paths.is_empty()
+                    || depth != Depth::Shallow
+                    || args.peek().is_some()
+                {
                     return Err(CliError::Usage);
                 }
                 return Ok((
@@ -211,13 +219,23 @@ fn parse_launch(
     if paths.is_empty() && matches!(depth, Depth::Limited(_)) {
         return Err(CliError::Reason("--max-depth requires a path"));
     }
-    if paths.is_empty() && !gallery && depth == Depth::Shallow && sort.is_none() {
+    if paths.is_empty() && !include_hidden && !gallery && depth == Depth::Shallow && sort.is_none()
+    {
         return Ok((Launch::Empty, background));
     }
     let mut paths = paths.into_iter();
     let first = paths.next().ok_or(CliError::Usage)?;
     Ok((
-        Launch::Open(gallery, depth, first, paths.collect(), sort),
+        Launch::Open(
+            gallery,
+            FolderOptions {
+                depth,
+                include_hidden,
+            },
+            first,
+            paths.collect(),
+            sort,
+        ),
         background,
     ))
 }
@@ -240,8 +258,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             println!("{USAGE}");
             return Ok(());
         }
-        Launch::Open(gallery, depth, first, remaining, sort) => (
-            Some(OpenPaths::new(first, remaining, depth).sorted(sort)),
+        Launch::Open(gallery, options, first, remaining, sort) => (
+            Some(OpenPaths::new(first, remaining, options).sorted(sort)),
             None,
             gallery,
         ),
@@ -946,7 +964,7 @@ impl Viewer {
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 Some(menu::Action::Settings) => open_settings = true,
                 Some(menu::Action::Pick(action)) => pick = Some(action),
-                Some(menu::Action::FolderOptions) => self.menu.folder_options(ctx, false),
+                Some(menu::Action::FolderOptions) => self.menu.folder_options(ctx),
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
                 Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
                 Some(menu::Action::About) => self.menu.open_about(ctx),
@@ -1002,7 +1020,7 @@ impl Viewer {
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 Some(menu::Action::Settings) => open_settings = true,
                 Some(menu::Action::Pick(action)) => pick = Some(action),
-                Some(menu::Action::FolderOptions) => self.menu.folder_options(ctx, false),
+                Some(menu::Action::FolderOptions) => self.menu.folder_options(ctx),
                 None => session.handle_turns(ctx),
             }
         } else if let Ok(Some(session)) = &mut self.session
@@ -1029,7 +1047,7 @@ impl Viewer {
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 Some(menu::Action::Settings) => open_settings = true,
                 Some(menu::Action::Pick(action)) => pick = Some(action),
-                Some(menu::Action::FolderOptions) => self.menu.folder_options(ctx, false),
+                Some(menu::Action::FolderOptions) => self.menu.folder_options(ctx),
                 _ => {}
             }
         }
@@ -1714,11 +1732,17 @@ fn background_accepts_presets_or_rgb_with_any_input() {
             (vec![], Launch::Empty),
             (
                 vec!["image.png"],
-                Launch::Open(false, Depth::Shallow, "image.png".into(), vec![], None),
+                Launch::Open(
+                    false,
+                    Depth::Shallow.into(),
+                    "image.png".into(),
+                    vec![],
+                    None,
+                ),
             ),
             (
                 vec!["-rg", "photos"],
-                Launch::Open(true, Depth::Recursive, "photos".into(), vec![], None),
+                Launch::Open(true, Depth::Recursive.into(), "photos".into(), vec![], None),
             ),
             (vec!["-0", "-"], Launch::Stdin(false, 0, Sort::Original)),
         ] {
@@ -1738,7 +1762,7 @@ fn launch_without_a_path_is_empty_and_dot_slash_escapes_help() {
         launch(["./--help".into()]),
         Ok(Launch::Open(
             false,
-            Depth::Shallow,
+            Depth::Shallow.into(),
             "./--help".into(),
             vec![],
             None
@@ -1759,7 +1783,7 @@ fn launch_preserves_the_order_and_repeated_occurrences_of_explicit_paths() {
         invocation,
         Ok(Launch::Open(
             false,
-            Depth::Shallow,
+            Depth::Shallow.into(),
             names[0].into(),
             names[1..].iter().map(PathBuf::from).collect(),
             None
@@ -1782,7 +1806,7 @@ fn stdin_is_an_explicit_and_exclusive_path_source() {
         launch(["./-".into()]),
         Ok(Launch::Open(
             false,
-            Depth::Shallow,
+            Depth::Shallow.into(),
             "./-".into(),
             vec![],
             None
@@ -1802,6 +1826,37 @@ fn stdin_is_an_explicit_and_exclusive_path_source() {
 }
 
 #[test]
+fn include_hidden_applies_to_all_explicit_roots_without_changing_depth() {
+    for (flags, depth) in [
+        (vec![], Depth::Shallow),
+        (vec!["-r"], Depth::Recursive),
+        (vec!["--max-depth", "2"], Depth::Limited(2)),
+    ] {
+        let args = flags.into_iter().chain(["one", "--include-hidden", "two"]);
+        assert_eq!(
+            launch(args.map(Into::into)),
+            Ok(Launch::Open(
+                false,
+                FolderOptions {
+                    depth,
+                    include_hidden: true
+                },
+                "one".into(),
+                vec!["two".into()],
+                None
+            ))
+        );
+    }
+    for args in [
+        vec!["--include-hidden"],
+        vec!["--include-hidden", "-"],
+        vec!["-", "--include-hidden"],
+    ] {
+        assert!(launch(args.into_iter().map(Into::into)).is_err());
+    }
+}
+
+#[test]
 fn max_depth_applies_to_the_entire_launch_with_or_without_recursion_flags() {
     for flag in ["-r", "--recursive", "-rg", "-gr"] {
         for args in [
@@ -1812,7 +1867,7 @@ fn max_depth_applies_to_the_entire_launch_with_or_without_recursion_flags() {
                 launch(args.map(Into::into)),
                 Ok(Launch::Open(
                     flag.contains('g'),
-                    Depth::Limited(2),
+                    Depth::Limited(2).into(),
                     "root".into(),
                     vec!["file".into()],
                     Some(Sort::Name)
@@ -1825,7 +1880,7 @@ fn max_depth_applies_to_the_entire_launch_with_or_without_recursion_flags() {
             launch(["--max-depth", number, "root"].map(Into::into)),
             Ok(Launch::Open(
                 false,
-                Depth::Limited(depth),
+                Depth::Limited(depth).into(),
                 "root".into(),
                 vec![],
                 None
@@ -1836,7 +1891,7 @@ fn max_depth_applies_to_the_entire_launch_with_or_without_recursion_flags() {
         launch(["-r", "2"].map(Into::into)),
         Ok(Launch::Open(
             false,
-            Depth::Recursive,
+            Depth::Recursive.into(),
             "2".into(),
             vec![],
             None
@@ -1852,7 +1907,7 @@ fn explicit_recursive_flags_accept_mixed_paths() {
         short,
         Ok(Launch::Open(
             false,
-            Depth::Recursive,
+            Depth::Recursive.into(),
             "photos".into(),
             vec!["favorite.png".into(), "vacation".into()],
             None,
@@ -1868,7 +1923,7 @@ fn gallery_accepts_recursive_and_streamed_sources() {
         launch(["-rg", "photos"].map(Into::into)),
         Ok(Launch::Open(
             true,
-            Depth::Recursive,
+            Depth::Recursive.into(),
             "photos".into(),
             vec![],
             None
@@ -1894,7 +1949,7 @@ fn sort_accepts_gallery_pipelines_and_recursive_selections() {
         launch(["-rg", "--sort", "original", "."].map(Into::into)),
         Ok(Launch::Open(
             true,
-            Depth::Recursive,
+            Depth::Recursive.into(),
             ".".into(),
             vec![],
             Some(Sort::Original)

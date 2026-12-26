@@ -136,7 +136,7 @@ pub fn open_shortcut(ctx: &Context) -> Option<crate::empty::Action> {
         Key::O,
         egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
     ) {
-        Some(crate::empty::Action::Folder(crate::Depth::Shallow))
+        Some(crate::empty::Action::Folder(crate::Depth::Shallow.into()))
     } else {
         modified_shortcut(ctx, Key::O, egui::Modifiers::COMMAND)
             .then_some(crate::empty::Action::File)
@@ -231,8 +231,8 @@ impl Menu {
         self.position.is_some() || self.about.is_some() || self.folders.is_some()
     }
 
-    pub fn folder_options(&mut self, ctx: &Context, include_direct: bool) {
-        self.folders = Some(folder::Options::new(include_direct));
+    pub fn folder_options(&mut self, ctx: &Context) {
+        self.folders = Some(folder::Options::default());
         ctx.request_repaint();
     }
 
@@ -270,9 +270,12 @@ impl Menu {
             let choice = match result {
                 folder::Outcome::Open => return None,
                 folder::Outcome::Cancel => None,
-                folder::Outcome::Choose(depth) => {
-                    Some(Action::Pick(crate::empty::Action::Folder(depth)))
-                }
+                folder::Outcome::Choose(depth) => Some(Action::Pick(crate::empty::Action::Folder(
+                    crate::FolderOptions {
+                        depth,
+                        include_hidden: options.include_hidden,
+                    },
+                ))),
             };
             self.folders = None;
             ctx.request_repaint();
@@ -439,11 +442,11 @@ impl Menu {
         let open = [
             (Action::Pick(crate::empty::Action::File), "Open File", None),
             (
-                Action::Pick(crate::empty::Action::Folder(crate::Depth::Shallow)),
+                Action::Pick(crate::empty::Action::Folder(crate::Depth::Shallow.into())),
                 "Open Folder",
                 None,
             ),
-            (Action::FolderOptions, "Open Folder Recursively…", None),
+            (Action::FolderOptions, "Open Folder Options…", None),
         ];
         let choices = |submenu| match submenu {
             Submenu::Open => &open[..],
@@ -750,11 +753,9 @@ fn choice_row(
     if kind == Submenu::Open {
         let shortcut = match (choice, cfg!(target_os = "macos")) {
             (Action::Pick(crate::empty::Action::File), true) => "⌘O",
-            (Action::Pick(crate::empty::Action::Folder(crate::Depth::Shallow)), true) => "Shift+⌘O",
+            (Action::Pick(crate::empty::Action::Folder(_)), true) => "Shift+⌘O",
             (Action::Pick(crate::empty::Action::File), false) => "Ctrl+O",
-            (Action::Pick(crate::empty::Action::Folder(crate::Depth::Shallow)), false) => {
-                "Ctrl+Shift+O"
-            }
+            (Action::Pick(crate::empty::Action::Folder(_)), false) => "Ctrl+Shift+O",
             _ => "",
         };
         let button = if shortcut.is_empty() {
@@ -1268,7 +1269,7 @@ mod tests {
             ("Open File", crate::empty::Action::File),
             (
                 "Open Folder",
-                crate::empty::Action::Folder(crate::Depth::Shallow),
+                crate::empty::Action::Folder(crate::Depth::Shallow.into()),
             ),
         ] {
             assert_eq!(
@@ -1279,7 +1280,7 @@ mod tests {
     }
 
     #[test]
-    fn recursive_menu_waits_for_a_depth_before_requesting_a_picker() {
+    fn folder_menu_waits_for_a_depth_before_requesting_a_picker() {
         let ctx = Context::default();
         let mut menu = Menu::default();
         for event in [
@@ -1294,12 +1295,14 @@ mod tests {
             frame(&ctx, &mut menu, press(Key::Enter)),
             Some(Action::FolderOptions)
         );
-        menu.folder_options(&ctx, false);
+        menu.folder_options(&ctx);
         frame(&ctx, &mut menu, release_enter());
         let output = ctx.test_pass(Default::default(), |ctx| {
             menu.show(ctx, false);
         });
         for label in [
+            "This folder only",
+            "Include hidden files and folders",
             "All subfolders",
             "One level down",
             "Two levels down",
@@ -1317,7 +1320,7 @@ mod tests {
         assert_eq!(
             frame(&ctx, &mut menu, press(Key::Enter)),
             Some(Action::Pick(crate::empty::Action::Folder(
-                crate::Depth::Limited(2)
+                crate::Depth::Limited(2).into()
             )))
         );
         assert!(!menu.is_open());
@@ -1332,10 +1335,71 @@ mod tests {
     }
 
     #[test]
+    fn include_hidden_checkbox_toggles_before_choosing_direct_images_and_resets() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        for include_hidden in [true, false] {
+            menu.folder_options(&ctx);
+            let mut draw = |events| {
+                let mut action = None;
+                let output = ctx.test_pass(
+                    RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| action = menu.show(ctx, false),
+                );
+                (output, action)
+            };
+            draw(vec![]);
+            let (output, _) = draw(vec![]);
+            let pos = output
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t)
+                        if t.galley.text() == "Include hidden files and folders" =>
+                    {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .expect("missing hidden files checkbox");
+            if include_hidden {
+                for pressed in [true, false] {
+                    assert_eq!(
+                        draw(vec![
+                            Event::PointerMoved(pos),
+                            Event::PointerButton {
+                                pos,
+                                button: PointerButton::Primary,
+                                pressed,
+                                modifiers: Modifiers::NONE
+                            }
+                        ])
+                        .1,
+                        None
+                    );
+                }
+            }
+            assert_eq!(
+                draw(vec![press(Key::Enter)]).1,
+                Some(Action::Pick(crate::empty::Action::Folder(
+                    crate::FolderOptions {
+                        depth: crate::Depth::Shallow,
+                        include_hidden
+                    }
+                )))
+            );
+            draw(vec![release_enter()]);
+        }
+    }
+
+    #[test]
     fn holding_enter_does_not_confirm_a_new_folder_menu() {
         let ctx = Context::default();
         let mut menu = Menu::default();
-        menu.folder_options(&ctx, false);
+        menu.folder_options(&ctx);
         ctx.test_pass(
             RawInput {
                 events: vec![press(Key::Enter)],
@@ -1352,13 +1416,13 @@ mod tests {
         assert_eq!(
             tabbed_choice(false),
             Some(Action::Pick(crate::empty::Action::Folder(
-                crate::Depth::Limited(2)
+                crate::Depth::Limited(2).into()
             )))
         );
         assert_eq!(
             tabbed_choice(true),
             Some(Action::Pick(crate::empty::Action::Folder(
-                crate::Depth::Recursive
+                crate::Depth::Shallow.into()
             )))
         );
     }
@@ -1366,7 +1430,7 @@ mod tests {
     fn tabbed_choice(reverse: bool) -> Option<Action> {
         let ctx = Context::default();
         let mut menu = Menu::default();
-        menu.folder_options(&ctx, false);
+        menu.folder_options(&ctx);
         let mut draw = |event: Option<Event>| {
             let mut action = None;
             ctx.test_pass(
@@ -1380,6 +1444,7 @@ mod tests {
         };
         draw(None);
         draw(None);
+        draw(Some(press(Key::Tab)));
         draw(Some(press(Key::Tab)));
         draw(Some(press(Key::Tab)));
         if reverse {
@@ -1398,8 +1463,14 @@ mod tests {
         let ctx = Context::default();
         ctx.enable_accesskit();
         let mut menu = Menu::default();
-        menu.folder_options(&ctx, false);
-        for key in [Key::ArrowUp, Key::Enter] {
+        menu.folder_options(&ctx);
+        // Let the modal finish sizing before tabbing to the checkbox.
+        for _ in 0..2 {
+            ctx.test_pass(Default::default(), |ctx| {
+                menu.show(ctx, false);
+            });
+        }
+        for key in [Key::Tab, Key::Space, Key::ArrowUp, Key::Enter] {
             assert_eq!(frame(&ctx, &mut menu, press(key)), None);
         }
         let mut draw = |events| {
@@ -1441,7 +1512,10 @@ mod tests {
         assert_eq!(
             draw(vec![press(Key::Enter)]).1,
             Some(Action::Pick(crate::empty::Action::Folder(
-                crate::Depth::Limited(7)
+                crate::FolderOptions {
+                    depth: crate::Depth::Limited(7),
+                    include_hidden: true
+                }
             )))
         );
     }
@@ -1569,7 +1643,7 @@ mod tests {
                 .collect();
             assert_eq!(
                 entries,
-                ["Open File", "Open Folder", "Open Folder Recursively…"]
+                ["Open File", "Open Folder", "Open Folder Options…"]
             );
             let hint = if cfg!(target_os = "macos") {
                 "Shift+⌘O"
@@ -1589,7 +1663,7 @@ mod tests {
                         text.galley.text(),
                         "Open File"
                             | "Open Folder"
-                            | "Open Folder Recursively…"
+                            | "Open Folder Options…"
                             | "Show File Info"
                             | "Remember Recent Images"
                             | "Clear Recent Images"
