@@ -30,12 +30,18 @@ pub(super) struct Editor {
     name: String,
     color: Color32,
     start: bool,
+    initial_name: String,
+    initial_color: Color32,
+    can_save: bool,
 }
 
 impl Editor {
-    pub fn new(index: usize, name: String, color: Color32) -> Self {
+    pub fn new(index: usize, name: String, color: Color32, can_save: bool) -> Self {
         Self {
             index,
+            initial_name: name.clone(),
+            initial_color: color,
+            can_save,
             name,
             color,
             start: true,
@@ -51,6 +57,7 @@ impl Editor {
         let mut save =
             ctx.memory(|m| m.has_focus(field)) && ctx.input(|i| i.key_pressed(Key::Enter));
         let mut close = false;
+        let mut action = None;
         let mut cancel = ctx.input(|i| i.key_pressed(Key::Escape));
         let frame = crate::appearance::dialog(ctx).inner_margin(margin);
         let modal = egui::Modal::new(id())
@@ -60,7 +67,8 @@ impl Editor {
                 if ui.is_sizing_pass() {
                     ctx.request_discard("measure tab editor");
                 }
-                ui.set_width(space.x.min(304.));
+                ui.set_width(space.x.min(342.));
+                ui.set_max_height(space.y);
                 ui.spacing_mut().item_spacing = vec2(6., if compact { 4. } else { 10. });
                 egui::ScrollArea::vertical()
                     .max_height(space.y)
@@ -122,6 +130,27 @@ impl Editor {
                                     .on_hover_text(name);
                             }
                         });
+                        ui.separator();
+                        ui.horizontal_wrapped(|ui| {
+                            let dirty =
+                                self.name != self.initial_name || self.color != self.initial_color;
+                            for (label, command, enabled) in [
+                                ("Save all tabs…", Command::SaveAll, self.can_save),
+                                ("Saved galleries…", Command::Saved, true),
+                            ] {
+                                if ui
+                                    .add_enabled(!dirty && enabled, egui::Button::new(label))
+                                    .on_disabled_hover_text(if dirty {
+                                        "Save tab edits first."
+                                    } else {
+                                        "Empty tabs, pipes and unsupported paths are skipped."
+                                    })
+                                    .clicked()
+                                {
+                                    action = Some(command);
+                                }
+                            }
+                        });
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().interact_size.y = 26.;
                             close = ui
@@ -152,6 +181,8 @@ impl Editor {
         let name = self.name.trim();
         let result = if cancel || modal.backdrop_response.clicked() {
             None
+        } else if action.is_some() {
+            action
         } else if close {
             Some(Command::CloseAt(self.index))
         } else if save && !name.is_empty() {

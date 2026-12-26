@@ -189,12 +189,16 @@ impl Arrivals {
 pub struct Opening {
     pub inputs: Option<OpenPaths>,
     pub restored: Option<u64>,
+    pub restore_image_view: bool,
     pub selection: Option<(usize, std::path::PathBuf)>,
+    path_match: Option<usize>,
     pub name: Option<String>,
     inactive: bool,
     resume_at: Option<f64>,
     #[cfg(test)]
     resume_after_folder: Option<mpsc::Receiver<()>>,
+    #[cfg(test)]
+    resume_after_prefix: Option<mpsc::Receiver<()>>,
     refresh: Option<refresh::Run>,
     refresh_slots: Arc<AtomicUsize>,
     cached: refresh::Cached,
@@ -220,6 +224,13 @@ impl Opening {
     pub fn pause_after_folder(&mut self) -> mpsc::Sender<()> {
         let (resume, wait) = mpsc::channel();
         self.resume_after_folder = Some(wait);
+        resume
+    }
+
+    #[cfg(test)]
+    pub fn pause_after_prefix(&mut self) -> mpsc::Sender<()> {
+        let (resume, wait) = mpsc::channel();
+        self.resume_after_prefix = Some(wait);
         resume
     }
 
@@ -387,8 +398,10 @@ impl Opening {
         selection: Option<(usize, std::path::PathBuf)>,
     ) {
         self.inputs = Some(paths.clone());
+        self.restore_image_view = false;
         self.restored = restored;
         self.selection = selection;
+        self.path_match = None;
         self.resume_at = None;
         self.cached = Default::default();
         self.refresh = None;
@@ -423,6 +436,7 @@ impl Opening {
         let (sender, result) = mpsc::sync_channel(16);
         let first = paths.first.clone();
         let selection = self.selection.clone();
+        let open_gallery = (selection.is_none() && !self.restore_image_view) || paths.gallery;
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
         let watch_workers = self.watch_workers.for_discovery();
@@ -430,6 +444,10 @@ impl Opening {
         let store = self.store.clone();
         #[cfg(test)]
         let mut resume_after_folder = self.resume_after_folder.take();
+        #[cfg(test)]
+        let mut resume_after_prefix = self.resume_after_prefix.take();
+        #[cfg(test)]
+        let mut batches = 0;
         let buffered_images = self.buffered_images.clone();
         std::thread::spawn(move || {
             let _slot = slot;
@@ -440,18 +458,24 @@ impl Opening {
             };
             let mut watching = None;
             let mut watch_repaint = Some(watch_repaint);
-            // Resolve a saved occurrence on the worker, before publishing a
-            // different image or adding that temporary selection to Recent.
-            let open_gallery = selection.is_none() || paths.gallery;
-            let mut batch = |entries| send(Message::Batch(entries));
+            // Galleries can show a prefix immediately. For image view, resolve
+            // the saved occurrence before displaying or recording any image.
+            let mut batch = |entries| {
+                send(Message::Batch(entries));
+                #[cfg(test)]
+                {
+                    batches += 1;
+                    if batches == 2
+                        && let Some(wait) = resume_after_prefix.take()
+                    {
+                        let _ = wait.recv();
+                    }
+                }
+            };
             let mut opened = paths.discover_watched(
                 &worker_cancelled,
                 store.as_ref(),
-                if selection.is_none() {
-                    Some(&mut batch)
-                } else {
-                    None
-                },
+                if open_gallery { Some(&mut batch) } else { None },
                 |progress| {
                     match progress {
                         DiscoveryProgress::Folder => {
@@ -516,6 +540,39 @@ impl Opening {
         });
     }
 
+    // A repeated path may precede the saved occurrence. Wait for its source
+    // to be published or ruled out before falling back to the first path hit.
+    pub fn restore_gallery_selection(&mut self, session: &mut Session) -> bool {
+        let Some((source, path)) = &self.selection else {
+            return false;
+        };
+        let position = |source| session.position_of((session.session_id, source));
+        let finished = self.started_at.is_none()
+            && session.pending_since().is_none()
+            && session.all_entries_published()
+            && !session.searching();
+        let target = match position(*source) {
+            Some(index) if session.image(index) == path => Some(index),
+            None if !finished => return false,
+            _ => self
+                .path_match
+                .and_then(position)
+                .filter(|&i| session.image(i) == path),
+        };
+        if let Some(index) = target.filter(|&i| session.matches().position(i).is_some()) {
+            session.select(index);
+            self.selection = None;
+            return true;
+        }
+        if finished {
+            self.selection = None;
+            if session.matches().len() > 0 {
+                session.select(session.matches().session_index(0));
+            }
+        }
+        false
+    }
+
     pub fn update(
         &mut self,
         ctx: &egui::Context,
@@ -561,7 +618,8 @@ impl Opening {
                     }
                     Ok(Message::Batch(entries)) => {
                         let entries = entries.take();
-                        received += entries.len();
+                        let count = entries.len();
+                        received += count;
                         if let Ok(current) = session {
                             if let Some(current) = current {
                                 current.append(entries);
@@ -573,12 +631,22 @@ impl Opening {
                                     first.enable_roots(arrivals.roots.clone());
                                 }
                             }
+                            if self.path_match.is_none()
+                                && let Some((_, path)) = &self.selection
+                                && let Some(current) = current
+                            {
+                                self.path_match = current.find_appended_path(path, count);
+                            }
                             update.appended = true;
                         }
                     }
                     Ok(Message::Done(result)) => {
                         match result {
-                            Ok(Some(complete)) => *session = Ok(Some(*complete)),
+                            Ok(Some(complete)) => {
+                                // Image view and Shuffle resolved the selection on the worker.
+                                self.selection = None;
+                                *session = Ok(Some(*complete));
+                            }
                             Err(error) => {
                                 if self.arrivals.as_ref().is_some_and(|a| a.empty.is_none()) {
                                     self.arrivals = None;

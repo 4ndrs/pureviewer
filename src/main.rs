@@ -837,9 +837,11 @@ impl Viewer {
                 )
             });
         });
+        let saved_was_open = self.saved_open();
         if self.tab_input(ctx) {
             return;
         }
+        let saved_active = saved_was_open || self.saved_open();
         if self.gallery.panel_input(ctx, self.opening.refreshing()) {
             self.opening.request_refresh(ctx);
         }
@@ -871,13 +873,15 @@ impl Viewer {
         let previous_prefetch = self.prefetch;
         let pending = self.sync_preferences(ctx);
         self.background.interact(ctx);
-        let menu_was_open = self.menu.is_open() || self.settings.is_some();
+        let menu_was_open = saved_active || self.menu.is_open() || self.settings.is_some();
+        if (saved_active || self.settings.is_some())
+            && let Ok(Some(session)) = &mut self.session
+        {
+            session
+                .view
+                .suspend_pan(ctx.input(|i| i.pointer.latest_pos()));
+        }
         if let Some(dialog) = &mut self.settings {
-            if let Ok(Some(session)) = &mut self.session {
-                session
-                    .view
-                    .suspend_pan(ctx.input(|i| i.pointer.latest_pos()));
-            }
             let outcome = dialog.show(ctx, self.store.as_ref(), pending);
             if !matches!(outcome, settings::Outcome::Open) {
                 self.restore_focus = dialog.previous_focus;
@@ -1043,6 +1047,13 @@ impl Viewer {
                 self.restore_focus = None;
             }
         }
+        // Capture navigation before search consumes input. The first batch
+        // can arrive in this very frame, before the grid processes the gesture.
+        let cancel_restore = self.opening.selection.is_some()
+            && self.gallery.visible
+            && !menu_was_open
+            && !self.menu.is_open()
+            && self.gallery.interacting_with_results(ctx);
         self.gallery.search_input(
             ctx,
             self.session.as_mut().ok().and_then(Option::as_mut),
@@ -1082,6 +1093,7 @@ impl Viewer {
             if session.sort() != sort {
                 self.gallery.preserve_selection();
             }
+            self.opening.selection = None;
             session.choose_sort(sort, &mut self.directory_sort);
         }
         #[cfg(target_os = "macos")]
@@ -1152,6 +1164,9 @@ impl Viewer {
             }
         }
         let update = self.opening.update(ctx, &mut self.session);
+        if cancel_restore && matches!(self.session, Ok(Some(_))) {
+            self.opening.selection = None;
+        }
         self.gallery.snapshot = self.show_file_info && self.opening.folder_status().is_some();
         appended |= update.appended;
         if update.folder {
@@ -1252,6 +1267,7 @@ impl Viewer {
             self.gallery.hold_all_cells();
         }
 
+        let has_folder_status = self.opening.folder_status().is_some();
         let toggle_gallery_info = |visible: &mut bool, gallery: &mut gallery::Gallery| {
             if !was_discovering
                 && !menu_was_open
@@ -1259,7 +1275,7 @@ impl Viewer {
                 && menu::shortcut(ctx, egui::Key::I)
             {
                 toggle_file_info(visible);
-                gallery.snapshot = *visible && self.opening.folder_status().is_some();
+                gallery.snapshot = *visible && has_folder_status;
             }
         };
         // The backend supplies its texture limit with the first frame.
@@ -1269,6 +1285,7 @@ impl Viewer {
                 self.loader.poll(ctx, Instant::now());
                 let menu_active = menu_was_open || self.menu.is_open();
                 let recent = self.recent.show(ui, menu_active);
+                self.saved_button(ui, menu_active || self.picker.is_open());
                 if self.recovery_button(ui, menu_active || self.picker.is_open()) {
                     self.restore_previous_tabs(ui.ctx());
                     return;
@@ -1332,6 +1349,13 @@ impl Viewer {
             appended = true;
         }
         appended |= self.gallery.update_search(ctx, session, hold);
+        if self.gallery.visible && self.opening.restore_gallery_selection(session) {
+            self.gallery.preserve_selection();
+            self.gallery.reveal();
+        }
+        if self.gallery.restoring_image() {
+            return placeholder::drag_window(ctx, tiled);
+        }
         self.gallery
             .update_arrival_progress(ctx, session, arrived && !was_extending);
         let discovering = receiving || self.gallery.showing_sort_progress(ctx, session);

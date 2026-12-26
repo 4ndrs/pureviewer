@@ -531,13 +531,30 @@ last successful eligible write wins. The viewer retries a busy lock for
 up to 100 ms. A timeout or failed replacement leaves the old record intact. Disabling recovery removes the file and changes a generation
 value to reject stale exit writes.
 
-The active restored tab gets the first of two discovery slots. When there
-is a saved selection, the worker builds the order and locates the saved
-occurrence before publishing the collection. Tabs closed while opening
-can reopen from their original inputs before a selection has been made.
-This can delay a tab’s first image on slow storage. Two stalled filesystem
+The active restored tab gets the first of two discovery slots. Galleries
+stream through the normal sort and search pipeline except with Shuffle.
+Each new batch is checked for the saved path. A matching source position
+wins over an earlier duplicate. A saved image view still waits for the
+worker to resolve its selection before showing or recording an image.
+Tabs closed during discovery keep their original inputs and any pending
+selection. On slow storage, the first image may take longer. Two stalled filesystem
 calls can delay further discoveries in that window. Switching or closing
 tabs remains available. A missing path is never searched for elsewhere.
+
+### Saved galleries storage
+
+[Saved galleries](usage.md#saved-galleries) are stored in the private
+local `saved-galleries.json` file beside the preferences file. The
+library has an 8 MiB read and write limit. The file is unencrypted and
+can contain absolute paths, tab names and search text. Folder inputs
+are stored as paths with their discovery depth.
+
+A write holds a separate library lock and checks that the file still
+matches the copy Quick search loaded. The viewer reports a conflict if
+another window changed it. Reopen Saved galleries to load the latest
+copy before retrying. Atomic replacement keeps the old library intact
+if a write fails. Opening uses the same discovery queue as
+[recovery](#recovery-storage).
 
 ### Native Open dialogs
 

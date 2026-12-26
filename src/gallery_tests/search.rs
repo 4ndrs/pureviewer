@@ -1588,3 +1588,72 @@ fn image_position_follows_filtered_duplicate_occurrences_through_navigation() {
     assert!(count.left() < 30. && count.top() < 30.);
     label_rect(&frame(&ctx, &mut v, vec![press(Key::ArrowRight)]), "1 of 2");
 }
+
+#[test]
+fn reopened_image_view_uses_the_first_match_without_a_surviving_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path();
+    for name in ["a.png", "b-hit.png", "c-hit.png"] {
+        std::fs::copy("tests/images/red.png", folder.join(name)).unwrap();
+    }
+    for (selected, expected) in [
+        (None, "b-hit.png"),
+        (Some("c-hit.png"), "c-hit.png"),
+        (Some("removed-hit.png"), "b-hit.png"),
+    ] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.session = Ok(None);
+        v.gallery.restore_filter(Some(session::Filter {
+            text: "hit".into(),
+            ..Default::default()
+        }));
+        let inputs = OpenPaths::new(folder.into(), vec![], Depth::Shallow).sorted(Some(Sort::Name));
+        v.opening
+            .reopen(inputs, 1, selected.map(|name| (2, folder.join(name))));
+        v.opening.restore_image_view = true;
+        v.opening
+            .start_latest(crate::window::Repaint::current(&ctx));
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        while v.session.as_ref().unwrap().is_none() {
+            assert!(Instant::now() < deadline);
+            draw(&ctx, &mut v, &[]);
+        }
+        assert!(!v.gallery.visible);
+        assert_eq!(
+            v.session.as_ref().unwrap().as_ref().unwrap().current(),
+            folder.join(expected)
+        );
+    }
+}
+
+#[test]
+fn restored_image_search_waits_for_late_matches_and_shows_the_grid_if_none_remain() {
+    for name in ["last-hit.png", "last.png"] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.session = Ok(Some(session::Session::synthetic_paths(
+            std::iter::repeat_n(PathBuf::from("a.png"), 65_536).chain([PathBuf::from(name)]),
+        )));
+        v.gallery.restore_filter(Some(session::Filter {
+            text: "hit".into(),
+            ..Default::default()
+        }));
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            assert!(Instant::now() < deadline);
+            draw(&ctx, &mut v, &[]);
+            let session = v.session.as_ref().unwrap().as_ref().unwrap();
+            if !session.searching() {
+                if name == "last-hit.png" {
+                    assert!(!v.gallery.visible);
+                    assert_eq!(session.index(), 65_536);
+                } else {
+                    assert!(v.gallery.visible);
+                    assert_eq!(session.matches().len(), 0);
+                }
+                break;
+            }
+        }
+    }
+}

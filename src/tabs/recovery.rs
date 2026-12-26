@@ -5,37 +5,41 @@ use pureviewer::preferences::Store;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
-#[derive(Serialize, Deserialize)]
-struct Collection {
-    inputs: OpenPaths,
-    selected: Option<(usize, PathBuf)>,
-    name: Option<String>,
-    filter: Option<crate::session::Filter>,
-    color: Option<[u8; 3]>,
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct Collection {
+    pub(super) inputs: OpenPaths,
+    #[serde(default)]
+    pub(super) image_view: bool,
+    pub(super) selected: Option<(usize, PathBuf)>,
+    pub(super) name: Option<String>,
+    pub(super) filter: Option<crate::session::Filter>,
+    pub(super) color: Option<[u8; 3]>,
 }
 
-#[derive(Serialize, Deserialize)]
-struct PreviousTabs {
-    id: u64,
-    active: usize,
-    skipped: usize,
-    tabs: Vec<Collection>,
+#[derive(Clone, Serialize, Deserialize)]
+pub(super) struct PreviousTabs {
+    pub(super) id: u64,
+    pub(super) active: usize,
+    pub(super) skipped: usize,
+    pub(super) tabs: Vec<Collection>,
 }
 
 impl PreviousTabs {
     fn load(store: &Store) -> Option<Self> {
         let bytes = store.previous_tabs().ok()??;
         let record: Self = serde_json::from_slice(&bytes).ok()?;
-        (record.tabs.len() >= 2
-            && record.active < record.tabs.len()
-            && record.tabs.iter().all(|tab| {
+        (record.tabs.len() >= 2 && record.valid()).then_some(record)
+    }
+
+    pub(super) fn valid(&self) -> bool {
+        self.active < self.tabs.len()
+            && self.tabs.iter().all(|tab| {
                 tab.inputs.absolute_paths()
                     && tab
                         .selected
                         .as_ref()
                         .is_none_or(|(_, path)| path.is_absolute())
-            }))
-        .then_some(record)
+            })
     }
 }
 
@@ -51,7 +55,10 @@ fn describe(
     let (inputs, selected) = if let Some(session) = session {
         (
             inputs.sorted(Some(session.sort())),
-            Some((session.current_occurrence().1, base.join(session.current()))),
+            opening
+                .selection
+                .clone()
+                .or_else(|| Some((session.current_occurrence().1, base.join(session.current())))),
         )
     } else {
         if opening.started_at().is_none() && opening.restored.is_none() {
@@ -60,6 +67,7 @@ fn describe(
         (inputs, opening.selection.clone())
     };
     Some(Collection {
+        image_view: !gallery && (session.is_some() || opening.restore_image_view),
         inputs,
         selected,
         name: appearance.name.clone(),
@@ -75,6 +83,10 @@ impl Viewer {
         if self.tabs.inactive.is_empty() || self.recovery_generation.is_none() {
             return None;
         }
+        self.describe_tabs().filter(|record| record.tabs.len() >= 2)
+    }
+
+    pub(super) fn describe_tabs(&self) -> Option<PreviousTabs> {
         let base = std::env::current_dir().ok()?;
         let mut tabs = vec![];
         let mut active = 0;
@@ -122,7 +134,7 @@ impl Viewer {
                 tabs.push(item);
             }
         }
-        if tabs.len() < 2 {
+        if tabs.is_empty() {
             return None;
         }
         Some(PreviousTabs {
@@ -201,6 +213,19 @@ impl Viewer {
         if record.skipped > 0 {
             self.tabs.skipped = Some((ctx.input(|i| i.time) + 4., record.skipped));
         }
+        self.reopen_tabs(ctx, record);
+    }
+
+    pub(super) fn add_saved(&mut self, ctx: &egui::Context, mut record: PreviousTabs) {
+        // Each explicit opening starts a separate recovery group.
+        record.id = fastrand::u64(..);
+        if !self.empty_prompt() || self.startup.is_some() {
+            self.apply_tab_command(ctx, Command::New);
+        }
+        self.reopen_tabs(ctx, record);
+    }
+
+    fn reopen_tabs(&mut self, ctx: &egui::Context, record: PreviousTabs) {
         let first = self.tabs.active;
         let append = self.tabs.inactive.len() + 1;
         for (i, item) in record.tabs.into_iter().enumerate() {
@@ -213,7 +238,11 @@ impl Viewer {
             };
             self.gallery.visible = item.inputs.gallery;
             self.gallery.restore_filter(item.filter);
+            if item.selected.is_some() && !item.inputs.streams_gallery() {
+                self.gallery.preserve_selection();
+            }
             self.opening.reopen(item.inputs, record.id, item.selected);
+            self.opening.restore_image_view = item.image_view;
         }
         self.apply_tab_command(
             ctx,

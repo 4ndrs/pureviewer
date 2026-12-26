@@ -212,6 +212,39 @@ Use an isolated preferences directory and disposable images.
    Disable recovery and save. Check the record is gone and the next
    launch without paths is empty.
 
+## Saved galleries
+
+Use isolated preferences and disposable fixtures. Check the
+[controls](usage.md#saved-galleries) on macOS and Gentoo with native
+Wayland, including a narrow window and light and dark appearance.
+
+1. Open a recursive gallery in a single tab. Choose **Save all tabs…**
+   from its row and save the entry. Open an explicit file selection in a
+   second tab. Name and color the tabs, filter the gallery, select a later
+   image and leave a third tab empty. Choose **Save all tabs…** from Quick
+   search. Check that the form lists both collections and one skipped tab.
+   Try a blank or duplicate name before accepting the suggested name.
+2. Open Quick search with the platform shortcut in the gallery and
+   image view, then use **Saved galleries…** from an empty tab. Filter
+   by saved name, custom tab name and path. Use the arrow keys and Enter
+   to select a result. Repeat with Escape from Quick search and the name
+   form. Check that focus returns and that the underlying view is intact.
+3. Change the fixture folder and open a saved group with a collection
+   already open and an empty tab active. Check that the first collection
+   uses the empty tab, the rest append in order, and existing work
+   remains open. Check the active tab, names, colors, depth, search,
+   sort and image selection. Repeat with **Remember current image**
+   cleared and with a missing path. Switch tabs while opening.
+   Reopen a large gallery sorted by **Newest** with a remembered image.
+   Check that thumbnails appear during discovery and the saved highlight
+   returns when available. Repeat and move the highlight while discovery
+   is running. It should stay on your choice as more results appear.
+4. Open the list in two windows. Rename an entry in one and try
+   deleting from the stale list in the other. Check the error and reopen
+   the list to see the rename. Cancel and then confirm a deletion.
+   Relaunch without paths with recovery off and check the remaining
+   entries are available to open from the empty view.
+
 ## Recent images
 
 1. Open a collection with several valid files and a broken file. View two

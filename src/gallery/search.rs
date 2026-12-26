@@ -57,6 +57,7 @@ pub(super) struct Bar {
     focused: bool,
     opening_press: bool,
     dirty: bool,
+    restoring_image: bool,
     pub(super) editing_at_press: bool,
     pub(super) refocus_after_click: bool,
     pub(super) after_click: Vec<Event>,
@@ -156,6 +157,7 @@ impl Bar {
             focused: false,
             opening_press: false,
             dirty: false,
+            restoring_image: false,
             editing_at_press: false,
             refocus_after_click: false,
             after_click: Vec::new(),
@@ -402,6 +404,51 @@ impl Gallery {
         }
     }
 
+    pub fn interacting_with_results(&self, ctx: &egui::Context) -> bool {
+        let editing = self.search.as_ref().is_some_and(|s| s.focused);
+        ctx.input(|i| {
+            i.events.iter().any(|e| match e {
+                Event::PointerButton {
+                    button: egui::PointerButton::Primary,
+                    pressed: true,
+                    ..
+                } => true,
+                Event::MouseWheel {
+                    modifiers, delta, ..
+                } => !modifiers.command && delta.y != 0.,
+                Event::Text(text) => editing || text == "/",
+                Event::Key {
+                    key: Key::F,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => modifiers.matches_exact(egui::Modifiers::COMMAND),
+                Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } if modifiers.is_none() => {
+                    matches!(
+                        key,
+                        Key::Home
+                            | Key::End
+                            | Key::PageUp
+                            | Key::PageDown
+                            | Key::ArrowUp
+                            | Key::ArrowDown
+                            | Key::ArrowLeft
+                            | Key::ArrowRight
+                            | Key::G
+                            | Key::Enter
+                            | Key::Slash
+                    ) || (*key == Key::Escape && self.search.is_some())
+                }
+                _ => false,
+            })
+        })
+    }
+
     pub fn search_input(&mut self, ctx: &egui::Context, session: Option<&mut Session>, menu: bool) {
         if let Some(bar) = &mut self.search
             && session.is_none()
@@ -639,12 +686,23 @@ impl Gallery {
         if session.searching() {
             ctx.request_repaint();
         }
-        if self.visible {
+        // Resolve the initial image once. A later rename may intentionally
+        // leave the open image outside the results.
+        if self.visible || bar.restoring_image {
             let hits = session.matches();
+            if bar.restoring_image {
+                if hits.len() == 0 && session.searching() {
+                    return true;
+                }
+                bar.restoring_image = false;
+                self.visible = hits.len() == 0;
+            }
             if hits.len() > 0 && (self.follow_top || hits.position(session.index()).is_none()) {
                 session.select(hits.session_index(0));
             }
-            self.restore_anchor(session);
+            if self.visible {
+                self.restore_anchor(session);
+            }
         }
         true
     }
@@ -661,12 +719,17 @@ impl Gallery {
         self.search.as_ref().map(|bar| bar.filter.clone())
     }
 
+    pub fn restoring_image(&self) -> bool {
+        self.search.as_ref().is_some_and(|bar| bar.restoring_image)
+    }
+
     pub fn restore_filter(&mut self, filter: Option<Filter>) {
         self.search = filter.map(|filter| Bar {
             filter,
+            restoring_image: !self.visible,
             ..Bar::new()
         });
-        self.preserve_selection();
+        self.follow_top = self.visible;
         self.reveal();
     }
 }

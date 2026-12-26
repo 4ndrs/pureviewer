@@ -270,6 +270,43 @@ thumbnails. Slow storage can delay these checks. If memory is tight, older
 thumbnails may need to load again. Animations stop when you leave and start
 over on return. A pipeline keeps delivering paths while you browse other tabs.
 
+### Saved galleries
+
+Open **Saved galleries…** from the empty view or a tab's **…** controls.
+Leave the text field or close any open dialog before using Command+K
+on macOS or Ctrl+K on Linux to open Quick search. Type part of a saved
+gallery name, custom tab name or original path. Quick search also finds
+commands by name. Use Up and Down to highlight a
+result, Enter to run it and Escape to dismiss Quick search.
+
+Choose **Save all tabs…** to save every reusable tab in this window,
+even when only one tab is open. Save any edits to the tab name or
+color before using this command from the tab controls. PureViewer
+suggests an available name, such as **Favorites 2**.
+Names must contain text and be unique regardless of case or surrounding
+spaces. The save form shows how many empty tabs, pipelines and tabs
+with unsupported paths were skipped.
+
+A save keeps the original inputs, folder depth, search, sort, tab names
+and colors, tab order and active tab. Clear **Remember current image** to
+reopen without the saved image selection. Folders reopen with their
+current contents and Shuffle creates a fresh order. Missing inputs may
+show an error while you continue to use the other tabs.
+
+Except with Shuffle, you can browse a reopened gallery while discovery
+continues. PureViewer highlights the remembered image when it appears
+in the sorted results. If you navigate, scroll or search first, your
+choice takes precedence. If the image is gone, the first match is used.
+
+Select a saved gallery to add it to this window. The first collection
+uses the active tab if it is empty. The other collections go at the
+end in order, and any existing collections stay open. Use **…** beside
+a result to rename it or confirm deletion of the saved entry.
+
+Saved galleries open only when selected. The
+[local saves file](technical-notes.md#saved-galleries-storage) is separate
+from recent images and automatic tab recovery.
+
 ### Restore previous tabs
 
 Turn on **Settings → Window → Restore previous tabs** and choose **Save**.

@@ -385,6 +385,10 @@ impl OpenPaths {
         .for_gallery(self.gallery)
     }
 
+    pub fn input_paths(&self) -> impl Iterator<Item = &PathBuf> {
+        std::iter::once(&self.first).chain(&self.remaining)
+    }
+
     pub fn utf8_paths(&self) -> bool {
         self.first.to_str().is_some() && self.remaining.iter().all(|p| p.to_str().is_some())
     }
@@ -397,6 +401,10 @@ impl OpenPaths {
         self.remaining
             .is_empty()
             .then_some((&self.first, self.depth))
+    }
+
+    pub fn streams_gallery(&self) -> bool {
+        self.gallery && self.sort != Some(Sort::Shuffle)
     }
 
     pub fn sorted(mut self, sort: Option<Sort>) -> Self {
@@ -959,6 +967,19 @@ impl Session {
             }
             images.push(path);
         }
+    }
+
+    pub fn all_entries_published(&self) -> bool {
+        // Include directory errors, which also occupy source positions.
+        self.raw_len() == self.images.len()
+    }
+
+    pub fn find_appended_path(&self, path: &Path, count: usize) -> Option<usize> {
+        let start = self.images.len() - count;
+        self.images[start..]
+            .iter()
+            .position(|p| p == path)
+            .map(|offset| start + offset)
     }
 
     pub fn discovered_len(&self) -> usize {
