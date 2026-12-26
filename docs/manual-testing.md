@@ -332,6 +332,42 @@ Wayland, including a narrow window and light and dark appearance.
    Relaunch without paths with recovery off and check the remaining
    entries are available to open from the empty view.
 
+### Update a saved gallery from this window
+
+1. Save a single reusable tab and create a second saved gallery for
+   comparison. Reopen the first save in a new window, make changes to its
+   tab and add a folder tab from a separate input. Sort the folder by
+   **Name** and make sure several files match any search filter. Add an
+   empty tab, then activate the folder tab and highlight an image after
+   the first match. In a separate window, check the saved gallery opens
+   with its original tabs.
+2. Choose **Saved galleries… → … → Update from this window…** on the
+   first save. Verify the confirmation shows one saved tab, two proposed
+   tabs and one skipped tab, and explains that separately opened tabs
+   are included. Try **Cancel** and Escape separately. After each, reopen
+   the saved gallery in a separate window to check the original contents.
+3. Confirm an update with **Remember current image** selected. Check
+   that the name is preserved, the comparison save still opens as before
+   and the open tabs stay in place. Reopen the updated save in a fresh
+   window and check tab order, active tab, names, colors, search, sort,
+   folder options and Live Updates. Let discovery finish without navigating
+   and check that the folder tab highlights the selected image after the
+   first match. From the original update window, repeat the update without
+   changing its tabs or selection and clear **Remember current image**.
+   Reopen the save in another fresh window, let discovery finish and check
+   that the folder tab highlights the first match.
+4. In a window with only an empty tab, check that the update action is
+   disabled or confirmation is unavailable, and the saved gallery still opens.
+5. In one window open the update confirmation. In another window rename
+   the same saved gallery, then try confirming the pending update. Expect
+   an error. Reopen the list and verify the rename and original contents
+   of that entry are present.
+6. In the isolated profile, open a fresh confirmation and temporarily
+   remove write permission on the directory containing
+   [the saves file](technical-notes.md#saved-galleries-storage).
+   Try confirming and expect a write error. Restore write permission and
+   reopen the gallery to verify the last successful save is intact.
+
 ## Recent images
 
 1. Open a collection with several valid files and a broken file. View two

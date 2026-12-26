@@ -19,8 +19,19 @@ struct Library {
 
 enum Change<'a> {
     Save(&'a str, &'a PreviousTabs, bool),
+    Update(usize, &'a PreviousTabs, bool),
     Rename(usize, &'a str),
     Delete(usize),
+}
+
+fn saved_group(group: &PreviousTabs, remember: bool) -> PreviousTabs {
+    let mut group = group.clone();
+    if !remember {
+        for tab in &mut group.tabs {
+            tab.selected = None;
+        }
+    }
+    group
 }
 
 impl Library {
@@ -78,14 +89,12 @@ impl Library {
         match change {
             Change::Save(name, group, remember) => {
                 let name = validate(name, None)?;
-                let mut group = group.clone();
-                if !remember {
-                    for tab in &mut group.tabs {
-                        tab.selected = None;
-                    }
-                }
-                items.push(Saved { name, group });
+                items.push(Saved {
+                    name,
+                    group: saved_group(group, remember),
+                });
             }
+            Change::Update(i, group, remember) => items[i].group = saved_group(group, remember),
             Change::Rename(i, name) => items[i].name = validate(name, Some(i))?,
             Change::Delete(i) => {
                 items.remove(i);
