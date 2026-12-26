@@ -279,11 +279,14 @@ With `fit_window_to_image = true`, a new image window allows up to 150 ms
 from the request for the first selection, its dimensions and orientation.
 Lists and pipes use the viewer’s normal discovery and sort work while the
 initial window is hidden. Running Finder windows stay interactive while
-each new window waits independently. The size calculation uses one physical
-display pixel per image pixel, capped at 90% of the monitor’s width and
-height. It does not wait for a full decode. Missing information or a timeout
-leaves the gallery size in place. No later preview, decode or error requests
-another resize. Zoom follows the actual window.
+each new window waits independently. The size calculation starts at one
+physical display pixel per image pixel and fits the oriented image within
+90% of the monitor’s width and height. It then expands each window dimension
+independently to meet the [opening minimum](usage.md#preferences) within those
+limits. It does not wait for a full decode. Missing information or a timeout
+keeps the gallery size even when it is smaller than the minimum. No later
+preview, decode or error requests another resize. Zoom follows the actual
+window.
 
 Only a focused gallery can save a new window size. On macOS, AppKit signals
 the end of a live resize in the key window. On Wayland, the window backend

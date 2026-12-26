@@ -1274,7 +1274,7 @@ fn loaded_metadata_reports_content_format_and_size_for_a_misleading_name() {
 }
 
 #[cfg(all(test, unix))]
-fn rotated_jpeg() -> tempfile::NamedTempFile {
+pub(crate) fn rotated_jpeg() -> tempfile::NamedTempFile {
     use image::ImageEncoder as _;
     let fixture = tempfile::Builder::new().suffix(".jpg").tempfile().unwrap();
     let exif = image::ImageReader::open("tests/images/corners-rotate.png")
