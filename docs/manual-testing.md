@@ -55,7 +55,9 @@ empty window for each selection.
    there is space below **Saved galleries…** after scrolling to the bottom.
    Tab to **Open Folder** and press Enter. Move the pointer away and use
    the arrow keys. Check that the blue row and check mark follow the
-   highlighted depth. Repeat with **Open → Add Folders…** in a loaded tab.
+   highlighted depth. Check that the checkbox label lines up with the
+   depth labels and that opening **Custom depth…** keeps the panel width.
+   Repeat with **Open → Add Folders…** in a loaded tab.
    Try a tree with one image at each of five levels. Expect one, two and
    three images for **This folder only**, **One level down** and **Two
    levels down**. In **Custom depth…**, check for a white selected
