@@ -47,8 +47,14 @@ impl Cached {
     }
 }
 
+enum ListingChange {
+    Removed,
+    Changed,
+    New,
+}
+
 enum Output {
-    Changes(Vec<Change>),
+    Changes(Vec<(PathBuf, ListingChange)>),
     Done {
         uncovered: bool,
         partial: bool,
@@ -58,7 +64,6 @@ enum Output {
 
 #[derive(Default)]
 pub(super) struct Recovery {
-    pub status: FolderStatus,
     pub failed_roots: HashSet<PathBuf>,
     #[cfg(test)]
     pub delay: Option<mpsc::Receiver<Watch>>,
@@ -145,12 +150,12 @@ struct Job {
 impl Job {
     // Copy bounded pages of the existing relative path index. Never clone the
     // gallery or retain its source vector across a filesystem call.
-    fn feed(&mut self, ctx: &egui::Context, current: Option<&Session>) {
+    fn feed(&mut self, ctx: &egui::Context, current: Option<&Session>, roots: &Roots) {
         let Some(input) = &self.input else { return };
         let page = self.pending.take().or_else(|| {
             current.map_or_else(
                 || Some(Vec::new()),
-                |s| s.refresh_names(&self.root, self.after.as_ref(), PAGE),
+                |s| s.refresh_names_in_group(&self.root, self.after.as_ref(), PAGE, roots),
             )
         });
         let Some(page) = page else {
@@ -288,6 +293,7 @@ impl Run {
         session: Option<&Session>,
         slots: &Arc<AtomicUsize>,
         recovery: &mut Recovery,
+        status: &mut FolderStatus,
         paused: bool,
     ) -> bool {
         if let Some(pending) = &self.registration.pending {
@@ -300,14 +306,9 @@ impl Run {
                     // sibling. Report that gap even if its listing was skipped.
                     for (input, root) in self.registration.roots.folder_inputs() {
                         if !self.registration.previous.registered(root)
-                            && matches!(
-                                recovery.status.inputs.get(&input),
-                                Some(Coverage::Watching(_))
-                            )
+                            && matches!(status.inputs.get(&input), Some(Coverage::Watching(_)))
                         {
-                            recovery
-                                .status
-                                .set(input, Coverage::Snapshot("Notifications unavailable"));
+                            status.set(input, Coverage::Snapshot("Notifications unavailable"));
                         }
                     }
                     recovery.replacement = Some(watch);
@@ -424,14 +425,35 @@ impl Run {
             });
         }
         self.jobs.retain_mut(|job| {
-            job.feed(ctx, session);
+            job.feed(ctx, session, &self.registration.roots);
             if !self.ready.is_empty() || self.recovered.is_some() {
                 return true;
             }
             match job.output.try_recv() {
                 Ok(Output::Changes(page)) => {
                     self.ready_root = Some(Arc::from(job.root.as_path()));
-                    self.ready.extend(page);
+                    self.ready
+                        .extend(page.into_iter().filter_map(|(path, change)| {
+                            // An overlap has no row in this group's index. An unchanged
+                            // listing must not restart its owning group's image or sort.
+                            match change {
+                                ListingChange::New
+                                    if session.is_some_and(|s| {
+                                        s.skipped_overlap(
+                                            &path,
+                                            &job.root,
+                                            &self.registration.roots,
+                                        )
+                                    }) =>
+                                {
+                                    None
+                                }
+                                ListingChange::Removed => Some(Change::Remove(path)),
+                                ListingChange::New | ListingChange::Changed => {
+                                    Some(Change::Upsert(path))
+                                }
+                            }
+                        }));
                     ctx.request_repaint();
                     true
                 }
@@ -440,7 +462,7 @@ impl Run {
                     partial,
                     coverage,
                 }) => {
-                    recovery.status.scanned(
+                    status.scanned(
                         &self.registration.roots,
                         &job.root,
                         if partial {
@@ -476,11 +498,7 @@ impl Run {
                     false
                 }
                 Err(TryRecvError::Disconnected) => {
-                    recovery.status.scanned(
-                        &self.registration.roots,
-                        &job.root,
-                        Coverage::Unavailable,
-                    );
+                    status.scanned(&self.registration.roots, &job.root, Coverage::Unavailable);
                     recovery.failed_roots.insert(job.root.clone());
                     false
                 }
@@ -554,12 +572,16 @@ impl Run {
 
 struct Scan {
     removals: Vec<(usize, OsString)>,
-    upserts: Vec<PathBuf>,
+    upserts: Vec<(PathBuf, ListingChange)>,
     incomplete: HashSet<PathBuf>,
 }
 
 impl Scan {
-    fn changes(self, root: &Path, cancelled: &AtomicBool) -> impl Iterator<Item = Change> {
+    fn changes(
+        self,
+        root: &Path,
+        cancelled: &AtomicBool,
+    ) -> impl Iterator<Item = (PathBuf, ListingChange)> {
         // Remove first to choose a surviving neighbor before admitting new images.
         // Expand relative paths only as the UI drains each page.
         let verified = move |path: &Path| {
@@ -570,17 +592,10 @@ impl Scan {
         };
         self.removals
             .into_iter()
-            .map(|(_, name)| (root.join(name), false))
-            .chain(self.upserts.into_iter().map(|path| (path, true)))
+            .map(|(_, name)| (root.join(name), ListingChange::Removed))
+            .chain(self.upserts)
             .take_while(|_| !cancelled.load(Ordering::Relaxed))
             .filter(move |(path, _)| verified(path))
-            .map(|(path, added)| {
-                if added {
-                    Change::Upsert(path)
-                } else {
-                    Change::Remove(path)
-                }
-            })
     }
 }
 
@@ -640,18 +655,19 @@ fn reconcile(
         },
         |path| {
             let old = previous.remove(path.strip_prefix(root).unwrap().as_os_str());
-            if old.is_none()
-                || cached.changed(&path, force)
-                || old.is_some_and(|(_, time)| match time {
+            if cached.changed(&path, force)
+                || old.as_ref().is_some_and(|(_, time)| match time {
                     KnownDate::Unread => false,
                     // The pending call could return a version from before this scan.
                     KnownDate::Reading => true,
                     KnownDate::Read(time) => {
-                        path.metadata().and_then(|m| m.modified()).map_err(|_| ()) != time
+                        path.metadata().and_then(|m| m.modified()).map_err(|_| ()) != *time
                     }
                 })
             {
-                upserts.push(path);
+                upserts.push((path, ListingChange::Changed));
+            } else if old.is_none() {
+                upserts.push((path, ListingChange::New));
             }
         },
         |path, id| {

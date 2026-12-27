@@ -66,6 +66,7 @@ pub struct Menu {
     pin: Option<Pin>,
     pin_row: bool,
     pub updates_paused: bool,
+    pub can_add: bool,
     position: Option<egui::Pos2>,
     pub previous_focus: Option<egui::Id>,
     hover: Option<(usize, f64)>,
@@ -82,6 +83,7 @@ pub struct Menu {
 pub enum Action {
     Pick(crate::empty::Action),
     FolderOptions,
+    AddFolderOptions,
     Animation(Command),
     Sort(Sort),
     Reshuffle,
@@ -313,6 +315,11 @@ impl Menu {
         ctx.request_repaint();
     }
 
+    pub fn add_folder_options(&mut self, ctx: &Context) {
+        self.folders = Some(folder::Options::for_add());
+        ctx.request_repaint();
+    }
+
     pub fn open_about(&mut self, ctx: &Context) {
         self.about = Some(about::About::new(ctx));
         ctx.request_repaint();
@@ -347,12 +354,17 @@ impl Menu {
             let choice = match result {
                 folder::Outcome::Open => return None,
                 folder::Outcome::Cancel => None,
-                folder::Outcome::Choose(depth) => Some(Action::Pick(crate::empty::Action::Folder(
-                    crate::FolderOptions {
+                folder::Outcome::Choose(depth) => {
+                    let settings = crate::FolderOptions {
                         depth,
                         include_hidden: options.include_hidden,
-                    },
-                ))),
+                    };
+                    Some(Action::Pick(if options.add {
+                        crate::empty::Action::AddFolders(settings)
+                    } else {
+                        crate::empty::Action::Folder(settings)
+                    }))
+                }
             };
             self.folders = None;
             ctx.request_repaint();
@@ -553,7 +565,7 @@ impl Menu {
         } else {
             &orders[..SORTS.len()]
         };
-        let open = [
+        let mut open = vec![
             (Action::Pick(crate::empty::Action::File), "Open File", None),
             (
                 Action::Pick(crate::empty::Action::Folder(crate::Depth::Shallow.into())),
@@ -562,8 +574,18 @@ impl Menu {
             ),
             (Action::FolderOptions, "Open Folder Options…", None),
         ];
+        if self.can_add {
+            open.extend([
+                (
+                    Action::Pick(crate::empty::Action::AddFiles),
+                    "Add Files…",
+                    None,
+                ),
+                (Action::AddFolderOptions, "Add Folders…", None),
+            ]);
+        }
         let choices = |submenu| match submenu {
-            Submenu::Open => &open[..],
+            Submenu::Open => open.as_slice(),
             Submenu::Sort => orders,
             Submenu::Background => &backgrounds[..],
             Submenu::Options => options,
@@ -1778,6 +1800,36 @@ mod tests {
     }
 
     #[test]
+    fn open_submenu_offers_additions() {
+        for (label, action) in [
+            ("Add Files…", Action::Pick(crate::empty::Action::AddFiles)),
+            ("Add Folders…", Action::AddFolderOptions),
+        ] {
+            assert_eq!(click_option("Open", label, false, true, 540.), Some(action));
+        }
+    }
+
+    #[test]
+    fn open_submenu_hides_additions_without_reusable_inputs() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        frame(&ctx, &mut menu, open());
+        frame(&ctx, &mut menu, press(Key::ArrowRight));
+        let output = ctx.test_pass(Default::default(), |ctx| {
+            menu.show(ctx, false);
+        });
+        let visible = |label: &str| {
+            output
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label))
+        };
+        assert!(visible("Open File"));
+        assert!(!visible("Add Files…"));
+        assert!(!visible("Add Folders…"));
+    }
+
+    #[test]
     fn open_submenu_requests_the_clicked_picker() {
         for (label, action) in [
             ("Open File", crate::empty::Action::File),
@@ -1838,6 +1890,20 @@ mod tests {
             )))
         );
         assert!(!menu.is_open());
+    }
+
+    #[test]
+    fn add_folders_keeps_add_intent_through_depth_selection() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        menu.add_folder_options(&ctx);
+        frame(&ctx, &mut menu, press(Key::ArrowDown));
+        assert_eq!(
+            frame(&ctx, &mut menu, press(Key::Enter)),
+            Some(Action::Pick(crate::empty::Action::AddFolders(
+                crate::Depth::Limited(2).into()
+            )))
+        );
     }
 
     fn release_enter() -> Event {
@@ -2088,7 +2154,10 @@ mod tests {
         width: f32,
     ) -> Option<Action> {
         let ctx = Context::default();
-        let mut menu = Menu::default();
+        let mut menu = Menu {
+            can_add: !empty,
+            ..Default::default()
+        };
         let mut draw = |events| {
             let mut action = None;
             let output = ctx.test_pass(
@@ -2188,6 +2257,8 @@ mod tests {
                         "Open File"
                             | "Open Folder"
                             | "Open Folder Options…"
+                            | "Add Files…"
+                            | "Add Folders…"
                             | "Show File Info"
                             | "Live Updates"
                             | "Remember Recent Images"
@@ -2211,7 +2282,7 @@ mod tests {
             .collect();
         assert_eq!(
             labels.len(),
-            if matches!(parent, "Background" | "Sort by") {
+            if matches!(parent, "Background" | "Sort by") || (parent == "Open" && !empty) {
                 5
             } else if parent == "Options" && !empty {
                 4

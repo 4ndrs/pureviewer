@@ -128,6 +128,21 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
         true,
         false,
     );
+    let can_add = viewer.can_add_to_tab();
+    file.add(
+        "Add Files…",
+        "",
+        Run(Action::Pick(crate::empty::Action::AddFiles)),
+        can_add,
+        false,
+    );
+    file.add(
+        "Add Folders…",
+        "",
+        Run(Action::AddFolderOptions),
+        can_add,
+        false,
+    );
     file.group = "Recent Images";
     let history = viewer.recent.menu_history();
     let recent = history.filter(|h| h.enabled && !h.paths.is_empty());
@@ -571,7 +586,7 @@ pub fn dispatch(viewer: &mut Viewer, ctx: &Context, action: &mut Option<Action>)
         Some(Command::Viewer(choice)) => {
             if matches!(
                 choice,
-                Action::Settings | Action::About | Action::FolderOptions
+                Action::Settings | Action::About | Action::FolderOptions | Action::AddFolderOptions
             ) {
                 viewer.menu.previous_focus = ctx.memory(|m| m.focused());
             }

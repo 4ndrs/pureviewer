@@ -33,8 +33,9 @@ form a **selection**.
 
 **Selection**:
 An ordered collection made from multiple explicitly opened files or
-directories. Directories contribute eligible images in place and repeated
-paths remain separate occurrences.
+directories. Directories contribute eligible images in place. Repeated
+paths in the initial selection remain separate occurrences. **Add Files…**
+and **Add Folders…** skip paths already in the tab.
 
 **Collection tab**:
 One place in a window for a collection or an empty prompt. Each tab
