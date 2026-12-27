@@ -4,6 +4,23 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.24.0]
+
+- In **Settings → Gallery → GIF thumbnails**, keep **Still** (the default)
+  or animate GIFs on hover, when selected or while visible. **Visible**
+  previews up to four GIFs at once by default. Adjust **Preview limit**
+  to change how many play together.
+- Browse WebM, MP4, MKV and MOV clips alongside images. Open a clip to
+  play it on a loop. New tabs start muted. Move the pointer to show
+  controls for pausing, seeking and adjusting the volume.
+  Use **Tracks** to choose embedded audio and subtitles when available.
+  Right-click and choose **Open Externally** to play the clip in your
+  system’s default app.
+- Video playback is experimental and off by default. Install mpv with
+  libmpv 2 separately. Standard macOS builds include the loader. On
+  Linux, build with `--features video`. Turn on **Settings → Experimental
+  → Video playback**, save, quit PureViewer and reopen it.
+
 ## [0.23.1]
 
 - The expanded tab list now uses the gallery’s compact layout in every view.
