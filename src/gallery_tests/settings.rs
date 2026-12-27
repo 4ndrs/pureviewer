@@ -2099,9 +2099,9 @@ fn compact_settings_keep_video_playback_and_restart_notice_visible() {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
         ctx.set_theme(theme);
         ctx.global_style_mut(|s| s.animation_time = 0.);
-        let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
         let mut draw = |events| frame(&ctx, &mut v, vec2(236., 260.), events);
         draw(shortcut());
         draw(vec![]);
@@ -2117,5 +2117,46 @@ fn compact_settings_keep_video_playback_and_restart_notice_visible() {
         assert!(label(&out, "Applies after restart").bottom() < save.top());
         assert!(label(&out, "Video playback").bottom() < save.top());
         assert_eq!(label(&out, "Save"), save);
+    }
+}
+
+#[test]
+#[cfg(any(target_os = "macos", feature = "video"))]
+fn experimental_video_has_one_bordered_notice_below_the_checkbox() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
+        ctx.set_theme(theme);
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        draw(shortcut());
+        draw(vec![]);
+        let out = draw(vec![]);
+        draw(click(label(&out, "Experimental").center()));
+        draw(vec![]);
+        let out = draw(vec![]);
+        let playback = label(&out, "Video playback");
+        let title = label(&out, "Applies after restart");
+        assert!(playback.bottom() < title.top());
+        let message =
+            "Video playback and thumbnails can use extra CPU and exceed the image memory budget.";
+        let body = label(&out, message);
+        assert!(label(&out, "Requires mpv to be installed.").top() > body.bottom());
+        assert!(title.bottom() < body.top());
+        assert!(!out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text() == "Local video" || t.galley.text().contains("trusted") || t.galley.text().contains("brew"))));
+        let notices = out.shapes.iter().filter(|s| {
+            let egui::Shape::Rect(r) = &s.shape else {
+                return false;
+            };
+            r.rect.top() > playback.bottom()
+                && r.rect.contains_rect(title.union(body))
+                && r.fill.r() > r.fill.b()
+                && r.fill.g() > r.fill.b()
+                && r.stroke.width > 0.
+        });
+        assert_eq!(notices.count(), 1);
+        out.assert_contrast(theme, &["Video playback", "Applies after restart", message]);
     }
 }

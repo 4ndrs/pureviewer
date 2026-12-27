@@ -2654,7 +2654,7 @@ fn unavailable_video_keeps_external_handoff_and_image_navigation() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let error = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
-    assert!(error.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with("Video unavailable"))));
+    assert!(error.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("Video unavailable. Install mpv, then restart PureViewer."))));
     let _ = ctx.test_ui(
         egui::RawInput {
             events: vec![Event::PointerButton {

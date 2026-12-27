@@ -435,11 +435,7 @@ impl Draft {
         match category {
             Category::Shortcuts => self.shortcuts.rows(ui),
             Category::Experimental => {
-                group(
-                    ui,
-                    "Local video",
-                    VIDEO_SUPPORTED.then(|| RichText::new("Applies after restart").weak()),
-                );
+                ui.add_space(14.);
                 if !VIDEO_SUPPORTED {
                     note(
                         ui,
@@ -451,18 +447,10 @@ impl Draft {
                     &mut self.video_playback,
                     RichText::new("Video playback").color(ui.visuals().text_color()),
                 );
-                note(
-                    ui,
-                    "Even video thumbnails can use extra CPU and memory beyond the image budget. Open only trusted local files.",
-                );
-                note(
-                    ui,
-                    if cfg!(target_os = "macos") {
-                        "Install libmpv separately with Homebrew (brew install mpv)."
-                    } else {
-                        "Install libmpv separately using your package manager."
-                    },
-                );
+                ui.add_space(9.);
+                video_notice(ui);
+                ui.add_space(4.);
+                note(ui, "Requires mpv to be installed.");
             }
             Category::Appearance => {
                 group(ui, "Interface", None);
@@ -688,6 +676,44 @@ impl Draft {
             ui.colored_label(ui.visuals().error_fg_color, message);
         }
     }
+}
+
+fn video_notice(ui: &mut Ui) {
+    let rgb = Color32::from_rgb;
+    let (fill, edge, ink, accent) = if ui.visuals().dark_mode {
+        (
+            rgb(57, 48, 28),
+            rgb(116, 92, 40),
+            rgb(255, 232, 175),
+            rgb(255, 201, 72),
+        )
+    } else {
+        (
+            rgb(255, 248, 224),
+            rgb(226, 198, 121),
+            rgb(91, 61, 8),
+            rgb(164, 103, 0),
+        )
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .stroke((1., edge))
+        .corner_radius(8)
+        .inner_margin(egui::Margin { left: 36, right: 12, top: 10, bottom: 11 })
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let title = ui.label(RichText::new("Applies after restart").size(14.).strong().color(ink));
+            let center = title.rect.left_center() - vec2(16., 0.);
+            let painter = ui.painter();
+            painter.add(egui::Shape::closed_line(
+                vec![center + vec2(0., -7.), center + vec2(8., 7.), center + vec2(-8., 7.)],
+                (1.5, accent),
+            ));
+            painter.line_segment([center - vec2(0., 2.), center + vec2(0., 2.)], (1.6, accent));
+            painter.circle_filled(center + vec2(0., 4.5), 1., accent);
+            ui.add_space(4.);
+            ui.label(RichText::new("Video playback and thumbnails can use extra CPU and exceed the image memory budget.").color(ink).size(13.));
+        });
 }
 
 fn note(ui: &mut Ui, message: &str) {

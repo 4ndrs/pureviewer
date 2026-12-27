@@ -71,10 +71,7 @@ const SW_POINTER: c_int = 20;
 const SEEK: u64 = 10; // Our command token, distinct from observed property IDs.
 const END: Param = Param(0, ptr::null_mut());
 type Result<T> = std::result::Result<T, &'static str>;
-#[cfg(target_os = "macos")]
-const MISSING: &str = "Video unavailable. Install mpv with Homebrew, then restart PureViewer.";
-#[cfg(not(target_os = "macos"))]
-const MISSING: &str = "Video unavailable. Install libmpv 2, then restart PureViewer.";
+const MISSING: &str = "Video unavailable. Install mpv, then restart PureViewer.";
 const INVALID: &str = "Unsupported or corrupt video";
 const INCOMPATIBLE: &str = "Incompatible libmpv (need client API 2)";
 

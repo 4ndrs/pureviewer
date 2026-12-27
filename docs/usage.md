@@ -463,7 +463,7 @@ See [recovery storage](technical-notes.md#recovery-storage) for limits.
 
 ## Experimental video playback
 
-To browse clips alongside pictures, [install libmpv](install.md#optional-video-support)
+To browse clips alongside pictures, [install mpv](install.md#optional-video-support)
 and turn on **Settings → Experimental → Video playback**. Save, quit
 PureViewer completely and reopen it. The same restart applies when you
 turn playback off. New installations start with video disabled.

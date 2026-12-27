@@ -37,13 +37,14 @@ with `cargo run -- path/to/image.png`.
 
 ### Optional video support
 
-On macOS, the standard build includes the loader. To supply libmpv for
-[experimental video playback](usage.md#experimental-video-playback),
-install [mpv with Homebrew](https://formulae.brew.sh/formula/mpv) using
-`brew install mpv`. Use a Homebrew installation for the same architecture
-as PureViewer. The loader looks for `opt/mpv/lib/libmpv.2.dylib` under
-`/opt/homebrew` on Apple silicon and `/usr/local` on Intel. The app
-does not bundle mpv or register as a video player.
+[Experimental playback](usage.md#experimental-video-playback) requires a
+separate installation of mpv with its libmpv 2 shared library. Choose the
+same architecture as PureViewer.
+
+On macOS, the standard build includes the loader. It checks for
+`opt/mpv/lib/libmpv.2.dylib` under `/opt/homebrew` on Apple silicon and
+`/usr/local` on Intel. The app does not bundle mpv or register as a video
+player.
 
 On Linux, build with `cargo build --release --locked --features video`
 instead of the default build above. Install the libmpv 2 runtime from
