@@ -320,6 +320,7 @@ impl Dialog {
         }
         let choice = self.results.choices.get(self.cursor).copied();
         let selected = choice.map(|(_, action)| action);
+        let highlight = selected.filter(|_| ui.memory(|m| m.has_focus(field)));
         let mut scroll = egui::ScrollArea::vertical()
             .id_salt("matches")
             .max_height((height - 78.).clamp(72., 320.));
@@ -346,7 +347,7 @@ impl Dialog {
             ui.add_space(pitch * start as f32);
             ui.skip_ahead_auto_ids(start);
             for row in &rows[start..end] {
-                if let Some(clicked) = row.show(ui, library, selected, self.tab_count) {
+                if let Some(clicked) = row.show(ui, library, highlight, self.tab_count) {
                     action = Some(clicked);
                 }
             }
@@ -488,10 +489,16 @@ impl Dialog {
                 .max(width);
             let gap = ui.available_width() - width - confirm_width - ui.spacing().item_spacing.x;
             ui.add_space(gap.max(0.));
-            if ui
-                .add(Role::Secondary.button(egui::Button::new("Cancel").min_size(vec2(width, 0.))))
-                .clicked()
+            let cancel = ui
+                .add(Role::Secondary.button(egui::Button::new("Cancel").min_size(vec2(width, 0.))));
+            if matches!(self.page, Page::Delete(_))
+                && self.error.is_none()
+                && !ui.is_sizing_pass()
+                && std::mem::take(&mut self.start)
             {
+                cancel.request_focus();
+            }
+            if cancel.clicked() {
                 action = Some(Action::Cancel);
             }
             let confirm =

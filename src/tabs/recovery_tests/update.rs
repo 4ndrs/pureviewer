@@ -424,6 +424,40 @@ fn quick_search_highlights_the_keyboard_command_in_both_themes() {
 }
 
 #[test]
+fn tabbing_to_a_command_replaces_the_search_highlight_with_its_focus_ring() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut v = with_saved_image(
+            &ctx,
+            &config(Store::new(dir.path().join("preferences.toml"))),
+            "Favorites",
+        );
+        ctx.set_theme(theme);
+        v.apply_tab_command(&ctx, Command::Saved);
+        compact(&ctx, &mut v);
+        frame(&ctx, &mut v, vec![Event::Text("tab".into())]);
+        for _ in 0..3 {
+            key(&ctx, &mut v, Key::Tab);
+        }
+        let out = frame(&ctx, &mut v, vec![]);
+        let save = label(&out, "Save all tabs…");
+        let new = label(&out, "New tab");
+        let blue = crate::menu::classic::Colors::new(theme == egui::Theme::Dark).blue;
+        assert!(!out.shapes.iter().any(
+            |s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains(save) && r.fill == blue)
+        ));
+        assert!(out.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Rect(r)
+                if r.rect.contains(new) && r.stroke.width >= 2. && r.stroke.color == blue)
+        }));
+        key(&ctx, &mut v, Key::Enter);
+        assert!(!v.saved_open());
+        assert_eq!(v.tabs.inactive.len(), 1);
+    }
+}
+
+#[test]
 fn delete_is_distinct_and_keyboard_cancel_preserves_the_gallery() {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let dir = tempfile::tempdir().unwrap();
@@ -460,13 +494,27 @@ fn delete_is_distinct_and_keyboard_cancel_preserves_the_gallery() {
             matches!(&s.shape, egui::Shape::Rect(r)
                 if r.rect.contains(delete) && r.fill == egui::Color32::from_rgb(169, 34, 38))
         }));
-        key(&ctx, &mut v, Key::Tab);
         let focused = frame(&ctx, &mut v, vec![Event::PointerMoved(cancel)]);
         focused.assert_contrast(theme, &["Cancel"]);
         assert!(focused.shapes.iter().any(|s| {
             matches!(&s.shape, egui::Shape::Rect(r)
                 if r.rect.contains(cancel) && r.stroke.width >= 2. && r.stroke.color.b() > r.stroke.color.r())
         }));
+        key(&ctx, &mut v, Key::Enter);
+        assert!(!v.saved_open());
+        manage_first_gallery(&ctx, &mut v);
+        frame(&ctx, &mut v, vec![]);
+        label(&frame(&ctx, &mut v, vec![]), "Favorites");
+        click(&ctx, &mut v, "Delete…");
+        key(&ctx, &mut v, Key::Tab);
+        let focused = frame(&ctx, &mut v, vec![]);
+        let delete = label(&focused, "Delete");
+        assert!(focused.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Rect(r)
+                if r.rect.contains(delete) && r.stroke.width >= 2. && r.stroke.color == egui::Color32::WHITE)
+        }));
+        modified_key(&ctx, &mut v, Key::Tab, Modifiers::SHIFT);
+        frame(&ctx, &mut v, vec![]);
         key(&ctx, &mut v, Key::Enter);
         assert!(!v.saved_open());
         manage_first_gallery(&ctx, &mut v);

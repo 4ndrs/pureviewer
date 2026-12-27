@@ -419,14 +419,19 @@ Wayland, including a narrow window and light and dark appearance.
    name and a search with no matches. In a narrow, short window, scroll
    the results and tab through the forms. Check that the focused control
    stays visible. Hover a different command and check that only the
-   keyboard selection stays blue and Enter runs it.
+   keyboard selection stays blue and Enter runs it. With an image open,
+   search for `tab` and press Tab three times. **Save all tabs…** should
+   lose its blue fill and **New tab** should have a focus ring. Press
+   Enter and check that a new tab opens.
 6. In both themes, check that **Add to this window**, **Save** and
    **Update** are blue with white text. Hover **Rename…**, **Update from
    this window…** and **Cancel** and check they stay gray. **Delete…**
    starts as red text and fills red with white text on hover. On the
    confirmation prompt, **Delete** is solid red and darkens on hover.
-   Press Tab once and hover **Cancel**. Check its focus outline stays
-   visible and Enter dismisses the prompt without deleting the gallery.
+   Check that **Cancel** starts focused and its outline stays visible
+   on hover. Press Enter without tabbing and check that the gallery
+   remains. Reopen the prompt and check Tab moves focus to **Delete**
+   and Shift+Tab returns it to **Cancel**.
 
 ### Update a saved gallery from this window
 
