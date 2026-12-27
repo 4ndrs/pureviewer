@@ -64,14 +64,14 @@ impl Timeline {
             .unwrap_or_default()
     }
 
-    fn clear_steps(&mut self) {
-        self.steps.clear();
+    fn end_hold(&mut self) {
         self.held = None;
         self.repeat = None;
     }
 
     fn seek_to(&mut self, target: f64) {
-        self.clear_steps();
+        self.steps.clear();
+        self.end_hold();
         if self
             .buffer_expires
             .take()
@@ -232,6 +232,10 @@ impl Clip {
     pub fn worker(&self) -> Weak<AtomicBool> {
         Arc::downgrade(&self.cancel)
     }
+    pub fn end_hold(&self) {
+        self.timeline.lock().unwrap().end_hold();
+    }
+
     pub fn controls(
         &mut self,
         ctx: &egui::Context,
@@ -244,12 +248,15 @@ impl Clip {
                 || i.viewport().focused == Some(false)
                 || i.events.contains(&egui::Event::WindowFocused(false))
         }) || ctx.text_edit_focused()
+            || self.track_menu.is_some()
+            || !crate::menu::shortcuts_allowed(ctx)
         {
+            self.end_hold();
             return;
         }
         // The overlay only runs once a picture is visible. Consume early
         // controls in order in case polling supplies that picture this frame.
-        if loading && crate::menu::shortcuts_allowed(ctx) {
+        if loading {
             ctx.input_mut(|input| {
                 input.events.retain(|event| {
                     let Some(command) = crate::menu::animation_command(event) else {
@@ -266,9 +273,7 @@ impl Clip {
         if self.has_audio && crate::menu::shortcut(ctx, egui::Key::M) {
             self.toggle_sound(sound, volume);
         }
-        if crate::menu::shortcuts_allowed(ctx)
-            && let Some(sender) = &self.select
-        {
+        if let Some(sender) = &self.select {
             // Multiple taps may arrive together after a delayed frame.
             let presses = ctx.input(|i| {
                 i.events
@@ -291,7 +296,7 @@ impl Clip {
         let mut state = self.timeline.lock().unwrap();
         match command {
             Command::Toggle => {
-                state.clear_steps();
+                state.end_hold();
                 self.paused.fetch_xor(true, Ordering::Release);
             }
             Command::Step(direction) => {
@@ -304,8 +309,7 @@ impl Clip {
                 state.repeat = Some(direction);
             }
             Command::Release(direction) if state.held == Some(direction) => {
-                state.held = None;
-                state.repeat = None;
+                state.end_hold();
             }
             _ => {}
         }
@@ -352,7 +356,10 @@ impl Clip {
                 let mut buffered_until = None;
                 let mut last_seek = None;
                 while !cancel.load(Ordering::Acquire) {
-                    let pause = paused.load(Ordering::Acquire);
+                    // A quick tap followed by Space must still show that frame.
+                    // can_seek stays false until a dispatched step finishes.
+                    let pause = paused.load(Ordering::Acquire)
+                        || !timeline.lock().unwrap().steps.is_empty();
                     if !first && pause != stopped && player.can_seek() {
                         player.pause(pause)?;
                         stopped = pause;
@@ -922,7 +929,11 @@ fn video_steps_follow_frame_boundaries() {
         wait(&clip, time, None);
         eprintln!("backward step to {time}: {:?}", start.elapsed());
     }
+    // Resume before the decoder can finish stepping back. The previous
+    // picture must appear before playback moves forward again.
+    press(&mut clip, Key::Comma);
     press(&mut clip, Key::Space);
+    wait(&clip, 8.76, None);
     let resumed = Instant::now();
     while !clip.timeline.lock().unwrap().timing[0].is_some_and(|t| t > 8.8) {
         assert!(resumed.elapsed() < Duration::from_secs(3));
@@ -974,6 +985,11 @@ fn video_frame_step_and_space_follow_input_order() {
             },
         );
         assert_eq!(clip.paused.load(Ordering::Acquire), paused, "{keys:?}");
+        assert_eq!(
+            clip.timeline.lock().unwrap().steps,
+            [Direction::Forward],
+            "{keys:?}"
+        );
     }
 }
 
@@ -1004,4 +1020,45 @@ fn video_space_pauses_before_the_first_picture_without_toggling_twice() {
         );
         assert!(clip.paused.load(Ordering::Acquire), "first picture");
     });
+}
+
+#[test]
+fn video_focus_loss_cancels_repeats_but_keeps_discrete_steps() {
+    use crate::test_ui::TestContext;
+    let ctx = egui::Context::default();
+    let mut clip = Clip::new("clip.webm".into(), "webm", true, 65);
+    let press = egui::Event::Key {
+        key: egui::Key::Comma,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    for focused in [true, false] {
+        let _ = ctx.test_ui(
+            egui::RawInput {
+                focused,
+                events: if focused {
+                    vec![press.clone(); 8]
+                } else {
+                    vec![]
+                },
+                ..Default::default()
+            },
+            |_| {
+                clip.controls(&ctx, false, &mut true, &mut 65);
+                clip.overlay(
+                    &ctx,
+                    ctx.content_rect(),
+                    &mut true,
+                    &mut 65,
+                    &Default::default(),
+                );
+            },
+        );
+        let state = clip.timeline.lock().unwrap();
+        assert_eq!(state.steps, [Direction::Back]);
+        assert_eq!(state.repeat, focused.then_some(Direction::Back));
+        assert_eq!(state.held, focused.then_some(Direction::Back));
+    }
 }

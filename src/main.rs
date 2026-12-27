@@ -1692,6 +1692,8 @@ impl Viewer {
                     &mut self.loader.sound,
                     &mut self.loader.volume,
                 );
+            } else {
+                clip.end_hold();
             }
             clip.status(ctx);
         }

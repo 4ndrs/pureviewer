@@ -164,6 +164,7 @@ impl Clip {
             || egui::Popup::is_any_open(ctx)
             || (self.track_menu.is_none() && ctx.memory(|m| m.top_modal_layer().is_some()))
         {
+            self.end_hold();
             self.drag = None;
             self.track_menu = None;
             return false;
@@ -258,7 +259,10 @@ impl Clip {
                             self.playback_command(crate::animation::Command::Toggle);
                         }
                         Target::Mute => self.toggle_sound(sound, volume),
-                        Target::Tracks => self.track_menu = Some(Default::default()),
+                        Target::Tracks => {
+                            self.end_hold();
+                            self.track_menu = Some(Default::default());
+                        }
                         _ => {}
                     },
                     _ => {}
