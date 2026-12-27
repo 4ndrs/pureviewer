@@ -1832,7 +1832,8 @@ GIF and short WebM, MP4, MKV and MOV clips. Include a clip with sound
 and one with spaces and non-ASCII characters in its filename. Add an
 empty file named `broken.mp4` to check error handling. Use a multitrack
 clip with two audibly distinct embedded audio tracks and an embedded
-subtitle cue at a known time.
+subtitle cue at a known time. Use a clip without a default subtitle and
+one with a later subtitle track marked as default.
 
 1. With defaults, check that only images appear. In a default Linux
    build, **Settings → Experimental** should explain that playback is
@@ -1881,14 +1882,20 @@ subtitle cue at a known time.
    check that **Tracks** fits in the bar in a narrow window. Open it
    with the pointer and check that **Audio** marks the active track
    and **Subtitles** marks **Off**. Pause on a subtitle cue and choose
-   the subtitle track. Check that the cue appears while playback stays
-   paused. Choose **Off** using the keyboard and check that the cue
-   clears. Choose the other audio track while paused, then resume and
-   listen for the new track. Reopen the menu to confirm the check marks.
+   the subtitle track. Let the bar hide and check that the plain cue
+   appears at the bottom while playback stays paused. Choose **Off**
+   using the keyboard and check that the cue clears. Press V twice to
+   restore the subtitle and then turn it off, checking that playback
+   stays paused. Choose the other audio track while paused, then resume
+   and listen for the new track. Reopen the menu to confirm the check marks.
    Navigate to the clip with one audio track and no subtitles, then back.
    Check that the bar reflects each clip, the multitrack clip starts over
    with its default audio and subtitles off, and mute and volume follow
-   the tab.
+   the tab. Press V before choosing a subtitle and check that the first
+   track turns on. Open the clip with a default subtitle and check that
+   the marked track starts active. Select a different subtitle, then
+   press V twice and confirm that it restores your selection. Assign V to a
+   custom image shortcut and check that the custom shortcut takes priority.
 6. Check **Open Externally** with a known system association. Verify
    the intended file opens and the current selection stays in place.
 7. Start a fresh process with `PUREVIEWER_LIBMPV` pointing to a missing
@@ -1911,11 +1918,15 @@ ffmpeg -v error -f lavfi -i 'color=c=black:s=1280x720:r=25:d=5' \
   -map 0:v -map 1:a -map 1:a -map 2:s -t 5 \
   -c:v libx264 -c:a aac -c:s srt \
   -metadata:s:a:0 language=jpn -metadata:s:a:1 language=ita \
-  -metadata:s:s:0 language=eng "$fixture_dir/tracks.mkv"
+  -metadata:s:s:0 language=eng -disposition:s:0 0 "$fixture_dir/tracks.mkv"
+ffmpeg -v error -i "$fixture_dir/tracks.mkv" -map 0 -map 0:s:0 -c copy \
+  -disposition:s:0 0 -disposition:s:1 default "$fixture_dir/default-tracks.mkv"
 PUREVIEWER_TEST_TRACKS="$fixture_dir/tracks.mkv" \
+PUREVIEWER_TEST_DEFAULT_TRACKS="$fixture_dir/default-tracks.mkv" \
   cargo test --features video video_embedded_tracks -- --ignored
 ```
 
+Omit `PUREVIEWER_TEST_DEFAULT_TRACKS` to skip the default-track check.
 The two audio tracks are silent. Use the clip with audibly distinct
 tracks described above for the manual listening check.
 

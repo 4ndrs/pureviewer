@@ -17,6 +17,12 @@ impl TrackList {
     pub(super) fn available(&self) -> bool {
         !self.0.is_empty()
     }
+
+    pub(in crate::video) fn has_subtitles(&self) -> bool {
+        self.0
+            .iter()
+            .any(|row| matches!(row.choice, Selection::Subtitle(Some(_))))
+    }
 }
 
 // Resolve labels once per decoder update. Rows keep the decoder ID even when
@@ -339,6 +345,7 @@ fn video_track_picker_routes_input_and_applies_choices_to_this_clip() {
     let _ = frame(vec![]);
     let _ = frame(vec![
         key(Key::Space),
+        key(Key::V),
         key(Key::L),
         key(Key::ArrowDown),
         key(Key::Enter),
@@ -435,4 +442,82 @@ fn video_track_picker_keeps_long_lists_inside_a_compact_window() {
             .to_vec(),
     );
     assert_eq!(commands.try_recv(), Ok(Selection::Audio(35)));
+}
+
+#[test]
+fn video_v_toggles_only_available_subtitles_without_waking_controls() {
+    use crate::{idle_pointer::IdlePointer, test_ui::TestContext};
+    use egui::{Modifiers, RawInput};
+    let ctx = Context::default();
+    let mut clip = Clip::new("clip.mkv".into(), "mkv", false, 65);
+    let (sender, commands) = mpsc::channel();
+    clip.select = Some(sender);
+    let mut idle = IdlePointer::default();
+    let key = |pressed, modifiers| Event::Key {
+        key: Key::V,
+        pressed,
+        repeat: false,
+        physical_key: None,
+        modifiers,
+    };
+    let plain = || key(true, Modifiers::NONE);
+    let release = || key(false, Modifiers::NONE);
+    let mut frame = |clip: &mut Clip, time, events| {
+        ctx.test_ui(
+            RawInput {
+                time: Some(time),
+                events,
+                ..Default::default()
+            },
+            |_| {
+                clip.controls(&ctx, &mut false, &mut 65);
+                clip.overlay(&ctx, ctx.content_rect(), &mut false, &mut 65, &idle);
+                idle.on_canvas = true;
+                idle.update(&ctx);
+            },
+        )
+    };
+    let track = |id| mpv::Track {
+        id,
+        language: None,
+        title: None,
+        selected: false,
+    };
+    clip.tracks = mpv::Tracks {
+        audio: vec![track(1), track(2)],
+        subtitles: vec![],
+    }
+    .into();
+    let _ = frame(
+        &mut clip,
+        1.,
+        vec![Event::PointerMoved(pos2(40., 40.)), plain(), release()],
+    );
+    assert!(commands.try_recv().is_err());
+    clip.tracks = mpv::Tracks {
+        audio: vec![],
+        subtitles: vec![track(3)],
+    }
+    .into();
+    let _ = frame(&mut clip, 4., vec![key(true, Modifiers::SHIFT), release()]);
+    let _ = frame(
+        &mut clip,
+        5.,
+        vec![Event::WindowFocused(false), plain(), release()],
+    );
+    assert!(commands.try_recv().is_err());
+    let _ = frame(&mut clip, 6., vec![]);
+    let out = frame(&mut clip, 9., vec![plain()]);
+    assert_eq!(out.platform_output.cursor_icon, egui::CursorIcon::None);
+    assert!(
+        !out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text()=="0:00"))
+    );
+    assert_eq!(commands.try_recv(), Ok(Selection::ToggleSubtitles));
+    let _ = frame(&mut clip, 10., vec![plain(), release()]);
+    assert!(commands.try_recv().is_err());
+    // Two distinct taps delivered in a single frame cancel each other.
+    let _ = frame(&mut clip, 11., vec![plain(), release(), plain(), release()]);
+    assert!(commands.try_recv().is_err());
 }

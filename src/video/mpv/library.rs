@@ -166,7 +166,8 @@ enum Seek {
 pub struct Player {
     changes: Changes,
     tracks: Tracks,
-    selecting: bool,
+    selecting: Option<Selection>,
+    subtitles: tracks::Subtitles,
     pending_tracks: std::collections::VecDeque<Selection>,
     tracks_changed: bool,
     track_failed: bool,
@@ -229,7 +230,8 @@ impl Player {
                 has_audio: None,
                 changes: Changes::default(),
                 tracks: Tracks::default(),
-                selecting: false,
+                selecting: None,
+                subtitles: tracks::Subtitles::default(),
                 pending_tracks: Default::default(),
                 tracks_changed: false,
                 track_failed: false,
@@ -252,8 +254,6 @@ impl Player {
                 ("autoload-files", "no"),
                 ("sub-auto", "no"),
                 ("audio-file-auto", "no"),
-                // Keep standard captions above the playback controls.
-                ("sub-pos", "84"),
                 ("access-references", "no"),
                 ("ordered-chapters", "no"),
                 ("sid", "no"),
@@ -378,12 +378,21 @@ impl Player {
     }
 
     pub fn select_track(&mut self, choice: Selection) -> Result<()> {
+        // Toggle the latest requested state even if mpv has not delivered
+        // its track-list update yet. The menu still uses only observed state.
+        let choice = match choice {
+            Selection::ToggleSubtitles => {
+                Selection::Subtitle(self.subtitles.toggle(&self.tracks.subtitles))
+            }
+            other => other,
+        };
         let available = match choice {
             // Never disable audio. Switching between actual tracks preserves
             // the pinned gapless output and its renderer gain.
             Selection::Audio(id) => self.tracks.audio.iter().any(|t| t.id == id),
             Selection::Subtitle(Some(id)) => self.tracks.subtitles.iter().any(|t| t.id == id),
             Selection::Subtitle(None) => !self.tracks.subtitles.is_empty(),
+            Selection::ToggleSubtitles => false,
         };
         if !available {
             return Err("Track unavailable");
@@ -393,25 +402,44 @@ impl Player {
         self.pending_tracks
             .retain(|pending| std::mem::discriminant(pending) != std::mem::discriminant(&choice));
         self.pending_tracks.push_back(choice);
-        self.send_track()
+        self.send_track()?;
+        if let Selection::Subtitle(id) = choice {
+            self.subtitles.request(id);
+        }
+        Ok(())
+    }
+
+    fn restore_subtitle_state(&mut self) {
+        self.subtitles.reject(&self.tracks.subtitles);
+        for &choice in &self.pending_tracks {
+            if let Selection::Subtitle(id) = choice {
+                self.subtitles.request(id);
+            }
+        }
     }
 
     fn send_track(&mut self) -> Result<()> {
-        if !self.selecting
+        if self.selecting.is_none()
             && let Some(choice) = self.pending_tracks.pop_front()
         {
             let (property, value) = match choice {
                 Selection::Audio(id) => (c"aid", id.to_string()),
                 Selection::Subtitle(Some(id)) => (c"sid", id.to_string()),
                 Selection::Subtitle(None) => (c"sid", "no".into()),
+                Selection::ToggleSubtitles => unreachable!(),
             };
-            self.command(
+            if let Err(error) = self.command(
                 SELECT_TRACK,
                 c"set",
                 property,
                 &CString::new(value).unwrap(),
-            )?;
-            self.selecting = true;
+            ) {
+                if matches!(choice, Selection::Subtitle(_)) {
+                    self.restore_subtitle_state();
+                }
+                return Err(error);
+            }
+            self.selecting = Some(choice);
         }
         Ok(())
     }
@@ -518,7 +546,10 @@ impl Player {
                     );
                 }
                 COMMAND_REPLY if event.token == SELECT_TRACK => {
-                    self.selecting = false;
+                    let choice = self.selecting.take();
+                    if event.error < 0 && matches!(choice, Some(Selection::Subtitle(_))) {
+                        self.restore_subtitle_state();
+                    }
                     self.track_failed |= event.error < 0;
                     // Failed submissions have no reply. Each attempt consumes
                     // a pending choice (at most one per kind). Keep playing.
@@ -537,10 +568,17 @@ impl Player {
                 AUDIO_RECONFIG => self.changes.reconfigure(),
                 PROPERTY_CHANGE if event.token == TRACK_LIST => {
                     let property = event.data.cast::<Property>().as_ref().ok_or(INVALID)?;
-                    let tracks = tracks::read(property);
+                    let (tracks, default_subtitle) = tracks::read(property);
                     if self.tracks != tracks {
                         self.tracks = tracks;
                         self.tracks_changed = true;
+                        if let Some(id) = self
+                            .subtitles
+                            .observe(&self.tracks.subtitles, default_subtitle)
+                            && self.select_track(Selection::Subtitle(Some(id))).is_err()
+                        {
+                            self.track_failed = true;
+                        }
                     }
                 }
                 PROPERTY_CHANGE if event.token < 2 => {

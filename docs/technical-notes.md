@@ -74,8 +74,8 @@ The track menu depends on track selection support in the installed
 libmpv. PureViewer offers embedded tracks reported for the current
 clip. It neither loads external subtitle files nor searches for them.
 PureViewer inspects the first 256 track-list entries, including video
-entries, and reads up to 256 bytes per metadata label. Styled subtitles
-can specify their own placement.
+entries, and reads up to 256 bytes per metadata label. Plain subtitles use libmpv’s
+normal bottom placement. Styled subtitles retain their own positioning.
 Playback read-ahead applies only to the active clip. Image prefetch skips
 neighboring clips, and gallery previews use separate workers. mpv targets
 up to 12 seconds of read-ahead with approximate packet budgets of 16 MiB

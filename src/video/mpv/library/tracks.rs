@@ -34,19 +34,20 @@ struct List {
 // SAFETY: property must be a live mpv track-list event. Read only the active
 // union member. Nonempty lists provide count values and, for maps, count
 // corresponding keys. No pointers survive the next wait_event.
-pub(super) unsafe fn read(property: &Property) -> Tracks {
+pub(super) unsafe fn read(property: &Property) -> (Tracks, Option<i64>) {
     let mut tracks = Tracks::default();
+    let mut default_subtitle = None;
     unsafe {
         if property.format != NODE || property.data.is_null() {
-            return tracks;
+            return (tracks, None);
         }
         let root = &*property.data.cast::<Node>();
         if root.format != ARRAY || root.value.list.is_null() {
-            return tracks;
+            return (tracks, None);
         }
         let list = &*root.value.list;
         if list.values.is_null() {
-            return tracks;
+            return (tracks, None);
         }
         for i in 0..list.count.min(256) {
             let item = &*list.values.add(i as usize);
@@ -65,6 +66,7 @@ pub(super) unsafe fn read(property: &Property) -> Tracks {
             };
             let mut kind = None;
             let mut embedded = false;
+            let mut default = false;
             for k in 0..map.count.min(128) {
                 let key = *map.keys.add(k as usize);
                 if key.is_null() {
@@ -77,6 +79,7 @@ pub(super) unsafe fn read(property: &Property) -> Tracks {
                 }
                 match (key, node.format) {
                     (b"id", INT64) => track.id = node.value.int,
+                    (b"default", FLAG) => default = node.value.flag != 0,
                     (b"selected", FLAG) => track.selected = node.value.flag != 0,
                     (b"external", FLAG) => embedded = node.value.flag == 0,
                     (b"type", STRING) => kind = Some(CStr::from_ptr(node.value.string).to_bytes()),
@@ -88,13 +91,18 @@ pub(super) unsafe fn read(property: &Property) -> Tracks {
             if embedded && track.id > 0 {
                 match kind {
                     Some(b"audio") => tracks.audio.push(track),
-                    Some(b"sub") => tracks.subtitles.push(track),
+                    Some(b"sub") => {
+                        if default {
+                            default_subtitle.get_or_insert(track.id);
+                        }
+                        tracks.subtitles.push(track);
+                    }
                     _ => {}
                 }
             }
         }
     }
-    tracks
+    (tracks, default_subtitle)
 }
 
 // SAFETY: text is a live NUL-terminated string. Track labels come from
@@ -103,6 +111,48 @@ unsafe fn label(text: Str) -> Option<String> {
     let len = unsafe { libc::strnlen(text, 256) };
     let bytes = unsafe { std::slice::from_raw_parts(text.cast(), len) };
     (!bytes.is_empty()).then(|| String::from_utf8_lossy(bytes).into_owned())
+}
+
+#[derive(Default)]
+pub(super) struct Subtitles {
+    initialized: bool,
+    visible: bool,
+    requested: Option<i64>,
+    confirmed: Option<i64>,
+}
+
+impl Subtitles {
+    pub(super) fn observe(&mut self, subs: &[Track], default: Option<i64>) -> Option<i64> {
+        if let Some(track) = subs.iter().find(|t| t.selected) {
+            self.confirmed = Some(track.id);
+        }
+        // Audio can be discovered before subtitles. Apply defaults once.
+        if subs.is_empty() || self.initialized {
+            return None;
+        }
+        self.initialized = true;
+        default
+    }
+
+    pub(super) fn request(&mut self, id: Option<i64>) {
+        self.initialized = true;
+        self.requested = id.or(self.requested);
+        self.visible = id.is_some();
+    }
+
+    pub(super) fn reject(&mut self, subs: &[Track]) {
+        self.visible = subs.iter().any(|t| t.selected);
+        self.requested = self.confirmed;
+    }
+
+    pub(super) fn toggle(&self, subs: &[Track]) -> Option<i64> {
+        if self.visible {
+            return None;
+        }
+        self.requested
+            .filter(|id| subs.iter().any(|t| t.id == *id))
+            .or_else(|| subs.first().map(|t| t.id))
+    }
 }
 
 #[test]
@@ -163,10 +213,44 @@ fn only_explicitly_embedded_tracks_with_valid_ids_get_bounded_labels() {
             data: std::ptr::from_ref(&root).cast_mut().cast(),
         };
         // SAFETY: all arrays and strings above live through the synchronous read.
-        let tracks = unsafe { read(&property) };
+        let (tracks, _) = unsafe { read(&property) };
         assert_eq!(tracks.audio.len(), usize::from(expected));
         if expected {
             assert_eq!(tracks.audio[0].title, Some("x".repeat(256)));
         }
     }
+}
+
+#[cfg(test)]
+fn subtitle(id: i64, selected: bool) -> Track {
+    Track {
+        id,
+        selected,
+        title: None,
+        language: None,
+    }
+}
+
+#[test]
+fn subtitles_wait_for_discovery_and_respect_off() {
+    let mut state = Subtitles::default();
+    let subs = [subtitle(2, false)];
+    assert_eq!(state.observe(&[], None), None);
+    assert_eq!(state.observe(&subs, Some(2)), Some(2));
+    state.request(None);
+    assert_eq!(state.observe(&subs, Some(2)), None);
+}
+
+#[test]
+fn subtitles_restore_the_last_confirmed_track_after_rejection() {
+    let mut state = Subtitles::default();
+    let mut subs = [subtitle(1, false), subtitle(2, true)];
+    state.request(Some(2));
+    state.observe(&subs, None);
+    state.request(None);
+    subs[1].selected = false;
+    state.observe(&subs, None);
+    state.request(Some(1));
+    state.reject(&subs);
+    assert_eq!(state.toggle(&subs), Some(2));
 }

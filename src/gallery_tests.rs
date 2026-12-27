@@ -2891,7 +2891,7 @@ fn assigned_navigation_keys_take_priority_over_video_controls() {
     if !crate::video::test_process(false) {
         return;
     }
-    for key in [Key::M, Key::J, Key::L] {
+    for key in [Key::M, Key::V, Key::J, Key::L] {
         let ctx = egui::Context::default();
         let mut v = viewer(&ctx, None);
         v.session = OpenPaths::new(

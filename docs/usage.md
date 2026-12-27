@@ -498,17 +498,19 @@ priority.
 The playback bar shows a **Tracks** button when the clip has more than
 one embedded audio track or any embedded subtitles. Open **Tracks** to
 choose under **Audio** or **Subtitles**. A check mark shows each active
-choice. Subtitles start **Off**. Track choices apply to the current
-playback and reset when you reopen the clip. Sound and volume still
+choice. Playback starts with the first embedded subtitle track marked
+as default, or with **Off** if none is marked. Track choices apply to
+the current playback and reset when you reopen the clip. Sound and volume still
 follow the tab. In very narrow windows, the bar keeps the mute button
-and hides the volume slider. The controls can cover subtitles in a small
-window. Move the pointer off the bar and let it hide to see the picture.
+and hides the volume slider. The controls can cover subtitles. Move the
+pointer off the bar and let it hide to see the picture.
 
 | Key | Action |
 | --- | --- |
 | Space | Pause or resume |
 | J / L | Seek back or forward five seconds. Hold to repeat. |
 | M | Toggle mute |
+| V | Turn subtitles off or restore the last selected track for this playback. If none has been selected, turn on the first embedded subtitle track. |
 | Left / Right | Browse the collection as usual |
 
 For full player controls, right-click the clip and choose **Open Externally**.

@@ -22,6 +22,7 @@ pub struct Tracks {
 pub enum Selection {
     Audio(i64),
     Subtitle(Option<i64>),
+    ToggleSubtitles,
 }
 
 #[cfg(not(any(target_os = "macos", feature = "video")))]
@@ -247,7 +248,7 @@ fn video_embedded_tracks() {
     assert_eq!(player.take_tracks(), None);
 
     let second = tracks.audio.iter().find(|t| !t.selected).unwrap().id;
-    let sub = tracks.subtitles[0].id;
+
     while player.frame(640).unwrap().is_none() {
         assert!(start.elapsed().as_secs() < 5);
     }
@@ -261,7 +262,7 @@ fn video_embedded_tracks() {
         player.frame(640).unwrap();
     }
     player.select_track(Selection::Audio(second)).unwrap();
-    player.select_track(Selection::Subtitle(Some(sub))).unwrap();
+    player.select_track(Selection::ToggleSubtitles).unwrap();
     assert_eq!(player.take_tracks(), None);
     let mut latest = tracks;
     for enabled in [true, false] {
@@ -279,14 +280,9 @@ fn video_embedded_tracks() {
                 player.timing
             );
             if let Some(frame) = player.frame(640).unwrap() {
-                // The fixture is black below 75% height. Its white caption
-                // should clear the playback controls near the bottom edge.
-                let caption = frame
-                    .rows()
-                    .skip(270)
-                    .take(48)
-                    .flatten()
-                    .any(|p| p[0] > 120);
+                // Normal libmpv placement reaches the bottom tenth of this
+                // frame, which is black without the fixture's white caption.
+                let caption = frame.rows().skip(324).flatten().any(|p| p[0] > 120);
                 rendered = caption == enabled;
             }
             if let Some(tracks) = player.take_tracks() {
@@ -295,4 +291,55 @@ fn video_embedded_tracks() {
         }
         assert!(player.timing[0].is_some_and(|p| (0.9..1.1).contains(&p)));
     }
+}
+
+#[cfg(any(target_os = "macos", feature = "video"))]
+#[test]
+#[ignore = "requires libmpv and the two-subtitle MKV at PUREVIEWER_TEST_DEFAULT_TRACKS"]
+fn video_embedded_tracks_default_once_and_toggle_while_paused() {
+    let Some(path) = std::env::var_os("PUREVIEWER_TEST_DEFAULT_TRACKS") else {
+        return;
+    };
+    let mut player = Player::new(std::fs::File::open(path).unwrap(), "mkv", false).unwrap();
+    let start = std::time::Instant::now();
+    let wait = |player: &mut Player, expected: Option<usize>, audio: Option<i64>| {
+        let mut tracks = Tracks::default();
+        loop {
+            assert!(
+                start.elapsed().as_secs() < 5,
+                "expected {expected:?}, got {tracks:?}"
+            );
+            player.frame(320).unwrap();
+            if let Some(update) = player.take_tracks() {
+                tracks = update;
+                if tracks.subtitles.len() == 2
+                    && tracks.subtitles.iter().position(|s| s.selected) == expected
+                    && audio.is_none_or(|id| tracks.audio.iter().any(|a| a.selected && a.id == id))
+                {
+                    return tracks;
+                }
+            }
+        }
+    };
+    let initial = wait(&mut player, Some(1), None);
+    player.pause(true).unwrap();
+    player.select_track(Selection::Subtitle(None)).unwrap();
+    wait(&mut player, None, None);
+    let other = initial.audio.iter().find(|t| !t.selected).unwrap();
+    player.select_track(Selection::Audio(other.id)).unwrap();
+    wait(&mut player, None, Some(other.id));
+    player.select_track(Selection::ToggleSubtitles).unwrap();
+    wait(&mut player, Some(1), None);
+    player
+        .select_track(Selection::Subtitle(Some(initial.subtitles[0].id)))
+        .unwrap();
+    player.select_track(Selection::ToggleSubtitles).unwrap();
+    player.select_track(Selection::ToggleSubtitles).unwrap();
+    // The following audio change is serialized behind the two toggles.
+    // Wait for that change to avoid mistaking a transient selection for the result.
+    let original = initial.audio.iter().find(|t| t.selected).unwrap();
+    player.select_track(Selection::Audio(original.id)).unwrap();
+    wait(&mut player, Some(0), Some(original.id));
+    player.select_track(Selection::ToggleSubtitles).unwrap();
+    wait(&mut player, None, None);
 }

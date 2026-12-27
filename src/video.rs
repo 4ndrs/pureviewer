@@ -236,6 +236,24 @@ impl Clip {
         if self.has_audio && crate::menu::shortcut(ctx, egui::Key::M) {
             self.toggle_sound(sound, volume);
         }
+        if crate::menu::shortcuts_allowed(ctx)
+            && let Some(sender) = &self.select
+        {
+            // Multiple taps may arrive together after a delayed frame.
+            let presses = ctx.input(|i| {
+                i.events
+                    .iter()
+                    .filter(|e| {
+                        matches!(e, egui::Event::Key {
+                            key: egui::Key::V, pressed: true, repeat: false, modifiers, ..
+                        } if modifiers.is_none())
+                    })
+                    .count()
+            });
+            if !presses.is_multiple_of(2) && self.tracks.has_subtitles() {
+                let _ = sender.send(mpv::Selection::ToggleSubtitles);
+            }
+        }
     }
 
     fn start(&mut self, ctx: &egui::Context) {
