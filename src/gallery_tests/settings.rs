@@ -1810,6 +1810,7 @@ fn appearance_keeps_progress_errors_and_prompts_legible() {
         let empty = frame(&ctx, &mut v, LARGE, vec![]);
         empty.assert_contrast(theme, &["Drop images or folders", "Open File"]);
         v.session = Err(loading::LoadError::new("bad.png".as_ref(), "Invalid image"));
+        let _guard = clipboard::COPY_TEST.lock().unwrap();
         v.copy.copy_path(&ctx, "bad.png".into());
         let error = frame(&ctx, &mut v, LARGE, vec![]);
         error.assert_contrast(theme, &["Invalid image", "bad.png", "Path copied"]);
