@@ -11,7 +11,11 @@ pub struct Frame {
 
 impl Gallery {
     pub fn frame(&self, ctx: &Context) -> Option<Frame> {
-        (self.visible
+        self.window_frame(ctx, false)
+    }
+
+    pub fn window_frame(&self, ctx: &Context, empty: bool) -> Option<Frame> {
+        ((self.visible || empty)
             && self.frame_enabled
             && !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)))
         .then(|| {
@@ -19,7 +23,8 @@ impl Gallery {
             let close =
                 Rect::from_center_size(window.right_top() + vec2(-25., 25.), vec2(30., 30.));
             // Keep the grip centered until it must move to leave a usable target.
-            let compact = window.height() < 146. && window.width() >= 160. && self.search_visible();
+            let compact =
+                window.height() < 146. && window.width() >= 160. && !empty && self.search_visible();
             let width = if compact {
                 28.
             } else {
@@ -45,12 +50,16 @@ impl Gallery {
 }
 
 impl Frame {
-    pub fn search_area(&self, window: Rect) -> Rect {
+    pub fn content_area(&self, window: Rect) -> Rect {
         if self.compact {
             window.with_max_x(self.grip.left())
         } else {
             window.with_min_y(self.close.bottom())
         }
+    }
+
+    pub fn overlaps_grip(&self, bounds: Rect) -> bool {
+        self.grip.intersects(bounds)
     }
 
     pub fn overlapping_controls(&self, bounds: Rect) -> Option<f32> {

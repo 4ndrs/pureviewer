@@ -221,3 +221,175 @@ fn gallery_ignores_clicks_in_the_transparent_corners() {
         assert!(v.gallery.visible);
     }
 }
+
+#[test]
+fn empty_prompt_has_the_gallery_outline_in_both_themes() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let ctx = egui::Context::default();
+        ctx.set_theme(theme);
+        let mut v = viewer(&ctx, None);
+        v.session = Ok(None);
+        let out = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+        assert!(
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+            if r.rect == ctx.content_rect() && r.corner_radius == egui::CornerRadius::same(14)
+            && r.stroke == egui::Stroke::new(1., Color32::from_white_alpha(107))))
+        );
+    }
+}
+
+fn pointer(pos: egui::Pos2, button: egui::PointerButton, pressed: bool) -> egui::RawInput {
+    egui::RawInput {
+        events: vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                pressed,
+                button,
+                modifiers: Default::default(),
+            },
+        ],
+        ..Default::default()
+    }
+}
+
+#[test]
+fn empty_frame_owns_close_grip_and_transparent_corner_presses() {
+    for layout in [
+        Layout::Floating,
+        Layout::Tiled,
+        Layout::MaximizedOrFullscreen,
+    ] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.session = Ok(None);
+        draw(&ctx, &mut v, &[]);
+        for pos in [
+            egui::pos2(1., 1.),
+            egui::pos2(256., 21.),
+            egui::pos2(487., 25.),
+        ] {
+            for pressed in [true, false] {
+                let input = pointer(pos, egui::PointerButton::Primary, pressed);
+                let out = ctx.test_ui(input, |ui| v.draw_with_window(ui, None, layout, None));
+                let commands = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+                assert_eq!(
+                    commands.contains(&ViewportCommand::StartDrag),
+                    layout == Layout::Floating && pressed && pos.x == 256.,
+                    "{pos:?} {layout:?}"
+                );
+                assert_eq!(
+                    commands.contains(&ViewportCommand::Close),
+                    !pressed && pos.x == 487.
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn short_empty_tab_scrolls_below_the_frame() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let size = egui::vec2(180., 96.);
+    draw_at(&ctx, &mut v, &[], size);
+    let first = tabs::shortcut(&ctx, &mut v, tabs::command(), Key::T);
+    let visible = |out: &crate::test_ui::TestOutput, label| {
+        out.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text() == label && s.clip_rect.top() >= 40.
+            && s.clip_rect.contains_rect(t.visual_bounding_rect()))
+        })
+    };
+    assert!(visible(&first, "Drop images or folders"));
+    crate::test_ui::scroll_to_bottom(&ctx, &mut v);
+    let last = draw_at(&ctx, &mut v, &[], size);
+    assert!(visible(&last, "Saved galleries…"));
+}
+
+#[test]
+fn short_empty_window_scrolls_to_the_focused_control() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(None);
+    let size = egui::vec2(320., 96.);
+    draw_at(&ctx, &mut v, &[], size);
+    draw_at(&ctx, &mut v, &[Key::Tab], size);
+    for _ in 0..20 {
+        draw_at(&ctx, &mut v, &[], size);
+    }
+    let id = ctx.memory(|m| m.focused()).unwrap();
+    let control = ctx.read_response(id).unwrap().rect;
+    assert!(
+        ctx.content_rect().with_min_y(40.).contains_rect(control),
+        "{control:?}"
+    );
+}
+
+#[test]
+fn empty_scrollbar_press_does_not_move_the_window() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(None);
+    let pos = egui::pos2(315., 60.);
+    draw_at(&ctx, &mut v, &[], egui::vec2(320., 140.));
+    let input = pointer(pos, egui::PointerButton::Primary, true);
+    let out = ctx.test_ui(input, |ui| v.draw(ui, None));
+    assert!(
+        !out.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::StartDrag)
+    );
+}
+
+#[test]
+fn dismissing_an_empty_menu_over_open_folder_consumes_the_whole_click() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(None);
+    let initial = draw_at(&ctx, &mut v, &[], egui::vec2(1024., 512.));
+    let folder = initial
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "Open Folder" => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .unwrap();
+    let mut click = |button, pos| {
+        for pressed in [true, false] {
+            let input = pointer(pos, button, pressed);
+            ctx.test_ui(input, |ui| v.draw(ui, None));
+        }
+        v.menu.is_open()
+    };
+    assert!(click(egui::PointerButton::Secondary, egui::pos2(16., 62.)));
+    assert!(!click(egui::PointerButton::Primary, folder));
+    assert!(click(egui::PointerButton::Primary, folder));
+}
+
+#[test]
+fn cancelled_close_above_scrolled_open_folder_leaves_the_prompt_alone() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(None);
+    let size = egui::vec2(180., 96.);
+    draw_at(&ctx, &mut v, &[], size);
+    crate::test_ui::scroll_to_bottom(&ctx, &mut v);
+    draw_at(&ctx, &mut v, &[], size);
+    for (pressed, y) in [(true, 39.), (false, 42.)] {
+        let pos = egui::pos2(155., y);
+        let input = pointer(pos, egui::PointerButton::Primary, pressed);
+        let out = ctx.test_ui(input, |ui| v.draw(ui, None));
+        assert!(
+            !out.viewport_output[&egui::ViewportId::ROOT]
+                .commands
+                .contains(&ViewportCommand::Close)
+        );
+        assert!(!v.menu.is_open());
+    }
+}

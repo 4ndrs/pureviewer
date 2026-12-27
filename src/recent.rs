@@ -235,17 +235,18 @@ impl Recent {
         self.presented = None;
     }
 
-    pub fn show(&mut self, ui: &mut egui::Ui, menu_active: bool) -> Option<PathBuf> {
+    pub fn panel_height(&mut self, ctx: &egui::Context, available: f32) -> Option<f32> {
         if self.pending_privacy {
             return None;
         }
-        self.thumbnails
-            .poll(ui.ctx(), &self.history, self.store.as_ref()?);
-        if self.thumbnails.entries.is_empty() {
-            return None;
+        if let Some(store) = &self.store {
+            self.thumbnails.poll(ctx, &self.history, store);
         }
+        (!self.thumbnails.entries.is_empty()).then_some((available * 0.4).clamp(56., 105.))
+    }
+
+    pub fn show(&mut self, ui: &mut egui::Ui, menu_active: bool, height: f32) -> Option<PathBuf> {
         let mut open = None;
-        let height = (ui.available_height() * 0.4).min(105.);
         egui::Panel::bottom("recent images")
             .exact_size(height)
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(8, 4)))
@@ -708,7 +709,7 @@ mod tests {
                         ..Default::default()
                     },
                     |ui| {
-                        opened = recent.show(ui, menu_active);
+                        opened = recent.show(ui, menu_active, 105.);
                         picker.show(ui, &mut Default::default(), menu_active, false, |_| {
                             std::future::ready(None)
                         });

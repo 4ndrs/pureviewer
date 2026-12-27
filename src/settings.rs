@@ -371,8 +371,8 @@ impl Draft {
                 ui.weak("Applies to new windows only.");
                 ui.weak("Fit window to image waits up to 150 ms for the image dimensions. If the file is slow to open or the dimensions are unavailable, PureViewer opens at gallery size instead. The window keeps that size when the image appears. This applies only to this window. Your saved preference stays unchanged.");
                 ui.separator();
-                ui.checkbox(&mut self.gallery_frame, "Style gallery window");
-                ui.weak("Rounded corners, outline, drag handle and close button.");
+                ui.checkbox(&mut self.gallery_frame, "Style gallery and empty windows");
+                ui.weak("Show rounded corners, an outline, a drag handle and a close button in the gallery and on the empty prompt, including blank tabs.");
                 ui.separator();
                 choice(ui, "Tab dots", &mut self.tab_dots, TabDots::ALL, |mode| {
                     match mode {

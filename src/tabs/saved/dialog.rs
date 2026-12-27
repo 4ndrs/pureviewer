@@ -58,7 +58,7 @@ impl Viewer {
 
     pub(crate) fn saved_button(&mut self, ui: &mut Ui, blocked: bool) {
         egui::Panel::bottom("saved galleries")
-            .exact_size(30.)
+            .exact_size(crate::tabs::SAVED_HEIGHT)
             .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 4)))
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
