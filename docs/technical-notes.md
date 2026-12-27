@@ -687,9 +687,9 @@ saving the location. Each picker has a separate revision, so a delayed
 retry cannot replace a newer choice made in another window.
 
 If the portal is unavailable, `rfd` can fall back to Zenity with
-`--multiple`. This fallback splits paths on `|`, so use the command line
-for names containing that character. An empty result leaves the active
-tab unchanged.
+`--multiple`. Zenity separates selected paths with newlines, so use the
+command line for file or folder names containing line breaks. An empty
+result leaves the active tab unchanged.
 
 ### Selection discovery
 
