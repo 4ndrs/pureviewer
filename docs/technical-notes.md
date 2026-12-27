@@ -851,6 +851,14 @@ subtree triggers reconciliation of the affected roots. When a shallow
 subscription is replaced, the viewer drains completed checks and rechecks
 folders with unfinished work. A loss signal without a location or an
 overflowing queue can require checking all covered roots.
+
+On macOS, the [experimental rescan switch](usage.md#preferences) suppresses
+ordinary FSEvents `MustScanSubDirs` hints and redundant modification
+notifications for watched directories. The same event can still trigger
+an individual file check. Dropped events, overflow, mount or root changes
+and structural changes still trigger recovery. The window shares the
+setting across shallow and recursive watches, including inactive tabs.
+
 There is no polling or focus scan. Remote changes can go unreported. Separate notifications, including the usual
 macOS rename events, cannot establish identity. The worker checks those
 names independently. On case-insensitive macOS volumes, when both
