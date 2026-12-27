@@ -963,10 +963,15 @@ text share the same [font fallback](technical-notes.md#text-rendering).
 
 Right-click in the gallery, image view or empty window and choose
 **Settings…**. The shortcut is Command+, on macOS and Ctrl+, on Linux.
-Use Tab and Shift+Tab to move between controls. If the window is too small
-for Settings, enlarge it to continue editing or press Escape to cancel.
+Choose a category in the sidebar or, in compact windows, from the list
+beside **Settings**. Use Tab and Shift+Tab to move between controls.
+Changes stay in the dialog while you switch categories. When the sidebar
+is visible, the footer shows the number of edited settings. If **Check
+Loading** appears, correct the values in **Loading** before saving.
+If the window is too small for Settings, enlarge it to continue editing
+or press Escape to cancel.
 
-- **Appearance** (shown as **Theme** in narrow windows) controls menus,
+- **Appearance → Theme** controls menus,
   dialogs, tabs and overlays. The default, **Auto**, follows the system
   at launch and as it changes. On Wayland, this uses the
   [desktop portal](install.md#build-from-source). Auto uses **Dark** until

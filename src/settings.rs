@@ -1,4 +1,7 @@
+mod style;
+
 use eframe::egui::{self, Align, Color32, Context, Key, Layout, Rect, Ui, vec2};
+use egui::{AtomExt as _, RichText};
 use pureviewer::{
     discovery::Sort,
     preferences::{Appearance, MIB, Settings, Store, THUMBNAIL_SIZES, THUMBNAIL_SPACINGS, TabDots},
@@ -64,12 +67,11 @@ impl Dialog {
         let too_small = viewport.x < 236. || viewport.y < 128.;
         let short = viewport.y < 200. || too_small;
         let small = short || viewport.x < 300.;
-        let margin = if small { 4 } else { 12 };
-        let inset = if small { 14. } else { 36. };
-        let size = (viewport - egui::Vec2::splat(inset)).clamp(vec2(1., 1.), vec2(534., 484.));
-        let frame = crate::appearance::dialog(ctx).inner_margin(margin);
+        let inset = if small { 10. } else { 26. };
+        let size = (viewport - egui::Vec2::splat(inset)).clamp(vec2(1., 1.), vec2(723., 576.));
         let response = egui::Modal::new(egui::Id::unique("Settings"))
-            .frame(frame)
+            .frame(style::frame(ctx))
+            .backdrop_color(Color32::from_black_alpha(153))
             .show(ctx, |ui| {
                 if too_small {
                     ui.set_width(size.x.min(230.));
@@ -105,105 +107,153 @@ impl Dialog {
         pending: Pending,
     ) -> Option<Settings> {
         let mut saved = None;
-        for style in [egui::TextStyle::Body, egui::TextStyle::Button] {
-            ui.style_mut()
-                .text_styles
-                .insert(style, egui::FontId::proportional(14.));
-        }
+        style::apply(ui);
         ui.set_min_size(size);
         ui.set_max_size(size);
         let area = ui.min_rect();
-        let control = if short { 20. } else { 26. };
-        let gap = if short { 4. } else { 10. };
-        let row = control + gap;
-        let title = Rect::from_min_size(area.min, vec2(area.width(), control));
+        let invalid = self
+            .draft
+            .as_ref()
+            .is_some_and(|draft| draft.edits().is_err());
+        let categories = [
+            (Category::Appearance, "Appearance"),
+            (
+                Category::Loading,
+                if invalid { "Loading !" } else { "Loading" },
+            ),
+            (Category::Gallery, "Gallery"),
+            (Category::Folders, "Folders"),
+            (Category::Window, "Window"),
+        ];
+        let compact = size.x <= 583. || size.y < categories.len() as f32 * 34. + 130.;
+        let padding = if short || size.x < 260. {
+            4.
+        } else if compact {
+            10.
+        } else {
+            16.
+        };
+        let bar = if short {
+            29.
+        } else if compact {
+            47.
+        } else {
+            55.
+        };
+        let body = area.shrink2(vec2(0., bar));
+        let title =
+            Rect::from_min_size(area.min, vec2(area.width(), bar)).shrink2(vec2(padding, 0.));
         let mut header = region(ui, title, Layout::left_to_right(Align::Center));
-        header.heading(egui::RichText::new("Settings").strong());
+        if short {
+            ui.spacing_mut().interact_size.y = 22.;
+            header.spacing_mut().interact_size.y = 22.;
+        }
+        let current = categories
+            .iter()
+            .find(|(c, _)| *c == self.category)
+            .unwrap()
+            .1;
+        header.heading(
+            RichText::new("Settings")
+                .size(if compact { 15. } else { 17. })
+                .strong()
+                .color(ui.visuals().text_color()),
+        );
+        if compact {
+            header.spacing_mut().button_padding = vec2(4., 2.);
+            header.spacing_mut().item_spacing.x = 4.;
+            egui::ComboBox::from_id_salt("Settings category")
+                .selected_text(RichText::new(current).size(13.))
+                .width(110.)
+                .height((ui.ctx().content_rect().height() - bar - 26.).max(40.))
+                .show_ui(&mut header, |ui| {
+                    ui.ctx().move_to_top(ui.layer_id());
+                    style::apply(ui);
+                    style::choices(ui);
+                    ui.spacing_mut().interact_size.y = 22.;
+                    for (category, title) in categories {
+                        let item = ui.selectable_value(&mut self.category, category, title);
+                        if category == self.category {
+                            style::blue_edge(ui, &item);
+                        }
+                        if item.gained_focus() {
+                            item.scroll_to_me(None);
+                        }
+                    }
+                })
+                .response
+                .on_hover_text("Settings category");
+        } else {
+            header.label(RichText::new(format!("›  {current}")).size(15.).weak());
+        }
         header.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
-                .add_sized(
-                    [control, control],
-                    egui::Button::new(egui::RichText::new("×").size(18.)).frame(false),
+                .add(
+                    egui::Button::new(RichText::new("×").size(19.))
+                        .frame_when_inactive(false)
+                        .min_size(vec2(26., ui.spacing().interact_size.y)),
                 )
+                .on_hover_text("Close without saving")
                 .clicked()
             {
                 ui.close();
             }
         });
-        let body = Rect::from_min_max(area.min + vec2(0., row), area.max - vec2(0., row + 2.));
-        let categories = [
-            (Category::Loading, "Loading"),
-            (Category::Gallery, "Gallery"),
-            (Category::Folders, "Folders"),
-            (Category::Window, "Window"),
-            (Category::Appearance, "Appearance"),
-        ];
-        let count = categories.len() as f32;
-        let spacing = 4.;
-        let gaps = (count - 1.) * spacing;
-        let compact = size.x < 480. || body.height() < count * control + gaps;
-        let (nav, content) = if compact {
-            let (top, bottom) = body.split_top_bottom_at_y(body.top() + control + 1.);
-            (top, bottom.shrink2(vec2(0., gap * 0.6)))
+        let content = if compact {
+            body
         } else {
-            let (left, right) = body.split_left_right_at_x(body.left() + 119.);
-            (left, right.shrink2(vec2(10., 0.)))
-        };
-        for y in [body.top() - gap / 2., body.bottom() + gap / 2.] {
-            ui.painter()
-                .hline(area.x_range(), y, ui.visuals().window_stroke);
-        }
-        let mut tabs = region(
-            ui,
-            nav,
-            if compact {
-                Layout::left_to_right(Align::Center)
-            } else {
-                Layout::top_down(Align::Min)
-            },
-        );
-        tabs.spacing_mut().item_spacing = egui::Vec2::splat(spacing);
-        let width = if compact {
-            (nav.width() - gaps) / count
-        } else {
-            nav.width()
-        };
-        let font_size = if width < 50. {
-            tabs.spacing_mut().button_padding.x = 1.;
-            10.
-        } else if width < 65. {
-            11.
-        } else {
-            14.
-        };
-        for (category, title) in categories {
-            let title = if category == Category::Appearance && width < 78. {
-                "Theme"
-            } else {
-                title
-            };
-            if tabs
-                .add_sized(
-                    [width, control],
-                    egui::Button::new(egui::RichText::new(title).size(font_size))
-                        .selected(category == self.category),
-                )
-                .clicked()
-            {
-                self.category = category;
+            let (nav, right) = body.split_left_right_at_x(body.left() + 135.);
+            ui.painter().rect_filled(
+                nav,
+                0.,
+                Color32::from_gray(if ui.visuals().dark_mode { 25 } else { 233 }),
+            );
+            let mut tabs = region(ui, nav.shrink(10.), Layout::top_down(Align::Min));
+            style::choices(&mut tabs);
+            for (category, title) in categories {
+                let text = title.atom_grow(true).atom_align(egui::Align2::LEFT_CENTER);
+                let tab = tabs.add(
+                    egui::Button::selectable(category == self.category, text)
+                        .min_size(vec2(115., 30.)),
+                );
+                if category == self.category {
+                    style::blue_edge(&tabs, &tab);
+                }
+                if tab.clicked() {
+                    self.category = category;
+                }
             }
+            right
+        }
+        .shrink2(vec2(padding, 0.));
+        for y in [body.top(), body.bottom()] {
+            ui.painter().hline(
+                area.x_range(),
+                y,
+                ui.visuals().widgets.noninteractive.bg_stroke,
+            );
         }
         let mut page = region(ui, content, Layout::top_down(Align::Min));
         let scroll = egui::ScrollArea::vertical()
             .id_salt(self.category)
             .min_scrolled_height(1.)
             .show(&mut page, |ui| {
-                ui.spacing_mut().item_spacing.y = 9.;
+                ui.spacing_mut().item_spacing.y = 0.;
+                ui.spacing_mut().interact_size.y = 30.;
                 if let Some(error) = &self.error {
                     ui.colored_label(ui.visuals().error_fg_color, error);
                 }
                 if let Some(draft) = &mut self.draft {
                     draft.page(ui, self.category);
+                    if let Some(control) = ui
+                        .memory(|m| m.focused())
+                        .and_then(|id| ui.ctx().read_response(id))
+                        && control.layer_id == ui.layer_id()
+                        && control.gained_focus()
+                        && ui.min_rect().contains(control.rect.center())
+                    {
+                        control.scroll_to_me(None);
+                    }
                 } else {
                     ui.colored_label(
                         ui.visuals().error_fg_color,
@@ -211,21 +261,34 @@ impl Dialog {
                     );
                 }
             });
-        let footer = Rect::from_min_max(
-            egui::pos2(area.left(), area.bottom() - control - 2.),
-            area.max,
-        );
+        let footer = title.translate(vec2(0., area.height() - bar));
         let mut actions = region(ui, footer, Layout::right_to_left(Align::Center));
-        let edits = self
-            .draft
-            .as_ref()
-            .and_then(|d| d.edits().ok().filter(|e| *e != d.original));
-        if actions
-            .add_enabled(
-                edits.is_some(),
-                egui::Button::new("Save").min_size(vec2(65., control + 2.)),
-            )
-            .clicked()
+        let (edits, status) = match &self.draft {
+            Some(draft) => match draft.edits() {
+                Err(_) => (None, Some("Check Loading".to_owned())),
+                Ok(edits) if edits != draft.original => {
+                    let status = (!compact).then(|| format!("{} edited", draft.edit_count(edits)));
+                    (Some(edits), status)
+                }
+                Ok(_) => (None, None),
+            },
+            None => (None, None),
+        };
+        let button_width = if size.x < 260. {
+            actions.spacing_mut().button_padding.x = 4.;
+            actions.spacing_mut().item_spacing.x = 4.;
+            52.
+        } else {
+            65.
+        };
+        let button = if edits.is_some() {
+            style::primary("Save")
+        } else {
+            egui::Button::new("Save")
+        };
+        let save = actions.add_enabled(edits.is_some(), button.min_size(vec2(button_width, 0.)));
+        style::blue_edge(&actions, &save);
+        if save.clicked()
             && let (Some(store), Some(draft), Some(edits)) = (store, &self.draft, edits)
         {
             let saving_queued_field = pending.thumbnail
@@ -252,10 +315,19 @@ impl Dialog {
             }
         }
         if actions
-            .add_sized([65., control + 2.], egui::Button::new("Cancel"))
+            .add(egui::Button::new("Cancel").min_size(vec2(button_width, 0.)))
             .clicked()
         {
             ui.close();
+        }
+        if let Some(status) = status {
+            actions.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                ui.label(
+                    RichText::new(status)
+                        .size(12.)
+                        .color(ui.visuals().hyperlink_color),
+                );
+            });
         }
         saved
     }
@@ -303,19 +375,30 @@ impl Draft {
         }
     }
 
+    fn edit_count(&self, edits: Settings) -> usize {
+        let saved = self.original;
+        [
+            saved.appearance != edits.appearance,
+            saved.restore_previous_tabs != edits.restore_previous_tabs,
+            saved.remember_picker_locations != edits.remember_picker_locations,
+            saved.picker_generation != edits.picker_generation,
+            saved.fit_window_to_image != edits.fit_window_to_image,
+            saved.gallery_frame != edits.gallery_frame,
+            saved.tab_dots != edits.tab_dots,
+            saved.forward != edits.forward,
+            saved.backward != edits.backward,
+            saved.budget_mib != edits.budget_mib,
+            saved.thumbnail_size != edits.thumbnail_size,
+            saved.thumbnail_spacing != edits.thumbnail_spacing,
+            saved.directory_sort != edits.directory_sort,
+        ]
+        .into_iter()
+        .filter(|changed| *changed)
+        .count()
+    }
+
     fn edits(&self) -> Result<Settings, &'static str> {
-        let count = |s: &str| {
-            s.parse::<usize>()
-                .ok()
-                .filter(|n| i64::try_from(*n).is_ok())
-                .ok_or("Enter a nonnegative whole count.")
-        };
-        let budget_mib = self
-            .budget
-            .parse::<u64>()
-            .ok()
-            .filter(|n| *n > 0 && n.checked_mul(MIB).is_some())
-            .ok_or("Enter a positive image budget in MiB.")?;
+        let budget_mib = budget(&self.budget)?;
         Ok(Settings {
             appearance: self.appearance,
             restore_previous_tabs: self.restore_previous_tabs,
@@ -340,16 +423,33 @@ impl Draft {
     fn page(&mut self, ui: &mut Ui, category: Category) {
         match category {
             Category::Appearance => {
-                ui.strong("Interface");
-                ui.horizontal_wrapped(|ui| {
+                group(ui, "Interface", None);
+                action_row(ui, "Theme", 204., |ui, _| {
+                    style::choices(ui);
+                    ui.spacing_mut().item_spacing.x = 4.;
+                    let width = (ui.available_width() - 8.) / 3.;
                     for (mode, title) in crate::appearance::CHOICES {
-                        ui.radio_value(&mut self.appearance, mode, title);
+                        let theme = ui.add(
+                            egui::Button::new(title)
+                                .selected(self.appearance == mode)
+                                .min_size(vec2(width, 30.)),
+                        );
+                        if self.appearance == mode {
+                            style::blue_edge(ui, &theme);
+                        }
+                        if theme.clicked() {
+                            self.appearance = mode;
+                        }
                     }
                 });
-                ui.weak("Auto follows the system and uses Dark when the system has no preference.");
-                ui.weak("Applies on Save. The image background stays the same.");
+                note(
+                    ui,
+                    "Auto follows the system and uses Dark when the system has no preference.",
+                );
+                note(ui, "Applies on Save. The image background stays the same.");
             }
             Category::Window => {
+                group(ui, "New windows", None);
                 choice(
                     ui,
                     "Open images at",
@@ -364,12 +464,21 @@ impl Draft {
                         .into()
                     },
                 );
-                ui.weak("Applies to new windows only.");
-                ui.weak("Fit window to image waits up to 150 ms for the image dimensions. If the file is slow to open or the dimensions are unavailable, PureViewer opens at gallery size instead. The window keeps that size when the image appears. This applies only to this window. Your saved preference stays unchanged.");
-                ui.separator();
-                ui.checkbox(&mut self.gallery_frame, "Style gallery and empty windows");
-                ui.weak("Show rounded corners, an outline, a drag handle and a close button in the gallery and on the empty prompt, including blank tabs.");
-                ui.separator();
+                note(
+                    ui,
+                    "Fit window to image waits up to 150 ms for the image dimensions. If they’re unavailable, this window stays at gallery size. Your preference stays unchanged.",
+                );
+                group(ui, "Window frame", None);
+                ui.checkbox(
+                    &mut self.gallery_frame,
+                    RichText::new("Style gallery and empty windows")
+                        .color(ui.visuals().text_color()),
+                );
+                note(
+                    ui,
+                    "Show rounded corners, an outline, a drag handle and a close button in the gallery and on the empty prompt, including blank tabs.",
+                );
+                group(ui, "Collection tabs", None);
                 choice(ui, "Tab dots", &mut self.tab_dots, TabDots::ALL, |mode| {
                     match mode {
                         TabDots::GalleryAndEmpty => "Gallery and empty tabs",
@@ -378,13 +487,22 @@ impl Draft {
                     }
                     .into()
                 });
-                ui.weak("Applies here on Save. Other windows update when focused.");
-                ui.separator();
-                ui.checkbox(&mut self.restore_previous_tabs, "Restore previous tabs");
-                ui.weak("Keep paths, searches and tab details locally for the last window with two or more collections. Empty tabs and pipes are skipped. Turn off and Save to clear.");
+                note(
+                    ui,
+                    "Applies here on Save. Other windows update when focused.",
+                );
+                ui.checkbox(
+                    &mut self.restore_previous_tabs,
+                    RichText::new("Restore previous tabs").color(ui.visuals().text_color()),
+                );
+                note(
+                    ui,
+                    "Keep paths, searches and tab details locally for the last window with two or more collections. Empty tabs and pipes are skipped. Turn off and Save to clear.",
+                );
             }
             Category::Loading => self.loading(ui),
             Category::Gallery => {
+                group(ui, "Thumbnails", None);
                 choice(
                     ui,
                     "Thumbnail size",
@@ -402,9 +520,13 @@ impl Draft {
                         None => format!("{n} pt"),
                     },
                 );
-                ui.weak("Applies to this gallery on Save. Other windows update when focused.");
+                note(
+                    ui,
+                    "Applies to this gallery on Save. Other windows update when focused.",
+                );
             }
             Category::Folders => {
+                group(ui, "Sorting", None);
                 choice(
                     ui,
                     "Default folder order",
@@ -412,13 +534,19 @@ impl Draft {
                     crate::menu::SORTS,
                     |sort| crate::menu::sort_label(sort).into(),
                 );
-                ui.weak("Applies the next time you open a single folder. An explicit launch order takes priority.");
-                ui.separator();
+                note(
+                    ui,
+                    "Applies the next time you open a single folder. An explicit launch order takes priority.",
+                );
+                group(ui, "File and folder pickers", None);
                 ui.checkbox(
                     &mut self.remember_picker_locations,
-                    "Remember picker locations",
+                    RichText::new("Remember picker locations").color(ui.visuals().text_color()),
                 );
-                ui.weak("Save the last Open File and Open Folder directories locally across launches. Turning this off clears both on Save.");
+                note(
+                    ui,
+                    "Save the last Open File and Open Folder directories locally across launches. Turning this off clears both on Save.",
+                );
                 if ui
                     .add_enabled(
                         self.remember_picker_locations && !self.clear_picker_locations,
@@ -429,7 +557,7 @@ impl Draft {
                     self.clear_picker_locations = true;
                 }
                 if self.clear_picker_locations {
-                    ui.weak("Both locations will be cleared on Save.");
+                    note(ui, "Both locations will be cleared on Save.");
                 }
             }
         }
@@ -438,35 +566,111 @@ impl Draft {
     fn loading(&mut self, ui: &mut Ui) {
         let forward = self.forward.parse::<usize>().unwrap_or_default();
         let backward = self.backward.parse::<usize>().unwrap_or_default();
-        ui.horizontal_wrapped(|ui| {
-            ui.strong("Load nearby images");
-            if forward == 0 && backward == 0 {
-                ui.weak("Off (default)");
-            } else {
-                ui.colored_label(
-                    ui.visuals().hyperlink_color,
-                    format!("{forward} ahead · {backward} behind"),
-                );
-            }
-        });
-        ui.label("Open nearby images faster in folders and selections. Loading ahead uses memory and can increase traffic on network drives.");
+        let status = if forward == 0 && backward == 0 {
+            RichText::new("Off (default)").weak()
+        } else {
+            RichText::new(format!("{forward} ahead · {backward} behind"))
+                .color(ui.visuals().hyperlink_color)
+        };
+        group(ui, "Load nearby images", Some(status));
+        note(
+            ui,
+            "Open nearby images faster in folders and selections. Loading ahead uses memory and can increase traffic on network drives.",
+        );
+        ui.add_space(6.);
         strip(ui, forward, backward);
-        stepper(ui, "Forward", &mut self.forward, 0);
-        stepper(ui, "Backward", &mut self.backward, 0);
+        ui.add_space(9.);
+        stepper(ui, "Forward", &mut self.forward, 0, count);
+        stepper(ui, "Backward", &mut self.backward, 0, count);
         ui.horizontal_wrapped(|ui| {
-            ui.weak("Zero in both directions turns it off.");
-            if ui.button("Reset to 0").clicked() {
+            ui.label(
+                RichText::new("Zero in both directions turns it off.")
+                    .size(13.)
+                    .weak(),
+            );
+            ui.visuals_mut().widgets.inactive.fg_stroke.color = ui.visuals().hyperlink_color;
+            let reset = RichText::new("Reset to 0").size(13.);
+            ui.add_space((ui.available_size_before_wrap().x - 84.).max(0.));
+            if ui
+                .add(egui::Button::new(reset).frame_when_inactive(false))
+                .clicked()
+            {
                 self.forward = "0".into();
                 self.backward = "0".into();
             }
         });
-        ui.separator();
-        stepper(ui, "Image memory (MiB)", &mut self.budget, 1);
-        ui.weak("Windows in this process share the image budget. Separate launches have their own. Memory changes apply after restart.");
+        group(
+            ui,
+            "Memory",
+            Some(RichText::new("Applies after restart").weak()),
+        );
+        stepper(ui, "Image memory (MiB)", &mut self.budget, 1, budget);
+        note(
+            ui,
+            "Windows in this process share the image budget. Separate launches have their own.",
+        );
         if let Err(message) = self.edits() {
             ui.colored_label(ui.visuals().error_fg_color, message);
         }
     }
+}
+
+fn note(ui: &mut Ui, message: &str) {
+    ui.add_space(5.);
+    ui.label(RichText::new(message).weak().size(13.));
+    ui.add_space(8.);
+}
+
+fn group(ui: &mut Ui, title: &str, hint: Option<RichText>) {
+    ui.add_space(14.);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.;
+        ui.label(
+            RichText::new(title)
+                .strong()
+                .color(ui.visuals().text_color()),
+        );
+        if let Some(hint) = hint {
+            let hint = hint.size(13.);
+            let width = ui
+                .painter()
+                .layout_no_wrap(
+                    hint.text().into(),
+                    egui::FontId::proportional(13.),
+                    Color32::WHITE,
+                )
+                .size()
+                .x;
+            ui.add_space((ui.available_size_before_wrap().x - width - 1.).max(0.));
+            ui.label(hint);
+        }
+    });
+    ui.add_space(7.);
+    ui.add(egui::Separator::default().spacing(1.));
+    ui.add_space(4.);
+}
+
+fn action_row(ui: &mut Ui, title: &str, width: f32, controls: impl FnOnce(&mut Ui, egui::Id)) {
+    let width = width.min(ui.available_width());
+    let label_width = ui
+        .painter()
+        .layout_no_wrap(title.into(), crate::menu::classic::font(), Color32::WHITE)
+        .size()
+        .x;
+    let stacked = ui.available_width() < (label_width + width + 12.).max(330.);
+    ui.add_space(6.);
+    if stacked {
+        let label = ui.label(title);
+        ui.add_space(5.);
+        ui.horizontal(|ui| controls(ui, label.id));
+    } else {
+        ui.horizontal(|ui| {
+            let label = ui.label(title);
+            ui.add_space(ui.available_width() - width);
+            controls(ui, label.id);
+        });
+    }
+    ui.add_space(6.);
 }
 
 fn choice<T: Copy + PartialEq, const N: usize>(
@@ -476,49 +680,97 @@ fn choice<T: Copy + PartialEq, const N: usize>(
     choices: [T; N],
     label: impl Fn(T) -> String,
 ) {
-    ui.horizontal_wrapped(|ui| {
-        ui.label(title);
+    action_row(ui, title, 204., |ui, label_id| {
         egui::ComboBox::from_id_salt(title)
             .selected_text(label(*selected))
-            .width(148.)
+            .width(ui.available_width())
             .show_ui(ui, |ui| {
                 // Keep a reopened dropdown above the Settings modal.
                 ui.ctx().move_to_top(ui.layer_id());
+                style::apply(ui);
+                style::choices(ui);
                 for value in choices {
-                    ui.selectable_value(selected, value, label(value));
+                    let item = ui.selectable_value(selected, value, label(value));
+                    if *selected == value {
+                        style::blue_edge(ui, &item);
+                    }
+                    if item.gained_focus() {
+                        item.scroll_to_me(None);
+                    }
                 }
-            });
+            })
+            .response
+            .labelled_by(label_id);
     });
 }
 
-fn stepper(ui: &mut Ui, title: &str, text: &mut String, min: u64) {
-    let mut controls = |ui: &mut Ui| {
+fn count(text: &str) -> Result<usize, &'static str> {
+    text.parse::<usize>()
+        .ok()
+        .filter(|n| i64::try_from(*n).is_ok())
+        .ok_or("Enter a nonnegative whole count.")
+}
+
+fn budget(text: &str) -> Result<u64, &'static str> {
+    text.parse::<u64>()
+        .ok()
+        .filter(|n| *n > 0 && n.checked_mul(MIB).is_some())
+        .ok_or("Enter a positive image budget in MiB.")
+}
+
+fn stepper<T>(
+    ui: &mut Ui,
+    title: &str,
+    text: &mut String,
+    min: u64,
+    parse: fn(&str) -> Result<T, &'static str>,
+) {
+    action_row(ui, title, 145., |ui, label| {
+        ui.spacing_mut().item_spacing.x = 5.;
         let n = text.parse::<u64>().unwrap_or_default();
+        let button =
+            |symbol| egui::Button::new(RichText::new(symbol).size(18.)).min_size(vec2(32., 30.));
         if ui
-            .add_enabled(n > min, egui::Button::new("−").min_size(vec2(28., 26.)))
+            .add_enabled(n > min, button("−"))
+            .on_hover_text(format!("Decrease {title}"))
             .clicked()
         {
             *text = (n - 1).to_string();
         }
-        ui.add(
-            egui::TextEdit::singleline(text)
-                .desired_width(60.)
-                .align(egui::Align2::CENTER_CENTER),
-        );
-        if ui.add_sized([28., 26.], egui::Button::new("+")).clicked() {
+        let field = ui
+            .add(
+                egui::TextEdit::singleline(text)
+                    .desired_width(71.)
+                    .margin(egui::Margin::symmetric(4, 5))
+                    .min_size(vec2(0., 30.))
+                    .align(egui::Align2::CENTER_CENTER),
+            )
+            .labelled_by(label);
+        // TextEdit defaults to the white selection foreground for its focus ring,
+        // which disappears on the light input surface.
+        let stroke = if field.has_focus() {
+            egui::Stroke::new(2., ui.visuals().hyperlink_color)
+        } else {
+            ui.visuals().widgets.noninteractive.bg_stroke
+        };
+        ui.painter()
+            .rect_stroke(field.rect, 5., stroke, egui::StrokeKind::Inside);
+        if parse(text).is_err() {
+            ui.painter().rect_stroke(
+                field.rect.shrink(2.),
+                3.,
+                (2., ui.visuals().error_fg_color),
+                egui::StrokeKind::Inside,
+            );
+        }
+        if ui
+            .add(button("+"))
+            .on_hover_text(format!("Increase {title}"))
+            .clicked()
+        {
             *text = n.saturating_add(1).to_string();
         }
-    };
-    if ui.available_width() < 304. {
-        ui.label(title);
-        ui.horizontal(controls);
-    } else {
-        ui.horizontal(|ui| {
-            ui.label(title);
-            ui.add_space((ui.available_width() - 140.).max(0.));
-            controls(ui);
-        });
-    }
+    });
 }
 
 // Seven small landscapes are drawn locally, independent of the current files.
@@ -553,7 +805,7 @@ fn strip(ui: &mut Ui, forward: usize, backward: usize) {
             painter.rect_stroke(
                 rect.expand(2.),
                 4.,
-                (1.5, ui.visuals().strong_text_color()),
+                (1.5, ui.visuals().text_color()),
                 egui::StrokeKind::Inside,
             );
         }

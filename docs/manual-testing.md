@@ -1493,11 +1493,16 @@ Use a disposable profile and a folder with enough images to scroll.
    search. Plain comma should still step a paused animation backward.
 2. Switch between all categories at normal size and in 600 × 240 and
    320 × 260 windows at high display scale. Expect a fixed title above the
-   controls, a sidebar or tabs, and a stationary footer. Scroll through
+   controls and a stationary footer. The dialog should keep its size.
+   Check the sidebar and the category list that replaces it in compact windows.
+   Select **Window** at the end of the list and check that long labels fit.
+   Tab and Shift+Tab should show focus in both themes. Scroll through
    Loading. Only the current category should scroll. Try 320 × 128, then
    shrink further. Enlarge the window and confirm your draft is intact.
 3. Set Forward to 2 and Backward to 1. Check the strip and reset to zero.
-   Try an invalid count and confirm Save stays disabled. Edit a valid count,
+   When the sidebar is visible, check that the edit count disappears after reset.
+   Try an invalid count, switch categories and confirm **Check Loading**
+   appears and Save stays disabled. Return to Loading, enter a valid count,
    click outside and expect the draft to remain. Open the Gallery size
    list and press Escape twice. The first press closes the list, the next
    discards the draft and returns focus. Verify no navigation, zoom,
