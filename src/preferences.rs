@@ -112,6 +112,8 @@ pub struct Preferences {
     pub fit_window_to_image: bool,
     pub gallery_frame: bool,
     pub video_playback: bool,
+    #[cfg(target_os = "macos")]
+    pub skip_folder_rescans: bool,
     pub appearance: Appearance,
     pub gif_thumbnails: GifThumbnails,
     pub gif_preview_limit: GifPreviewLimit,
@@ -144,6 +146,8 @@ pub struct Settings {
     pub fit_window_to_image: bool,
     pub gallery_frame: bool,
     pub video_playback: bool,
+    #[cfg(target_os = "macos")]
+    pub skip_folder_rescans: bool,
     pub appearance: Appearance,
     pub gif_thumbnails: GifThumbnails,
     pub gif_preview_limit: GifPreviewLimit,
@@ -166,6 +170,8 @@ impl Preferences {
             fit_window_to_image: self.fit_window_to_image,
             gallery_frame: self.gallery_frame,
             video_playback: self.video_playback,
+            #[cfg(target_os = "macos")]
+            skip_folder_rescans: self.skip_folder_rescans,
             appearance: self.appearance,
             gif_thumbnails: self.gif_thumbnails,
             gif_preview_limit: self.gif_preview_limit,
@@ -266,6 +272,13 @@ impl Store {
                 .as_bool()
                 .ok_or_else(|| io::Error::other("expected boolean video_playback"))?,
         };
+        #[cfg(target_os = "macos")]
+        let skip_folder_rescans = match doc.get("skip_folder_rescans") {
+            None => false,
+            Some(item) => item
+                .as_bool()
+                .ok_or_else(|| io::Error::other("expected boolean skip_folder_rescans"))?,
+        };
         let gif_thumbnails = match doc.get("gif_thumbnails") {
             None => GifThumbnails::default(),
             Some(item) => GifThumbnails::ALL
@@ -331,6 +344,8 @@ impl Store {
             fit_window_to_image,
             gallery_frame,
             video_playback,
+            #[cfg(target_os = "macos")]
+            skip_folder_rescans,
             directory_sort,
             show_file_info,
             background,
@@ -455,6 +470,10 @@ impl Store {
         }
         if draft.gallery_frame != original.gallery_frame {
             replace("gallery_frame", draft.gallery_frame.into());
+        }
+        #[cfg(target_os = "macos")]
+        if draft.skip_folder_rescans != original.skip_folder_rescans {
+            replace("skip_folder_rescans", draft.skip_folder_rescans.into());
         }
         if draft.video_playback != original.video_playback {
             replace("video_playback", draft.video_playback.into());
@@ -1118,4 +1137,14 @@ fn shortcut_symbol_suffixes_must_be_valid_and_leave_legacy_colon_keys_intact() {
         );
         assert_eq!(keys.hint(Action::RotateLeft, false), ":");
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn skipping_folder_rescans_requires_an_explicit_boolean() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    std::fs::write(&path, "skip_folder_rescans='yes'").unwrap();
+    assert!(store.read().is_err());
 }
