@@ -21,7 +21,8 @@ static ENABLED: OnceLock<bool> = OnceLock::new();
 #[derive(Default)]
 struct Timeline {
     timing: [Option<f64>; 2],
-    buffered_until: Option<f64>,
+    buffered: Option<(f64, f64)>,
+    buffer_expires: Option<Instant>,
     show_buffer: bool,
     seek: Option<f64>,
     in_flight: Option<f64>,
@@ -32,6 +33,26 @@ impl Timeline {
         self.timing[1].filter(|d| d.is_finite() && *d > 0.)
     }
 
+    fn update_buffer(&mut self, end: Option<f64>, settled: bool) {
+        // Keep both original timestamps while the requested position moves.
+        if self.duration().is_none() {
+            self.buffered = None;
+            self.buffer_expires = None;
+        } else if self.seek.is_none() && self.in_flight.is_none() {
+            if let Some(range) = self.timing[0]
+                .zip(end)
+                .filter(|(a, b)| b.is_finite() && b > a)
+            {
+                self.buffered = Some(range);
+                self.buffer_expires = None;
+            } else if settled && self.buffered.is_some() {
+                self.buffer_expires = Some(Instant::now() + Duration::from_millis(300));
+            } else if self.buffer_expires.is_none() {
+                self.buffered = None;
+            }
+        }
+    }
+
     fn position(&self) -> f64 {
         self.seek
             .or(self.in_flight)
@@ -40,6 +61,13 @@ impl Timeline {
     }
 
     fn seek_to(&mut self, target: f64) {
+        if self
+            .buffer_expires
+            .take()
+            .is_some_and(|until| until <= Instant::now())
+        {
+            self.buffered = None;
+        }
         let end = self.duration().unwrap_or(f64::INFINITY);
         self.seek = Some(target.min(end - 0.04).max(0.));
     }
@@ -287,11 +315,11 @@ impl Clip {
                         timing = player.timing;
                         let mut state = timeline.lock().unwrap();
                         state.timing = timing;
-                        state.buffered_until = buffered_until;
                         if settled {
                             state.in_flight = None;
                             last_seek = None;
                         }
+                        state.update_buffer(buffered_until, settled);
                         // Playing frames repaint already. A paused cache update only
                         // matters while the seek track is on screen.
                         let repaint = settled || (stopped && (clock_changed || state.show_buffer));

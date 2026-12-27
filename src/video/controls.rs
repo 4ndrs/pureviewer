@@ -69,7 +69,7 @@ fn track(
     p: &Painter,
     rect: Rect,
     value: Option<f64>,
-    buffered: Option<f64>,
+    buffered: Option<(f64, f64)>,
     color: Color32,
     hot: bool,
 ) {
@@ -82,11 +82,11 @@ fn track(
     line(b, ink.gamma_multiply(0.26));
     if let Some(v) = value {
         let at = |f: f64| a + (b - a) * f.clamp(0., 1.) as f32;
-        if let Some(end) = buffered {
+        if let Some((_, end)) = buffered {
             line(at(end), ink.gamma_multiply(0.38));
         }
         let thumb = at(v);
-        line(thumb, color);
+        line(buffered.map_or(thumb, |(start, _)| at(start)), color);
         p.circle_filled(thumb, if hot { 6. } else { 4.5 }, color);
     }
 }
@@ -252,7 +252,7 @@ impl Clip {
         if alpha <= 0. || (pos.is_none() && self.drag.is_none()) {
             return captured;
         }
-        let (elapsed, duration, buffered) = {
+        let (elapsed, duration, mut buffered, expires) = {
             let mut state = self.timeline.lock().unwrap();
             let duration = state.duration();
             let preview = match (self.drag, pos, duration) {
@@ -261,16 +261,22 @@ impl Clip {
                 }
                 _ => None,
             };
-            state.show_buffer = duration.is_some()
-                && preview.is_none()
-                && state.seek.is_none()
-                && state.in_flight.is_none();
-            let elapsed = preview.unwrap_or_else(|| state.position());
-            let buffered = state
-                .buffered_until
-                .filter(|end| state.show_buffer && end.is_finite() && *end > elapsed);
-            (elapsed, duration, buffered)
+            state.show_buffer =
+                duration.is_some() && state.seek.is_none() && state.in_flight.is_none();
+            (
+                preview.unwrap_or_else(|| state.position()),
+                duration,
+                state.buffered,
+                state.buffer_expires,
+            )
         };
+        if let Some(deadline) = expires {
+            if let Some(delay) = deadline.checked_duration_since(Instant::now()) {
+                ctx.request_repaint_after(delay);
+            } else {
+                buffered = None;
+            }
+        }
         let mut p = ctx.layer_painter(egui::LayerId::background());
         p.set_opacity(alpha);
         let v = &ctx.global_style().visuals;
@@ -320,7 +326,9 @@ impl Clip {
             &p,
             bar.seek,
             duration.map(|d| elapsed / d),
-            buffered.zip(duration).map(|(end, d)| end / d),
+            buffered
+                .zip(duration)
+                .map(|((start, end), d)| (start / d, end / d)),
             accent,
             hot == Some(Target::Seek),
         );
@@ -457,13 +465,13 @@ fn video_paused_seek_track_shows_played_buffered_and_remaining_sections() {
             {
                 let mut state = clip.timeline.lock().unwrap();
                 state.timing = [Some(10.), Some(40.)];
-                state.buffered_until = Some(30.);
+                state.update_buffer(Some(30.), false);
             }
-            let draw = |clip: &mut Clip| {
+            let draw = |clip: &mut Clip, events| {
                 let out = ctx.test_ui(
                     egui::RawInput {
                         screen_rect: Some(bounds),
-                        events: vec![egui::Event::PointerMoved(seek.center())],
+                        events,
                         ..Default::default()
                     },
                     |_| {
@@ -489,22 +497,48 @@ fn video_paused_seek_track_shows_played_buffered_and_remaining_sections() {
                 };
                 [fill_at(0.1), fill_at(0.5), fill_at(0.9)]
             };
-            let [played, buffered, remaining] = draw(&mut clip);
+            let hover = || vec![egui::Event::PointerMoved(seek.center())];
+            let button = |pressed, fraction| {
+                vec![egui::Event::PointerButton {
+                    pos: seek.shrink(5.).lerp_inside(vec2(fraction, 0.5)),
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                }]
+            };
+            let original @ [played, buffered, remaining] = draw(&mut clip, hover());
             assert_eq!(played, ctx.global_style().visuals.hyperlink_color);
             assert_ne!(buffered, played);
             assert_ne!(buffered, remaining);
-            clip.timeline.lock().unwrap().seek_to(5.);
-            assert_eq!(draw(&mut clip), [played, remaining, remaining]);
-            clip.timeline.lock().unwrap().dispatch();
-            assert_eq!(draw(&mut clip), [played, remaining, remaining]);
+            assert_eq!(draw(&mut clip, button(true, 0.95)), original);
+            assert_eq!(draw(&mut clip, button(false, 0.05)), original);
+            {
+                let mut state = clip.timeline.lock().unwrap();
+                state.dispatch();
+                state.timing[0] = Some(2.);
+                state.update_buffer(None, false);
+            }
+            assert_eq!(draw(&mut clip, hover()), original);
             {
                 let mut state = clip.timeline.lock().unwrap();
                 state.in_flight = None;
-                state.buffered_until = Some(50.);
+                state.update_buffer(None, true);
             }
-            assert_eq!(draw(&mut clip), [played, buffered, buffered]);
+            assert_eq!(draw(&mut clip, hover()), original);
+            clip.timeline.lock().unwrap().buffer_expires = Some(Instant::now());
+            assert_eq!(draw(&mut clip, hover()), [remaining; 3]);
+            // The decoder can catch up while the mouse is still held.
+            draw(&mut clip, button(true, 0.05));
+            {
+                let mut state = clip.timeline.lock().unwrap();
+                state.dispatch();
+                state.in_flight = None;
+                state.update_buffer(Some(50.), true);
+            }
+            assert_eq!(draw(&mut clip, vec![]), [buffered; 3]);
+            draw(&mut clip, button(false, 0.05));
             clip.timeline.lock().unwrap().timing[1] = None;
-            assert_eq!(draw(&mut clip), [remaining; 3]);
+            assert_eq!(draw(&mut clip, hover()), [remaining; 3]);
         }
     }
 }

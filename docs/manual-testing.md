@@ -1852,7 +1852,10 @@ empty file named `broken.mp4` to check error handling.
    type `j l m` and confirm all characters reach the search field.
    Close search and open a longer clip, ideally with a visible clock.
    Pause near the beginning and look for the subtle timeline segment ahead
-   of the playhead when read-ahead is available. Seek forward and backward,
+   of the playhead when read-ahead is available. Drag beyond that segment
+   and hold. Check that the thumb follows the pointer and the segment stays
+   at its previous position until the estimate updates or clears shortly
+   after the seek. Seek forward and backward,
    including a jump well ahead in the clip, and check that the displayed
    frame matches each requested time and playback stays paused. Resume
    and check that playback continues from the new position. Hold J or L

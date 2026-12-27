@@ -486,7 +486,9 @@ pause or resume. Narrow windows hide the elapsed time to leave room
 for the controls. Click or drag the timeline to seek, even while paused.
 When available, a subtle segment ahead of the playhead shows roughly how
 far the player has read ahead. Seeking within that segment can still take
-time. The segment is hidden when the read-ahead position is unknown.
+time. While you seek, the thumb follows your target and the segment stays
+at its last reported position. It disappears if the player reports
+no new estimate shortly after the seek.
 Click the speaker to toggle mute or raise the volume
 to turn on sound. The bar disappears with the idle pointer. Keyboard
 playback controls leave it hidden. If you’ve assigned a playback key to a
