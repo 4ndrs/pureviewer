@@ -22,6 +22,31 @@ fn empty_window_offers_new_tab_and_distinguishes_last_close() {
     );
 }
 
+#[test]
+fn file_menu_enables_add_only_for_reusable_inputs() {
+    let ctx = egui::Context::default();
+    let path = std::fs::canonicalize("tests/images/red.png").unwrap();
+    let mut windows = app(&ctx, Some(Session::single_file(path.clone())), None);
+    let viewer = windows.root.as_mut().unwrap();
+    for reusable in [false, true] {
+        if reusable {
+            viewer
+                .opening
+                .remember_inputs(&OpenPaths::new(path.clone(), vec![], Depth::Shallow));
+        }
+        let entries = menus::items(viewer, &ctx);
+        for title in ["Add Files…", "Add Folders…"] {
+            assert_eq!(
+                entries
+                    .iter()
+                    .any(|row| row.menu == "File" && row.title == title && row.enabled()),
+                reusable,
+                "{title}"
+            );
+        }
+    }
+}
+
 fn focused(id: ViewportId) -> egui::RawInput {
     let mut input = egui::RawInput {
         viewport_id: id,

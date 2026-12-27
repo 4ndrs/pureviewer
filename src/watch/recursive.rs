@@ -725,6 +725,8 @@ impl WatchWorkers {
             native: Mutex::new(Native {
                 #[cfg(target_os = "linux")]
                 shared: self.pool.native.clone(),
+                #[cfg(target_os = "macos")]
+                count: self.streams.clone(),
                 ..Default::default()
             }),
             trees: Mutex::default(),

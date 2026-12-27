@@ -13,13 +13,25 @@ use std::{
 pub enum Action {
     File,
     Folder(crate::FolderOptions),
+    AddFiles,
+    AddFolders(crate::FolderOptions),
+}
+
+#[derive(Debug, PartialEq)]
+pub enum Choice {
+    Open(crate::OpenPaths),
+    Add(crate::OpenPaths),
 }
 
 impl Action {
+    pub fn adds(self) -> bool {
+        matches!(self, Self::AddFiles | Self::AddFolders(_))
+    }
+
     fn kind(self) -> PickerKind {
         match self {
-            Self::File => PickerKind::File,
-            Self::Folder(_) => PickerKind::Folder,
+            Self::File | Self::AddFiles => PickerKind::File,
+            Self::Folder(_) | Self::AddFolders(_) => PickerKind::Folder,
         }
     }
 
@@ -29,8 +41,8 @@ impl Action {
             .into_iter()
             .filter(|path| !path.as_os_str().is_empty());
         let options = match self {
-            Self::File => Default::default(),
-            Self::Folder(options) => options,
+            Self::File | Self::AddFiles => Default::default(),
+            Self::Folder(options) | Self::AddFolders(options) => options,
         };
         Some(
             crate::OpenPaths::new(paths.next()?, paths.collect(), options)
@@ -39,9 +51,9 @@ impl Action {
     }
 
     pub async fn pick(self, dialog: rfd::AsyncFileDialog) -> Option<Vec<PathBuf>> {
-        let selected = match self {
-            Self::File => dialog.pick_files().await,
-            Self::Folder(_) => dialog.pick_folders().await,
+        let selected = match self.kind() {
+            PickerKind::File => dialog.pick_files().await,
+            PickerKind::Folder => dialog.pick_folders().await,
         };
         selected.map(|files| {
             files
@@ -146,7 +158,10 @@ impl Picker {
         F: Future<Output = Option<Vec<PathBuf>>> + Send + 'static,
     {
         let request = prompt(ui, menu, menu_active, tiled, &mut self.prompt_bounds);
-        self.update(ui.ctx(), request, pick)
+        match self.update(ui.ctx(), request, pick)? {
+            Choice::Open(paths) => Some(paths),
+            Choice::Add(_) => None,
+        }
     }
 
     pub fn update<F>(
@@ -154,7 +169,7 @@ impl Picker {
         ctx: &egui::Context,
         request: Option<Action>,
         pick: impl FnOnce((Action, Option<PathBuf>)) -> F,
-    ) -> Option<crate::OpenPaths>
+    ) -> Option<Choice>
     where
         F: Future<Output = Option<Vec<PathBuf>>> + Send + 'static,
     {
@@ -207,9 +222,9 @@ impl Picker {
                 self.pending = None;
                 let action = self.action.take()?;
                 let paths = paths?;
-                let directory = match action {
-                    Action::File => paths.first.parent(),
-                    Action::Folder(_) => Some(paths.first.as_path()),
+                let directory = match action.kind() {
+                    PickerKind::File => paths.first.parent(),
+                    PickerKind::Folder => Some(paths.first.as_path()),
                 };
                 if let (Some(store), Some(generation), Some(directory)) =
                     (&self.store, self.generation, directory)
@@ -235,7 +250,11 @@ impl Picker {
                     }
                     eprintln!("Cannot save picker location: {error}");
                 }
-                Some(paths)
+                Some(if action.adds() {
+                    Choice::Add(paths)
+                } else {
+                    Choice::Open(paths)
+                })
             }
         }
     }
@@ -826,6 +845,11 @@ mod tests {
             ),
             None
         );
+        assert_eq!(pick(Action::AddFiles, None), Some(files.clone()));
+        assert_eq!(
+            pick(Action::AddFolders(Depth::Recursive.into()), None),
+            Some(folder.clone())
+        );
         assert_eq!(pick(Action::File, None), Some(files.clone()));
         assert_eq!(
             pick(
@@ -945,7 +969,7 @@ mod tests {
                     opened = picker.update(ctx, None, |_| std::future::ready(None));
                 }
             });
-            assert_eq!(opened.unwrap().first, dir.path());
+            assert!(matches!(opened, Some(Choice::Open(paths)) if paths.first == dir.path()));
             assert_eq!(
                 store
                     .picker_location(PickerKind::Folder)
@@ -986,6 +1010,66 @@ mod tests {
             });
         });
         (viewer, send)
+    }
+
+    fn install_file(viewer: &mut crate::Viewer, path: &std::path::Path) {
+        viewer
+            .opening
+            .remember_inputs(&crate::OpenPaths::new(path.into(), vec![], Depth::Shallow));
+        viewer.session = Ok(Some(crate::session::Session::single_file(path.into())));
+    }
+
+    #[test]
+    fn add_picker_keeps_the_current_image_and_appends_every_chosen_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let [original, first, second] = ["original.png", "z.png", "a.png"].map(|name| {
+            let path = dir.path().join(name);
+            std::fs::copy("tests/images/red.png", &path).unwrap();
+            path
+        });
+        let ctx = egui::Context::default();
+        let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::AddFiles);
+        install_file(&mut viewer, &original);
+        selection.send(vec![first.clone(), second.clone()]).unwrap();
+        finish_opening(&ctx, &mut viewer);
+        let session = opened_session(&viewer);
+        assert_eq!(session.current(), original);
+        assert_eq!(session.len(), 3);
+        assert_eq!(session.image(1), first);
+        assert_eq!(session.image(2), second);
+        assert!(!viewer.gallery.visible);
+    }
+
+    #[test]
+    fn add_folders_keeps_gallery_and_applies_options_to_all_chosen_folders() {
+        let dir = tempfile::tempdir().unwrap();
+        let original = dir.path().join("original.png");
+        std::fs::copy("tests/images/red.png", &original).unwrap();
+        let folders = ["z", "a"].map(|name| dir.path().join(name));
+        for root in &folders {
+            std::fs::create_dir_all(root.join(".hidden/deep")).unwrap();
+            std::fs::copy(&original, root.join(".hidden/included.png")).unwrap();
+            std::fs::copy(&original, root.join(".hidden/deep/excluded.png")).unwrap();
+        }
+        let ctx = egui::Context::default();
+        let (mut viewer, selection) = waiting_viewer(
+            &ctx,
+            None,
+            Action::AddFolders(crate::FolderOptions {
+                depth: Depth::Limited(2),
+                include_hidden: true,
+            }),
+        );
+        install_file(&mut viewer, &original);
+        viewer.gallery.visible = true;
+        selection.send(folders.to_vec()).unwrap();
+        finish_opening(&ctx, &mut viewer);
+        let session = opened_session(&viewer);
+        assert!(viewer.gallery.visible);
+        assert_eq!(session.current(), original);
+        assert_eq!(session.len(), 3);
+        assert_eq!(session.image(1), folders[0].join(".hidden/included.png"));
+        assert_eq!(session.image(2), folders[1].join(".hidden/included.png"));
     }
 
     #[test]
@@ -1125,8 +1209,10 @@ mod tests {
     }
 
     #[test]
-    fn dropping_a_file_discards_a_late_folder_result() {
+    fn dropping_a_file_discards_a_late_picker_result() {
         for request in [
+            Action::AddFiles,
+            Action::AddFolders(Depth::Recursive.into()),
             Action::Folder(Depth::Shallow.into()),
             Action::Folder(Depth::Recursive.into()),
             Action::Folder(Depth::Limited(3).into()),
@@ -1175,6 +1261,25 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn switching_tabs_discards_a_late_add_reply() {
+        let ctx = egui::Context::default();
+        let (mut viewer, selection) = waiting_viewer(&ctx, None, Action::AddFiles);
+        let original = std::path::Path::new("tests/images/red.png");
+        let next = std::path::Path::new("tests/images/corners-rotate.png");
+        install_file(&mut viewer, original);
+        ctx.test_pass(Default::default(), |ctx| {
+            viewer.apply_tab_command(ctx, crate::tabs::Command::New);
+        });
+        assert_eq!(viewer.tab_count(), 2);
+        install_file(&mut viewer, next);
+        selection.send(vec![original.into()]).unwrap();
+        finish_opening(&ctx, &mut viewer);
+        assert!(!viewer.picker.is_open());
+        assert_eq!(opened_session(&viewer).current(), next);
+        assert_eq!(opened_session(&viewer).len(), 1);
     }
 
     #[test]
@@ -1297,6 +1402,9 @@ mod tests {
     #[test]
     fn cancelled_or_empty_replies_keep_the_gallery_and_its_current_image() {
         for (request, reply) in [
+            (Action::AddFiles, None),
+            (Action::AddFolders(Depth::Recursive.into()), None),
+            (Action::AddFiles, Some(vec![PathBuf::new()])),
             (Action::File, None),
             (Action::File, Some(vec![])),
             (Action::File, Some(vec![PathBuf::new()])),
@@ -1311,9 +1419,7 @@ mod tests {
         ] {
             let ctx = egui::Context::default();
             let (mut viewer, selection) = waiting_viewer(&ctx, None, request);
-            viewer.session = Ok(Some(crate::session::Session::single_file(
-                "original.png".into(),
-            )));
+            install_file(&mut viewer, std::path::Path::new("original.png"));
             viewer.gallery.visible = true;
             let _ = ctx.test_ui(Default::default(), |ui| viewer.draw(ui, None));
             assert!(viewer.gallery.visible);

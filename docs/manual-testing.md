@@ -170,6 +170,43 @@ fallback and any restrictions on selecting more than one folder.
    Where a drop is possible while choosing, drop an image and then
    confirm several paths. The dropped image should remain open.
 
+## Add to the current tab
+
+Repeat on macOS and native Wayland with a disposable profile and scratch
+folders. On macOS, try the **File** menu as well as both context menus.
+See [Add to the current tab](usage.md#add-to-the-current-tab).
+
+1. Open a file in image view, zoom in, and use **Add Files…** to select
+   the current file and two new ones. Check that the view stays on the
+   current image and both new images follow it in **Original** order.
+   Cancel a second picker and check that the collection stays as it was.
+2. Open a folder and the same explicit image path twice in one selection.
+   Keep another collection in a separate tab. Name and color the first
+   tab, sort by **Name**, search for a shared part of the filenames and
+   highlight the later repeat. Use **Add Folders…** in the gallery to
+   select overlapping roots with **One level down** and **Include hidden
+   files and folders**. Add another folder with **This folder only** and
+   hidden items excluded. Check that the repeats and highlight remain,
+   each new path appears once in the sorted results, and each batch uses
+   its own depth and hidden-file settings. Check the tab name and color,
+   search and other tab.
+3. Pause Live Updates before adding a folder. Save a new eligible image
+   there after the addition finishes. Check that it appears after
+   **Refresh** and that Live Updates stays paused. On a test share, try
+   an unavailable addition and check that existing images remain
+   browsable. Restore access and refresh. Where the picker allows
+   switching tabs or dropping onto the viewer, try each before accepting
+   an addition and verify the late reply leaves the new tab or
+   replacement collection intact.
+4. Save the tabs before an addition. Check that reopening that named
+   save keeps its earlier contents. Use **Update from this window…** in
+   the window with the addition, then reopen the updated save. Repeat
+   with **Save all tabs…** under a new name and with [tab recovery](#restore-previous-tabs).
+   Check the added inputs, their folder settings and the original repeats.
+5. Check that a piped list cannot use either Add command. Use ordinary
+   **Open File**, **Open Folder** and a file drop in a populated tab and
+   check that each still replaces its collection.
+
 ## Collection tabs
 
 Use the [tab shortcuts](usage.md#collection-tabs) on macOS and native

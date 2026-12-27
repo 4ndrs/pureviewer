@@ -4,6 +4,7 @@ use eframe::egui::{self, Context, Key, Ui};
 #[derive(Default)]
 pub(super) struct Options {
     selected: usize,
+    pub(super) add: bool,
     pub(super) include_hidden: bool,
     custom: Option<Custom>,
 }
@@ -29,6 +30,13 @@ const PRESETS: [(&str, Option<Depth>); 5] = [
 ];
 
 impl Options {
+    pub(super) fn for_add() -> Self {
+        Self {
+            add: true,
+            ..Default::default()
+        }
+    }
+
     pub fn show(&mut self, ctx: &Context) -> Outcome {
         let size = (ctx.content_rect().size() - egui::Vec2::splat(18.)).max(egui::Vec2::splat(1.));
         let id = egui::Id::unique(("folder depth", self.custom.is_some()));
