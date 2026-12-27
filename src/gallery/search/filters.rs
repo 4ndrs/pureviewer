@@ -1,16 +1,8 @@
 use super::*;
 
-fn accent(ui: &egui::Ui) -> Color32 {
-    if ui.visuals().dark_mode {
-        Color32::from_rgb(27, 99, 158)
-    } else {
-        Color32::from_rgb(18, 97, 170)
-    }
-}
-
 fn fill(ui: &egui::Ui, response: &egui::Response, selected: bool) -> Color32 {
     if selected {
-        accent(ui)
+        crate::dialog::switch_accent(ui)
     } else if ui.visuals().dark_mode {
         Color32::from_white_alpha(if response.hovered() { 37 } else { 20 })
     } else {
@@ -51,15 +43,6 @@ fn sliders(ui: &egui::Ui, button: &egui::Response, open: bool, count: usize) {
             Color32::from_rgb(9, 27, 43),
         );
     }
-}
-
-fn animate(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
-    let duration = if crate::placeholder::reduced_motion(ctx) {
-        0.
-    } else {
-        0.15
-    };
-    ctx.animate_bool_with_time(id, on, duration)
 }
 
 fn switch(ui: &mut egui::Ui, height: f32, label: &str, value: &mut bool) -> egui::Response {
@@ -110,17 +93,7 @@ fn switch(ui: &mut egui::Ui, height: f32, label: &str, value: &mut bool) -> egui
         text,
     );
     let center = rect.right_center() - vec2(if compact { 20. } else { 24. }, 0.);
-    let track = if *value {
-        accent(ui)
-    } else {
-        Color32::from_gray(115)
-    };
-    p.rect_filled(Rect::from_center_size(center, vec2(32., 19.)), 10., track);
-    p.circle_filled(
-        center + vec2(13. * animate(ui.ctx(), response.id, *value) - 6.5, 0.),
-        7.5,
-        Color32::WHITE,
-    );
+    crate::dialog::paint_switch(ui, response.id, center, *value);
     response
 }
 
@@ -237,7 +210,7 @@ impl Bar {
         if was_open && !visible {
             egui::Popup::close_id(ui.ctx(), id);
         }
-        let progress = animate(ui.ctx(), id, visible);
+        let progress = crate::dialog::animate(ui.ctx(), id, visible);
         let popup = egui::Popup::from_response(&button)
             .id(id)
             .anchor(rect.expand2(vec2(8., 6.)))

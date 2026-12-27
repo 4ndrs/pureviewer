@@ -443,10 +443,7 @@ impl Draft {
                     );
                     return;
                 }
-                ui.checkbox(
-                    &mut self.video_playback,
-                    RichText::new("Video playback").color(ui.visuals().text_color()),
-                );
+                style::switch(ui, &mut self.video_playback, "Video playback");
                 ui.add_space(9.);
                 video_notice(ui);
                 ui.add_space(4.);
@@ -499,10 +496,10 @@ impl Draft {
                     "Fit window to image waits up to 150 ms for the image dimensions. If they’re unavailable, this window stays at gallery size. Your preference stays unchanged.",
                 );
                 group(ui, "Window frame", None);
-                ui.checkbox(
+                style::switch(
+                    ui,
                     &mut self.gallery_frame,
-                    RichText::new("Style gallery and empty windows")
-                        .color(ui.visuals().text_color()),
+                    "Style gallery and empty windows",
                 );
                 note(
                     ui,
@@ -521,10 +518,7 @@ impl Draft {
                     ui,
                     "Applies here on Save. Other windows update when focused.",
                 );
-                ui.checkbox(
-                    &mut self.restore_previous_tabs,
-                    RichText::new("Restore previous tabs").color(ui.visuals().text_color()),
-                );
+                style::switch(ui, &mut self.restore_previous_tabs, "Restore previous tabs");
                 note(
                     ui,
                     "Keep paths, searches and tab details locally for the last window with two or more collections. Empty tabs and pipes are skipped. Turn off and Save to clear.",
@@ -601,9 +595,10 @@ impl Draft {
                     "Applies the next time you open a single folder. An explicit launch order takes priority.",
                 );
                 group(ui, "File and folder pickers", None);
-                ui.checkbox(
+                style::switch(
+                    ui,
                     &mut self.remember_picker_locations,
-                    RichText::new("Remember picker locations").color(ui.visuals().text_color()),
+                    "Remember picker locations",
                 );
                 note(
                     ui,

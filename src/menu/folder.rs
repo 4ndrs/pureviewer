@@ -6,21 +6,27 @@ use crate::dialog::{
 };
 use eframe::egui::{self, Color32, Context, Key, Stroke, Ui, vec2};
 
-#[derive(Default)]
 pub(super) struct Options {
-    selected: usize,
     pub(super) add: bool,
     pub(super) include_hidden: bool,
-    custom: Option<Custom>,
-}
-
-const CUSTOM_ROW_WIDTH: f32 = 228.;
-
-struct Custom {
     limit: String,
     unlimited: bool,
     focus: bool,
 }
+
+impl Default for Options {
+    fn default() -> Self {
+        Self {
+            add: false,
+            include_hidden: false,
+            limit: "1".into(),
+            unlimited: false,
+            focus: true,
+        }
+    }
+}
+
+const ROW_WIDTH: f32 = 228.;
 
 pub(super) enum Outcome {
     Open,
@@ -28,59 +34,11 @@ pub(super) enum Outcome {
     Choose(Depth),
 }
 
-const PRESETS: [(&str, Option<Depth>); 5] = [
-    ("This folder only", Some(Depth::Shallow)),
-    ("One level down", Some(Depth::Limited(2))),
-    ("Two levels down", Some(Depth::Limited(3))),
-    ("All subfolders", Some(Depth::Recursive)),
-    ("Custom depth…", None),
-];
-
-fn preset(ui: &mut Ui, label: &str, selected: bool, custom: bool) -> egui::Response {
-    let width = ui.available_width();
-    let indent = 4. + ui.spacing().icon_width + ui.spacing().icon_spacing;
-    let title = ui.painter().layout(
-        label.into(),
-        classic::font(),
-        Color32::PLACEHOLDER,
-        (width - indent - if custom { 26. } else { 8. }).max(1.),
-    );
-    let (rect, response) = ui.allocate_exact_size(
-        vec2(width, (title.size().y + 6.).max(30.)),
-        egui::Sense::click(),
-    );
-    response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
-    let colors = Colors::new(ui.visuals().dark_mode);
-    let painter = ui.painter();
-    let text = if selected {
-        painter.rect_filled(rect, 6., colors.blue);
-        classic::check(painter, rect.left_center() + vec2(7., 0.), Color32::WHITE);
-        Color32::WHITE
-    } else {
-        if response.hovered() {
-            painter.rect_filled(rect, 6., colors.line);
-        }
-        colors.text
-    };
-    painter.galley(
-        rect.left_center() + vec2(indent, -title.size().y * 0.5),
-        title,
-        text,
-    );
-    if custom {
-        classic::chevron(painter, rect.right_center() - vec2(12., 0.), text);
-    }
-    response.on_hover_cursor(egui::CursorIcon::PointingHand)
-}
-
 fn panel_style(ui: &mut Ui, colors: &Colors) {
     let style = ui.style_mut();
     style.visuals.disabled_alpha = dialog::DISABLED_ALPHA;
     style.override_font_id = Some(classic::font());
-    style.spacing.item_spacing.y = 2.;
     style.spacing.interact_size.y = 24.;
-    style.spacing.icon_width = 16.;
-    style.spacing.icon_spacing = 8.;
     style.visuals.selection.stroke = Stroke::new(1.5, colors.blue);
     style.visuals.selection.bg_fill = colors.blue.gamma_multiply(0.25);
     let widgets = &mut style.visuals.widgets;
@@ -112,14 +70,13 @@ impl Options {
     pub fn show(&mut self, ctx: &Context) -> Outcome {
         let window = ctx.content_rect().size();
         let frame_space = 10.;
-        // Keep both steps the same width. Grow the inset only after both
-        // custom depth choices fit side by side.
-        let spare = window.x - frame_space - CUSTOM_ROW_WIDTH;
+        // Grow the inset only after both depth choices fit side by side.
+        let spare = window.x - frame_space - ROW_WIDTH;
         let margin = (spare / 2.).clamp(7., 14.) as i8;
         let inset = frame_space + 2. * f32::from(margin);
         let size = (window - egui::Vec2::splat(inset)).max(egui::Vec2::splat(1.));
-        let id = egui::Id::unique(("folder depth", self.custom.is_some()));
-        // Holding Enter while opening either step must not confirm the next.
+        let id = egui::Id::unique("folder depth");
+        // Holding Enter while opening the dialog must not confirm it.
         ctx.input_mut(|input| {
             input.events.retain(|event| {
                 !matches!(
@@ -144,10 +101,7 @@ impl Options {
                 egui::ScrollArea::vertical()
                     .min_scrolled_height(1.)
                     .show(ui, |ui| {
-                        let outcome = match &mut self.custom {
-                            Some(custom) => custom.show(ui),
-                            None => self.presets(ui),
-                        };
+                        let outcome = self.controls(ui);
                         dialog::reveal_focus(ui);
                         outcome
                     })
@@ -160,74 +114,8 @@ impl Options {
         }
     }
 
-    fn presets(&mut self, ui: &mut Ui) -> Outcome {
-        let presets = &PRESETS;
-        let hidden = egui::Frame::NONE
-            .inner_margin(egui::Margin::symmetric(4, 0))
-            .show(ui, |ui| {
-                ui.checkbox(&mut self.include_hidden, "Include hidden files and folders")
-            })
-            .inner;
-        ui.add(egui::Separator::default().spacing(16.));
-        // Enter follows the highlighted row. Consume it before egui can also
-        // activate a button that held focus during arrow-key navigation.
-        let checkbox_focused = hidden.has_focus();
-        let (down, up, enter) = ui.input_mut(|i| {
-            (
-                i.key_pressed(Key::ArrowDown),
-                i.key_pressed(Key::ArrowUp),
-                !checkbox_focused && i.consume_key(egui::Modifiers::NONE, Key::Enter),
-            )
-        });
-        if down || up {
-            hidden.surrender_focus();
-            self.selected =
-                (self.selected + if down { 1 } else { presets.len() - 1 }) % presets.len();
-        }
-        let mut clicked = None;
-        for (index, (label, _)) in presets.iter().copied().enumerate() {
-            let selected = index == self.selected;
-            let response = preset(ui, label, selected, presets[index].1.is_none());
-            if down || up {
-                response.surrender_focus();
-                if selected {
-                    response.scroll_to_me(None);
-                }
-            } else if response.has_focus() && !selected {
-                // Shift+Tab can move focus on the frame after the key press.
-                self.selected = index;
-                ui.ctx().request_repaint();
-            }
-            if response.clicked() {
-                clicked = Some(index);
-            }
-        }
-        if let Some(index) = clicked.or(enter.then_some(self.selected)) {
-            if let Some(depth) = presets[index].1 {
-                return Outcome::Choose(depth);
-            }
-            self.custom = Some(Custom {
-                limit: "4".into(),
-                unlimited: false,
-                focus: true,
-            });
-            ui.ctx().request_repaint();
-        }
-        ui.add(egui::Separator::default().spacing(16.));
-        ui.label(
-            egui::RichText::new(
-                "Each selected folder starts at level 1.\nHidden names start with a dot.",
-            )
-            .size(13.)
-            .color(Colors::new(ui.visuals().dark_mode).soft),
-        );
-        Outcome::Open
-    }
-}
-
-impl Custom {
     fn limit(&self) -> Option<u32> {
-        self.limit.parse().ok().filter(|n| *n >= 2)
+        self.limit.parse().ok().filter(|n| *n >= 1)
     }
 
     fn mode(&mut self, ui: &mut Ui, colors: &Colors, compact: bool) {
@@ -315,7 +203,7 @@ impl Custom {
             })
             .clicked()
         };
-        let lower = self.limit().filter(|n| *n > 2);
+        let lower = self.limit().filter(|n| *n > 1);
         if step(
             ui,
             "−",
@@ -376,18 +264,24 @@ impl Custom {
         };
         ui.painter()
             .rect_stroke(row, 6., border, egui::StrokeKind::Inside);
-        enter && (number.has_focus() || number.lost_focus())
+        // lost_focus also stays true on the pass after Tab moved to a button.
+        enter
+            && (number.has_focus() || (number.lost_focus() && ui.memory(|m| m.focused().is_none())))
     }
 
-    fn show(&mut self, ui: &mut Ui) -> Outcome {
+    fn controls(&mut self, ui: &mut Ui) -> Outcome {
         let colors = Colors::new(ui.visuals().dark_mode);
-        let compact = ui.available_width() < CUSTOM_ROW_WIDTH;
+        let compact = ui.available_width() < ROW_WIDTH;
         ui.spacing_mut().item_spacing.y = 0.;
         ui.label(
-            egui::RichText::new("Custom depth")
-                .size(if compact { 15. } else { 17. })
-                .strong()
-                .color(colors.text),
+            egui::RichText::new(if self.add {
+                "Add Folders"
+            } else {
+                "Open Folder"
+            })
+            .size(if compact { 15. } else { 17. })
+            .strong()
+            .color(colors.text),
         );
         ui.add_space(if compact { 1. } else { 3. });
         ui.label(
@@ -398,24 +292,36 @@ impl Custom {
         ui.add_space(if compact { 6. } else { 14. });
         self.mode(ui, &colors, compact);
         ui.add_space(if compact { 6. } else { 12. });
+        // Enter also works before the first focus pass or after a pointer click.
+        let default_enter = (self.focus || ui.memory(|m| m.focused().is_none()))
+            && ui.input(|i| i.key_pressed(Key::Enter));
         let submit = ui
             .add_enabled_ui(!self.unlimited, |ui| self.stepper(ui, &colors))
             .inner;
         let depth = if self.unlimited {
             Some(Depth::Recursive)
         } else {
-            self.limit().map(Depth::Limited)
+            self.limit().map(|limit| match limit {
+                1 => Depth::Shallow,
+                n => Depth::Limited(n),
+            })
         };
         if depth.is_none() {
             ui.add_space(6.);
             ui.label(
-                egui::RichText::new("Enter a whole number from 2 to 4,294,967,295.")
+                egui::RichText::new("Enter a whole number from 1 to 4,294,967,295.")
                     .size(13.)
                     .color(colors.text),
             );
         }
-        ui.add_space(if compact { 8. } else { 18. });
-        Self::actions(ui, compact, depth, submit)
+        ui.add_space(if compact { 6. } else { 12. });
+        dialog::switch(
+            ui,
+            &mut self.include_hidden,
+            "Include hidden files and folders",
+        );
+        ui.add_space(if compact { 8. } else { 16. });
+        Self::actions(ui, compact, depth, submit || default_enter)
     }
 
     fn actions(ui: &mut Ui, compact: bool, depth: Option<Depth>, submit: bool) -> Outcome {
@@ -430,7 +336,7 @@ impl Custom {
             let split = footer.left() + footer.width() * 0.43;
             (footer.with_min_x(split + 5.), footer.with_max_x(split - 5.))
         };
-        // Keep Tab moving from + to Choose and then Cancel in either layout.
+        // Keep Tab moving from the switch to Choose and then Cancel in either layout.
         let choose = ui.place(primary, |ui: &mut Ui| {
             ui.add_enabled(
                 depth.is_some(),

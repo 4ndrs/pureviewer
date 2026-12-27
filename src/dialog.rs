@@ -51,6 +51,89 @@ pub(super) fn apply(ui: &mut Ui) {
     w.active.bg_stroke = Stroke::new(2., Color32::WHITE);
 }
 
+pub(super) fn switch_accent(ui: &egui::Ui) -> Color32 {
+    if ui.visuals().dark_mode {
+        Color32::from_rgb(27, 99, 158)
+    } else {
+        Color32::from_rgb(18, 97, 170)
+    }
+}
+
+pub(super) fn animate(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
+    let duration = if crate::placeholder::reduced_motion(ctx) {
+        0.
+    } else {
+        0.15
+    };
+    ctx.animate_bool_with_time(id, on, duration)
+}
+
+pub(super) fn paint_switch(ui: &Ui, id: egui::Id, center: egui::Pos2, value: bool) {
+    let p = ui.painter();
+    let track = if value {
+        switch_accent(ui)
+    } else {
+        Color32::from_gray(115)
+    };
+    p.rect_filled(
+        egui::Rect::from_center_size(center, vec2(32., 19.)),
+        10.,
+        track,
+    );
+    p.circle_filled(
+        center + vec2(13. * animate(ui.ctx(), id, value) - 6.5, 0.),
+        7.5,
+        Color32::WHITE,
+    );
+}
+
+pub(super) fn switch(ui: &mut Ui, value: &mut bool, label: &str) -> egui::Response {
+    let width = ui.available_width();
+    let ink = ui.visuals().text_color();
+    let text = ui.painter().layout(
+        label.to_owned(),
+        classic::font(),
+        ink,
+        (width - 48.).max(1.),
+    );
+    let height = (text.size().y + 8.).max(30.);
+    let (rect, mut response) = ui.allocate_exact_size(vec2(width, height), egui::Sense::click());
+    if response.clicked() {
+        *value = !*value;
+        response.mark_changed();
+    }
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), *value, label)
+    });
+    let p = ui.painter();
+    if response.hovered() {
+        p.rect_filled(
+            rect,
+            5.,
+            if ui.visuals().dark_mode {
+                Color32::from_white_alpha(37)
+            } else {
+                Color32::from_black_alpha(23)
+            },
+        );
+    }
+    if response.has_focus() {
+        p.rect_stroke(
+            rect,
+            5.,
+            (2., ui.visuals().hyperlink_color),
+            egui::StrokeKind::Inside,
+        );
+    }
+    p.galley(
+        rect.left_center() + vec2(4., -0.5 * text.size().y),
+        text,
+        ink,
+    );
+    paint_switch(ui, response.id, rect.right_center() - vec2(20., 0.), *value);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
 pub(super) enum Action {
     Primary,
     Secondary,
