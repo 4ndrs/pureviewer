@@ -275,6 +275,78 @@ fn gallery_search_keyboard_opens_filters_and_escape_returns_to_typing() {
     assert_eq!(v.session.unwrap().unwrap().matches().len(), 1);
 }
 
+#[cfg(any(target_os = "macos", feature = "video"))]
+#[test]
+fn gallery_search_video_types_combine_before_other() {
+    if !crate::video::test_process(false) {
+        return;
+    }
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    let paths = ["a.WeBm", "b.MP4", "c.mov", "d.MkV", "e.unknown", "f.png"];
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        paths.into_iter().map(PathBuf::from),
+    )));
+    let key = |v: &mut Viewer, keys: &[Key]| draw_at(&ctx, v, keys, egui::vec2(512., 500.));
+    key(&mut v, &[Key::G]);
+    key(&mut v, &[Key::Slash]);
+    key(&mut v, &[]);
+    key(&mut v, &[Key::Tab]);
+    key(&mut v, &[Key::Enter]);
+    key(&mut v, &[]);
+    for _ in 0..9 {
+        key(&mut v, &[Key::Tab]);
+    }
+    for (i, label) in ["WebM", "MP4", "MOV", "MKV", "Other"]
+        .into_iter()
+        .enumerate()
+    {
+        label_rect(&key(&mut v, &[Key::Tab]), label);
+        key(&mut v, &[Key::Space]);
+        let session = gallery_session(&v);
+        let matches = session.matches();
+        assert_eq!(matches.len(), i + 1, "{label}");
+        assert_eq!(
+            session.image(matches.session_index(i)),
+            PathBuf::from(paths[i])
+        );
+    }
+    key(&mut v, &[Key::Tab]);
+    assert!(ctx.text_edit_focused());
+}
+
+#[test]
+fn gallery_search_video_types_stay_saved_but_inactive_without_video() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        ["a-hit.png", "b.png"].into_iter().map(PathBuf::from),
+    )));
+    let filter = session::Filter {
+        text: "hit".into(),
+        types: vec![session::FileType::Mp4],
+        ..Default::default()
+    };
+    v.gallery.restore_filter(Some(filter.clone()));
+    frame(&ctx, &mut v, vec![]);
+    assert_eq!(gallery_session(&v).matches().len(), 1);
+    click_control(&ctx, &mut v, "Filters");
+    for _ in 0..12 {
+        frame(&ctx, &mut v, vec![]);
+    }
+    let out = frame(&ctx, &mut v, vec![]);
+    label_rect(&out, "JPEG");
+    assert!(
+        !out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+        if matches!(t.galley.text(), "WebM" | "MP4" | "MOV" | "MKV" | "Clear types")))
+    );
+    assert!(v.gallery.saved_filter() == Some(filter));
+}
+
 #[test]
 fn gallery_search_tabs_through_scrolled_filters_and_back_to_the_field() {
     let ctx = egui::Context::default();

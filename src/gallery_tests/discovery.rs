@@ -301,6 +301,52 @@ fn recursive_gallery_shows_zero_before_first_result_and_stops_on_empty_or_unread
     }
 }
 
+#[cfg(any(target_os = "macos", feature = "video"))]
+#[test]
+fn video_discovery_prompts_for_files_and_counts_them() {
+    if !crate::video::test_process(false) {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(None);
+    let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 300.));
+    assert!(frame.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+        if t.galley.text() == "Drop files or folders" && s.clip_rect.contains_rect(t.visual_bounding_rect()))));
+    for (count, expected) in [
+        (0, "Loading… 0 files"),
+        (1, "Loading… 1 file"),
+        (2, "Loading… 2 files"),
+    ] {
+        let frame = ctx.test_pass(Default::default(), |ctx| {
+            v.gallery.waiting(ctx, count, None)
+        });
+        assert_eq!(discovery_label(&frame), Some(expected));
+    }
+}
+
+#[cfg(any(target_os = "macos", feature = "video"))]
+#[test]
+fn video_discovery_reports_empty_folders_and_input_as_files() {
+    if !crate::video::test_process(false) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let result =
+        OpenPaths::new(dir.path().into(), vec![], Depth::Recursive).open(&Default::default());
+    assert!(matches!(result, Err(error) if error.reason == "No supported files in directory"));
+
+    let ctx = egui::Context::default();
+    let (mut v, producer) = piped_gallery(&ctx, Sort::Shuffle);
+    drop(producer);
+    let deadline = Instant::now() + std::time::Duration::from_secs(3);
+    while v.stdin.is_some() {
+        gallery_frame(&ctx, &mut v);
+        assert!(Instant::now() < deadline);
+    }
+    assert!(matches!(v.session, Err(error) if error.reason == "No files in standard input"));
+}
+
 #[test]
 fn buffered_images_replace_the_folder_wait_even_before_shuffle_releases_the_grid() {
     let ctx = egui::Context::default();

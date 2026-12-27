@@ -476,12 +476,14 @@ remain in use until you quit.
 
 Open a folder with WebM, MP4, MKV or MOV files. The gallery shows still
 previews. Open a clip to play it on a loop. New tabs start muted.
-Sound and volume follow the tab while you browse. Leaving the clip stops
+Sound and volume follow the tab while you browse. Clips without an audio
+track stay muted and leave that choice intact for the next clip.
+Leaving the clip stops
 playback. Returning starts it from the beginning.
 
 Move the pointer to show the playback bar. Use the left button to
 pause or resume. Narrow windows hide the elapsed time to leave room
-for the controls. Drag the timeline to seek, even while paused.
+for the controls. Click or drag the timeline to seek, even while paused.
 Click the speaker to toggle mute or raise the volume
 to turn on sound. The bar disappears with the idle pointer. Keyboard
 playback controls leave it hidden. If you’ve assigned a playback key to a
@@ -491,7 +493,7 @@ priority.
 | Key | Action |
 | --- | --- |
 | Space | Pause or resume |
-| J / L | Seek back or forward five seconds |
+| J / L | Seek back or forward five seconds. Hold to repeat. |
 | M | Toggle mute |
 | Left / Right | Browse the collection as usual |
 
@@ -802,13 +804,17 @@ Select all the text and press Backspace to clear it.
 
 - **Path** includes the folder names in the stored path.
 - **Match Case** makes capitalization matter.
-- **Type** keeps images with any of the checked extensions. Leave the
+- **Type** keeps files with any of the checked extensions. Leave the
   field blank to filter by type alone. JPEG includes `.jpg`, `.jpeg`
   and `.jfif`, PNG includes `.apng`, HEIC includes `.heif`, and TIFF
   includes `.tif`. **Other** includes missing and unrecognized extensions.
-  The extension determines the group even if the image contents differ.
+  With [video playback](#experimental-video-playback) enabled, you can
+  select WebM, MP4, MKV and MOV individually or alongside images.
+  The extension determines the group even if the file contents differ.
 
-**Clear types** removes all type selections. The × in the field clears
+**Clear types** removes all visible type selections. When playback is off,
+saved video filters stay inactive until you enable it again.
+The × in the field clears
 only the text. Escape or a click outside the panel dismisses it and
 returns focus to the field. The sliders badge counts each enabled switch
 and each selected type.

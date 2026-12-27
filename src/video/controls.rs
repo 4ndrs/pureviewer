@@ -45,7 +45,7 @@ impl Bar {
             time,
         }
     }
-    fn hit(&self, p: Pos2) -> Option<Target> {
+    fn hit(&self, p: Pos2, has_audio: bool) -> Option<Target> {
         for (rect, target) in [
             (self.play, Target::Play),
             (self.mute, Target::Mute),
@@ -53,6 +53,9 @@ impl Bar {
             (self.volume, Target::Volume),
         ] {
             if rect.contains(p) {
+                if !has_audio && matches!(target, Target::Mute | Target::Volume) {
+                    return Some(Target::Padding);
+                }
                 return Some(target);
             }
         }
@@ -140,27 +143,41 @@ impl Clip {
             || ctx.text_edit_focused()
             || egui::Popup::is_any_open(ctx)
             || ctx.memory(|m| m.top_modal_layer().is_some())
-            || bounds.width() < 158.
-            || bounds.height() < 54.
         {
             self.drag = None;
             return false;
         }
         let alpha = idle.controls_alpha(ctx);
-        if alpha <= 0. && self.drag.is_none() {
-            return false;
+        let visible =
+            bounds.width() >= 158. && bounds.height() >= 54. && (alpha > 0. || self.drag.is_some());
+        if !visible {
+            self.drag = None;
         }
+        let shortcuts = crate::menu::shortcuts_allowed(ctx);
         let bar = Bar::new(bounds);
-        let hit = pos.and_then(|p| bar.hit(p));
-        let [position, duration] = self.timeline.lock().unwrap().timing;
-        let duration = duration.filter(|v| *v > 0.);
-        let mut elapsed = position.unwrap_or_default();
+        if !self.has_audio && matches!(self.drag, Some(Target::Mute | Target::Volume)) {
+            self.drag = None;
+        }
+        let hit = pos.and_then(|p| bar.hit(p, self.has_audio));
+        let duration = self.timeline.lock().unwrap().timing[1].filter(|v| *v > 0.);
         let mut captured = self.drag.is_some();
         // Other layers remove their button events before we run. Use only
         // remaining events, including each press/release pair in a busy frame.
         ctx.input(|input| {
             for event in &input.events {
+                // Read routed keys alongside pointer input, including repeats
+                // after a release in this very frame, even when the bar is hidden.
                 let (point, released) = match *event {
+                    egui::Event::Key {
+                        key: key @ (egui::Key::J | egui::Key::L),
+                        pressed: true,
+                        modifiers,
+                        ..
+                    } if shortcuts && modifiers.is_none() => {
+                        self.timeline.lock().unwrap().step(key == egui::Key::L);
+                        continue;
+                    }
+                    _ if !visible => continue,
                     egui::Event::PointerButton {
                         pos,
                         button: egui::PointerButton::Primary,
@@ -168,7 +185,7 @@ impl Clip {
                         ..
                     } => {
                         if pressed {
-                            self.drag = bar.hit(pos);
+                            self.drag = bar.hit(pos, self.has_audio);
                         }
                         (pos, !pressed)
                     }
@@ -187,8 +204,10 @@ impl Clip {
                 match target {
                     Target::Seek => {
                         if let Some(end) = duration {
-                            elapsed = (end * fraction(bar.seek, point)).min((end - 0.04).max(0.));
-                            self.timeline.lock().unwrap().seek = Some(elapsed);
+                            self.timeline
+                                .lock()
+                                .unwrap()
+                                .seek_to(end * fraction(bar.seek, point));
                         }
                     }
                     Target::Volume => {
@@ -197,7 +216,8 @@ impl Clip {
                         self.volume.store(*volume, Ordering::Release);
                         self.sound.store(*sound, Ordering::Release);
                     }
-                    _ if released && bar.hit(point) == Some(target) => match target {
+                    _ if released && bar.hit(point, self.has_audio) == Some(target) => match target
+                    {
                         Target::Play => {
                             self.paused.fetch_xor(true, Ordering::Release);
                         }
@@ -213,6 +233,13 @@ impl Clip {
                 captured |= hit.is_some() && !input.pointer.primary_released();
             }
         });
+        if !visible {
+            return false;
+        }
+        let elapsed = match (self.drag, pos, duration) {
+            (Some(Target::Seek), Some(point), Some(end)) => end * fraction(bar.seek, point),
+            _ => self.timeline.lock().unwrap().position(),
+        };
         if captured {
             ctx.set_cursor_icon(if matches!(hit, Some(Target::Padding)) {
                 egui::CursorIcon::Default
@@ -279,14 +306,117 @@ impl Clip {
         if hot == Some(Target::Mute) {
             p.circle_filled(bar.mute.center(), 15., ink.gamma_multiply(0.13));
         }
-        speaker(&p, bar.mute.center(), *sound, ink);
+        speaker(
+            &p,
+            bar.mute.center(),
+            self.has_audio && *sound,
+            if self.has_audio {
+                ink
+            } else {
+                v.weak_text_color()
+            },
+        );
         track(
             &p,
             bar.volume,
-            Some(*volume as f64 / 100.),
+            self.has_audio.then_some(*volume as f64 / 100.),
             if *sound { accent } else { v.weak_text_color() },
             hot == Some(Target::Volume),
         );
         captured
+    }
+}
+
+#[test]
+fn video_drag_keeps_position_while_waiting_for_the_decoder() {
+    use crate::test_ui::TestContext;
+    let ctx = Context::default();
+    let bounds = Rect::from_min_size(Pos2::ZERO, vec2(512., 128.));
+    let mut clip = Clip::new("clip.webm".into(), "webm", true, 65);
+    clip.timeline.lock().unwrap().timing = [Some(0.), Some(10.)];
+    let button = |pressed| egui::Event::PointerButton {
+        pos: Bar::new(bounds).seek.center(),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    for events in [vec![button(true)], vec![], vec![button(false)], vec![]] {
+        if events.is_empty() {
+            assert_eq!(clip.timeline.lock().unwrap().dispatch(), Some(5.));
+            if clip.drag.is_some() {
+                // Playback can resume while the pointer is still held down.
+                let mut state = clip.timeline.lock().unwrap();
+                state.in_flight = None;
+                state.timing[0] = Some(6.);
+            } else {
+                std::thread::sleep(Duration::from_millis(550));
+            }
+        }
+        let out = ctx.test_ui(
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                events,
+                ..Default::default()
+            },
+            |_| {
+                clip.overlay(&ctx, bounds, &mut true, &mut 65, &Default::default());
+            },
+        );
+        assert!(
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="0:05"))
+        );
+    }
+}
+
+#[test]
+fn video_seeks_accumulate_in_input_order_before_the_worker_polls() {
+    use crate::test_ui::TestContext;
+    use egui::{Event, Key};
+    let ctx = Context::default();
+    let bounds = Rect::from_min_size(Pos2::ZERO, vec2(512., 128.));
+    let mut clip = Clip::new("clip.webm".into(), "webm", true, 65);
+    clip.timeline.lock().unwrap().timing = [Some(0.), Some(60.)];
+    let button = |pressed| Event::PointerButton {
+        pos: Bar::new(bounds).seek.center(),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let key = |key| Event::Key {
+        key,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+        physical_key: None,
+    };
+    for (events, expected) in [
+        (vec![button(true), button(false)], 30.),
+        (vec![key(Key::L)], 35.),
+        (
+            vec![key(Key::L), key(Key::L), key(Key::L), key(Key::J)],
+            45.,
+        ),
+        (
+            vec![key(Key::L), button(true), button(false), key(Key::J)],
+            25.,
+        ),
+    ] {
+        let _ = ctx.test_ui(
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                events,
+                ..Default::default()
+            },
+            |_| {
+                clip.controls(&ctx, &mut true, &mut 65);
+                clip.overlay(&ctx, bounds, &mut true, &mut 65, &Default::default());
+            },
+        );
+        assert_eq!(clip.timeline.lock().unwrap().seek, Some(expected));
+        if expected == 35. {
+            assert_eq!(clip.timeline.lock().unwrap().dispatch(), Some(expected));
+        }
     }
 }

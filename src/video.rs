@@ -22,6 +22,31 @@ static ENABLED: OnceLock<bool> = OnceLock::new();
 struct Timeline {
     timing: [Option<f64>; 2],
     seek: Option<f64>,
+    in_flight: Option<f64>,
+}
+
+impl Timeline {
+    fn position(&self) -> f64 {
+        self.seek
+            .or(self.in_flight)
+            .or(self.timing[0])
+            .unwrap_or_default()
+    }
+
+    fn seek_to(&mut self, target: f64) {
+        let end = self.timing[1].filter(|d| *d > 0.).unwrap_or(f64::INFINITY);
+        self.seek = Some(target.min(end - 0.04).max(0.));
+    }
+
+    fn step(&mut self, forward: bool) {
+        self.seek_to(self.position() + if forward { 5. } else { -5. });
+    }
+
+    fn dispatch(&mut self) -> Option<f64> {
+        let target = self.seek.take()?;
+        self.in_flight = Some(target);
+        Some(target)
+    }
 }
 
 pub fn configure(requested: bool) {
@@ -30,8 +55,12 @@ pub fn configure(requested: bool) {
         .expect("video configured twice");
 }
 
+pub fn enabled() -> bool {
+    ENABLED.get().copied().unwrap_or(false)
+}
+
 pub fn format(path: &Path) -> Option<&'static str> {
-    if !ENABLED.get().copied().unwrap_or(false) {
+    if !enabled() {
         return None;
     }
     let ext = path.extension()?;
@@ -91,6 +120,7 @@ pub fn poster(
 // the last frame of a seek may be the last one the worker ever sends.
 #[derive(Default)]
 struct Updates {
+    has_audio: Option<bool>,
     source: Option<ImageMetadata>,
     frame: Option<(egui::ColorImage, [usize; 2])>,
     error: Option<&'static str>,
@@ -102,8 +132,9 @@ pub struct Clip {
     format: &'static str,
     cancel: Arc<AtomicBool>,
     updates: Arc<Mutex<Updates>>,
-    commands: Option<mpsc::SyncSender<bool>>,
+    worker_started: bool,
     sound: Arc<AtomicBool>,
+    pub has_audio: bool,
     paused: Arc<AtomicBool>,
     volume: Arc<AtomicU8>,
     timeline: Arc<Mutex<Timeline>>,
@@ -128,16 +159,23 @@ impl Clip {
             notice: None,
             cancel: Default::default(),
             updates: Default::default(),
-            commands: None,
+            worker_started: false,
             paused: Default::default(),
             volume: Arc::new(AtomicU8::new(volume)),
             timeline: Default::default(),
             drag: None,
+            has_audio: false,
             sound: Arc::new(AtomicBool::new(sound)),
             metadata: Default::default(),
             started: Instant::now(),
         }
     }
+    #[cfg(all(test, any(target_os = "macos", feature = "video")))]
+    pub fn seek_pending(&self) -> bool {
+        let state = self.timeline.lock().unwrap();
+        state.seek.is_some() || state.in_flight.is_some()
+    }
+
     pub fn worker(&self) -> Weak<AtomicBool> {
         Arc::downgrade(&self.cancel)
     }
@@ -153,22 +191,14 @@ impl Clip {
         if crate::menu::shortcut(ctx, egui::Key::Space) {
             self.paused.fetch_xor(true, Ordering::Release);
         }
-        if crate::menu::shortcut(ctx, egui::Key::M) {
+        if self.has_audio && crate::menu::shortcut(ctx, egui::Key::M) {
             self.toggle_sound(sound, volume);
-        }
-        for (key, forward) in [(egui::Key::J, false), (egui::Key::L, true)] {
-            if crate::menu::shortcut(ctx, key)
-                && let Some(commands) = &self.commands
-            {
-                let _ = commands.try_send(forward);
-            }
         }
     }
 
     fn start(&mut self, ctx: &egui::Context) {
         let updates = self.updates.clone();
-        let (commands, seeks) = mpsc::sync_channel(2);
-        self.commands = Some(commands);
+        self.worker_started = true;
         let wake = Repaint::current(ctx);
         let path = self.path.clone();
         let format = self.format;
@@ -197,6 +227,7 @@ impl Clip {
                 }
                 let mut player = mpv::Player::new(file, format, false)?;
                 let mut first = true;
+                let mut has_audio = false;
                 let mut audible = false;
                 let mut stopped = false;
                 let mut level = 100;
@@ -213,31 +244,46 @@ impl Clip {
                         player.set_volume(amount)?;
                         level = amount;
                     }
-                    // Coalesce fast pointer events while retaining the final release.
-                    if last_seek.is_none_or(|t: Instant| t.elapsed() >= Duration::from_millis(55)) {
-                        let target = timeline.lock().unwrap().seek.take();
+                    // Both input methods update a single destination. Don't hold
+                    // the UI lock across a decoder call.
+                    if player.can_seek()
+                        && last_seek
+                            .is_none_or(|t: Instant| t.elapsed() >= Duration::from_millis(55))
+                    {
+                        let target = timeline.lock().unwrap().dispatch();
                         if let Some(seconds) = target {
                             last_seek = Some(Instant::now());
                             if player.seek_to(seconds).is_err() {
+                                timeline.lock().unwrap().in_flight = None;
+                                wake.request();
                                 eprintln!("video seek unavailable")
                             }
                         }
                     }
-                    let requested = sound.load(Ordering::Acquire);
+                    let requested = has_audio && sound.load(Ordering::Acquire);
                     if !first && requested != audible {
                         player.set_sound(requested)?;
                         audible = requested;
                     }
-                    if let Ok(forward) = seeks.try_recv()
-                        && player.seek(forward).is_err()
-                    {
-                        eprintln!("video seek unavailable");
-                    }
                     let frame = player.frame(side)?;
-                    if timing != player.timing {
+                    if has_audio != (player.has_audio == Some(true)) {
+                        has_audio = player.has_audio == Some(true);
+                        updates.lock().unwrap().has_audio = Some(has_audio);
+                        wake.request();
+                    }
+                    // A missing restart event must not leave the UI stuck on
+                    // a failed request. Count from dispatch, never from input.
+                    let settled = last_seek.is_some_and(|sent| player.seek_settled(sent.elapsed()));
+                    if timing != player.timing || settled {
                         timing = player.timing;
-                        timeline.lock().unwrap().timing = timing;
-                        if stopped {
+                        let mut state = timeline.lock().unwrap();
+                        state.timing = timing;
+                        if settled {
+                            state.in_flight = None;
+                            last_seek = None;
+                        }
+                        drop(state);
+                        if stopped || settled {
                             wake.request()
                         }
                     }
@@ -271,7 +317,7 @@ impl Clip {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context, content: &mut Content, retiring: bool) {
-        if self.commands.is_none() {
+        if !self.worker_started {
             if retiring {
                 ctx.request_repaint_after(Duration::from_millis(12));
                 return;
@@ -279,6 +325,9 @@ impl Clip {
             self.start(ctx);
         }
         let updates = std::mem::take(&mut *self.updates.lock().unwrap());
+        if let Some(has_audio) = updates.has_audio {
+            self.has_audio = has_audio;
+        }
         if let Some(metadata) = updates.source {
             self.metadata = metadata;
         }
@@ -464,7 +513,7 @@ fn video_stalled_viewer_receives_the_final_paused_frame() {
     let mut clip = Clip::new("clip.mp4".into(), "mp4", false, 65);
     clip.paused.store(true, Ordering::Release);
     let mut content = Content::Waiting(Duration::ZERO);
-    clip.commands = Some(mpsc::sync_channel(2).0);
+    clip.worker_started = true;
     for value in [10, 40, 100] {
         let pixels = egui::ColorImage::filled([3, 2], egui::Color32::from_gray(value));
         clip.updates.lock().unwrap().frame = Some((pixels, [3000, 2000]));
@@ -507,5 +556,48 @@ fn video_previous_worker_retirement_does_not_spend_the_new_clips_timeout() {
         );
         assert!(start.elapsed() < Duration::from_secs(5));
         std::thread::sleep(Duration::from_millis(8));
+    }
+}
+
+#[test]
+fn video_holding_seek_keys_repeats_without_toggling_pause_or_sound() {
+    use crate::test_ui::TestContext;
+    use egui::{Event, Key, Modifiers, RawInput};
+    let ctx = egui::Context::default();
+    let mut clip = Clip::new("clip.webm".into(), "webm", false, 65);
+    clip.has_audio = true;
+    clip.timeline.lock().unwrap().timing = [Some(0.), Some(60.)];
+    let (mut sound, mut volume) = (false, 65);
+    for (key, targets) in [(Key::L, [5., 10., 10.]), (Key::J, [5., 0., 0.])] {
+        for (modifiers, target) in [Modifiers::NONE, Modifiers::NONE, Modifiers::SHIFT]
+            .into_iter()
+            .zip(targets)
+        {
+            let events = [key, Key::M, Key::Space].map(|key| Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers,
+            });
+            let _ = ctx.test_ui(
+                RawInput {
+                    events: events.into(),
+                    ..Default::default()
+                },
+                |_| {
+                    clip.controls(&ctx, &mut sound, &mut volume);
+                    clip.overlay(
+                        &ctx,
+                        ctx.content_rect(),
+                        &mut sound,
+                        &mut volume,
+                        &Default::default(),
+                    );
+                },
+            );
+            assert!(sound && clip.paused.load(Ordering::Acquire));
+            assert_eq!(clip.timeline.lock().unwrap().seek, Some(target));
+        }
     }
 }

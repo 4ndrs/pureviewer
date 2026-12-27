@@ -146,7 +146,7 @@ fn types(ui: &mut egui::Ui, short: bool, selected: &mut Vec<FileType>) -> bool {
     );
     let mut changed = false;
     let mut focus_first = false;
-    if !selected.is_empty() {
+    if selected.iter().any(FileType::available) {
         let rect = Rect::from_center_size(summary.right_center() + vec2(-36., 3.), vec2(70., 20.));
         let clear = control(ui, rect, "Clear types", None);
         p.text(
@@ -157,7 +157,7 @@ fn types(ui: &mut egui::Ui, short: bool, selected: &mut Vec<FileType>) -> bool {
             ui.visuals().hyperlink_color,
         );
         if clear.clicked() {
-            selected.clear();
+            selected.retain(|kind| !kind.available());
             changed = true;
             focus_first = !clear.clicked_by(egui::PointerButton::Primary);
         }
@@ -171,12 +171,13 @@ fn types(ui: &mut egui::Ui, short: bool, selected: &mut Vec<FileType>) -> bool {
     };
     let height = if short { 24. } else { 29. };
     let cell = vec2((width + 4.) / cols as f32 - 4., height);
-    let rows = TYPES.len().div_ceil(cols);
+    let options = TYPES.into_iter().filter(|(kind, _)| kind.available());
+    let rows = options.clone().count().div_ceil(cols);
     let (grid, _) = ui.allocate_exact_size(
         vec2(width, rows as f32 * (height + 4.) - 4.),
         egui::Sense::hover(),
     );
-    for (i, (kind, label)) in TYPES.into_iter().enumerate() {
+    for (i, (kind, label)) in options.enumerate() {
         let at = vec2((i % cols) as f32, (i / cols) as f32) * (cell + Vec2::splat(4.));
         let rect = Rect::from_min_size(grid.min + at, cell);
         let mut on = selected.contains(&kind);
@@ -297,7 +298,14 @@ impl Bar {
         if fading_click || (was_open && !open) || (open && ui.input(|i| i.pointer.any_click())) {
             self.focus_field(ui.ctx());
         }
-        let count = self.filter.types.len() + self.filter.path as usize + self.filter.case as usize;
+        let count = self
+            .filter
+            .types
+            .iter()
+            .filter(|kind| kind.available())
+            .count()
+            + self.filter.path as usize
+            + self.filter.case as usize;
         sliders(ui, &button, open, count);
     }
 }

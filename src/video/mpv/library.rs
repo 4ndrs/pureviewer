@@ -1,3 +1,5 @@
+mod audio;
+
 use libloading::os::unix::{Library, RTLD_LOCAL, RTLD_NOW};
 use std::{
     ffi::{CStr, CString, OsString, c_char, c_int, c_ulong, c_void},
@@ -6,6 +8,7 @@ use std::{
     path::PathBuf,
     ptr,
     sync::OnceLock,
+    time::Instant,
 };
 
 fn library_candidates(requested: Option<OsString>) -> Vec<PathBuf> {
@@ -53,12 +56,14 @@ struct Param(c_int, Handle);
 // Values from client.h (mpv_format and mpv_event_id) and render.h
 // (mpv_render_param_type). Use integers since future ABI additions may yield
 // event IDs and property formats unknown to this client.
+const STRING: c_int = 1;
 const INT64: c_int = 4;
 const DOUBLE: c_int = 5;
 const NONE: c_int = 0;
 const SHUTDOWN: c_int = 1;
 const COMMAND_REPLY: c_int = 5;
 const END_FILE: c_int = 7;
+const PLAYBACK_RESTART: c_int = 21;
 const PROPERTY_CHANGE: c_int = 22;
 const API_TYPE: c_int = 1;
 const BLOCK_FOR_TARGET_TIME: c_int = 12;
@@ -68,7 +73,9 @@ const SW_FORMAT: c_int = 18;
 const SW_STRIDE: c_int = 19;
 const SW_POINTER: c_int = 20;
 
-const SEEK: u64 = 10; // Our command token, distinct from observed property IDs.
+const SET_PROPERTY: u64 = 1;
+const SEEK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+const FIRST_SEEK: u64 = 10; // Our command token, distinct from observed property IDs.
 const END: Param = Param(0, ptr::null_mut());
 type Result<T> = std::result::Result<T, &'static str>;
 const MISSING: &str = "Video unavailable. Install mpv, then restart PureViewer.";
@@ -136,7 +143,52 @@ bindings! {
 
 static API: OnceLock<Result<Api>> = OnceLock::new();
 
+#[derive(PartialEq)]
+enum Seek {
+    Idle,
+    Submitted,
+    Refreshing(Instant),
+    Accepted,
+    Restarted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Change {
+    Sound(bool),
+    Volume(u8),
+    Pause(bool),
+}
+
+// mpv can reorder asynchronous commands. Keep one property change in flight
+// and at most one pending value per control, even on a long slider drag.
+#[derive(Default)]
+struct Changes {
+    sent: Option<Change>,
+    pending: std::collections::VecDeque<Change>,
+}
+
+impl Changes {
+    fn request(&mut self, value: Change) {
+        self.pending
+            .retain(|v| std::mem::discriminant(v) != std::mem::discriminant(&value));
+        self.pending.push_back(value);
+    }
+
+    fn next_ready(&mut self) -> Option<Change> {
+        if self.sent.is_some() {
+            return None;
+        }
+        self.sent = self.pending.pop_front();
+        self.sent
+    }
+
+    fn complete(&mut self) -> Option<Change> {
+        self.sent.take()
+    }
+}
+
 pub struct Player {
+    changes: Changes,
     api: &'static Api,
     handle: Handle,
     render: Handle,
@@ -144,7 +196,11 @@ pub struct Player {
     pub dimensions: [usize; 2],
     redraw: bool,
     paused: bool,
+    seek_token: u64,
+    seek: Seek,
     pub timing: [Option<f64>; 2],
+    pub has_audio: Option<bool>,
+    audio: audio::Audio,
 }
 
 impl Drop for Player {
@@ -183,8 +239,15 @@ impl Player {
                 dimensions: [0; 2],
                 redraw: false,
                 paused: false,
+                seek_token: FIRST_SEEK,
+                seek: Seek::Idle,
                 timing: [None; 2],
+                has_audio: None,
+                audio: audio::Audio::default(),
+                changes: Changes::default(),
             };
+            let matroska = matches!(format, "webm" | "mkv");
+            let probe_duration = matroska && !poster;
             for (key, value) in [
                 ("config", "no"),
                 ("load-scripts", "no"),
@@ -202,15 +265,17 @@ impl Player {
                 ("access-references", "no"),
                 ("ordered-chapters", "no"),
                 ("sid", "no"),
-                ("demuxer", "lavf"),
-                (
-                    "demuxer-lavf-format",
-                    if matches!(format, "webm" | "mkv") {
-                        "matroska"
-                    } else {
-                        "mov"
-                    },
-                ),
+                ("demuxer", if probe_duration { "mkv" } else { "lavf" }),
+                // Clipped MKV/WebM files can retain the original segment duration.
+                // Use the last video timestamp for seeking. Posters need no tail probe.
+                if probe_duration {
+                    ("demuxer-mkv-probe-video-duration", "yes")
+                } else {
+                    (
+                        "demuxer-lavf-format",
+                        if matroska { "matroska" } else { "mov" },
+                    )
+                },
                 ("demuxer-lavf-o", "protocol_whitelist=none"),
                 ("cache", "no"),
                 ("demuxer-max-bytes", "4MiB"),
@@ -220,6 +285,8 @@ impl Player {
                 ("vd-lavc-threads", "2"),
                 ("mute", "yes"),
                 ("audio-display", "no"),
+                #[cfg(test)]
+                ("ao", "null"),
                 ("audio", if poster { "no" } else { "auto" }),
                 ("pause", if poster { "yes" } else { "no" }),
                 ("loop-file", "inf"),
@@ -257,6 +324,10 @@ impl Player {
                 check((api.observe_property)(handle, id, key.as_ptr(), INT64))?;
             }
             if !poster {
+                check((api.observe_property)(handle, 4, c"aid".as_ptr(), STRING))?;
+                // Older builds without this property retain normal software gain.
+                #[cfg(target_os = "macos")]
+                (api.observe_property)(handle, 5, c"current-ao".as_ptr(), STRING);
                 for (id, key) in [(2, c"time-pos"), (3, c"duration")] {
                     check((api.observe_property)(handle, id, key.as_ptr(), DOUBLE))?;
                 }
@@ -273,39 +344,82 @@ impl Player {
     }
     pub fn pause(&mut self, pause: bool) -> Result<()> {
         self.paused = pause;
-        self.command(0, c"set", c"pause", if pause { c"yes" } else { c"no" })
+        self.changes.request(Change::Pause(pause));
+        self.send_change()
     }
-    pub fn set_sound(&self, sound: bool) -> Result<()> {
-        self.command(0, c"set", c"mute", if sound { c"no" } else { c"yes" })
+
+    pub fn set_sound(&mut self, sound: bool) -> Result<()> {
+        self.changes.request(Change::Sound(sound));
+        self.send_change()
     }
-    pub fn set_volume(&self, amount: u8) -> Result<()> {
+
+    pub fn set_volume(&mut self, amount: u8) -> Result<()> {
+        self.changes.request(Change::Volume(amount));
+        self.send_change()
+    }
+
+    fn send_change(&mut self) -> Result<()> {
+        match self.changes.next_ready() {
+            Some(Change::Pause(on)) => self.command(
+                SET_PROPERTY,
+                c"set",
+                c"pause",
+                if on { c"yes" } else { c"no" },
+            ),
+            Some(Change::Sound(on)) => self.command(
+                SET_PROPERTY,
+                c"set",
+                c"mute",
+                if on { c"no" } else { c"yes" },
+            ),
+            Some(Change::Volume(amount)) => self.command(
+                SET_PROPERTY,
+                c"set",
+                c"volume",
+                &CString::new(amount.to_string()).unwrap(),
+            ),
+            None => Ok(()),
+        }
+    }
+
+    pub fn can_seek(&self) -> bool {
+        // libmpv need not execute asynchronous commands in submission order.
+        !matches!(self.seek, Seek::Submitted | Seek::Refreshing(_))
+    }
+
+    fn invalidate_seek(&mut self) {
+        // Late replies cannot reactivate a superseded or expired seek.
+        self.seek_token += 1;
+        self.seek = Seek::Idle;
+    }
+
+    pub fn seek_settled(&mut self, elapsed: std::time::Duration) -> bool {
+        if self.seeking() && elapsed >= SEEK_TIMEOUT {
+            self.invalidate_seek();
+        }
+        !self.seeking()
+    }
+
+    pub fn seek_to(&mut self, seconds: f64) -> Result<()> {
+        self.invalidate_seek();
         self.command(
-            0,
-            c"set",
-            c"volume",
-            &CString::new(amount.to_string()).unwrap(),
-        )
-    }
-    pub fn seek_to(&self, seconds: f64) -> Result<()> {
-        self.command(
-            SEEK,
+            self.seek_token,
             c"seek",
             &CString::new(format!("{seconds:.6}")).unwrap(),
             c"absolute+exact",
-        )
+        )?;
+        self.audio.seek();
+        self.seek = Seek::Submitted;
+        Ok(())
     }
-    pub fn seek(&self, forward: bool) -> Result<()> {
-        self.command(
-            SEEK,
-            c"seek",
-            if forward { c"5" } else { c"-5" },
-            c"relative+exact",
-        )
+
+    pub fn seeking(&self) -> bool {
+        !matches!(self.seek, Seek::Idle | Seek::Refreshing(_))
     }
 
     pub fn frame(&mut self, side: usize) -> Result<Option<image::RgbaImage>> {
         // SAFETY: mpv_wait_event owns the returned event until the next call.
-        // We only dereference int64 or double property values with a matching event type.
+        // Each property value is borrowed only after checking its format.
         unsafe {
             // client.h permits only nonblocking event polls on a render thread.
             let event = (self.api.wait_event)(self.handle, 0.0)
@@ -313,10 +427,33 @@ impl Player {
                 .ok_or(INVALID)?;
             match event.id {
                 SHUTDOWN | END_FILE => return Err(INVALID),
-                COMMAND_REPLY if event.error < 0 && event.token == SEEK => {
-                    eprintln!("video seek unavailable")
+                COMMAND_REPLY if event.token >= FIRST_SEEK => {
+                    if event.token == self.seek_token {
+                        self.seek = if matches!(self.seek, Seek::Refreshing(_)) {
+                            // A failed refresh leaves software gain at normal latency.
+                            Seek::Idle
+                        } else if event.error < 0 {
+                            eprintln!("video seek unavailable");
+                            Seek::Idle
+                        } else {
+                            Seek::Accepted
+                        };
+                    }
                 }
+                PLAYBACK_RESTART if self.seek == Seek::Accepted => self.seek = Seek::Restarted,
+                // The new time-pos can follow the restart event. Drain pending
+                // property changes before handing the clock back to the UI.
+                NONE if self.seek == Seek::Restarted => self.seek = Seek::Idle,
                 COMMAND_REPLY if event.error < 0 => return Err(INVALID),
+                // Wait for mpv to apply the gain before flushing queued samples.
+                COMMAND_REPLY if event.token == SET_PROPERTY => {
+                    match self.changes.complete() {
+                        Some(Change::Sound(on)) => self.audio.sound(on, Instant::now()),
+                        Some(Change::Volume(_)) => self.audio.volume(Instant::now()),
+                        _ => {}
+                    }
+                    self.send_change()?;
+                }
                 PROPERTY_CHANGE if event.token < 2 => {
                     let property = event.data.cast::<Property>().as_ref().ok_or(INVALID)?;
                     if property.format == INT64 && !property.data.is_null() {
@@ -331,7 +468,41 @@ impl Player {
                     .then(|| *property.data.cast::<f64>())
                     .filter(|v| v.is_finite() && *v >= 0.);
                 }
+                PROPERTY_CHANGE if matches!(event.token, 4 | 5) => {
+                    let property = event.data.cast::<Property>().as_ref().ok_or(INVALID)?;
+                    // MPV_FORMAT_STRING carries a char ** valid until the next event.
+                    let value = (property.format == STRING && !property.data.is_null())
+                        .then(|| *property.data.cast::<Str>())
+                        .filter(|s| !s.is_null())
+                        .map(|s| CStr::from_ptr(s).to_bytes());
+                    if event.token == 5 {
+                        self.audio.output(value, Instant::now());
+                    } else {
+                        self.has_audio = match value {
+                            None | Some(b"auto") => None,
+                            Some(b"no") => Some(false),
+                            Some(_) => Some(true),
+                        };
+                    }
+                }
                 _ => {}
+            }
+            if matches!(self.seek, Seek::Refreshing(sent) if sent.elapsed() >= SEEK_TIMEOUT) {
+                self.invalidate_seek();
+            }
+            let playing = !self.paused
+                && self.changes.sent.is_none()
+                && self.seek == Seek::Idle
+                && self.has_audio == Some(true)
+                && self.timing[0].is_some();
+            if event.id == NONE && self.audio.refresh(playing, Instant::now()) {
+                self.invalidate_seek();
+                if self
+                    .command(self.seek_token, c"seek", c"0", c"relative+exact")
+                    .is_ok()
+                {
+                    self.seek = Seek::Refreshing(Instant::now());
+                }
             }
             let frame = (self.api.render_context_update)(self.render) & 1 != 0;
             if !frame && event.id == NONE && (!self.redraw || self.dimensions.contains(&0)) {
@@ -428,4 +599,24 @@ mod tests {
         #[cfg(target_os = "linux")]
         assert!(paths.contains(&PathBuf::from("/usr/lib64/libmpv.so.2")));
     }
+}
+
+#[test]
+fn video_rapid_controls_wait_for_the_last_reply_and_only_send_the_latest_value() {
+    let mut changes = Changes::default();
+    changes.request(Change::Sound(true));
+    assert_eq!(changes.next_ready(), Some(Change::Sound(true)));
+    changes.request(Change::Volume(70));
+    changes.request(Change::Sound(false));
+    changes.request(Change::Volume(30));
+    changes.request(Change::Pause(true));
+    assert_eq!(changes.next_ready(), None);
+    assert_eq!(changes.complete(), Some(Change::Sound(true)));
+    assert_eq!(changes.next_ready(), Some(Change::Sound(false)));
+    assert_eq!(changes.complete(), Some(Change::Sound(false)));
+    assert_eq!(changes.next_ready(), Some(Change::Volume(30)));
+    changes.complete();
+    assert_eq!(changes.next_ready(), Some(Change::Pause(true)));
+    changes.complete();
+    assert_eq!(changes.next_ready(), None);
 }

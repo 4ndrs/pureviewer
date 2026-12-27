@@ -443,7 +443,11 @@ fn prompt(
             let controls = painter.text(
                 center + egui::vec2(0., 4.) * scale,
                 egui::Align2::CENTER_CENTER,
-                "Drop images or folders",
+                if crate::video::enabled() {
+                    "Drop files or folders"
+                } else {
+                    "Drop images or folders"
+                },
                 egui::FontId::proportional(
                     (18. * scale)
                         .max(13.)

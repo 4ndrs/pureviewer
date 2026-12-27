@@ -47,6 +47,16 @@ pub fn switch_requested(ctx: &egui::Context, visible: bool) -> bool {
     })
 }
 
+fn progress_count(cue: &str, count: usize) -> String {
+    let noun = match (crate::video::enabled(), count) {
+        (true, 1) => "file",
+        (true, _) => "files",
+        (false, 1) => "image",
+        (false, _) => "images",
+    };
+    format!("{cue} {} {noun}", grouped_count(count))
+}
+
 pub fn grouped_count(count: usize) -> String {
     let mut digits = count.to_string();
     let mut end = digits.len();
@@ -413,8 +423,7 @@ impl Gallery {
     }
 
     fn progress(&mut self, ctx: &egui::Context, count: usize, cue: &str) {
-        let noun = if count == 1 { "image" } else { "images" };
-        self.overlay(ctx, format!("{cue} {} {noun}", grouped_count(count)));
+        self.overlay(ctx, progress_count(cue, count));
     }
 
     pub fn overlay_bottom(&self, column: Rect) -> f32 {
@@ -1406,10 +1415,7 @@ impl Gallery {
                 SortProgress::ReadingDates(done, total) => count("Reading dates", done, total),
                 SortProgress::SortingNames(done, total) => count("Sorting names", done, total),
                 SortProgress::Merging(done, total) => count("Merging", done, total),
-                SortProgress::Shuffling(total) => {
-                    let noun = if total == 1 { "image" } else { "images" };
-                    format!("Shuffling… {} {noun}", grouped_count(total))
-                }
+                SortProgress::Shuffling(total) => progress_count("Shuffling…", total),
                 SortProgress::Sorting => "Sorting…".into(),
             };
             self.overlay(ctx, label);

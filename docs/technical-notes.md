@@ -74,6 +74,18 @@ The image memory budget cannot account for codec buffers and other
 memory allocated by libmpv. Stopping a worker is cooperative, so blocked
 storage or decoder cleanup can delay the next clip.
 
+For MKV and WebM playback, mpv checks the last video timestamp because
+trimmed clips can still advertise the original duration. This can take
+extra reads on slow storage. Damaged files or files without an index may
+require a full scan and can exceed the eight-second startup timeout.
+Gallery previews skip this check.
+
+On macOS, mpv’s AVFoundation output can buffer over a second of audio
+at the previous volume. PureViewer asks mpv to seek to its current
+position to discard queued samples after changing mute or settling on
+a volume. This can briefly interrupt playback. Volume changes stay local
+to the player.
+
 ### GIF thumbnail previews
 
 With [GIF thumbnails](usage.md#thumbnail-gallery) enabled, each window

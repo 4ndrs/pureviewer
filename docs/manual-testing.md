@@ -1850,14 +1850,24 @@ empty file named `broken.mp4` to check error handling.
    Space pauses and resumes, J and L seek five seconds in each direction
    and M toggles sound without waking the pointer. In gallery search,
    type `j l m` and confirm all characters reach the search field.
-4. Adjust the volume. Navigate to another clip and check the same sound
-   choice. Switch tabs and listen for leftover sound. A fresh tab and
-   a fresh launch should both start muted.
+   Close search and open a clip at least 15 seconds long.
+   Hold J or L to repeat seeks. Click halfway along a trimmed MKV with a
+   stale duration and check playback resumes near the middle of the clip.
+   Try another seek immediately after dragging and check the last target
+   wins without the slider jumping back.
+4. Adjust the volume. Check that muting and unmuting respond promptly.
+   With sound on, navigate to a clip without an audio track and try M
+   and the volume slider. It should stay muted. Return to the first clip
+   and check that sound is still on. Switch tabs and listen for leftover
+   sound. A fresh tab and a fresh launch should both start muted.
 5. Check **Open Externally** with a known system association. Verify
    the intended file opens and the current selection stays in place.
 6. Start a fresh process with `PUREVIEWER_LIBMPV` pointing to a missing
    absolute path. Check for an error on the clip and navigate to the PNG.
-   Disable video, save and restart. Confirm image-only browsing returns.
+   Try selecting WebM, MP4, MKV and MOV separately and together in the
+   gallery Type filter. Add PNG and check the mixed results.
+   Disable video, save and restart. Confirm image-only browsing returns
+   and those four choices disappear.
 
 ## GIF thumbnail previews
 

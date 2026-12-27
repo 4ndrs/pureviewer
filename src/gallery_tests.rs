@@ -2694,7 +2694,7 @@ fn video_frames_change_and_sound_belongs_to_the_active_tab() {
     let mut v = viewer(&ctx, None);
     let dir = PathBuf::from(std::env::var_os("PUREVIEWER_TEST_CLIPS").unwrap());
     v.session = OpenPaths::new(
-        dir.join("bars.webm"),
+        dir.join("tone.mkv"),
         vec!["tests/images/red.png".into(), dir.join("bars.mov")],
         Depth::Shallow,
     )
@@ -2803,10 +2803,12 @@ fn video_frames_change_and_sound_belongs_to_the_active_tab() {
         let start = Instant::now();
         loop {
             let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
-            if frame
-                .shapes
-                .iter()
-                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="0:01"))
+            // Check the decoder's position after it replaces the preview.
+            if !v.loader.clip.as_ref().unwrap().seek_pending()
+                && frame
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="0:01"))
             {
                 break;
             }
@@ -2840,6 +2842,9 @@ fn video_frames_change_and_sound_belongs_to_the_active_tab() {
     draw(&ctx, &mut v, &[Key::ArrowRight]);
     observe(&mut v);
     assert!(v.loader.sound);
+    // The silent MOV cannot change the remembered preference for audible clips.
+    draw(&ctx, &mut v, &[Key::M]);
+    assert!(v.loader.sound);
     v.apply_tab_command(&ctx, crate::tabs::Command::New);
     assert!(!v.loader.sound);
     let start = Instant::now();
@@ -2862,7 +2867,7 @@ fn video_frames_change_and_sound_belongs_to_the_active_tab() {
 
 #[cfg(any(target_os = "macos", feature = "video"))]
 #[test]
-fn video_audio_changes_while_loading_stay_in_the_current_tab() {
+fn video_mute_waits_for_an_audio_track() {
     if !crate::video::test_process(false) {
         return;
     }
@@ -2871,11 +2876,11 @@ fn video_audio_changes_while_loading_stay_in_the_current_tab() {
     v.session = Ok(Some(session::Session::single_file("loading.webm".into())));
     assert!(!v.loader.sound);
     draw(&ctx, &mut v, &[Key::M]);
-    assert!(v.loader.sound);
+    assert!(!v.loader.sound);
     v.apply_tab_command(&ctx, crate::tabs::Command::New);
     assert!(!v.loader.sound);
     v.apply_tab_command(&ctx, crate::tabs::Command::Previous);
-    assert!(v.loader.sound);
+    assert!(!v.loader.sound);
     assert!(!viewer(&ctx, None).loader.sound);
 }
 
@@ -2916,6 +2921,30 @@ fn video_controls_require_an_unclaimed_press_and_release_on_mute() {
     let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(512., 128.));
     let (mut sound, mut volume) = (false, 0);
     let mut clip = video::Clip::new("clip.webm".into(), "webm", sound, volume);
+    let button = |x, pressed| Event::PointerButton {
+        pos: egui::pos2(x, 96.),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let mute = 383.;
+    let _ = ctx.test_ui(
+        egui::RawInput {
+            screen_rect: Some(bounds),
+            events: vec![
+                button(mute, true),
+                button(mute, false),
+                button(445., true),
+                button(445., false),
+            ],
+            ..Default::default()
+        },
+        |_| {
+            clip.overlay(&ctx, bounds, &mut sound, &mut volume, &Default::default());
+        },
+    );
+    assert_eq!((sound, volume), (false, 0));
+    clip.has_audio = true;
     let mut frame = |events, claimed: bool| {
         let _ = ctx.test_ui(
             egui::RawInput {
@@ -2936,13 +2965,6 @@ fn video_controls_require_an_unclaimed_press_and_release_on_mute() {
         );
         (sound, volume)
     };
-    let button = |x, pressed| Event::PointerButton {
-        pos: egui::pos2(x, 96.),
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: Default::default(),
-    };
-    let mute = 383.;
     assert_eq!(
         frame(vec![button(4., true), button(mute, false)], false),
         (false, 0)
