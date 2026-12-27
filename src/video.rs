@@ -17,7 +17,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-static ENABLED: OnceLock<bool> = OnceLock::new();
+struct Playback {
+    enabled: bool,
+    limit_resolution: bool,
+}
+
+static PLAYBACK: OnceLock<Playback> = OnceLock::new();
+
+pub fn playback_side(texture_limit: usize, limit_resolution: bool) -> usize {
+    texture_limit.min(if limit_resolution {
+        1280
+    } else {
+        mpv::MAX_SIDE
+    })
+}
+
 #[derive(Default)]
 struct Timeline {
     timing: [Option<f64>; 2],
@@ -83,14 +97,20 @@ impl Timeline {
     }
 }
 
-pub fn configure(requested: bool) {
-    ENABLED
-        .set(requested && pureviewer::preferences::VIDEO_SUPPORTED)
-        .expect("video configured twice");
+pub fn configure(requested: bool, limit_resolution: bool) {
+    assert!(
+        PLAYBACK
+            .set(Playback {
+                enabled: requested && pureviewer::preferences::VIDEO_SUPPORTED,
+                limit_resolution,
+            })
+            .is_ok(),
+        "video configured twice"
+    );
 }
 
 pub fn enabled() -> bool {
-    ENABLED.get().copied().unwrap_or(false)
+    PLAYBACK.get().is_some_and(|p| p.enabled)
 }
 
 pub fn format(path: &Path) -> Option<&'static str> {
@@ -269,7 +289,8 @@ impl Clip {
         let paused = self.paused.clone();
         let volume = self.volume.clone();
         let timeline = self.timeline.clone();
-        let side = ctx.input(|i| i.max_texture_side.min(1280));
+        let limit = PLAYBACK.get().is_none_or(|p| p.limit_resolution);
+        let side = ctx.input(|i| playback_side(i.max_texture_side, limit));
         std::thread::spawn(move || {
             let started = Instant::now();
             let play = || -> Result<(), &'static str> {
@@ -561,11 +582,16 @@ fn launch(path: &Path) -> bool {
 // change the parent test process's preference or library search path.
 #[cfg(test)]
 pub fn test_process(real_library: bool) -> bool {
+    test_process_with_limit(real_library, true)
+}
+
+#[cfg(test)]
+pub fn test_process_with_limit(real_library: bool, limited: bool) -> bool {
     const CHILD: &str = "PUREVIEWER_TEST_VIDEO_CHILD";
     let thread = std::thread::current();
     let name = thread.name().unwrap();
     if std::env::var(CHILD).as_deref() == Ok(name) {
-        configure(true);
+        configure(true, limited);
         return true;
     }
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
@@ -597,6 +623,14 @@ fn video_external_request_requires_an_unchanged_local_clip() {
     assert!(external_request(&path, version).is_err());
     assert!(external_request(&path, SourceVersion::read(&path).unwrap()).is_err());
     assert!(external_request(Path::new("https://example.invalid/movie.webm"), version).is_err());
+}
+
+#[test]
+fn video_resolution_respects_the_texture_limit_in_both_modes() {
+    assert_eq!(playback_side(8192, true), 1280);
+    assert_eq!(playback_side(1024, true), 1024);
+    assert_eq!(playback_side(2048, false), 2048);
+    assert_eq!(playback_side(8192, false), 4096);
 }
 
 #[test]

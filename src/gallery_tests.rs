@@ -2632,6 +2632,8 @@ fn mac_window_drag_waits_for_movement_of_the_held_press() {
 }
 mod gif_thumbnails;
 mod idle_pointer;
+#[cfg(any(target_os = "macos", feature = "video"))]
+mod video_resolution;
 
 #[cfg(any(target_os = "macos", feature = "video"))]
 #[test]

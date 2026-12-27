@@ -65,9 +65,13 @@ can load the library. It remains loaded until process exit.
 
 Each gallery starts at most two video previews at a time for visible
 cells. Each window plays one clip at a time in the active tab. PureViewer
-uses libmpv’s software renderer and limits the longer side of playback
-frames to 1,280 pixels. File Info also shows the original display dimensions
-when a frame is reduced. PureViewer opens regular files, rejects symbolic
+uses libmpv’s software renderer. By default the longer side of a playback
+frame is limited to 1,280 pixels. With that preference off, the renderer
+still limits each side to 4,096 pixels and the device’s texture limit.
+A single RGBA output surface therefore uses at most 64 MiB. The decoder,
+pending frames and texture uploads can require additional memory.
+Playback preserves the display aspect ratio to whole pixels and never
+upscales a smaller source for decoding. PureViewer opens regular files, rejects symbolic
 links to clips and disables mpv configuration, scripts, external track
 discovery and input bindings. These restrictions do not sandbox media decoders.
 The track menu depends on track selection support in the installed

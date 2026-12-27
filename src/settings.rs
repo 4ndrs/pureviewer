@@ -345,6 +345,7 @@ struct Draft {
     fit_window_to_image: bool,
     gallery_frame: bool,
     video_playback: bool,
+    limit_video_resolution: bool,
     gif_thumbnails: GifThumbnails,
     gif_preview_limit: GifPreviewLimit,
     tab_dots: TabDots,
@@ -367,6 +368,7 @@ impl Draft {
             fit_window_to_image: original.fit_window_to_image,
             gallery_frame: original.gallery_frame,
             video_playback: original.video_playback,
+            limit_video_resolution: original.limit_video_resolution,
             gif_thumbnails: original.gif_thumbnails,
             gif_preview_limit: original.gif_preview_limit,
             tab_dots: original.tab_dots,
@@ -390,6 +392,7 @@ impl Draft {
             saved.fit_window_to_image != edits.fit_window_to_image,
             saved.gallery_frame != edits.gallery_frame,
             saved.video_playback != edits.video_playback,
+            saved.limit_video_resolution != edits.limit_video_resolution,
             saved.gif_thumbnails != edits.gif_thumbnails,
             saved.gif_preview_limit != edits.gif_preview_limit,
             saved.tab_dots != edits.tab_dots,
@@ -419,6 +422,7 @@ impl Draft {
             fit_window_to_image: self.fit_window_to_image,
             gallery_frame: self.gallery_frame,
             video_playback: self.video_playback,
+            limit_video_resolution: self.limit_video_resolution,
             gif_thumbnails: self.gif_thumbnails,
             gif_preview_limit: self.gif_preview_limit,
             tab_dots: self.tab_dots,
@@ -451,6 +455,17 @@ impl Draft {
                 video_notice(ui);
                 ui.add_space(4.);
                 note(ui, "Requires mpv to be installed.");
+                ui.add_space(14.);
+                ui.add_enabled_ui(self.video_playback, |ui| {
+                    ui.checkbox(
+                        &mut self.limit_video_resolution,
+                        "Limit video resolution to 1,280 px",
+                    );
+                });
+                note(
+                    ui,
+                    "Turn off to request the original size after restart. Larger frames use more CPU, memory and GPU upload bandwidth.",
+                );
             }
             Category::Appearance => {
                 group(ui, "Interface", None);

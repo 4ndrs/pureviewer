@@ -112,6 +112,7 @@ pub struct Preferences {
     pub fit_window_to_image: bool,
     pub gallery_frame: bool,
     pub video_playback: bool,
+    pub limit_video_resolution: bool,
     pub appearance: Appearance,
     pub gif_thumbnails: GifThumbnails,
     pub gif_preview_limit: GifPreviewLimit,
@@ -144,6 +145,7 @@ pub struct Settings {
     pub fit_window_to_image: bool,
     pub gallery_frame: bool,
     pub video_playback: bool,
+    pub limit_video_resolution: bool,
     pub appearance: Appearance,
     pub gif_thumbnails: GifThumbnails,
     pub gif_preview_limit: GifPreviewLimit,
@@ -166,6 +168,7 @@ impl Preferences {
             fit_window_to_image: self.fit_window_to_image,
             gallery_frame: self.gallery_frame,
             video_playback: self.video_playback,
+            limit_video_resolution: self.limit_video_resolution,
             appearance: self.appearance,
             gif_thumbnails: self.gif_thumbnails,
             gif_preview_limit: self.gif_preview_limit,
@@ -266,6 +269,12 @@ impl Store {
                 .as_bool()
                 .ok_or_else(|| io::Error::other("expected boolean video_playback"))?,
         };
+        let limit_video_resolution = match doc.get("limit_video_resolution") {
+            None => true,
+            Some(item) => item
+                .as_bool()
+                .ok_or_else(|| io::Error::other("expected boolean limit_video_resolution"))?,
+        };
         let gif_thumbnails = match doc.get("gif_thumbnails") {
             None => GifThumbnails::default(),
             Some(item) => GifThumbnails::ALL
@@ -331,6 +340,7 @@ impl Store {
             fit_window_to_image,
             gallery_frame,
             video_playback,
+            limit_video_resolution,
             directory_sort,
             show_file_info,
             background,
@@ -455,6 +465,12 @@ impl Store {
         }
         if draft.gallery_frame != original.gallery_frame {
             replace("gallery_frame", draft.gallery_frame.into());
+        }
+        if draft.limit_video_resolution != original.limit_video_resolution {
+            replace(
+                "limit_video_resolution",
+                draft.limit_video_resolution.into(),
+            );
         }
         if draft.video_playback != original.video_playback {
             replace("video_playback", draft.video_playback.into());
