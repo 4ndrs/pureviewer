@@ -12,6 +12,10 @@ fn frame(ctx: &egui::Context, v: &mut Viewer, events: Vec<Event>) -> TestOutput 
 }
 
 fn key(ctx: &egui::Context, v: &mut Viewer, key: Key) {
+    modified_key(ctx, v, key, Modifiers::NONE);
+}
+
+fn modified_key(ctx: &egui::Context, v: &mut Viewer, key: Key, modifiers: Modifiers) {
     frame(
         ctx,
         v,
@@ -19,7 +23,7 @@ fn key(ctx: &egui::Context, v: &mut Viewer, key: Key) {
             .map(|pressed| Event::Key {
                 key,
                 pressed,
-                modifiers: Modifiers::NONE,
+                modifiers,
                 repeat: false,
                 physical_key: None,
             })
@@ -385,4 +389,251 @@ fn long_names_leave_room_for_the_update_question_in_a_compact_window() {
     let preview = click(&ctx, &mut v, "Update from this window…");
     label(&preview, &name);
     label(&preview, "Replace 1 tab with 1 tab from this window?");
+}
+
+#[test]
+fn quick_search_highlights_the_keyboard_command_in_both_themes() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut v = with_saved_image(
+            &ctx,
+            &config(Store::new(dir.path().join("preferences.toml"))),
+            "Favorites",
+        );
+        ctx.set_theme(theme);
+        v.apply_tab_command(&ctx, Command::Saved);
+        compact(&ctx, &mut v);
+        frame(&ctx, &mut v, vec![Event::Text("tab".into())]);
+        key(&ctx, &mut v, Key::ArrowDown);
+        let out = frame(&ctx, &mut v, vec![]);
+        let save = label(&out, "Save all tabs…");
+        let out = frame(&ctx, &mut v, vec![Event::PointerMoved(save)]);
+        let pos = label(&out, "New tab");
+        let blue = crate::menu::classic::Colors::new(theme == egui::Theme::Dark).blue;
+        assert!(out.shapes.iter().any(
+            |s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains(pos) && r.fill == blue)
+        ));
+        assert!(!out.shapes.iter().any(
+            |s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains(save) && r.fill == blue)
+        ));
+        key(&ctx, &mut v, Key::Enter);
+        assert!(!v.saved_open());
+        assert_eq!(v.tabs.inactive.len(), 1);
+    }
+}
+
+#[test]
+fn tabbing_to_a_command_replaces_the_search_highlight_with_its_focus_ring() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut v = with_saved_image(
+            &ctx,
+            &config(Store::new(dir.path().join("preferences.toml"))),
+            "Favorites",
+        );
+        ctx.set_theme(theme);
+        v.apply_tab_command(&ctx, Command::Saved);
+        compact(&ctx, &mut v);
+        frame(&ctx, &mut v, vec![Event::Text("tab".into())]);
+        for _ in 0..3 {
+            key(&ctx, &mut v, Key::Tab);
+        }
+        let out = frame(&ctx, &mut v, vec![]);
+        let save = label(&out, "Save all tabs…");
+        let new = label(&out, "New tab");
+        let blue = crate::menu::classic::Colors::new(theme == egui::Theme::Dark).blue;
+        assert!(!out.shapes.iter().any(
+            |s| matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains(save) && r.fill == blue)
+        ));
+        assert!(out.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Rect(r)
+                if r.rect.contains(new) && r.stroke.width >= 2. && r.stroke.color == blue)
+        }));
+        key(&ctx, &mut v, Key::Enter);
+        assert!(!v.saved_open());
+        assert_eq!(v.tabs.inactive.len(), 1);
+    }
+}
+
+#[test]
+fn delete_is_distinct_and_keyboard_cancel_preserves_the_gallery() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut v = with_saved_image(
+            &ctx,
+            &config(Store::new(dir.path().join("preferences.toml"))),
+            "Favorites",
+        );
+        ctx.set_theme(theme);
+        manage_first_gallery(&ctx, &mut v);
+        compact(&ctx, &mut v);
+        let manage = frame(&ctx, &mut v, vec![]);
+        let option = label(&manage, "Delete…");
+        let red_fill = |out: &TestOutput, pos: egui::Pos2| {
+            out.shapes.iter().any(|s| {
+                matches!(&s.shape, egui::Shape::Rect(r)
+                if r.rect.contains(pos) && r.fill.r() > r.fill.g().saturating_add(60))
+            })
+        };
+        assert!(!red_fill(&manage, option));
+        manage.assert_contrast(theme, &["Delete…"]);
+        let over = frame(&ctx, &mut v, vec![Event::PointerMoved(option)]);
+        assert!(red_fill(&over, option));
+        over.assert_contrast(egui::Theme::Dark, &["Delete…"]);
+        let confirm = click(&ctx, &mut v, "Delete…");
+        let delete = label(&confirm, "Delete");
+        let cancel = label(&confirm, "Cancel");
+        assert!(delete.x > cancel.x);
+        assert!(red_fill(&confirm, delete));
+        confirm.assert_contrast(egui::Theme::Dark, &["Delete"]);
+        let over = frame(&ctx, &mut v, vec![Event::PointerMoved(delete)]);
+        assert!(over.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Rect(r)
+                if r.rect.contains(delete) && r.fill == egui::Color32::from_rgb(169, 34, 38))
+        }));
+        let focused = frame(&ctx, &mut v, vec![Event::PointerMoved(cancel)]);
+        focused.assert_contrast(theme, &["Cancel"]);
+        assert!(focused.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Rect(r)
+                if r.rect.contains(cancel) && r.stroke.width >= 2. && r.stroke.color.b() > r.stroke.color.r())
+        }));
+        key(&ctx, &mut v, Key::Enter);
+        assert!(!v.saved_open());
+        manage_first_gallery(&ctx, &mut v);
+        frame(&ctx, &mut v, vec![]);
+        label(&frame(&ctx, &mut v, vec![]), "Favorites");
+        click(&ctx, &mut v, "Delete…");
+        key(&ctx, &mut v, Key::Tab);
+        let focused = frame(&ctx, &mut v, vec![]);
+        let delete = label(&focused, "Delete");
+        assert!(focused.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Rect(r)
+                if r.rect.contains(delete) && r.stroke.width >= 2. && r.stroke.color == egui::Color32::WHITE)
+        }));
+        modified_key(&ctx, &mut v, Key::Tab, Modifiers::SHIFT);
+        frame(&ctx, &mut v, vec![]);
+        key(&ctx, &mut v, Key::Enter);
+        assert!(!v.saved_open());
+        manage_first_gallery(&ctx, &mut v);
+        frame(&ctx, &mut v, vec![]);
+        label(&frame(&ctx, &mut v, vec![]), "Favorites");
+    }
+}
+
+#[test]
+fn remember_current_image_stays_readable_while_focused_or_hovered() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = with_saved_image(
+        &ctx,
+        &config(Store::new(dir.path().join("preferences.toml"))),
+        "Favorites",
+    );
+    ctx.set_theme(egui::Theme::Light);
+    v.apply_tab_command(&ctx, Command::SaveAll);
+    frame(&ctx, &mut v, vec![]);
+    let name = "Remember current image";
+    let pos = label(&frame(&ctx, &mut v, vec![]), name);
+    frame(&ctx, &mut v, vec![Event::PointerMoved(pos)]);
+    frame(&ctx, &mut v, vec![]).assert_contrast(egui::Theme::Light, &[name]);
+    frame(&ctx, &mut v, vec![Event::PointerGone]);
+    key(&ctx, &mut v, Key::Tab);
+    frame(&ctx, &mut v, vec![]).assert_contrast(egui::Theme::Light, &[name]);
+}
+
+#[test]
+fn compact_search_scrolls_with_tab_and_shift_tab_across_the_commands_heading() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = with_saved_image(
+        &ctx,
+        &config(Store::new(dir.path().join("preferences.toml"))),
+        "Favorites",
+    );
+    for height in [210., 180.] {
+        v.apply_tab_command(&ctx, Command::Saved);
+        ctx.test_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(260., height),
+                )),
+                ..Default::default()
+            },
+            |ui| v.draw(ui, None),
+        );
+        for (shift, expected) in [
+            (false, "×"),
+            (false, "● Favorites"),
+            (false, "…"),
+            (false, "Save all tabs…"),
+            (false, "New tab"),
+            (false, "Window settings…"),
+            (true, "New tab"),
+            (true, "Save all tabs…"),
+            (true, "…"),
+        ] {
+            modified_key(
+                &ctx,
+                &mut v,
+                Key::Tab,
+                if shift {
+                    Modifiers::SHIFT
+                } else {
+                    Modifiers::NONE
+                },
+            );
+            // Let the scroll animation settle before checking the clip rectangle.
+            for _ in 0..15 {
+                frame(&ctx, &mut v, vec![]);
+            }
+            let out = frame(&ctx, &mut v, vec![]);
+            let pos = label(&out, expected);
+            let focus = ctx
+                .memory(|m| m.focused())
+                .and_then(|id| ctx.read_response(id))
+                .unwrap_or_else(|| {
+                    panic!("no focus for {expected} at height {height}, shift={shift}")
+                });
+            assert!(
+                focus.rect.contains(pos),
+                "expected focus on {expected}, shift={shift}"
+            );
+        }
+        key(&ctx, &mut v, Key::Enter);
+        frame(&ctx, &mut v, vec![]);
+        label(&frame(&ctx, &mut v, vec![]), "Saved gallery");
+        key(&ctx, &mut v, Key::Escape);
+    }
+}
+
+#[test]
+fn light_search_and_name_fields_have_a_visible_focus_outline() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = with_saved_image(
+        &ctx,
+        &config(Store::new(dir.path().join("preferences.toml"))),
+        "Favorites",
+    );
+    ctx.set_theme(egui::Theme::Light);
+    for command in [Command::Saved, Command::SaveAll] {
+        v.apply_tab_command(&ctx, command);
+        frame(&ctx, &mut v, vec![]);
+        frame(&ctx, &mut v, vec![]);
+        let out = frame(&ctx, &mut v, vec![]);
+        assert!(ctx.text_edit_focused());
+        let focused = ctx
+            .memory(|m| m.focused())
+            .and_then(|id| ctx.read_response(id))
+            .unwrap();
+        assert!(out.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Rect(r) if r.rect.contains(focused.rect.center())
+                && r.stroke.width >= 2. && r.stroke.color == ctx.global_style().visuals.hyperlink_color)
+        }));
+        key(&ctx, &mut v, Key::Escape);
+    }
 }
