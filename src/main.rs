@@ -1371,10 +1371,9 @@ impl Viewer {
                 let restore = self.recovery_available(ui.ctx());
                 let recent_height = self.recent.panel_height(ui.ctx(), bounds.height());
                 // Keep the prompt legible above Saved, optional Restore and Recent.
-                let min_height = 82.
-                    + tabs::SAVED_HEIGHT
-                    + if restore { tabs::RESTORE_HEIGHT } else { 0. }
-                    + recent_height.unwrap_or(0.);
+                let actions_height =
+                    tabs::SAVED_HEIGHT + if restore { tabs::RESTORE_HEIGHT } else { 0. };
+                let min_height = 82. + actions_height + recent_height.unwrap_or(0.);
                 let mut body = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
                 body.shrink_clip_rect(bounds);
                 let scroll = &mut body.spacing_mut().scroll;
@@ -1392,8 +1391,11 @@ impl Viewer {
                         ui.set_height(bounds.height().max(min_height));
                         let recent =
                             recent_height.and_then(|height| self.recent.show(ui, blocked, height));
-                        self.saved_button(ui, blocked);
-                        if restore && self.recovery_button(ui, blocked) {
+                        let scale = empty::prompt_scale(
+                            ui.available_size() - egui::vec2(0., actions_height),
+                        );
+                        self.saved_button(ui, blocked, scale);
+                        if restore && self.recovery_button(ui, blocked, scale) {
                             self.restore_previous_tabs(ui.ctx());
                             return None;
                         }

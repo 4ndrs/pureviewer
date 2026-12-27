@@ -260,6 +260,12 @@ impl Picker {
     }
 }
 
+pub(crate) const BUTTON_HEIGHT: f32 = 32.;
+
+pub(crate) fn prompt_scale(size: egui::Vec2) -> f32 {
+    (size.x / 236.).min(size.y / 112.).min(1.)
+}
+
 pub(crate) enum Icon {
     File,
     Folder,
@@ -370,6 +376,7 @@ fn action_button(ui: &egui::Ui, rect: egui::Rect, label: &str, icon: Icon) -> eg
 pub(crate) fn reopen_button(
     ui: &mut egui::Ui,
     blocked: bool,
+    scale: f32,
     label: &str,
     icon: Icon,
 ) -> egui::Response {
@@ -377,7 +384,12 @@ pub(crate) fn reopen_button(
         ui.disable();
     }
     let area = ui.available_rect_before_wrap();
-    let size = egui::vec2((area.width() - 8.).clamp(1., 200.), 24.);
+    let title =
+        ui.painter()
+            .layout_no_wrap(label.into(), classic::font(), egui::Color32::PLACEHOLDER);
+    // Match the Open row's 22-point icon slot and 12-point padding on each side.
+    let width = (title.size().x + 22. + 2. * 12.).min((area.width() - 16.).max(1.));
+    let size = egui::vec2(width, BUTTON_HEIGHT * scale);
     let rect = egui::Rect::from_center_size(area.center(), size)
         .round_to_pixels(ui.ctx().pixels_per_point());
     action_button(ui, rect, label, icon)
@@ -401,7 +413,7 @@ fn prompt(
             // Preserve room beside the prompt for the active tab marker when
             // Recent images leaves only a shallow strip for the whole prompt.
             let width = bounds.width().min(236.).min(2.7 * bounds.height());
-            let scale = (width / 236.).min(bounds.height() / 112.);
+            let scale = prompt_scale(bounds.size());
             let center = bounds.center();
             let prompt = egui::Rect::from_center_size(center, egui::vec2(width, 112. * scale));
             let hint = prompt.with_max_y(center.y + 20. * scale);
@@ -451,7 +463,7 @@ fn prompt(
             let density = ui.ctx().pixels_per_point();
             let row = egui::Rect::from_min_size(
                 egui::pos2(prompt.left(), center.y + 22. * scale),
-                egui::vec2(prompt.width(), 32. * scale),
+                egui::vec2(prompt.width(), BUTTON_HEIGHT * scale),
             )
             .round_to_pixels(density);
             let file = row

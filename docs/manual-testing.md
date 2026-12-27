@@ -47,6 +47,9 @@ empty window for each selection.
    heights. In Auto, Light and Dark, hover and Tab through the opening
    buttons, including **Saved galleries…** and **Restore previous tabs**
    when present. Check for white text on blue and legible labels at rest.
+   All four buttons should match in height, with similar padding around
+   their icons and labels. With and without **Recent images**, check that
+   there is space below **Saved galleries…** after scrolling to the bottom.
    Tab to **Open Folder** and press Enter. Move the pointer away and use
    the arrow keys. Check that the blue row and check mark follow the
    highlighted depth. Repeat with **Open → Add Folders…** in a loaded tab.

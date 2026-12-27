@@ -201,7 +201,7 @@ impl Viewer {
         })
     }
 
-    pub(crate) fn recovery_button(&mut self, ui: &mut egui::Ui, blocked: bool) -> bool {
+    pub(crate) fn recovery_button(&mut self, ui: &mut egui::Ui, blocked: bool, scale: f32) -> bool {
         egui::Panel::bottom("restore tabs")
             .show_separator_line(false)
             .resizable(false)
@@ -211,6 +211,7 @@ impl Viewer {
                 crate::empty::reopen_button(
                     ui,
                     blocked,
+                    scale,
                     "Restore previous tabs",
                     crate::empty::Icon::Restore,
                 )

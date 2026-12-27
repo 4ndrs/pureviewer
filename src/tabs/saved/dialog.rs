@@ -56,7 +56,7 @@ impl Viewer {
         self.tabs.saved.is_some()
     }
 
-    pub(crate) fn saved_button(&mut self, ui: &mut Ui, blocked: bool) {
+    pub(crate) fn saved_button(&mut self, ui: &mut Ui, blocked: bool, scale: f32) {
         egui::Panel::bottom("saved galleries")
             .show_separator_line(false)
             .resizable(false)
@@ -66,6 +66,7 @@ impl Viewer {
                 if crate::empty::reopen_button(
                     ui,
                     blocked,
+                    scale,
                     "Saved galleries…",
                     crate::empty::Icon::Saved,
                 )
