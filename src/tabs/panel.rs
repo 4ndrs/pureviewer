@@ -14,6 +14,7 @@ pub(super) struct Panel {
     resting: Option<Rect>,
     single_dot: Option<(usize, Rect)>,
     entered: Option<f64>,
+    transition_from_dots: Option<bool>,
     leave_at: Option<f64>,
     dismissed: bool,
 }
@@ -32,29 +33,12 @@ struct Layout {
 
 impl Layout {
     fn new(window: Rect, count: usize) -> Self {
-        let usable = (window.height() - 24.).max(2.);
-        let previews = window.width() >= 350. && usable >= 120.;
-        let pitch = (usable * 0.5).min(if previews { 60. } else { 44. });
-        let rows = count.min((usable / pitch) as usize - 1);
-        let size = vec2(
-            (window.width() - 20.).clamp(1., if previews { 400. } else { 242. }),
-            14. + pitch * (rows + 1) as f32,
-        );
-        let pos = window.left_center() + vec2(10., -size.y * 0.5);
-        Self {
-            bounds: Rect::from_min_size(pos, size),
-            count,
-            rows,
-            pitch,
-        }
-    }
-
-    fn pinned(window: Rect, count: usize) -> Self {
         let padding = (window.height() - 36.).clamp(0., 14.);
         // Reserve equal headroom for status and path text, even when hidden.
         // Keep one tab and the add button in shorter windows.
         let usable = (window.height() - padding).max(2.);
-        let usable = (usable - 144.).max(usable.min(88.));
+        let headroom = (usable * 0.4).min(144.);
+        let usable = (usable - headroom).max(usable.min(88.));
         let pitch = (usable * 0.5).min(44.);
         let rows = count.min((usable / pitch) as usize - 1);
         let size = vec2(
@@ -117,21 +101,22 @@ impl Panel {
 
     pub(super) fn show(&mut self, ctx: &Context, viewer: &Viewer) -> Option<Command> {
         let count = viewer.tabs.inactive.len() + 1;
-        let pinned = viewer.dots_pinned();
+        let pinned = self
+            .transition_from_dots
+            .unwrap_or_else(|| viewer.dots_pinned());
         let window = ctx.content_rect();
-        let mut layout = if pinned {
-            Layout::pinned(window, count)
-        } else {
-            Layout::new(window, count)
-        };
+        let mut layout = Layout::new(window, count);
         let rows = layout.rows;
         let previous = self.previous_bounds.take().or(self.resting);
         let editing = self.editor.is_some();
         let progress = if editing {
             Some(1.)
         } else {
-            self.motion(ctx, viewer, layout.bounds, previous)
+            self.motion(ctx, viewer, layout.bounds, previous, pinned)
         };
+        // A click can switch modes before the reveal finishes. Keep its
+        // animation until the list is fully open or has disappeared.
+        self.transition_from_dots = progress.filter(|&p| p < 1.).map(|_| pinned);
         let progress = progress?;
         // A hover event can arrive just before a press on a displaced dot.
         // Keep its original hit area until the expansion finishes.
@@ -189,10 +174,10 @@ impl Panel {
                 } else {
                     ui.set_opacity(progress);
                 }
-                backdrop(ui.painter(), visible, pinned);
+                backdrop(ui.painter(), visible);
                 if self.reorder.animating() {
-                    row_button(ui, layout.row(rows), count, None, false, pinned);
-                    self.reorder.paint(ui, &layout, self.first, viewer, pinned);
+                    row_button(ui, layout.row(rows), count, None, false);
+                    self.reorder.paint(ui, &layout, self.first, viewer);
                     return;
                 }
                 for (slot, index) in (self.first..self.first + rows).chain([count]).enumerate() {
@@ -203,7 +188,6 @@ impl Panel {
                         index,
                         tab.as_ref(),
                         self.focus == Some(index),
-                        pinned,
                     ) {
                         self.focus = None;
                         action = Some(clicked);
@@ -324,6 +308,7 @@ impl Panel {
         viewer: &Viewer,
         bounds: Rect,
         previous: Option<Rect>,
+        pinned: bool,
     ) -> Option<f32> {
         let (now, pos, moved, down, blocked) = ctx.input(|i| {
             (
@@ -414,7 +399,6 @@ impl Panel {
             ctx.request_repaint();
             return None;
         }
-        let pinned = viewer.dots_pinned();
         let nearby = pos.is_some_and(|p| {
             if pinned {
                 // Keep a displaced fallback marker hot until the pointer
@@ -492,7 +476,7 @@ impl Viewer {
         }
         let tabs = &mut self.tabs;
         let window = ctx.content_rect();
-        let layout = Layout::pinned(window, tabs.inactive.len() + 1);
+        let layout = Layout::new(window, tabs.inactive.len() + 1);
         let mut column = window
             .with_min_x(window.left() + 10.)
             .with_max_x(window.left() + 38.);
@@ -549,7 +533,7 @@ impl Viewer {
             egui::UiBuilder::new().layer_id(layer).max_rect(strip),
         );
         let painter = ui.painter();
-        backdrop(painter, strip, true);
+        backdrop(painter, strip);
         if single {
             // There is room only for the active dot. On reveal the
             // full list can use the viewport above the other controls.
@@ -583,14 +567,12 @@ fn tab_area() -> egui::Area {
     egui::Area::new(egui::Id::unique("collection tabs"))
 }
 
-fn backdrop(painter: &egui::Painter, bounds: Rect, pinned: bool) {
+fn backdrop(painter: &egui::Painter, bounds: Rect) {
     let visuals = &painter.ctx().global_style().visuals;
     painter.rect(
         bounds,
         16.,
-        visuals
-            .window_fill
-            .gamma_multiply(if pinned { 0.92 } else { 0.96 }),
+        visuals.window_fill.gamma_multiply(0.92),
         visuals.window_stroke,
         egui::StrokeKind::Inside,
     );
@@ -632,11 +614,10 @@ fn row_button(
     index: usize,
     tab: Option<&Row>,
     focused: bool,
-    pinned: bool,
 ) -> Option<Action> {
     let painter = ui.painter();
     let visuals = ui.visuals();
-    let center = row.left_center() + vec2(if pinned { 9. } else { 13. }, 0.);
+    let center = row.left_center() + vec2(9., 0.);
     let start = center + vec2(18., 0.);
     let pick = pick_rect(row, tab.is_some());
     let can_edit = pick != row;
@@ -704,7 +685,7 @@ fn row_button(
                 .on_hover_text("Edit or close tab");
         }
         dot(painter, center, tab.color, active);
-        if pinned && row.width() >= 216. && row.height() >= 30. {
+        if row.width() >= 216. && row.height() >= 30. {
             let slots = if row.width() >= 306. { 3 } else { 1 };
             let width = slots as f32 * 32. - 2.;
             right -= width;
@@ -731,24 +712,8 @@ fn row_button(
                 );
             }
             right -= 12.;
-        } else if !pinned && row.width() >= 320. {
-            right -= 148.;
-            for (slot, &texture) in tab.previews.iter().enumerate() {
-                let rect = Rect::from_min_size(
-                    egui::pos2(right + slot as f32 * 50., center.y - 24.),
-                    vec2(48., 48.),
-                );
-                painter.rect_filled(rect, 0., Color32::BLACK);
-                painter.image(
-                    texture,
-                    rect,
-                    Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
-                    Color32::WHITE,
-                );
-            }
-            right -= 12.;
         }
-        if row.width() >= if pinned { 216. } else { 132. } {
+        if row.width() >= 132. {
             right = painter
                 .text(
                     egui::pos2(right, center.y),

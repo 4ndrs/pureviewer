@@ -271,7 +271,12 @@ Wayland. Check both a floating window and a tiled window where available.
    that window. On macOS check Finder opens a separate window and
    Command+Q quits all windows. Relaunch and check tabs are gone.
 6. Check the default strip appears in the gallery and empty tabs and
-   hides in image view. Choose **Settings → Window → Tab dots → Auto-hide**
+   hides in image view. Expand the list and switch between a gallery and
+   an image tab. Pause over each name after clicking. Check the list edges,
+   dots, names, counts, preview slots, **…** and **+ New tab** stay in
+   place throughout. Repeat in a compact window and click a dot while
+   the strip is still opening. Check the animation finishes smoothly.
+   Choose **Settings → Window → Tab dots → Auto-hide**
    and save. Approach the left edge from a corner in all three views. Move diagonally into the list. Check the slide and fade,
    colored rings, filled active dot, names and image counts. No thumbnail
    should move. Leave the list and check it disappears completely. Repeat
@@ -291,7 +296,7 @@ Wayland. Check both a floating window and a tiled window where available.
 9. Browse landscape and portrait thumbnails, then open a fresh tab. Check
    that the previous row keeps up to three centered square crops and the
    empty row stays blank. On standard and high-density displays check
-   fine details and diagonal edges, and confirm the larger previews
+   fine details and diagonal edges, and confirm the previews
    leave room for names, counts and the edit button.
    Click a crop to switch. Replace the collection
    and check that its old crops disappear. Shrink the window until the
@@ -307,7 +312,7 @@ Wayland. Check both a floating window and a tiled window where available.
     focused and after relaunch. Restore **Gallery and empty tabs** and
     check image view returns to auto-hide. Choose **Always** again.
 12. With dots enabled, repeat steps 7–10. Hover over the dots to reveal
-    names and smaller, rounded previews. Check the strip expands in place
+    names and rounded previews. Check the strip expands in place
     and that the dots and **+** stay aligned with their click targets.
     Move away, then return midway through collapse. Check the filled
     dot stays visible in a short window and the colors remain legible on

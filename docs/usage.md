@@ -302,7 +302,8 @@ may hide counts and shorten names.
 By default a narrow strip of dots stays visible in the gallery and in
 empty tabs. Hover over the strip to expand it in place. Click a dot to
 switch or **+** to add a tab. In image view, move to the left edge to
-show the list. Move away to hide it again.
+show the list. Move away to hide it again. The expanded list keeps the
+same size and spacing when you switch between views.
 
 The strip stays centered when File Info changes. Short windows show a
 subset of tabs. If controls cover the active dot, only that dot appears
@@ -1003,7 +1004,7 @@ or press Escape to cancel.
 - **Window → Tab dots** controls the [collection tab strip](#collection-tabs).
   **Gallery and empty tabs** is the default. Choose **Always** to keep
   the strip in image view too, or **Auto-hide** to hide it in all views
-  until you approach the left edge. The pinned strip uses smaller previews.
+  until you approach the left edge.
 - **Window → Open images at** applies to new windows after **Save**.
   **Gallery size** opens immediately at the same size as a new gallery.
   **Fit window to image** uses the first image’s dimensions and requests

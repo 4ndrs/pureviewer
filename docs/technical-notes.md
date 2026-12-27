@@ -521,7 +521,7 @@ texture upload. A mismatch or missing version triggers a normal load.
 Folder changes and Hard Refresh still invalidate the affected cells.
 
 Each accepted gallery thumbnail can supply a filtered center crop for the
-tab list. The viewer displays 92 × 92 pixel crops in 48-point squares.
+tab list. The viewer displays 92 × 92 pixel crops in 30-point squares.
 The first three available samples stay with their occurrences.
 Showing the list never schedules reads or decodes. A folder refresh drops
 samples whose tiles are no longer cached, avoiding additional metadata
