@@ -1,3 +1,4 @@
+mod shortcuts;
 mod style;
 
 use eframe::egui::{self, Align, Color32, Context, Key, Layout, Rect, Ui, vec2};
@@ -25,6 +26,7 @@ enum Category {
     Folders,
     Window,
     Appearance,
+    Shortcuts,
 }
 
 #[derive(Clone, Copy)]
@@ -36,7 +38,7 @@ pub struct Pending {
 pub enum Outcome {
     Open,
     Cancelled,
-    Saved(Settings),
+    Saved(Settings, pureviewer::shortcuts::Bindings),
 }
 
 pub struct Dialog {
@@ -51,7 +53,7 @@ impl Dialog {
         ctx.request_repaint();
         let draft = store
             .and_then(|s| s.read().ok())
-            .map(|p| Draft::new(p.settings()));
+            .map(|p| Draft::new(p.settings(), p.shortcuts));
         Self {
             draft,
             error: None,
@@ -62,6 +64,7 @@ impl Dialog {
 
     pub fn show(&mut self, ctx: &Context, store: Option<&Store>, pending: Pending) -> Outcome {
         let mut saved = None;
+        let capturing = self.draft.as_ref().is_some_and(|d| d.shortcuts.capturing());
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
         let viewport = ctx.content_rect().size();
         let too_small = viewport.x < 236. || viewport.y < 128.;
@@ -73,6 +76,9 @@ impl Dialog {
             .frame(style::frame(ctx))
             .backdrop_color(Color32::from_black_alpha(153))
             .show(ctx, |ui| {
+                if capturing {
+                    ui.disable();
+                }
                 if too_small {
                     ui.set_width(size.x.min(230.));
                     ui.vertical_centered(|ui| {
@@ -83,17 +89,22 @@ impl Dialog {
                     saved = self.contents(ui, size, store, short, pending);
                 }
             });
-        let dirty = self
-            .draft
-            .as_ref()
-            .is_some_and(|draft| draft.edits().ok() != Some(draft.original));
+        if capturing {
+            if let Some(draft) = &mut self.draft {
+                draft.shortcuts.dialog(ctx);
+            }
+            return Outcome::Open;
+        }
+        let dirty = self.draft.as_ref().is_some_and(|draft| {
+            draft.edits().ok() != Some(draft.original) || draft.shortcuts.changes() != 0
+        });
         if saved.is_some()
             || response.response.should_close()
             || (!response.any_popup_open
                 && (escape || (!dirty && response.backdrop_response.clicked())))
         {
             ctx.request_repaint();
-            return saved.map_or(Outcome::Cancelled, Outcome::Saved);
+            return saved.unwrap_or(Outcome::Cancelled);
         }
         Outcome::Open
     }
@@ -105,7 +116,7 @@ impl Dialog {
         store: Option<&Store>,
         short: bool,
         pending: Pending,
-    ) -> Option<Settings> {
+    ) -> Option<Outcome> {
         let mut saved = None;
         style::apply(ui);
         ui.set_min_size(size);
@@ -124,6 +135,7 @@ impl Dialog {
             (Category::Gallery, "Gallery"),
             (Category::Folders, "Folders"),
             (Category::Window, "Window"),
+            (Category::Shortcuts, "Shortcuts"),
         ];
         let compact = size.x <= 583. || size.y < categories.len() as f32 * 34. + 130.;
         let padding = if short || size.x < 260. {
@@ -234,40 +246,43 @@ impl Dialog {
             );
         }
         let mut page = region(ui, content, Layout::top_down(Align::Min));
-        let scroll = egui::ScrollArea::vertical()
+        let mut scroll = egui::ScrollArea::vertical()
             .id_salt(self.category)
-            .min_scrolled_height(1.)
-            .show(&mut page, |ui| {
-                ui.spacing_mut().item_spacing.y = 0.;
-                ui.spacing_mut().interact_size.y = 30.;
-                if let Some(error) = &self.error {
-                    ui.colored_label(ui.visuals().error_fg_color, error);
-                }
-                if let Some(draft) = &mut self.draft {
-                    draft.page(ui, self.category);
-                    if let Some(control) = ui
-                        .memory(|m| m.focused())
-                        .and_then(|id| ui.ctx().read_response(id))
-                        && control.layer_id == ui.layer_id()
-                        && control.gained_focus()
-                        && ui.min_rect().contains(control.rect.center())
-                    {
-                        control.scroll_to_me(None);
-                    }
-                } else {
-                    ui.colored_label(
-                        ui.visuals().error_fg_color,
-                        "Cannot read preferences.toml. Check the file and reopen Settings.",
-                    );
-                }
-            });
+            .min_scrolled_height(1.);
+        if self.category == Category::Shortcuts
+            && let Some(draft) = &mut self.draft
+            && draft.shortcuts.tools(&mut page)
+        {
+            scroll = scroll.vertical_scroll_offset(0.);
+        }
+        let scroll = scroll.show(&mut page, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.;
+            ui.spacing_mut().interact_size.y = 30.;
+            if let Some(error) = &self.error {
+                ui.colored_label(ui.visuals().error_fg_color, error);
+            }
+            if let Some(draft) = &mut self.draft {
+                draft.page(ui, self.category);
+                reveal_focus(ui);
+            } else {
+                ui.colored_label(
+                    ui.visuals().error_fg_color,
+                    "Cannot read preferences.toml. Check the file and reopen Settings.",
+                );
+            }
+        });
         let footer = title.translate(vec2(0., area.height() - bar));
         let mut actions = region(ui, footer, Layout::right_to_left(Align::Center));
         let (edits, status) = match &self.draft {
             Some(draft) => match draft.edits() {
                 Err(_) => (None, Some("Check Loading".to_owned())),
-                Ok(edits) if edits != draft.original => {
-                    let status = (!compact).then(|| format!("{} edited", draft.edit_count(edits)));
+                Ok(edits) if edits != draft.original || draft.shortcuts.changes() != 0 => {
+                    let status = (!compact).then(|| {
+                        format!(
+                            "{} edited",
+                            draft.edit_count(edits) + draft.shortcuts.changes()
+                        )
+                    });
                     (Some(edits), status)
                 }
                 Ok(_) => (None, None),
@@ -297,10 +312,15 @@ impl Dialog {
             let result = if saving_queued_field {
                 Err(std::io::ErrorKind::WouldBlock.into())
             } else {
-                store.save_settings(draft.original, edits)
+                store.save_with_shortcuts(
+                    draft.original,
+                    edits,
+                    &draft.shortcuts.original,
+                    &draft.shortcuts.draft,
+                )
             };
             match result {
-                Ok(prefs) => saved = Some(prefs),
+                Ok(prefs) => saved = Some(Outcome::Saved(prefs.settings(), prefs.shortcuts)),
                 Err(error) => {
                     // Reveal the wrapped message even when Save was pressed at the bottom.
                     egui::containers::scroll_area::State::default().store(ui.ctx(), scroll.id);
@@ -320,6 +340,11 @@ impl Dialog {
         {
             ui.close();
         }
+        if self.category == Category::Shortcuts
+            && let Some(draft) = &mut self.draft
+        {
+            draft.shortcuts.restore(&mut actions);
+        }
         if let Some(status) = status {
             actions.with_layout(Layout::left_to_right(Align::Center), |ui| {
                 ui.label(
@@ -333,12 +358,25 @@ impl Dialog {
     }
 }
 
+fn reveal_focus(ui: &Ui) {
+    if let Some(control) = ui
+        .memory(|m| m.focused())
+        .and_then(|id| ui.ctx().read_response(id))
+        && control.layer_id == ui.layer_id()
+        && control.gained_focus()
+        && ui.min_rect().contains(control.rect.center())
+    {
+        control.scroll_to_me(None);
+    }
+}
+
 // Fixed regions keep navigation and actions stationary even when a page scrolls.
 fn region(ui: &mut Ui, rect: Rect, layout: Layout) -> Ui {
     ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(layout))
 }
 
 struct Draft {
+    shortcuts: shortcuts::Editor,
     original: Settings,
     appearance: Appearance,
     remember_picker_locations: bool,
@@ -356,8 +394,9 @@ struct Draft {
 }
 
 impl Draft {
-    fn new(original: Settings) -> Self {
+    fn new(original: Settings, bindings: pureviewer::shortcuts::Bindings) -> Self {
         Self {
+            shortcuts: shortcuts::Editor::new(bindings),
             appearance: original.appearance,
             remember_picker_locations: original.remember_picker_locations,
             clear_picker_locations: false,
@@ -422,6 +461,7 @@ impl Draft {
 
     fn page(&mut self, ui: &mut Ui, category: Category) {
         match category {
+            Category::Shortcuts => self.shortcuts.rows(ui),
             Category::Appearance => {
                 group(ui, "Interface", None);
                 action_row(ui, "Theme", 204., |ui, _| {

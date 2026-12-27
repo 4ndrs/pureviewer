@@ -1782,3 +1782,110 @@ fn picker_locations_clear_only_on_save_and_old_dialogs_cannot_refill_them() {
         assert_eq!(store.picker_location(kind).unwrap().unwrap().1, None);
     }
 }
+
+#[test]
+fn customized_image_keys_apply_at_startup_and_on_window_focus() {
+    let ctx = egui::Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "[shortcuts]\nnext_image = ['N', 'Enter']").unwrap();
+    let mut v = viewer(&ctx, Some(Store::new(path.clone())));
+    let index = |v: &Viewer| v.session.as_ref().unwrap().as_ref().unwrap().index();
+    draw(&ctx, &mut v, &[Key::N]);
+    assert_eq!(index(&v), 1);
+    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    assert_eq!(index(&v), 1);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    assert_eq!(index(&v), 2);
+    std::fs::write(&path, "[shortcuts]\nprevious_image = ['Shift+P']").unwrap();
+    let mut events = vec![Event::WindowFocused(true)];
+    events.extend(key(Key::P, Modifiers::SHIFT));
+    frame(&ctx, &mut v, LARGE, events);
+    assert_eq!(index(&v), 1);
+}
+
+#[test]
+fn customized_settings_shortcut_appears_in_context_menu_and_replaces_the_default() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "[shortcuts]\nsettings = ['Shift+S']").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(path)));
+    frame(&ctx, &mut v, LARGE, key(Key::G, Modifiers::NONE));
+    frame(&ctx, &mut v, LARGE, right_click());
+    frame(&ctx, &mut v, LARGE, vec![]);
+    let menu = frame(&ctx, &mut v, LARGE, vec![]);
+    label(&menu, "Shift+S");
+    frame(&ctx, &mut v, LARGE, key(Key::Escape, Modifiers::NONE));
+    frame(&ctx, &mut v, LARGE, shortcut());
+    assert!(v.settings.is_none());
+    frame(&ctx, &mut v, LARGE, key(Key::S, Modifiers::SHIFT));
+    assert!(v.settings.is_some());
+}
+
+#[test]
+fn conflicting_or_reserved_shortcuts_fall_back_without_losing_other_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    for key in [
+        "Left", "G", "F", "Q", "Mod+X", "F6", "Mod+W", "Shift+T", "Escape", "Tab", "Space", "Home",
+        "Mod+K", "Mod+T",
+    ] {
+        std::fs::write(
+            &path,
+            format!("show_file_info = false\n[shortcuts]\nnext_image = ['{key}']"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(Store::new(path.clone())));
+        draw(&ctx, &mut v, &[Key::ArrowRight]);
+        assert!(!v.show_file_info);
+        assert_eq!(gallery_session(&v).index(), 1, "{key}");
+    }
+}
+
+mod shortcuts;
+
+#[test]
+fn customized_empty_window_keeps_folder_button_navigation_and_quick_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(
+        &path,
+        "[shortcuts]\nopen_folder = ['B']\nnext_image = ['N']",
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(path)));
+    v.session = Ok(None);
+    let mut requests = Vec::new();
+    let mut send = |events| {
+        ctx.test_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                v.route_shortcuts(ui.ctx());
+                let active = v.menu.is_open();
+                v.picker
+                    .show(ui, &mut v.menu, active, false, |(action, _)| {
+                        requests.push(action);
+                        std::future::ready(None)
+                    });
+            },
+        )
+    };
+    send(vec![]);
+    send(key(Key::O, Modifiers::COMMAND | Modifiers::SHIFT));
+    send(key(Key::B, Modifiers::NONE));
+    send(vec![]);
+    for key_code in [Key::Tab, Key::Tab, Key::Tab, Key::Enter] {
+        send(key(key_code, Modifiers::NONE));
+    }
+    assert_eq!(
+        requests,
+        [crate::empty::Action::Folder(Depth::Shallow.into())]
+    );
+    assert!(v.menu.is_open());
+}

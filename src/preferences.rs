@@ -1,4 +1,4 @@
-use crate::discovery::Sort;
+use crate::{discovery::Sort, shortcuts::Bindings};
 use std::{io, path::PathBuf};
 
 pub const DEFAULT_MEMORY_BUDGET_MIB: u64 = 512;
@@ -50,6 +50,7 @@ impl Appearance {
 }
 
 pub struct Preferences {
+    pub shortcuts: Bindings,
     pub remember_picker_locations: bool,
     pub picker_generation: i64,
     pub restore_previous_tabs: bool,
@@ -223,6 +224,7 @@ impl Store {
                 .ok_or_else(|| io::Error::other("expected boolean remember_picker_locations"))?,
         };
         Ok(Preferences {
+            shortcuts: Bindings::read(doc),
             remember_picker_locations,
             picker_generation: doc
                 .get("picker_generation")
@@ -263,6 +265,18 @@ impl Store {
     }
 
     pub fn save_settings(&self, original: Settings, draft: Settings) -> io::Result<Settings> {
+        let unchanged = Bindings::default();
+        self.save_with_shortcuts(original, draft, &unchanged, &unchanged)
+            .map(|p| p.settings())
+    }
+
+    pub fn save_with_shortcuts(
+        &self,
+        original: Settings,
+        draft: Settings,
+        previous: &Bindings,
+        shortcuts: &Bindings,
+    ) -> io::Result<Preferences> {
         let lock = self.lock_file()?;
         lock.try_lock().map_err(io::Error::from)?;
         let mut doc = self.document().map_err(|error| {
@@ -272,13 +286,14 @@ impl Store {
                 error
             }
         })?;
-        let current = Self::parse(&doc)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?
-            .settings();
+        let saved =
+            Self::parse(&doc).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let current = saved.settings();
         fn conflicts<T: Eq>(before: T, now: T, edit: T) -> bool {
             before != edit && before != now && now != edit
         }
-        if conflicts(original.appearance, current.appearance, draft.appearance)
+        if conflicts(previous, &saved.shortcuts, shortcuts)
+            || conflicts(original.appearance, current.appearance, draft.appearance)
             || conflicts(original.tab_dots, current.tab_dots, draft.tab_dots)
             || conflicts(original.forward, current.forward, draft.forward)
             || conflicts(original.backward, current.backward, draft.backward)
@@ -361,7 +376,15 @@ impl Store {
             doc.remove("file_picker_directory");
             doc.remove("folder_picker_directory");
         }
-        let saved = Self::parse(&doc)?.settings();
+        if shortcuts != previous {
+            shortcuts.write(previous, &mut doc)?;
+        }
+        let saved = Self::parse(&doc)?;
+        if shortcuts != previous && &saved.shortcuts != shortcuts {
+            return Err(io::Error::other(
+                "Check conflicting shortcuts in preferences.toml.",
+            ));
+        }
         self.write_document(&doc)?;
         // Commit preferences before deleting the last good record. If
         // deletion fails, roll the edit back while still holding the lock.
@@ -846,4 +869,121 @@ fn picker_locations_require_opt_in_and_disabling_erases_both() {
             Some((enabled.picker_generation, None))
         );
     }
+}
+
+#[test]
+fn shortcuts_save_atomically_with_settings_and_protect_concurrent_edits() {
+    use crate::shortcuts::{Action, Chord};
+    use egui::{Key, Modifiers};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "# keep this\n[shortcuts]\nfuture_action = ['B']").unwrap();
+    let store = Store::new(path.clone());
+    let original = store.read().unwrap();
+    let mut draft = original.shortcuts.clone();
+    let extra = Chord::new(Key::N, Modifiers::COMMAND | Modifiers::SHIFT);
+    draft.edit(Action::NextImage, None, Some(extra)).unwrap();
+    draft.edit(Action::PreviousImage, Some(0), None).unwrap();
+    let before = original.settings();
+    let mut settings = before;
+    settings.thumbnail_spacing = 8;
+    store
+        .save_with_shortcuts(before, settings, &original.shortcuts, &draft)
+        .unwrap();
+    let current = Store::new(path.clone()).read().unwrap();
+    assert_eq!(current.thumbnail_spacing, 8);
+    assert_eq!(current.shortcuts.keys(Action::NextImage).len(), 3);
+    assert_eq!(current.shortcuts.keys(Action::NextImage)[2], extra);
+    assert!(current.shortcuts.keys(Action::PreviousImage).is_empty());
+    let mut stale = original.shortcuts.clone();
+    stale.edit(Action::NextImage, Some(0), None).unwrap();
+    settings.forward = 1;
+    assert!(
+        store
+            .save_with_shortcuts(before, settings, &original.shortcuts, &stale)
+            .is_err()
+    );
+    assert_eq!(store.read().unwrap().prefetch_forward, 0);
+    store
+        .save_with_shortcuts(
+            current.settings(),
+            current.settings(),
+            &draft,
+            &original.shortcuts,
+        )
+        .unwrap();
+    assert!(store.read().unwrap().shortcuts.is_default());
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains("future_action"));
+    assert!(text.contains("# keep this"));
+}
+
+#[test]
+fn shortcut_edits_preserve_comments_and_unrelated_arrays() {
+    use crate::shortcuts::{Action, Chord};
+    use egui::{Key, Modifiers};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let untouched = "# other action\nprevious_image = [ 'P' ] # keep spacing";
+    let header = "# alternatives\nnext_image  =  [";
+    std::fs::write(
+        &path,
+        format!(
+            "[shortcuts]\n{untouched}\n{header}\n  'N', # preferred\n  'Enter',\n] # keep this\n"
+        ),
+    )
+    .unwrap();
+    let store = Store::new(path.clone());
+    let original = store.read().unwrap();
+    let mut draft = original.shortcuts.clone();
+    draft
+        .edit(
+            Action::NextImage,
+            Some(0),
+            Some(Chord::new(Key::J, Modifiers::NONE)),
+        )
+        .unwrap();
+    store
+        .save_with_shortcuts(
+            original.settings(),
+            original.settings(),
+            &original.shortcuts,
+            &draft,
+        )
+        .unwrap();
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains(untouched), "{text}");
+    assert!(text.contains(header));
+    assert!(text.contains("# preferred"));
+    assert!(text.contains("] # keep this"));
+    assert_eq!(
+        store.read().unwrap().shortcuts.keys(Action::NextImage)[0].key,
+        Key::J
+    );
+}
+
+#[test]
+fn restoring_shortcuts_preserves_an_explicit_default_row() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let explicit = "next_image = ['Right','Enter'] # comment";
+    std::fs::write(
+        &path,
+        format!("[shortcuts]\n{explicit}\nprevious_image = ['P']\n"),
+    )
+    .unwrap();
+    let store = Store::new(path.clone());
+    let original = store.read().unwrap();
+    store
+        .save_with_shortcuts(
+            original.settings(),
+            original.settings(),
+            &original.shortcuts,
+            &Bindings::default(),
+        )
+        .unwrap();
+    assert!(store.read().unwrap().shortcuts.is_default());
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(text.contains(explicit));
+    assert!(!text.contains("previous_image"));
 }

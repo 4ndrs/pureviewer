@@ -115,14 +115,15 @@ current collection. Regaining focus preserves a pending thumbnail change.
 
 Store API writes take a lock in the preferences directory, validate the
 current preferences, and atomically replace the TOML file. Invalid preferences
-block API writes and history recording until corrected.
+block API writes and history recording until corrected, except for
+[shortcut entries](#shortcut-preferences) in otherwise valid TOML.
 
 [Settings](usage.md#preferences) reads the saved values on open and checks
 them again under the lock on Save. It writes changed fields together,
 preserving comments and unrelated edits. A busy lock or conflicting edit
 to the same field leaves the draft open. Changing nearby counts updates
 the decode queue for the current image and cancels obsolete requests.
-Windows reload these counts, gallery preferences, tab dots and appearance
+Windows reload these counts, gallery preferences, shortcuts, tab dots and appearance
 on focus. The image memory budget stays fixed for the lifetime of the process.
 
 Auto uses the system theme supplied by egui on macOS. On Wayland, a
@@ -156,6 +157,23 @@ Existing files that cannot safely produce a thumbnail get a filename tile.
 Image pixels are never written to the history file. On normal application
 exit, PureViewer waits for queued history writes and privacy changes without
 waiting for thumbnail work. Forced termination can interrupt a pending write.
+
+### Shortcut preferences
+
+The optional `[shortcuts]` table stores overrides for
+[editable actions](usage.md#customize-keyboard-shortcuts). Each action takes
+an array of key names. For example, `next_image = ["Right", "Enter", "N"]`
+adds N. An empty array unassigns an action. `Mod` means Command on macOS and
+Ctrl on Linux. An unsupported key name or malformed array leaves that action
+at its defaults. Unknown action names are ignored.
+
+PureViewer checks the resulting assignments together. Duplicate bindings
+in overlapping views and reserved keys disable the entire shortcut override
+set without disabling unrelated preferences or history recording. These
+fallbacks leave the original file intact. Settings checks shortcut changes
+as a group under the preferences lock. A malformed table or unresolved
+conflict can prevent saving new bindings. Correct it in the
+[preferences file](usage.md#preferences-file) and reopen Settings.
 
 ## Image memory and texture limits
 

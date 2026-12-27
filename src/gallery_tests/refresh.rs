@@ -854,8 +854,12 @@ fn checking_keeps_the_shared_panel_in_place_when_loading_finishes() {
                 if loading {
                     v.gallery.waiting(ui.ctx(), 178, None);
                 }
-                v.gallery
-                    .snapshot_panel(ui, v.opening.folder_status().unwrap(), checking);
+                v.gallery.snapshot_panel(
+                    ui,
+                    v.opening.folder_status().unwrap(),
+                    checking,
+                    &v.shortcuts,
+                );
             },
         )
     };
@@ -998,9 +1002,12 @@ fn checking_ignores_focused_refresh_presses_and_key_repeats() {
         ctx.test_ui(input, |ui| {
             requested |= v.gallery.panel_input(ui.ctx(), checking);
             v.gallery.begin_frame(ui.ctx());
-            requested |= v
-                .gallery
-                .snapshot_panel(ui, v.opening.folder_status().unwrap(), checking);
+            requested |= v.gallery.snapshot_panel(
+                ui,
+                v.opening.folder_status().unwrap(),
+                checking,
+                &v.shortcuts,
+            );
         });
         assert_eq!(requested, !checking && !repeat);
     }
@@ -1049,7 +1056,7 @@ fn short_gallery_keeps_refresh_reachable_below_search() {
             v.gallery.panel_input(ui.ctx(), false);
             v.gallery.begin_frame(ui.ctx());
             v.gallery
-                .snapshot_panel(ui, v.opening.folder_status().unwrap(), false);
+                .snapshot_panel(ui, v.opening.folder_status().unwrap(), false, &v.shortcuts);
         })
     };
     for _ in 0..4 {
@@ -1089,7 +1096,7 @@ fn expanded_status_keeps_height_when_one_input_becomes_unavailable_mid_check() {
     let after = ctx.test_ui(egui::RawInput::default(), |ui| {
         v.gallery.begin_frame(ui.ctx());
         v.gallery
-            .snapshot_panel(ui, v.opening.folder_status().unwrap(), true);
+            .snapshot_panel(ui, v.opening.folder_status().unwrap(), true, &v.shortcuts);
     });
     assert!(shows(&after, "Input 1 · Folder unavailable"));
     assert_eq!(panel_rect(&before), panel_rect(&after));
@@ -1112,8 +1119,12 @@ fn sort_beginning_during_a_check_uses_the_action_slot_without_shifting_the_panel
             if checking {
                 v.gallery.overlay(ui.ctx(), "Sorting… 1 / 20".into());
             }
-            v.gallery
-                .snapshot_panel(ui, v.opening.folder_status().unwrap(), checking);
+            v.gallery.snapshot_panel(
+                ui,
+                v.opening.folder_status().unwrap(),
+                checking,
+                &v.shortcuts,
+            );
         })
     };
     let before = frame(false);
@@ -1194,8 +1205,12 @@ fn status_slides_and_fades_then_stops_repainting_and_respects_reduced_motion() {
                 |ui| {
                     v.gallery.panel_input(ui.ctx(), false);
                     v.gallery.begin_frame(ui.ctx());
-                    v.gallery
-                        .snapshot_panel(ui, v.opening.folder_status().unwrap(), false);
+                    v.gallery.snapshot_panel(
+                        ui,
+                        v.opening.folder_status().unwrap(),
+                        false,
+                        &v.shortcuts,
+                    );
                 },
             )
         };
@@ -1412,5 +1427,34 @@ fn failed_image_keeps_its_position_until_info_is_hidden() {
         let out = draw_at(&ctx, &mut v, &[Key::I], egui::vec2(640., 360.));
         assert!(shows(&out, "corrupt.png"));
         assert_eq!(shows(&out, "1 of 1"), visible);
+    }
+}
+
+#[test]
+fn customized_thumbnail_activation_bypasses_the_focused_snapshot_control() {
+    for tabs in [2, 1] {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::copy("tests/images/red.png", dir.path().join("photo.png")).unwrap();
+        let ctx = egui::Context::default();
+        let mut v = silent_gallery(&ctx, dir.path());
+        v.show_file_info = true;
+        v.opening
+            .set_coverage(0, opening::Coverage::Snapshot("Notifications unavailable"));
+        let path = dir.path().join("preferences.toml");
+        std::fs::write(&path, "[shortcuts]\nopen_thumbnail = ['N']").unwrap();
+        v.shortcuts = pureviewer::preferences::Store::new(path)
+            .read()
+            .unwrap()
+            .shortcuts;
+        draw(&ctx, &mut v, &[]);
+        for _ in 0..tabs {
+            draw(&ctx, &mut v, &[Key::Tab]);
+        }
+        assert!(gallery::status_focused(&ctx));
+        let out = draw_at(&ctx, &mut v, &[Key::N], egui::vec2(512., 256.));
+        assert!(!shows(&out, "Notifications unavailable"));
+        assert!(!shows(&out, "Checking…"));
+        assert!(!v.gallery.visible);
+        assert!(!v.opening.refreshing());
     }
 }

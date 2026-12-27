@@ -30,6 +30,7 @@ mod recent;
 mod rotation;
 mod session;
 mod settings;
+mod shortcut_input;
 mod startup;
 mod tabs;
 #[cfg(test)]
@@ -514,6 +515,7 @@ impl ViewerConfig {
     fn viewer(&self, ctx: &egui::Context, viewport: egui::ViewportId) -> Viewer {
         ctx.plugin_or_default::<fonts::Fallback>();
         appearance::configure(ctx);
+        let mut shortcuts = Default::default();
         let mut prefetch = self.prefetch;
         let mut recovery_generation = None;
         let (show_file_info, tab_dots, background, custom, gallery_size, directory_sort) = self
@@ -524,6 +526,7 @@ impl ViewerConfig {
                 appearance::set_preference(ctx, p.appearance);
                 recovery_generation = p.restore_previous_tabs.then_some(p.recovery_generation);
                 prefetch = [p.prefetch_backward, p.prefetch_forward];
+                shortcuts = p.shortcuts;
                 (
                     p.show_file_info,
                     p.tab_dots,
@@ -574,6 +577,7 @@ impl ViewerConfig {
             ),
             show_file_info,
             tab_dots,
+            shortcuts,
             file_info_hud: Default::default(),
             picker: empty::Picker::new(self.store.clone()),
             recent: recent::Recent::new(ctx, viewport, self.budget.clone(), self.store.clone()),
@@ -626,6 +630,7 @@ struct Viewer {
     directory_sort: preference_writer::PreferenceWriter<Sort>,
     show_file_info: bool,
     tab_dots: pureviewer::preferences::TabDots,
+    shortcuts: pureviewer::shortcuts::Bindings,
     file_info_hud: file_info::Hud,
     picker: empty::Picker,
     recent: recent::Recent,
@@ -760,6 +765,7 @@ impl Viewer {
         {
             self.background.reload(&prefs);
             self.apply_settings(ctx, prefs.settings(), pending);
+            self.shortcuts = prefs.shortcuts;
         }
         pending
     }
@@ -814,7 +820,7 @@ impl Viewer {
         {
             if self
                 .gallery
-                .snapshot_panel(ui, status, self.opening.refreshing())
+                .snapshot_panel(ui, status, self.opening.refreshing(), &self.shortcuts)
             {
                 self.opening.request_refresh(ui.ctx());
             }
@@ -880,10 +886,18 @@ impl Viewer {
                 )
             });
         });
+        // Tab editors and Saved Galleries can consume the focus event.
+        let previous_prefetch = self.prefetch;
+        let pending = self.sync_preferences(ctx);
         let saved_was_open = self.saved_open();
         if self.tab_input(ctx) {
             return;
         }
+        // Snapshot owns physical Enter and Space, never a translated gallery action.
+        if self.gallery.panel_input(ctx, self.opening.refreshing()) {
+            self.opening.request_refresh(ctx);
+        }
+        self.route_shortcuts(ctx);
         #[cfg(target_os = "macos")]
         let mut native_action = None;
         #[cfg(target_os = "macos")]
@@ -891,9 +905,6 @@ impl Viewer {
             return;
         }
         let saved_active = saved_was_open || self.saved_open();
-        if self.gallery.panel_input(ctx, self.opening.refreshing()) {
-            self.opening.request_refresh(ctx);
-        }
         self.gallery.begin_frame(ctx);
         if let Some(paths) = self.startup.take() {
             self.opening
@@ -919,8 +930,6 @@ impl Viewer {
 
         let empty = self.empty_prompt();
         self.recent.update(ctx, empty);
-        let previous_prefetch = self.prefetch;
-        let pending = self.sync_preferences(ctx);
         self.background.interact(ctx);
         let menu_was_open = saved_active || self.menu.is_open() || self.settings.is_some();
         if (saved_active || self.settings.is_some())
@@ -935,7 +944,8 @@ impl Viewer {
             if !matches!(outcome, settings::Outcome::Open) {
                 self.restore_focus = dialog.previous_focus;
                 self.settings = None;
-                if let settings::Outcome::Saved(prefs) = outcome {
+                if let settings::Outcome::Saved(prefs, shortcuts) = outcome {
+                    self.shortcuts = shortcuts;
                     self.apply_settings(ctx, prefs, pending);
                 }
             }
@@ -989,6 +999,7 @@ impl Viewer {
         let mut chosen_sort = None;
         let mut open_settings = false;
         let mut pick = None;
+        self.menu.shortcuts = self.shortcuts.clone();
         self.menu.updates_paused = self.opening.updates_paused;
         self.menu.can_add = self.can_add_to_tab();
         let can_refresh = self.opening.can_refresh();

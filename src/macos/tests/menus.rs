@@ -10,7 +10,7 @@ fn empty_window_offers_new_tab_and_distinguishes_last_close() {
     let file: Vec<_> = menu
         .iter()
         .filter(|row| row.menu == "File" && row.enabled())
-        .map(|row| (row.title.as_ref(), row.hint))
+        .map(|row| (row.title.as_ref(), row.hint.as_ref()))
         .collect();
     assert!(file.contains(&("New Tab", "⌘T")));
     assert!(file.contains(&("Close Last Tab and Window", "⌘W")));
@@ -34,7 +34,7 @@ fn file_menu_opens_folder_options_without_claiming_the_direct_shortcut() {
     let folders: Vec<_> = items
         .iter()
         .filter(|row| row.menu == "File" && row.title.starts_with("Open Folder"))
-        .map(|row| (row.title.as_ref(), row.hint))
+        .map(|row| (row.title.as_ref(), row.hint.as_ref()))
         .collect();
     assert_eq!(folders, [("Open Folder…", "")]);
     click(&ctx, viewer, "Open Folder…");
@@ -508,5 +508,47 @@ fn save_all_tabs_skips_non_utf8_inputs_like_saved_galleries() {
         menus::items(viewer, &ctx)
             .iter()
             .any(|row| row.title == "Save All Tabs…" && row.enabled())
+    );
+}
+
+#[test]
+fn customized_hints_do_not_remap_native_menu_commands() {
+    let ctx = egui::Context::default();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(
+        &path,
+        "[shortcuts]\nnext_image = ['N']\nprevious_image = ['Right']\nsettings = []",
+    )
+    .unwrap();
+    let session =
+        Session::synthetic_paths(["a", "b", "c"].map(std::path::PathBuf::from).into_iter());
+    let mut windows = app(&ctx, Some(session), None);
+    let viewer = windows.root.as_mut().unwrap();
+    viewer.shortcuts = pureviewer::preferences::Store::new(path)
+        .read()
+        .unwrap()
+        .shortcuts;
+    let draw =
+        |windows: &mut Windows| ctx.test_ui(focused(ViewportId::ROOT), |ui| run(windows, ui));
+    draw(&mut windows);
+    let viewer = windows.root.as_ref().unwrap();
+    let entries = menus::items(viewer, &ctx);
+    assert!(
+        entries
+            .iter()
+            .any(|row| row.title == "Next Image" && row.hint == "N")
+    );
+    assert!(
+        entries
+            .iter()
+            .any(|row| row.title == "Settings…" && row.hint.is_empty())
+    );
+    click(&ctx, viewer, "Next Image");
+    draw(&mut windows);
+    let viewer = windows.root.as_ref().unwrap();
+    assert_eq!(
+        viewer.session.as_ref().unwrap().as_ref().unwrap().index(),
+        1
     );
 }

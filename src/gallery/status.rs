@@ -1,6 +1,7 @@
 use super::*;
 use crate::opening::{Coverage, FolderStatus};
 use pureviewer::discovery::Depth;
+use pureviewer::shortcuts::{Action, Bindings};
 
 #[derive(Default)]
 pub(super) struct Motion {
@@ -44,7 +45,7 @@ fn summary(status: &FolderStatus) -> String {
     }
 }
 
-fn details(ui: &mut egui::Ui, status: &FolderStatus) {
+fn details(ui: &mut egui::Ui, status: &FolderStatus, shortcuts: &Bindings) {
     let multi = status.inputs.len() > 1;
     let normal = ui.visuals().text_color();
     let muted = ui.visuals().weak_text_color();
@@ -73,13 +74,18 @@ fn details(ui: &mut egui::Ui, status: &FolderStatus) {
             normal,
         );
     }
+    let action = if multi {
+        "Refresh all folders"
+    } else {
+        "Refresh"
+    };
+    let hint = shortcuts.hint(Action::Refresh, false);
     line(
-        if multi {
-            "F5 · Refresh all folders"
+        if hint.is_empty() {
+            action.into()
         } else {
-            "F5 · Refresh"
-        }
-        .into(),
+            format!("{hint} · {action}")
+        },
         muted,
     );
 }
@@ -160,6 +166,7 @@ impl Gallery {
         ui: &mut egui::Ui,
         status: &FolderStatus,
         checking: bool,
+        shortcuts: &Bindings,
     ) -> bool {
         let style = ui.ctx().global_style();
         let visuals = &style.visuals;
@@ -373,7 +380,7 @@ impl Gallery {
             egui::ScrollArea::vertical()
                 .max_height(fixed.unwrap_or(space.height()))
                 .min_scrolled_height(0.)
-                .show(&mut child, |ui| details(ui, status));
+                .show(&mut child, |ui| details(ui, status, shortcuts));
             let height = fixed.unwrap_or(child.min_rect().height());
             rect.max.y = space.top() + height;
             self.details_height = Some(height);
