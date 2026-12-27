@@ -931,9 +931,11 @@ impl Viewer {
 
         let empty = self.empty_prompt();
         self.recent.update(ctx, empty);
+        let editing_color = self.background.editing();
         self.background.interact(ctx);
-        let menu_was_open = saved_active || self.menu.is_open() || self.settings.is_some();
-        if (saved_active || self.settings.is_some())
+        let menu_was_open =
+            saved_active || editing_color || self.menu.is_open() || self.settings.is_some();
+        if (saved_active || editing_color || self.settings.is_some())
             && let Ok(Some(session)) = &mut self.session
         {
             session

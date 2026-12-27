@@ -1098,7 +1098,9 @@ Left or Escape returns to the main menu. A checkmark shows the current choice.
 Select **Black**,
 **White**, **Checkerboard**, **Transparent**, or **Custom Color…**.
 For a custom color, use the color picker or enter a hex value such as
-`#2659BE` and choose **Apply**. Press Escape to cancel.
+`#2659BE` and choose **Apply**. Drag the **Custom Color** title to move
+the panel. Clicking outside or switching windows keeps your draft open.
+Choose **Cancel** or press Escape to discard it.
 
 ![The Background submenu showing Black, White, Checkerboard, Transparent, and Custom Color](../assets/Background.webp)
 
