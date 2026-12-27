@@ -4,6 +4,13 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.21.0]
+
+- Choose **Open → Add Files…** or **Open → Add Folders…** to add images
+  to the current file or folder tab. On macOS, both commands are also in
+  the **File** menu. PureViewer keeps your selection, search and sort
+  order and skips image paths already in the tab.
+
 ## [0.20.0]
 
 - Choose **Folder, then Name** or use `--sort folder` to group images by
