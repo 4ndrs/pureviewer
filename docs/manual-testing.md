@@ -46,7 +46,10 @@ empty window for each selection.
    that both labels stay on one line and the two buttons have matching
    heights. In Auto, Light and Dark, hover and Tab through the opening
    buttons, including **Saved galleries…** and **Restore previous tabs**
-   when present. Check for white text on blue and legible labels at rest.
+   when present. Check that all four stay gray, change shade on hover
+   and darken on press. Park the pointer over one button and Tab to
+   another. Only the focused button should have an outline and respond
+   to Enter.
    All four buttons should match in height, with similar padding around
    their icons and labels. With and without **Recent images**, check that
    there is space below **Saved galleries…** after scrolling to the bottom.
@@ -59,7 +62,9 @@ empty window for each selection.
    number on blue. Type 4, try − and +, then switch to **All subfolders**
    and back to **Max depth**. The number should stay centered between
    the two buttons and keep its value. A depth of 4 should show four
-   images. Check that a blank value or 1 disables **Choose Folder…**.
+   images. Check that **Choose Folder…** is blue and changes shade on
+   hover, while Cancel and the steppers stay gray. A blank value or 1
+   should disable **Choose Folder…** and leave its label legible.
    Tab and Shift+Tab through the controls. Keep the focused control in
    view, including when the choices and action buttons stack in a narrow
    window. Check **Cancel** and Escape both close the panel.

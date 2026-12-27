@@ -42,7 +42,7 @@ pub fn configure(ctx: &egui::Context) {
         let v = &mut style.visuals;
         v.widgets.noninteractive.fg_stroke.color =
             Color32::from_gray(if v.dark_mode { 215 } else { 48 });
-        v.disabled_alpha = 0.78;
+        v.disabled_alpha = crate::dialog::DISABLED_ALPHA;
         v.hyperlink_color = if v.dark_mode {
             Color32::from_rgb(149, 207, 255)
         } else {

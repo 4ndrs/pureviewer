@@ -268,12 +268,12 @@ fn settings_use_the_empty_window_palette_for_buttons_and_selection() {
         let empty = draw(vec![]);
         let surface = button_fill(&empty, "Open File");
         let hover = Event::PointerMoved(label(&empty, "Open Folder").center());
-        let blue = button_fill(&draw(vec![hover]), "Open Folder");
-        assert_ne!(surface, blue);
+        let neutral_hover = button_fill(&draw(vec![hover]), "Open Folder");
+        assert_ne!(surface, neutral_hover);
         draw(shortcut());
         draw(vec![Event::PointerGone]);
         let out = draw(vec![]);
-        assert_eq!(button_fill(&out, "Loading"), blue);
+        let blue = button_fill(&out, "Loading");
         assert_eq!(button_fill(&out, "Cancel"), surface);
         assert_ne!(button_fill(&out, "Save"), blue);
         out.assert_contrast(theme, &["Save", "Cancel", "Load nearby images"]);
@@ -282,7 +282,7 @@ fn settings_use_the_empty_window_palette_for_buttons_and_selection() {
         let out = draw(vec![]);
         assert_eq!(button_fill(&out, "Save"), blue);
         assert_ne!(button_fill(&out, "Cancel"), blue);
-        assert_ne!(button_fill(&out, "Cancel"), surface);
+        assert_eq!(button_fill(&out, "Cancel"), neutral_hover);
         out.assert_contrast(theme, &["Cancel"]);
         out.assert_contrast(egui::Theme::Dark, &["Save"]);
         let over = draw(vec![Event::PointerMoved(label(&out, "Save").center())]);
@@ -424,6 +424,12 @@ fn compact_settings_keep_secondary_actions_neutral_on_hover() {
         draw(shortcut());
         draw(vec![]);
         let out = draw(vec![]);
+        draw(key(Key::Tab, Modifiers::NONE)); // Category selector
+        let focus = draw(key(Key::Tab, Modifiers::NONE));
+        let close = label(&focus, "×").center();
+        assert!(focus.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+            if r.rect.contains(close) && r.stroke.width >= 2. && s.clip_rect.contains_rect(r.rect))));
+        draw(key(Key::Tab, Modifiers::NONE));
         for name in ["×", "Cancel"] {
             let hover = draw(vec![Event::PointerMoved(label(&out, name).center())]);
             let fill = button_fill(&hover, name);

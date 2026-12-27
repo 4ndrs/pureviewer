@@ -1,5 +1,6 @@
 use super::classic::{self, Colors};
 use crate::Depth;
+use crate::dialog::Action::{Primary, Secondary};
 use eframe::egui::{self, Color32, Context, Key, Stroke, Ui, vec2};
 
 #[derive(Default)]
@@ -79,6 +80,7 @@ fn caption(ui: &mut Ui, label: &str) {
 
 fn panel_style(ui: &mut Ui, colors: &Colors) {
     let style = ui.style_mut();
+    style.visuals.disabled_alpha = crate::dialog::DISABLED_ALPHA;
     style.override_font_id = Some(classic::font());
     style.spacing.item_spacing.y = 1.;
     style.spacing.interact_size.y = 24.;
@@ -317,23 +319,12 @@ impl Custom {
         };
         ui.painter().rect_filled(row, 6., fill);
         let step = |ui: &mut Ui, label: &str, enabled: bool, rect, radius| {
-            let response = ui.place(rect, |ui: &mut Ui| {
-                ui.add_enabled(
-                    enabled,
-                    egui::Button::new(egui::RichText::new(label).size(18.))
-                        .stroke(Stroke::NONE)
-                        .corner_radius(radius),
-                )
-            });
-            if response.has_focus() {
-                ui.painter().rect_stroke(
-                    rect.shrink(1.),
-                    radius,
-                    (1.5, colors.blue),
-                    egui::StrokeKind::Inside,
-                );
-            }
-            response.clicked()
+            ui.place(rect, |ui: &mut Ui| {
+                let button =
+                    egui::Button::new(egui::RichText::new(label).size(18.)).corner_radius(radius);
+                ui.add_enabled(enabled, Secondary.button(button))
+            })
+            .clicked()
         };
         let lower = self.limit().filter(|n| *n > 2);
         if step(
@@ -435,16 +426,10 @@ impl Custom {
             );
         }
         ui.add_space(if compact { 8. } else { 18. });
-        Self::actions(ui, &colors, compact, depth, submit)
+        Self::actions(ui, compact, depth, submit)
     }
 
-    fn actions(
-        ui: &mut Ui,
-        colors: &Colors,
-        compact: bool,
-        depth: Option<Depth>,
-        submit: bool,
-    ) -> Outcome {
+    fn actions(ui: &mut Ui, compact: bool, depth: Option<Depth>, submit: bool) -> Outcome {
         let (_, footer) =
             ui.allocate_space(vec2(ui.available_width(), if compact { 70. } else { 32. }));
         let (primary, secondary) = if compact {
@@ -458,35 +443,17 @@ impl Custom {
         };
         // Keep Tab moving from + to Choose and then Cancel in either layout.
         let choose = ui.place(primary, |ui: &mut Ui| {
-            let button = if depth.is_some() {
-                egui::Button::new(egui::RichText::new("Choose Folder…").color(Color32::WHITE))
-                    .fill(colors.blue)
-            } else {
-                egui::Button::new("Choose Folder…")
-            };
-            ui.add_enabled(depth.is_some(), button.stroke(Stroke::NONE))
+            ui.add_enabled(
+                depth.is_some(),
+                Primary.button(egui::Button::new("Choose Folder…")),
+            )
         });
-        if choose.has_focus() || choose.hovered() {
-            ui.painter().rect_stroke(
-                primary.shrink(2.),
-                4.,
-                (1., Color32::WHITE),
-                egui::StrokeKind::Inside,
-            );
-        }
         if (choose.clicked() || submit)
             && let Some(depth) = depth
         {
             return Outcome::Choose(depth);
         }
-        let cancel = ui.place(secondary, egui::Button::new("Cancel").stroke(Stroke::NONE));
-        let border = if cancel.has_focus() || cancel.hovered() {
-            (1.5, colors.blue)
-        } else {
-            (1., colors.line)
-        };
-        ui.painter()
-            .rect_stroke(secondary, 6., border, egui::StrokeKind::Inside);
+        let cancel = ui.place(secondary, Secondary.button(egui::Button::new("Cancel")));
         if cancel.clicked() {
             Outcome::Cancel
         } else {

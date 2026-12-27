@@ -2480,7 +2480,67 @@ mod tests {
             out.assert_contrast(theme, &["All subfolders", "Cancel", "−", "+"]);
             let invalid = draw(vec![Event::Text("1".into())]);
             assert!(!enabled(&invalid));
+            invalid.assert_contrast(theme, &["Choose Folder…"]);
             assert!(center(&invalid, "Enter a whole number from 2 to 4,294,967,295.").is_some());
+        }
+    }
+
+    #[test]
+    fn compact_folder_actions_separate_hover_press_and_keyboard_focus() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = Context::default();
+            ctx.set_theme(theme);
+            let size = egui::vec2(180., 340.);
+            let mut menu = open_custom_depth(&ctx, size);
+            let mut draw = |events| compact_folder_frame(&ctx, &mut menu, size, events);
+            let idle = draw(vec![]);
+            let button = |out: &crate::test_ui::TestOutput, label| {
+                let pos = center(out, label).unwrap();
+                out.shapes
+                    .iter()
+                    .rev()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Rect(r)
+                            if r.rect.contains(pos) && r.fill != egui::Color32::TRANSPARENT =>
+                        {
+                            Some(r.fill)
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            for label in ["Cancel", "−", "+"] {
+                let hover = draw(vec![Event::PointerMoved(center(&idle, label).unwrap())]);
+                let fill = button(&hover, label);
+                assert_ne!(fill, button(&idle, label), "{label}");
+                assert!(fill.r().abs_diff(fill.b()) < 10, "{fill:?}");
+                hover.assert_contrast(theme, &[label]);
+            }
+            let choose = "Choose Folder…";
+            let pos = center(&idle, choose).unwrap();
+            let hover = draw(vec![Event::PointerMoved(pos)]);
+            let blue = button(&hover, choose);
+            assert_ne!(blue, button(&idle, choose));
+            assert!(blue.b() > blue.r());
+            hover.assert_contrast(egui::Theme::Dark, &[choose]);
+            for (target, other) in [("+", choose), (choose, "+")] {
+                let frame = draw(vec![press(Key::Tab)]);
+                let outlined = |name| {
+                    let center = center(&frame, name).unwrap();
+                    frame.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                        if r.rect.contains(center) && r.stroke.width >= 2. && s.clip_rect.contains_rect(r.rect)))
+                };
+                assert!(outlined(target), "missing focus on {target}");
+                assert!(!outlined(other), "stale focus on {other}");
+            }
+            let pressed = draw(vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }]);
+            assert!(button(&pressed, choose).b() < blue.b());
+            pressed.assert_contrast(egui::Theme::Dark, &[choose]);
         }
     }
 
