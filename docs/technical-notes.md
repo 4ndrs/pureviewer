@@ -55,6 +55,23 @@ Playback suspends when the backend reports a minimized window. Some Wayland
 compositors do not report this state. Navigation cancels playback, although
 an in-progress filesystem read or frame decode may take time to return.
 
+### GIF thumbnail previews
+
+With [GIF thumbnails](usage.md#thumbnail-gallery) enabled, each window
+decodes one preview at a time after ordinary thumbnail work settles.
+The GIF compositor reads the file again and applies the same disposal
+and repeat rules as image view. A preview uses a square center crop up to
+160 pixels across and one texture. The gallery updates at most once every 80 ms and extends
+shorter frame delays to 80 ms so fast loops stay visible.
+
+Files over 8 MiB, canvases wider or taller than 1024 pixels, more than
+64 frames or more than 25,165,824 canvas pixels across all frames fall
+back to the ordinary thumbnail. Skipped GIFs leave room for later cells.
+Decoder workspace, retained frames and the texture count against the
+shared image budget. Preview allocations must leave half that budget free,
+even with **All**. A blocked filesystem call can delay the next preview.
+The ordinary thumbnail stays available for opening and dragging.
+
 ### HEIC and HEIF
 
 PureViewer decodes the primary HEVC still. Motion, depth, animation,

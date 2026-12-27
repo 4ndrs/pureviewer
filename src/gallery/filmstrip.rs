@@ -246,7 +246,7 @@ fn a_cancelled_delivery_cannot_restore_an_invalidated_filmstrip() {
         hold: budget.reserve(512).unwrap(),
         original: None,
         version: None,
-        animated: false,
+        animation: None,
     })))
     .unwrap();
     let frame = ctx.test_pass(Default::default(), |ctx| {
@@ -272,7 +272,7 @@ fn default_budget_fits_three_filtered_crops_for_forty_tabs() {
         hold: budget.reserve(128 * 128 * 8).unwrap(),
         original: None,
         version: None,
-        animated: false,
+        animation: None,
     };
     let frame = ctx.test_pass(Default::default(), |ctx| {
         for _ in 0..40 {

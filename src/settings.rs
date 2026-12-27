@@ -8,7 +8,10 @@ use eframe::egui::{self, Align, Color32, Context, Key, Layout, Rect, Ui, vec2};
 use egui::{AtomExt as _, RichText};
 use pureviewer::{
     discovery::Sort,
-    preferences::{Appearance, MIB, Settings, Store, THUMBNAIL_SIZES, THUMBNAIL_SPACINGS, TabDots},
+    preferences::{
+        Appearance, GifPreviewLimit, GifThumbnails, MIB, Settings, Store, THUMBNAIL_SIZES,
+        THUMBNAIL_SPACINGS, TabDots,
+    },
 };
 
 pub fn shortcut(ctx: &Context) -> bool {
@@ -339,6 +342,8 @@ struct Draft {
     restore_previous_tabs: bool,
     fit_window_to_image: bool,
     gallery_frame: bool,
+    gif_thumbnails: GifThumbnails,
+    gif_preview_limit: GifPreviewLimit,
     tab_dots: TabDots,
     forward: String,
     backward: String,
@@ -358,6 +363,8 @@ impl Draft {
             restore_previous_tabs: original.restore_previous_tabs,
             fit_window_to_image: original.fit_window_to_image,
             gallery_frame: original.gallery_frame,
+            gif_thumbnails: original.gif_thumbnails,
+            gif_preview_limit: original.gif_preview_limit,
             tab_dots: original.tab_dots,
             forward: original.forward.to_string(),
             backward: original.backward.to_string(),
@@ -378,6 +385,8 @@ impl Draft {
             saved.picker_generation != edits.picker_generation,
             saved.fit_window_to_image != edits.fit_window_to_image,
             saved.gallery_frame != edits.gallery_frame,
+            saved.gif_thumbnails != edits.gif_thumbnails,
+            saved.gif_preview_limit != edits.gif_preview_limit,
             saved.tab_dots != edits.tab_dots,
             saved.forward != edits.forward,
             saved.backward != edits.backward,
@@ -404,6 +413,8 @@ impl Draft {
             recovery_generation: self.original.recovery_generation,
             fit_window_to_image: self.fit_window_to_image,
             gallery_frame: self.gallery_frame,
+            gif_thumbnails: self.gif_thumbnails,
+            gif_preview_limit: self.gif_preview_limit,
             tab_dots: self.tab_dots,
             forward: count(&self.forward)?,
             backward: count(&self.backward)?,
@@ -515,6 +526,38 @@ impl Draft {
                         None => format!("{n} pt"),
                     },
                 );
+                choice(
+                    ui,
+                    "GIF thumbnails",
+                    &mut self.gif_thumbnails,
+                    GifThumbnails::ALL,
+                    |mode| {
+                        match mode {
+                            GifThumbnails::Still => "Still",
+                            GifThumbnails::Hover => "Hover",
+                            GifThumbnails::Selected => "Selected",
+                            GifThumbnails::Visible => "Visible",
+                        }
+                        .into()
+                    },
+                );
+                if self.gif_thumbnails == GifThumbnails::Visible {
+                    choice(
+                        ui,
+                        "Preview limit",
+                        &mut self.gif_preview_limit,
+                        GifPreviewLimit::ALL,
+                        |limit| {
+                            limit
+                                .count()
+                                .map_or_else(|| "All".into(), |n| n.to_string())
+                        },
+                    );
+                    note(
+                        ui,
+                        "All tries every visible GIF. Large GIFs may stay still. Previews use up to half the image budget set in Loading.",
+                    );
+                }
                 note(
                     ui,
                     "Applies to this gallery on Save. Other windows update when focused.",

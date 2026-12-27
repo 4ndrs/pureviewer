@@ -10,6 +10,59 @@ pub const THUMBNAIL_SPACINGS: [(u32, &str); 3] =
     [(4, "Compact"), (8, "Comfortable"), (16, "Spacious")];
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GifPreviewLimit {
+    Two,
+    #[default]
+    Four,
+    Eight,
+    Sixteen,
+    All,
+}
+
+impl GifPreviewLimit {
+    pub const ALL: [Self; 5] = [Self::Two, Self::Four, Self::Eight, Self::Sixteen, Self::All];
+
+    pub fn count(self) -> Option<usize> {
+        match self {
+            Self::Two => Some(2),
+            Self::Four => Some(4),
+            Self::Eight => Some(8),
+            Self::Sixteen => Some(16),
+            Self::All => None,
+        }
+    }
+
+    fn value(self) -> toml_edit::Value {
+        match self.count() {
+            Some(n) => (n as i64).into(),
+            None => "all".into(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum GifThumbnails {
+    #[default]
+    Still,
+    Hover,
+    Selected,
+    Visible,
+}
+
+impl GifThumbnails {
+    pub const ALL: [Self; 4] = [Self::Still, Self::Hover, Self::Selected, Self::Visible];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Still => "still",
+            Self::Hover => "hover",
+            Self::Selected => "selected",
+            Self::Visible => "visible",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum TabDots {
     #[default]
     GalleryAndEmpty,
@@ -58,6 +111,8 @@ pub struct Preferences {
     pub fit_window_to_image: bool,
     pub gallery_frame: bool,
     pub appearance: Appearance,
+    pub gif_thumbnails: GifThumbnails,
+    pub gif_preview_limit: GifPreviewLimit,
     pub tab_dots: TabDots,
     pub directory_sort: Sort,
     pub show_file_info: bool,
@@ -87,6 +142,8 @@ pub struct Settings {
     pub fit_window_to_image: bool,
     pub gallery_frame: bool,
     pub appearance: Appearance,
+    pub gif_thumbnails: GifThumbnails,
+    pub gif_preview_limit: GifPreviewLimit,
     pub tab_dots: TabDots,
     pub directory_sort: Sort,
 }
@@ -106,6 +163,8 @@ impl Preferences {
             fit_window_to_image: self.fit_window_to_image,
             gallery_frame: self.gallery_frame,
             appearance: self.appearance,
+            gif_thumbnails: self.gif_thumbnails,
+            gif_preview_limit: self.gif_preview_limit,
             tab_dots: self.tab_dots,
             directory_sort: self.directory_sort,
         }
@@ -197,6 +256,26 @@ impl Store {
                 .as_bool()
                 .ok_or_else(|| io::Error::other("expected boolean gallery_frame"))?,
         };
+        let gif_thumbnails = match doc.get("gif_thumbnails") {
+            None => GifThumbnails::default(),
+            Some(item) => GifThumbnails::ALL
+                .into_iter()
+                .find(|mode| Some(mode.name()) == item.as_str())
+                .ok_or_else(|| io::Error::other("invalid gif_thumbnails"))?,
+        };
+        let gif_preview_limit = match doc.get("gif_preview_limit") {
+            None => GifPreviewLimit::default(),
+            Some(item) if item.as_str() == Some("all") => GifPreviewLimit::All,
+            Some(item) => item
+                .as_integer()
+                .and_then(|n| usize::try_from(n).ok())
+                .and_then(|n| {
+                    GifPreviewLimit::ALL
+                        .into_iter()
+                        .find(|limit| limit.count() == Some(n))
+                })
+                .ok_or_else(|| io::Error::other("invalid gif_preview_limit"))?,
+        };
         let tab_dots = match doc.get("tab_dots") {
             None => TabDots::default(),
             Some(item) => TabDots::ALL
@@ -236,6 +315,8 @@ impl Store {
                 .and_then(|v| v.as_integer())
                 .unwrap_or_default(),
             appearance,
+            gif_thumbnails,
+            gif_preview_limit,
             tab_dots,
             fit_window_to_image,
             gallery_frame,
@@ -294,6 +375,16 @@ impl Store {
         }
         if conflicts(previous, &saved.shortcuts, shortcuts)
             || conflicts(original.appearance, current.appearance, draft.appearance)
+            || conflicts(
+                original.gif_thumbnails,
+                current.gif_thumbnails,
+                draft.gif_thumbnails,
+            )
+            || conflicts(
+                original.gif_preview_limit,
+                current.gif_preview_limit,
+                draft.gif_preview_limit,
+            )
             || conflicts(original.tab_dots, current.tab_dots, draft.tab_dots)
             || conflicts(original.forward, current.forward, draft.forward)
             || conflicts(original.backward, current.backward, draft.backward)
@@ -356,6 +447,12 @@ impl Store {
         }
         if draft.appearance != original.appearance {
             replace("appearance", draft.appearance.name().into());
+        }
+        if draft.gif_thumbnails != original.gif_thumbnails {
+            replace("gif_thumbnails", draft.gif_thumbnails.name().into());
+        }
+        if draft.gif_preview_limit != original.gif_preview_limit {
+            replace("gif_preview_limit", draft.gif_preview_limit.value());
         }
         if draft.tab_dots != original.tab_dots {
             replace("tab_dots", draft.tab_dots.name().into());

@@ -1991,3 +1991,77 @@ fn customized_empty_window_keeps_folder_button_navigation_and_quick_open() {
     );
     assert!(v.menu.is_open());
 }
+
+#[test]
+fn gif_thumbnail_limit_is_visible_only_for_visible_mode_and_survives_mode_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    for (mode, choice, action) in [
+        ("Still", "Visible", "Cancel"),
+        ("Still", "Visible", "Save"),
+        ("Visible", "Hover", "Save"),
+        ("Hover", "Visible", "Cancel"),
+    ] {
+        draw(shortcut());
+        draw(vec![]);
+        let mut out = draw(vec![]);
+        for item in ["Gallery", mode, choice] {
+            let pos = label(&out, item).center();
+            draw(vec![Event::PointerMoved(pos)]);
+            draw(click(pos));
+            draw(vec![]);
+            out = draw(vec![]);
+        }
+        label(&out, "GIF thumbnails");
+        label(&out, choice);
+        if choice == "Visible" {
+            label(&out, "Preview limit");
+            if mode == "Still" {
+                for item in ["4", "All"] {
+                    if item == "All" {
+                        for value in ["2", "8", "16"] {
+                            label(&out, value);
+                        }
+                    }
+                    let pos = label(&out, item).center();
+                    draw(vec![Event::PointerMoved(pos)]);
+                    draw(click(pos));
+                    draw(vec![]);
+                    out = draw(vec![]);
+                }
+            }
+            label(&out, "All");
+        } else {
+            assert!(!out.shapes.iter().any(
+                |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Preview limit")
+            ));
+        }
+        draw(click(label(&out, action).center()));
+        draw(vec![]);
+    }
+}
+
+#[test]
+fn narrow_gallery_settings_can_reach_the_gif_preview_limit_by_keyboard() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("prefs.toml");
+    std::fs::write(&path, "gif_thumbnails='visible'").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(path)));
+    let mut draw = |events| frame(&ctx, &mut v, vec2(320., 260.), events);
+    draw(shortcut());
+    draw(vec![]);
+    let mut out = draw(vec![]);
+    for item in ["Loading", "Gallery"] {
+        draw(click(label(&out, item).center()));
+        draw(vec![]);
+        out = draw(vec![]);
+    }
+    let save = label(&out, "Save");
+    let out = tab_to(&ctx, &mut draw, Modifiers::NONE, "4");
+    assert!(label(&out, "4").bottom() < save.top());
+    assert_eq!(label(&out, "Save"), save);
+}

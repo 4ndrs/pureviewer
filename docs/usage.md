@@ -601,6 +601,22 @@ One directory opens here automatically, including with `-r`. Files,
 multiple paths and pipelines start in image view unless you specify
 `-g` or `--gallery`. Combine the flags as `-rg` for recursive browsing.
 
+In **Settings → Gallery → GIF thumbnails**, choose **Still** (the default)
+to show the first frame with a play marker, **Hover** to animate the GIF
+under the pointer, **Selected** to follow the outline, or **Visible** to
+animate GIFs in grid order. The play marker stays visible in every mode.
+
+**Visible** adds a **Preview limit** of **2**, **4** (default), **8**, **16**
+or **All**. All tries every eligible GIF on screen. Large or long GIFs
+can stay still. Previews leave half the image memory budget available for
+other work. You can raise the budget in **Settings → Loading**. See
+[GIF preview limits](technical-notes.md#gif-thumbnail-previews).
+
+Choose **Save** to apply the change here. Other windows update on focus.
+PureViewer remembers the limit even when you change modes. Previews stop
+while scrolling, when you switch tabs or when the window loses focus.
+Opening a GIF starts regular playback from the beginning.
+
 The first gallery asks for most of the available screen space. Resize a
 floating gallery to set the size for future galleries on this computer.
 PureViewer remembers the width and height in logical points across windows
@@ -695,8 +711,8 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
 - If an uncropped thumbnail is ready, you can zoom and pan the preview
   while the image opens. The [loading dots](#loading-and-errors) stay
   hidden while you have a preview. Only a completed image
-  can enter recent history. Animation previews stay still until playback starts
-  and the playback controls become available.
+  can enter recent history. When you open an animation, the preview in image
+  view stays still until playback starts and the controls become available.
 - Press `g` to switch back. The grid highlights the current image and
   scrolls only as needed to show it. Viewing thumbnails alone leaves
   recent image history unchanged.
@@ -994,7 +1010,7 @@ or press Escape to cancel.
 - **Loading → Image memory (MiB)** sets the budget for the next process
   launch. Windows in the same process share it. Separate launches have
   independent budgets. Quit and reopen PureViewer to apply a change.
-- **Gallery** sets the preferred [thumbnail size and spacing](#thumbnail-gallery).
+- **Gallery** sets the preferred [thumbnail size, spacing and GIF previews](#thumbnail-gallery).
 - **Folders** sets the [sort order](#sort-a-collection) for the next single
   folder. Your current collection keeps its order. An explicit `--sort`
   still takes priority.
