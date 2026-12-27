@@ -324,6 +324,24 @@ Wayland. Check both a floating window and a tiled window where available.
     low memory limit. Older pages may reload. Verify scrolling and opening
     a large image still work after closing an inactive tab.
 
+### Edit a collection tab
+
+1. In Light and Dark, compare **Edit tab** with Settings at normal size
+   and in a narrow, short window. Use F6 and F2 on an inactive tab.
+   Check the name is selected, Save starts neutral and Cancel turns blue
+   on hover. Type a replacement and press Enter. Only that tab should
+   change, without switching the current view.
+2. Reopen with **…**. Hover and Tab through all eight colors. The current
+   color keeps a ring while focus moves with a blue outline. Use Space
+   to pick a different color. Check Save turns blue, the gallery commands
+   stay disabled and scrolling keeps the focused control visible.
+   Try Cancel and Escape separately, then repeat with Save. Only Save
+   should update the tab marker.
+3. Clear the name and verify Save and Enter cannot submit it. Cancel and
+   reopen. Check **Saved galleries…** opens the list and **Save all tabs…**
+   is available only with a savable collection. Reopen and use the separate
+   **Close tab** action. Only the chosen tab should disappear.
+
 ### Reorder collection tabs
 
 1. Give three tabs distinct names and colors. Drag the active row to the

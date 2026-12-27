@@ -1782,6 +1782,114 @@ fn edit_an_inactive_tab_without_switching_or_sending_shortcuts_to_the_viewer() {
 }
 
 #[test]
+fn saved_gallery_commands_leave_pending_tab_edits_for_explicit_cancel() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::F6, Key::F2]);
+    draw(&ctx, &mut v, &[]);
+    type_text(&ctx, &mut v, "Draft");
+    for action in ["Save all tabs…", "Saved galleries…", "Cancel"] {
+        let out = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+        assert!(label(&out, "Draft").is_some());
+        assert!(!closed(&click_panel(
+            &ctx,
+            &mut v,
+            label(&out, action).unwrap().center()
+        )));
+    }
+    let out = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert!(label(&out, "Edit tab").is_none());
+    assert!(label(&out, "Selection").is_some());
+}
+
+#[test]
+fn edit_tab_keeps_footer_commands_separate_and_accepts_an_unchanged_name() {
+    for (width, height) in [
+        (236., 480.),
+        (246., 480.),
+        (269., 480.),
+        (270., 480.),
+        (310., 260.),
+        (320., 260.),
+        (960., 680.),
+    ] {
+        let ctx = egui::Context::default();
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut v = viewer(&ctx, None);
+        let size = egui::vec2(width, height);
+        draw_at(&ctx, &mut v, &[Key::G], size);
+        draw_at(&ctx, &mut v, &[Key::F6, Key::F2], size);
+        draw_at(&ctx, &mut v, &[], size);
+        let out = draw_at(&ctx, &mut v, &[], size);
+        let [close, cancel, save] = ["Close tab", "Cancel", "Save"].map(|text| {
+            let rect = label(&out, text).unwrap();
+            assert!(ctx.content_rect().contains_rect(rect), "{width} {text}");
+            if text != "Close tab" {
+                assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(button)
+                    if button.rect.contains(rect.center()) && button.rect.height() == 30. && s.clip_rect.contains_rect(button.rect))), "clipped {text} at {width}");
+            }
+            rect
+        });
+        assert!(!close.intersects(cancel) && cancel.right() < save.left());
+        click_panel(&ctx, &mut v, save.center());
+        let saved = draw_at(&ctx, &mut v, &[], size);
+        assert!(label(&saved, "Edit tab").is_none(), "{width}");
+    }
+}
+
+#[test]
+fn compact_tab_editor_reveals_keyboard_focus_and_saves_the_chosen_color() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let ctx = egui::Context::default();
+        ctx.set_theme(theme);
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut v = viewer(&ctx, None);
+        let size = egui::vec2(236., 128.);
+        draw_at(&ctx, &mut v, &[Key::G], size);
+        draw_at(&ctx, &mut v, &[Key::F6, Key::F2], size);
+        draw_at(&ctx, &mut v, &[], size);
+        assert!(ctx.text_edit_focused());
+        for _ in 0..2 {
+            draw_at(&ctx, &mut v, &[Key::Tab], size);
+        }
+        let focused = draw_at(&ctx, &mut v, &[], size);
+        let blue = crate::menu::classic::Colors::new(theme == egui::Theme::Dark).blue;
+        assert!(focused.shapes.iter().any(|s| matches!(&s.shape,
+            egui::Shape::Rect(r) if r.stroke.color == blue && r.stroke.width >= 2. && s.clip_rect.contains_rect(r.rect))));
+        draw_at(&ctx, &mut v, &[Key::Space], size);
+        let mut frame = |events| {
+            ctx.test_ui(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+                    ..Default::default()
+                },
+                |ui| v.draw(ui, None),
+            )
+        };
+        let out = super::settings::tab_to(&ctx, &mut frame, Modifiers::NONE, "Save");
+        assert_eq!(super::settings::button_fill(&out, "Save"), blue);
+        draw_at(&ctx, &mut v, &[Key::Enter], size);
+        let saved = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+        assert!(label(&saved, "Edit tab").is_none());
+        let mint = Color32::from_rgb(166, 234, 189);
+        let expected = if theme == egui::Theme::Dark {
+            mint
+        } else {
+            mint.lerp_to_gamma(Color32::BLACK, 0.46)
+        };
+        assert!(
+            saved
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Circle(c) if c.fill == expected))
+        );
+    }
+}
+
+#[test]
 fn closing_the_inactive_row_keeps_the_current_tab_and_closing_the_last_exits() {
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
@@ -2534,8 +2642,26 @@ fn appearance_keeps_tab_labels_and_editor_actions_legible() {
         let panel = draw_at(&ctx, &mut v, &[], size);
         panel.assert_contrast(theme, &["New tab", "Selection"]);
         draw(&ctx, &mut v, &[Key::Home, Key::F2]);
+        // Let the modal center before comparing the focus rectangle to its outline.
+        draw_at(&ctx, &mut v, &[], size);
         let edit = draw_at(&ctx, &mut v, &[], size);
+        super::settings::assert_field_focus(&ctx, &edit);
         edit.assert_contrast(theme, &["Edit tab", "Close tab", "Save", "Cancel"]);
+        use super::settings::button_fill;
+        let palette = crate::menu::classic::Colors::new(theme == egui::Theme::Dark);
+        assert_eq!(button_fill(&edit, "Cancel"), palette.surface);
+        assert_ne!(button_fill(&edit, "Save"), palette.blue);
+        let cancel = label(&edit, "Cancel").unwrap().center();
+        panel_frame(
+            &ctx,
+            &mut v,
+            2.,
+            vec![Event::Text("Edited".into()), Event::PointerMoved(cancel)],
+        );
+        let edited = draw_at(&ctx, &mut v, &[], size);
+        assert_eq!(button_fill(&edited, "Save"), palette.blue);
+        assert_eq!(button_fill(&edited, "Cancel"), palette.blue);
+        edited.assert_contrast(egui::Theme::Dark, &["Save", "Cancel"]);
     }
 }
 

@@ -212,7 +212,7 @@ fn loading_outlines_each_invalid_number_without_flagging_valid_fields() {
 
 // Allow each focus change and its scroll animation to settle. Verify the
 // focused control's own text, since a page can show more than one choice.
-fn tab_to(
+pub(super) fn tab_to(
     ctx: &egui::Context,
     draw: &mut impl FnMut(Vec<Event>) -> TestOutput,
     direction: Modifiers,
@@ -241,7 +241,7 @@ fn tab_to(
     panic!("never visibly focused {name}");
 }
 
-fn button_fill(out: &TestOutput, name: &str) -> Color32 {
+pub(super) fn button_fill(out: &TestOutput, name: &str) -> Color32 {
     let center = label(out, name).center();
     out.shapes
         .iter()
@@ -421,6 +421,22 @@ fn compact_settings_follow_keyboard_focus_through_loading_in_both_directions() {
     }
 }
 
+pub(super) fn assert_field_focus(ctx: &egui::Context, out: &TestOutput) {
+    assert!(ctx.text_edit_focused());
+    let field = ctx
+        .memory(|m| m.focused())
+        .and_then(|id| ctx.read_response(id))
+        .unwrap();
+    assert!(
+        out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.rect == field.rect && s.clip_rect.contains_rect(r.rect)
+        && r.stroke.width >= 2. && r.stroke.color != Color32::WHITE)),
+        "missing visible focus outline around the text field"
+    );
+}
+
 #[test]
 fn settings_number_fields_show_focus_when_tabbing_back_in_either_theme() {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
@@ -442,13 +458,7 @@ fn settings_number_fields_show_focus_when_tabbing_back_in_either_theme() {
         draw(key(Key::Tab, Modifiers::SHIFT));
         let out = draw(vec![]);
         assert_eq!(ctx.memory(|m| m.focused()), Some(focused));
-        assert!(
-            out.shapes
-                .iter()
-                .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
-            if r.rect.contains(field) && r.rect.width() < 90. && r.stroke.width >= 2.
-            && r.stroke.color != egui::Color32::WHITE))
-        );
+        assert_field_focus(&ctx, &out);
     }
 }
 

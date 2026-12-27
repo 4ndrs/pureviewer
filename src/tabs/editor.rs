@@ -1,5 +1,6 @@
 use super::*;
-use egui::{Color32, Context, Id, vec2};
+use crate::dialog;
+use egui::{Align, Color32, Context, Id, Layout, Ui, vec2};
 
 pub(super) const COLORS: [(&str, Color32); 8] = [
     ("Peach", Color32::from_rgb(255, 177, 138)),
@@ -48,129 +49,86 @@ impl Editor {
         }
     }
 
+    fn dirty(&self) -> bool {
+        self.name != self.initial_name || self.color != self.initial_color
+    }
+
     pub fn show(&mut self, ctx: &Context) -> Option<Option<Command>> {
         let size = ctx.content_rect().size();
-        let compact = size.x < 330. || size.y < 190.;
-        let margin = if compact { 6 } else { 14 };
-        let space = (size - egui::Vec2::splat(2. * margin as f32 + 12.)).max(vec2(1., 1.));
+        let short = size.y < 200. || size.x < 236.;
+        let space = dialog::available(size, short);
+        let width = space.x.min(374.);
+        let compact = space.x <= 583. || space.y < 334.;
+        let (padding, bar) = dialog::spacing(width, short, compact);
         let field = id().with(ctx.viewport_id());
         let mut save =
             ctx.memory(|m| m.has_focus(field)) && ctx.input(|i| i.key_pressed(Key::Enter));
         let mut close = false;
         let mut action = None;
-        let mut cancel = ctx.input(|i| i.key_pressed(Key::Escape));
-        let frame = crate::appearance::dialog(ctx).inner_margin(margin);
-        let modal = egui::Modal::new(id())
-            .frame(frame)
+        let cancel = ctx.input(|i| i.key_pressed(Key::Escape));
+        let modal = dialog::modal(ctx, id())
             .area(egui::Modal::default_area(id()).fade_in(false))
             .show(ctx, |ui| {
                 if ui.is_sizing_pass() {
                     ctx.request_discard("measure tab editor");
                 }
-                ui.set_width(space.x.min(342.));
+                dialog::apply(ui);
+                ui.set_width(width);
                 ui.set_max_height(space.y);
-                ui.spacing_mut().item_spacing = vec2(6., if compact { 4. } else { 10. });
+
                 egui::ScrollArea::vertical()
                     .max_height(space.y)
                     .min_scrolled_height(1.)
                     .show(ui, |ui| {
-                        ui.strong("Edit tab");
-                        let response = ui.add(
-                            egui::TextEdit::singleline(&mut self.name)
-                                .id(field)
-                                .desired_width(f32::INFINITY)
-                                .margin(6),
+                        ui.spacing_mut().item_spacing.y = 0.;
+                        let row = vec2(ui.available_width(), bar);
+                        ui.allocate_ui_with_layout(
+                            row,
+                            Layout::left_to_right(Align::Center),
+                            |ui| {
+                                ui.add_space(padding);
+                                dialog::heading(ui, "Edit tab", compact);
+                            },
                         );
-                        if !ui.is_sizing_pass() && std::mem::take(&mut self.start) {
-                            let mut state = egui::text_edit::TextEditState::default();
-                            state.cursor.set_char_range(Some(
-                                egui::text::CCursorRange::select_all_str(&self.name),
-                            ));
-                            state.store(ctx, field);
-                            response.request_focus();
-                        }
-                        ui.horizontal_wrapped(|ui| {
-                            for (name, color) in COLORS {
-                                let (rect, response) =
-                                    ui.allocate_exact_size(vec2(26., 26.), egui::Sense::click());
-                                response.widget_info(|| {
-                                    egui::WidgetInfo::selected(
-                                        egui::accesskit::Role::RadioButton,
-                                        true,
-                                        self.color == color,
-                                        name,
-                                    )
-                                });
-                                if response.clicked() {
-                                    self.color = color;
+                        ui.add(egui::Separator::default().spacing(0.));
+                        egui::Frame::new()
+                            .inner_margin(padding as i8)
+                            .show(ui, |ui| {
+                                ui.spacing_mut().item_spacing.y = 4.;
+                                action = self.fields(ui, field);
+                                if width < 236. {
+                                    close = Self::close_button(ui);
                                 }
-                                let painter = ui.painter();
-                                if self.color == color {
-                                    painter.circle_stroke(
-                                        rect.center(),
-                                        12.,
-                                        (1.5, ui.visuals().strong_text_color()),
-                                    );
+                            });
+                        ui.add(egui::Separator::default().spacing(0.));
+                        ui.allocate_ui_with_layout(
+                            row,
+                            Layout::right_to_left(Align::Center).with_main_wrap(true),
+                            |ui| {
+                                if short {
+                                    ui.spacing_mut().interact_size.y = 22.;
                                 }
-                                if response.has_focus() || response.hovered() {
-                                    painter.rect_stroke(
-                                        rect,
-                                        5.,
-                                        (1., ui.visuals().hyperlink_color),
-                                        egui::StrokeKind::Outside,
-                                    );
-                                }
-                                painter.circle_filled(
-                                    rect.center(),
-                                    9.,
-                                    marker(color, ui.visuals()),
-                                );
-                                response
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .on_hover_text(name);
-                            }
-                        });
-                        ui.separator();
-                        ui.horizontal_wrapped(|ui| {
-                            let dirty =
-                                self.name != self.initial_name || self.color != self.initial_color;
-                            for (label, command, enabled) in [
-                                ("Save all tabs…", Command::SaveAll, self.can_save),
-                                ("Saved galleries…", Command::Saved, true),
-                            ] {
-                                if ui
-                                    .add_enabled(!dirty && enabled, egui::Button::new(label))
-                                    .on_disabled_hover_text(if dirty {
-                                        "Save tab edits first."
+                                ui.add_space(padding);
+                                save |= dialog::save_cancel(
+                                    ui,
+                                    width < 260.,
+                                    if self.name.trim().is_empty() {
+                                        dialog::Save::Disabled
+                                    } else if self.dirty() {
+                                        dialog::Save::Edited
                                     } else {
-                                        "Empty tabs, pipes and unsupported paths are skipped."
-                                    })
-                                    .clicked()
-                                {
-                                    action = Some(command);
+                                        dialog::Save::Unchanged
+                                    },
+                                );
+                                if width >= 236. {
+                                    ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+                                        ui.add_space(padding);
+                                        close = Self::close_button(ui);
+                                    });
                                 }
-                            }
-                        });
-                        ui.horizontal_wrapped(|ui| {
-                            ui.spacing_mut().interact_size.y = 26.;
-                            close = ui
-                                .add(
-                                    egui::Button::new(
-                                        egui::RichText::new("Close tab")
-                                            .color(ui.visuals().error_fg_color),
-                                    )
-                                    .frame(false),
-                                )
-                                .clicked();
-                            ui.add_space((ui.available_width() - 114.).max(0.));
-                            cancel |= ui.button("Cancel").clicked();
-                            save |= ui
-                                .add_enabled(
-                                    !self.name.trim().is_empty(),
-                                    egui::Button::new("Save").selected(true),
-                                )
-                                .clicked();
-                        });
+                            },
+                        );
+                        dialog::reveal_focus(ui);
                     });
             });
         ctx.input_mut(|i| {
@@ -179,7 +137,8 @@ impl Editor {
             i.raw.dropped_files.clear();
         });
         let name = self.name.trim();
-        let result = if cancel || modal.backdrop_response.clicked() {
+        let result = if cancel || modal.response.should_close() || modal.backdrop_response.clicked()
+        {
             None
         } else if action.is_some() {
             action
@@ -194,5 +153,96 @@ impl Editor {
         ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(field));
         ctx.request_repaint();
         Some(result)
+    }
+
+    fn close_button(ui: &mut Ui) -> bool {
+        ui.scope(|ui| {
+            ui.visuals_mut().widgets.inactive.fg_stroke.color = ui.visuals().error_fg_color;
+            ui.add(egui::Button::new("Close tab").frame_when_inactive(false))
+                .clicked()
+        })
+        .inner
+    }
+
+    fn fields(&mut self, ui: &mut Ui, field: Id) -> Option<Command> {
+        let mut action = None;
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut self.name)
+                .id(field)
+                .desired_width(f32::INFINITY)
+                .margin(6),
+        );
+        if !ui.is_sizing_pass() && std::mem::take(&mut self.start) {
+            let mut state = egui::text_edit::TextEditState::default();
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::select_all_str(&self.name)));
+            state.store(ui.ctx(), field);
+            response.request_focus();
+        }
+        dialog::field_edge(ui, &response);
+        ui.horizontal_wrapped(|ui| {
+            // Keep a single row when the original 26-point targets still fit.
+            let gaps = ui.spacing().item_spacing.x * (COLORS.len() - 1) as f32;
+            let side = ((ui.available_width() - gaps) / COLORS.len() as f32)
+                .floor()
+                .clamp(26., 30.);
+            for (name, color) in COLORS {
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(side, side), egui::Sense::click());
+                response.widget_info(|| {
+                    egui::WidgetInfo::selected(
+                        egui::accesskit::Role::RadioButton,
+                        true,
+                        self.color == color,
+                        name,
+                    )
+                });
+                if response.clicked() {
+                    self.color = color;
+                }
+                let painter = ui.painter();
+                if self.color == color {
+                    painter.circle_stroke(rect.center(), 12., (1.5, ui.visuals().text_color()));
+                }
+                if response.has_focus() || response.hovered() {
+                    painter.rect_stroke(
+                        rect.expand((30. - side) / 2.),
+                        5.,
+                        (
+                            if response.has_focus() { 2. } else { 1. },
+                            ui.visuals().selection.bg_fill,
+                        ),
+                        egui::StrokeKind::Inside,
+                    );
+                }
+                painter.circle_filled(rect.center(), 9., marker(color, ui.visuals()));
+                response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(name);
+            }
+        });
+        let dirty = self.dirty();
+        ui.add_space(6.);
+        ui.horizontal_wrapped(|ui| {
+            for (label, command, enabled) in [
+                ("Save all tabs…", Command::SaveAll, self.can_save),
+                ("Saved galleries…", Command::Saved, true),
+            ] {
+                if ui
+                    .add_enabled(!dirty && enabled, egui::Button::new(label))
+                    .on_disabled_hover_text(if dirty {
+                        "Save tab edits first."
+                    } else {
+                        "Empty tabs, pipes and unsupported paths are skipped."
+                    })
+                    .clicked()
+                {
+                    action = Some(command);
+                }
+            }
+        });
+
+        action
     }
 }

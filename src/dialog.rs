@@ -10,7 +10,7 @@ pub(super) fn frame(ctx: &egui::Context) -> egui::Frame {
         .shadow(ctx.global_style().visuals.window_shadow)
 }
 
-// Scope the Settings palette to the modal so changing pages never restyles the viewer.
+// Scope the palette to the modal so changing pages never restyles the viewer.
 pub(super) fn apply(ui: &mut Ui) {
     let style = ui.style_mut();
     for key in [egui::TextStyle::Body, egui::TextStyle::Button] {
@@ -75,4 +75,102 @@ pub(super) fn blue_edge(ui: &Ui, response: &egui::Response) {
             egui::StrokeKind::Inside,
         );
     }
+}
+
+pub(super) fn field_edge(ui: &Ui, field: &egui::Response) {
+    // TextEdit defaults to the white selection foreground for its focus ring,
+    // which disappears on the light input surface.
+    let stroke = if field.has_focus() {
+        Stroke::new(2., ui.visuals().hyperlink_color)
+    } else {
+        ui.visuals().widgets.noninteractive.bg_stroke
+    };
+    ui.painter()
+        .rect_stroke(field.rect, 5., stroke, egui::StrokeKind::Inside);
+}
+
+pub(super) fn reveal_focus(ui: &Ui) {
+    if let Some(control) = ui
+        .memory(|m| m.focused())
+        .and_then(|id| ui.ctx().read_response(id))
+        && control.layer_id == ui.layer_id()
+        && control.gained_focus()
+        && ui.min_rect().contains(control.rect.center())
+    {
+        control.scroll_to_me(None);
+    }
+}
+
+pub(super) fn modal(ctx: &egui::Context, id: egui::Id) -> egui::Modal {
+    egui::Modal::new(id)
+        .frame(frame(ctx))
+        .backdrop_color(Color32::from_black_alpha(153))
+}
+
+pub(super) fn available(viewport: egui::Vec2, short: bool) -> egui::Vec2 {
+    let inset = if short || viewport.x < 300. { 10. } else { 26. };
+    (viewport - egui::Vec2::splat(inset)).max(vec2(1., 1.))
+}
+
+pub(super) fn spacing(width: f32, short: bool, compact: bool) -> (f32, f32) {
+    let padding = if short || width < 260. {
+        4.
+    } else if compact {
+        10.
+    } else {
+        16.
+    };
+    let bar = if short {
+        29.
+    } else if compact {
+        47.
+    } else {
+        55.
+    };
+
+    (padding, bar)
+}
+
+pub(super) fn heading(ui: &mut Ui, title: &str, compact: bool) {
+    ui.heading(
+        egui::RichText::new(title)
+            .size(if compact { 15. } else { 17. })
+            .strong()
+            .color(ui.visuals().text_color()),
+    );
+}
+
+pub(super) enum Save {
+    Disabled,
+    Unchanged,
+    Edited,
+}
+
+// Lay out the footer from the right. Cancel dismisses the modal.
+pub(super) fn save_cancel(actions: &mut Ui, narrow: bool, state: Save) -> bool {
+    let button_width = if narrow {
+        actions.spacing_mut().button_padding.x = 4.;
+        actions.spacing_mut().item_spacing.x = 4.;
+        52.
+    } else {
+        65.
+    };
+    let button = if matches!(state, Save::Edited) {
+        primary("Save")
+    } else {
+        egui::Button::new("Save")
+    };
+    let save = actions.add_enabled(
+        !matches!(state, Save::Disabled),
+        button.min_size(vec2(button_width, 0.)),
+    );
+    blue_edge(actions, &save);
+    if actions
+        .add(egui::Button::new("Cancel").min_size(vec2(button_width, 0.)))
+        .clicked()
+    {
+        actions.close();
+    }
+
+    save.clicked()
 }

@@ -70,6 +70,7 @@ fn shortcuts_filter_replace_remove_and_restore_work_in_both_themes() {
         draw(click(label(&page, "Find action or key").center()));
         draw(vec![Event::Text("gallery".into())]);
         let page = draw(vec![]);
+        assert_field_focus(&ctx, &page);
         label(&page, "Open Highlighted Thumbnail");
         assert!(
             !page.shapes.iter().any(

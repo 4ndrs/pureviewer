@@ -55,21 +55,20 @@ impl Editor {
     pub fn tools(&mut self, ui: &mut Ui) -> bool {
         let compact = ui.available_height() < 185.;
         ui.add_space(if compact { 3. } else { 12. });
-        let changed = ui
-            .add_sized(
-                [ui.available_width(), if compact { 24. } else { 30. }],
-                egui::TextEdit::singleline(&mut self.filter)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("Find action or key"),
-            )
-            .changed();
+        let field = ui.add_sized(
+            [ui.available_width(), if compact { 24. } else { 30. }],
+            egui::TextEdit::singleline(&mut self.filter)
+                .desired_width(f32::INFINITY)
+                .hint_text("Find action or key"),
+        );
+        style::field_edge(ui, &field);
         if !compact {
             note(
                 ui,
                 "Select a key to change or remove it. Use + to add another.",
             );
         }
-        changed
+        field.changed()
     }
 
     pub fn rows(&mut self, ui: &mut Ui) {
@@ -342,7 +341,7 @@ impl Editor {
                                 close = self.draft.edit(action, slot, capture.key).is_ok();
                             }
                         });
-                        super::reveal_focus(ui);
+                        style::reveal_focus(ui);
                     });
             });
         if close || response.backdrop_response.clicked() {
