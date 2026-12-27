@@ -2260,6 +2260,16 @@ fn compact_settings_keep_video_playback_and_restart_notice_visible() {
         assert!(label(&out, "Experimental").right() < label(&out, "×").left());
         assert!(label(&out, "Applies after restart").bottom() < save.top());
         assert!(label(&out, "Video playback").bottom() < save.top());
+        #[cfg(target_os = "macos")]
+        {
+            let switch = "Skip automatic folder rescans";
+            let warning = "Network folders can request a full rescan on every save. Files macOS reports by name still update. If it reports only the folder, you may miss changes until Refresh (F5).";
+            let out = tab_to(&ctx, &mut draw, Modifiers::NONE, switch);
+            assert!(label(&out, switch).bottom() < label(&out, warning).top());
+            assert!(label(&out, warning).bottom() < save.top());
+            assert_eq!(label(&out, "Save"), save);
+            out.assert_contrast(theme, &[switch, warning]);
+        }
         assert_eq!(label(&out, "Save"), save);
     }
 }
@@ -2302,5 +2312,46 @@ fn experimental_video_has_one_bordered_notice_below_the_switch() {
         });
         assert_eq!(notices.count(), 1);
         out.assert_contrast(theme, &["Video playback", "Applies after restart", message]);
+    }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn experimental_folder_rescans_are_skipped_only_after_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let other_ctx = egui::Context::default();
+    let mut other = viewer(&other_ctx, Some(store.clone()));
+    assert!(!store.read().unwrap().skip_folder_rescans);
+    for (action, expected) in [("Cancel", false), ("Save", true), ("Save", false)] {
+        let before = store.read().unwrap().skip_folder_rescans;
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        draw(shortcut());
+        draw(vec![]);
+        let mut out = draw(vec![]);
+        for item in ["Experimental", "Skip automatic folder rescans"] {
+            draw(click(label(&out, item).center()));
+            draw(vec![]);
+            out = draw(vec![]);
+        }
+        label(&out, "1 edited");
+        assert_eq!(store.read().unwrap().skip_folder_rescans, before);
+        draw(click(label(&out, action).center()));
+        draw(vec![]);
+        assert_eq!(store.read().unwrap().skip_folder_rescans, expected);
+        assert_eq!(v.opening.folder_hint_requests_rescan(), !expected);
+        assert_eq!(v.opening.new_tab().folder_hint_requests_rescan(), !expected);
+        assert_eq!(other.opening.folder_hint_requests_rescan(), !before);
+        frame(
+            &other_ctx,
+            &mut other,
+            LARGE,
+            vec![Event::WindowFocused(true)],
+        );
+        assert_eq!(other.opening.folder_hint_requests_rescan(), !expected);
+        let fresh = viewer(&egui::Context::default(), Some(store.clone()));
+        assert_eq!(fresh.opening.folder_hint_requests_rescan(), !expected);
     }
 }

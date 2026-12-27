@@ -1055,6 +1055,13 @@ Loading** appears, correct the values in **Loading** before saving.
 If the window is too small for Settings, enlarge it to continue editing
 or press Escape to cancel.
 
+- **Experimental → Skip automatic folder rescans** is off by default on
+  macOS. Try it if a network folder requests a full rescan on every save.
+  Live Updates still handles files macOS reports by name. When macOS
+  reports only the folder, changes may be missed until **Refresh (F5)**.
+  Save applies the choice to open and future tabs, including local folders.
+  Other windows pick it up on focus. The choice persists across restarts
+  and leaves Live Updates, Refresh and Hard Refresh available as usual.
 - **Experimental → Video playback** enables [video browsing](#experimental-video-playback)
   on the next launch in supported builds.
 - **Shortcuts** lets you [customize keyboard shortcuts](#customize-keyboard-shortcuts).

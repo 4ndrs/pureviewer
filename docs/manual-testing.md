@@ -19,6 +19,9 @@ check in the relevant issue or pull request. Use the
 [v0.1.0 verification issue](https://github.com/4ndrs/pureviewer/issues/12)
 for release-candidate results.
 
+For repeatable image-only timing checks, see the
+[local performance workload](performance.md).
+
 ## Empty window and picker
 
 On macOS and Gentoo/Wayland, run `cargo run` without a path. Use a fresh
@@ -1122,6 +1125,22 @@ no extension. See [search controls](usage.md#search-the-gallery).
    Save and reopen the tabs and try tab recovery. Check each tab’s choice.
    Edit a nested folder while paused. Resume Live Updates and verify that
    changes within the chosen depth appear, including a later save.
+
+### Skip automatic folder rescans on macOS
+
+1. Start with fresh preferences. In **Settings → Experimental**, check
+   that **Skip automatic folder rescans** is off. Try both themes and a
+   compact window. Tab to the switch and check that the warning is legible
+   and Save stays accessible. Toggle it, cancel and confirm it is still off.
+2. Open a scratch network folder in shallow and recursive tabs. On a
+   share that requests a rescan on each save, compare repeated saves
+   before and after enabling the switch and saving. Expect fewer broad
+   rescans. Files reported by name should still update. Check a new tab,
+   another window after focusing it and a fresh launch.
+3. For any missed changes, try **Refresh (F5)** and **Hard Refresh**.
+   Both should pick up changes even with **Live Updates** paused and
+   leave it paused. Resume updates, disable the experiment and save.
+   Check that the original rescan behavior returns.
 
 ### Refresh recursive folders
 

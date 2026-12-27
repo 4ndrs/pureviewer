@@ -523,6 +523,7 @@ impl ViewerConfig {
         let mut shortcuts = Default::default();
         let mut prefetch = self.prefetch;
         let mut recovery_generation = None;
+        let opening = opening::Opening::new(self.store.clone());
         let (show_file_info, tab_dots, background, custom, gallery_size, directory_sort) = self
             .store
             .as_ref()
@@ -531,6 +532,8 @@ impl ViewerConfig {
                 appearance::set_preference(ctx, p.appearance);
                 recovery_generation = p.restore_previous_tabs.then_some(p.recovery_generation);
                 prefetch = [p.prefetch_backward, p.prefetch_forward];
+                #[cfg(target_os = "macos")]
+                opening.set_skip_folder_rescans(p.skip_folder_rescans);
                 shortcuts = p.shortcuts;
                 (
                     p.show_file_info,
@@ -570,7 +573,7 @@ impl ViewerConfig {
             session: Ok(None),
             startup: None,
             stdin: None,
-            opening: opening::Opening::new(self.store.clone()),
+            opening,
             loader: Loader::new(ctx.clone(), self.budget.clone()),
             prefetch,
             store: self.store.clone(),
@@ -731,6 +734,9 @@ impl Viewer {
             self.tab_dots = prefs.tab_dots;
             ctx.request_repaint();
         }
+        #[cfg(target_os = "macos")]
+        self.opening
+            .set_skip_folder_rescans(prefs.skip_folder_rescans);
         self.prefetch = [prefs.backward, prefs.forward];
         self.gallery.spacing = prefs.thumbnail_spacing;
         self.gallery.gif_thumbnails = prefs.gif_thumbnails;

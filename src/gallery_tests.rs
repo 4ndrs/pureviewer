@@ -95,10 +95,11 @@ fn gallery_keeps_spacing_between_rows_and_scrolls_the_last_tile_flush() {
 
 #[test]
 fn gallery_fits_the_last_column_at_fractional_scale_for_every_preference() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("preferences.toml");
     for spacing in [4, 8, 16] {
         for framed in [false, true] {
+            // Keep each viewer’s asynchronous size saves out of the next layout case.
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("preferences.toml");
             let inset = if framed { 0. } else { spacing as f32 * 0.5 };
             std::fs::write(
                 &path,
@@ -106,10 +107,7 @@ fn gallery_fits_the_last_column_at_fractional_scale_for_every_preference() {
             )
             .unwrap();
             let ctx = egui::Context::default();
-            let mut v = viewer(
-                &ctx,
-                Some(pureviewer::preferences::Store::new(path.clone())),
-            );
+            let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
             v.session = OpenPaths::new("one".into(), vec!["one".into(); 12], Depth::Shallow)
                 .open(&Default::default())
                 .map(Some);
@@ -3051,3 +3049,5 @@ fn video_controls_require_an_unclaimed_press_and_release_on_mute() {
         (true, 65)
     );
 }
+
+pub(crate) mod performance;

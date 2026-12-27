@@ -67,6 +67,10 @@ fn start_decode(
             })
         })
         .unwrap_or_else(|_| Err(LoadError::new(&path, "Could not decode image")));
+        #[cfg(test)]
+        if result.is_ok() {
+            crate::gallery_tests::performance::IMAGE.get_or_init(std::time::Instant::now);
+        }
         if tx.send(result).is_ok() {
             repaint.request();
         }
