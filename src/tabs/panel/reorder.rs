@@ -271,7 +271,6 @@ impl Reorder {
         layout: &Layout,
         first: usize,
         viewer: &Viewer,
-        pinned: bool,
     ) {
         let now = ui.ctx().input(|i| i.time);
         let Some(front) = self.front else {
@@ -303,7 +302,7 @@ impl Reorder {
         {
             let row = row_at(slide);
             if index != front && row.intersects(list) {
-                row_button(ui, row, index, Some(&viewer.tab_row(index)), false, pinned);
+                row_button(ui, row, index, Some(&viewer.tab_row(index)), false);
             }
         }
         let row = row_at(&self.slides[front]);
@@ -324,7 +323,7 @@ impl Reorder {
                 egui::StrokeKind::Inside,
             );
         }
-        row_button(ui, row, front, Some(&viewer.tab_row(front)), false, pinned);
+        row_button(ui, row, front, Some(&viewer.tab_row(front)), false);
         ui.set_clip_rect(clip);
         if self.dragging() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);

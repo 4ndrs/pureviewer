@@ -1666,6 +1666,84 @@ fn click_panel(ctx: &egui::Context, v: &mut Viewer, pos: egui::Pos2) -> crate::t
 }
 
 #[test]
+fn selecting_an_image_during_reveal_keeps_the_strip_expanding_in_place() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    let resting = draw_at(&ctx, &mut v, &[], egui::vec2(512., 360.));
+    let image = dots(&resting)[0].center;
+    panel_frame(&ctx, &mut v, 1., vec![Event::PointerMoved(image)]);
+    click_panel(&ctx, &mut v, image);
+    assert_eq!(current(&v).len(), 4);
+    let opening = panel_frame(&ctx, &mut v, 1.06, vec![]);
+    assert_eq!(dots(&opening)[0].center, image);
+    let full = panel_frame(&ctx, &mut v, 1.3, vec![]);
+    assert_eq!(dots(&full)[0].center, image);
+}
+
+#[test]
+fn expanded_tab_targets_stay_put_when_switching_between_gallery_and_image() {
+    for size in [
+        egui::vec2(512., 300.),
+        egui::vec2(280., 256.),
+        egui::vec2(180., 256.),
+    ] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        shortcut(&ctx, &mut v, command(), Key::T);
+        v.session = Ok(Some(session::Session::single_file(
+            "tests/images/red.png".into(),
+        )));
+        v.gallery.visible = true;
+        wait_for_gallery_texture(&ctx, &mut v, 4);
+        let gallery = draw_at(&ctx, &mut v, &[], size);
+        let image = dots(&gallery)[0].center;
+        panel_frame(&ctx, &mut v, 1., vec![Event::PointerMoved(image)]);
+        let open = panel_frame(&ctx, &mut v, 1.3, vec![]);
+        let targets = |frame: &crate::test_ui::TestOutput| {
+            let new_tab = label(frame, "New tab").unwrap();
+            let bounds = frame
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r)
+                        if r.rect.left() == 10. && r.rect.contains_rect(new_tab) =>
+                    {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            (
+                bounds,
+                dots(frame).iter().map(|dot| dot.center).collect::<Vec<_>>(),
+                ["Selection", "4", "red.png", "1", "…", "New tab"]
+                    .map(|name| label(frame, name).unwrap()),
+                filmstrip(frame)
+                    .into_iter()
+                    .map(|(_, rect)| rect)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let expected = targets(&open);
+        let (_, markers, labels, previews) = &expected;
+        assert_eq!(markers.len(), 2);
+        assert_eq!(previews.len(), usize::from(size.x > 180.));
+        for (row, gallery) in [(0, false), (1, true)] {
+            let release = click_panel(&ctx, &mut v, labels[row * 2].center());
+            assert_eq!(v.gallery.visible, gallery);
+            assert_eq!(targets(&release), expected);
+            let now = ctx.input(|i| i.time);
+            for delay in [0.01, 0.3] {
+                let frame = panel_frame(&ctx, &mut v, now + delay, vec![]);
+                assert_eq!(targets(&frame), expected);
+                assert_ne!(dots(&frame)[row].fill, Color32::TRANSPARENT);
+            }
+        }
+    }
+}
+
+#[test]
 fn tab_panel_owns_clicks_and_restores_the_scrolled_gallery_after_adding_an_empty_tab() {
     let ctx = egui::Context::default();
     ctx.global_style_mut(|s| s.animation_time = 0.);
@@ -2200,8 +2278,8 @@ fn filmstrip(frame: &crate::test_ui::TestOutput) -> Vec<(egui::TextureId, egui::
         .shapes
         .iter()
         .filter_map(|s| match &s.shape {
-            egui::Shape::Mesh(mesh) if mesh.calc_bounds().size() == egui::vec2(48., 48.) => {
-                Some((mesh.texture_id, mesh.calc_bounds()))
+            egui::Shape::Rect(r) if r.rect.size() == egui::vec2(30., 30.) => {
+                Some((r.brush.as_ref()?.fill_texture_id, r.rect))
             }
             _ => None,
         })
@@ -2346,7 +2424,15 @@ fn filmstrip_survives_switch_without_the_file_or_gallery_texture() {
     let strip = filmstrip(&shown);
     assert_eq!(strip.len(), 1);
     assert_ne!(strip[0].0, original);
-    assert_black_backing(&shown, strip[0].1, egui::CornerRadius::ZERO);
+    assert_black_backing(
+        &shown,
+        strip[0].1,
+        egui::CornerRadius {
+            nw: 5,
+            sw: 5,
+            ..Default::default()
+        },
+    );
     assert!(filmstrip(&draw_at(&ctx, &mut v, &[], egui::vec2(180., 135.))).is_empty());
     let again = draw_at(&ctx, &mut v, &[], size);
     assert_eq!(filmstrip(&again), strip);
@@ -2574,7 +2660,7 @@ fn filmstrip_center_crops_three_of_four_loaded_thumbnails() {
     assert_eq!(crops, 3);
     let strip = filmstrip(&draw_at(&ctx, &mut v, &[Key::F6], size));
     assert_eq!(strip.len(), 3);
-    assert_eq!(strip[2].1.right() - strip[0].1.left(), 148.);
+    assert_eq!(strip[2].1.right() - strip[0].1.left(), 94.);
 }
 
 #[test]
