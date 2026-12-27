@@ -484,6 +484,9 @@ playback. Returning starts it from the beginning.
 Move the pointer to show the playback bar. Use the left button to
 pause or resume. Narrow windows hide the elapsed time to leave room
 for the controls. Click or drag the timeline to seek, even while paused.
+When available, a subtle segment ahead of the playhead shows roughly how
+far the player has read ahead. Seeking within that segment can still take
+time. The segment is hidden when the read-ahead position is unknown.
 Click the speaker to toggle mute or raise the volume
 to turn on sound. The bar disappears with the idle pointer. Keyboard
 playback controls leave it hidden. If you’ve assigned a playback key to a

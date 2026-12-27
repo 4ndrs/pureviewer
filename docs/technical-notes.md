@@ -70,15 +70,23 @@ frames to 1,280 pixels. File Info also shows the original display dimensions
 when a frame is reduced. PureViewer opens regular files, rejects symbolic
 links to clips and disables mpv configuration, scripts, external track
 discovery and input bindings. These restrictions do not sandbox media decoders.
-The image memory budget cannot account for codec buffers and other
-memory allocated by libmpv. Stopping a worker is cooperative, so blocked
-storage or decoder cleanup can delay the next clip.
+Playback read-ahead applies only to the active clip. Image prefetch skips
+neighboring clips, and gallery previews use separate workers. mpv targets
+up to 12 seconds of read-ahead with approximate packet budgets of 16 MiB
+ahead and 4 MiB behind. At end of file, mpv may make unused forward
+capacity available for backward seeks. It uses no disk cache. Libmpv
+memory is outside the image memory budget, and the packet budgets do not
+cap playback RAM. Stopping a worker is cooperative, so blocked storage
+or decoder cleanup can delay the next clip.
 
-For MKV and WebM playback, mpv checks the last video timestamp because
-trimmed clips can still advertise the original duration. This can take
-extra reads on slow storage. Damaged files or files without an index may
-require a full scan and can exceed the eight-second startup timeout.
-Gallery previews skip this check.
+For MKV and WebM playback, mpv builds a full index for regular files up
+to 96 MiB on known local storage. This helps seeking when the file lacks
+an index and helps correct stale durations, such as when a trimmed clip
+still advertises its original length. Larger files, files on remote or
+unidentified storage, and older libmpv versions that reject the full
+probe use a lighter last-timestamp check. Even that check can scan the
+entire file when it lacks an index, including on remote storage, and can
+exceed the eight-second startup timeout. Gallery previews skip this work.
 
 On macOS, AVFoundation can queue over a second of audio. When libmpv
 offers AVFoundation, PureViewer selects it exclusively and verifies

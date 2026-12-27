@@ -65,22 +65,27 @@ impl Bar {
 fn fraction(rect: Rect, p: Pos2) -> f64 {
     egui::remap_clamp(p.x, rect.left() + 5.0..=rect.right() - 5., 0.0..=1.0) as f64
 }
-fn track(p: &Painter, rect: Rect, value: Option<f64>, color: Color32, hot: bool) {
+fn track(
+    p: &Painter,
+    rect: Rect,
+    value: Option<f64>,
+    buffered: Option<f64>,
+    color: Color32,
+    hot: bool,
+) {
     let a = rect.left_center() + vec2(5., 0.);
     let b = rect.right_center() - vec2(5., 0.);
     let h = if hot { 5. } else { 3. };
     let line =
         |end: Pos2, c| p.rect_filled(Rect::from_two_pos(a, end).expand2(vec2(0., h / 2.)), 3., c);
-    line(
-        b,
-        p.ctx()
-            .global_style()
-            .visuals
-            .strong_text_color()
-            .gamma_multiply(0.26),
-    );
+    let ink = p.ctx().global_style().visuals.strong_text_color();
+    line(b, ink.gamma_multiply(0.26));
     if let Some(v) = value {
-        let thumb = a + (b - a) * v.clamp(0., 1.) as f32;
+        let at = |f: f64| a + (b - a) * f.clamp(0., 1.) as f32;
+        if let Some(end) = buffered {
+            line(at(end), ink.gamma_multiply(0.38));
+        }
+        let thumb = at(v);
         line(thumb, color);
         p.circle_filled(thumb, if hot { 6. } else { 4.5 }, color);
     }
@@ -159,7 +164,7 @@ impl Clip {
             self.drag = None;
         }
         let hit = pos.and_then(|p| bar.hit(p, self.has_audio));
-        let duration = self.timeline.lock().unwrap().timing[1].filter(|v| *v > 0.);
+        let duration = self.timeline.lock().unwrap().duration();
         let mut captured = self.drag.is_some();
         // Other layers remove their button events before we run. Use only
         // remaining events, including each press/release pair in a busy frame.
@@ -236,10 +241,6 @@ impl Clip {
         if !visible {
             return false;
         }
-        let elapsed = match (self.drag, pos, duration) {
-            (Some(Target::Seek), Some(point), Some(end)) => end * fraction(bar.seek, point),
-            _ => self.timeline.lock().unwrap().position(),
-        };
         if captured {
             ctx.set_cursor_icon(if matches!(hit, Some(Target::Padding)) {
                 egui::CursorIcon::Default
@@ -251,6 +252,25 @@ impl Clip {
         if alpha <= 0. || (pos.is_none() && self.drag.is_none()) {
             return captured;
         }
+        let (elapsed, duration, buffered) = {
+            let mut state = self.timeline.lock().unwrap();
+            let duration = state.duration();
+            let preview = match (self.drag, pos, duration) {
+                (Some(Target::Seek), Some(point), Some(end)) => {
+                    Some(end * fraction(bar.seek, point))
+                }
+                _ => None,
+            };
+            state.show_buffer = duration.is_some()
+                && preview.is_none()
+                && state.seek.is_none()
+                && state.in_flight.is_none();
+            let elapsed = preview.unwrap_or_else(|| state.position());
+            let buffered = state
+                .buffered_until
+                .filter(|end| state.show_buffer && end.is_finite() && *end > elapsed);
+            (elapsed, duration, buffered)
+        };
         let mut p = ctx.layer_painter(egui::LayerId::background());
         p.set_opacity(alpha);
         let v = &ctx.global_style().visuals;
@@ -300,6 +320,7 @@ impl Clip {
             &p,
             bar.seek,
             duration.map(|d| elapsed / d),
+            buffered.zip(duration).map(|(end, d)| end / d),
             accent,
             hot == Some(Target::Seek),
         );
@@ -320,6 +341,7 @@ impl Clip {
             &p,
             bar.volume,
             self.has_audio.then_some(*volume as f64 / 100.),
+            None,
             if *sound { accent } else { v.weak_text_color() },
             hot == Some(Target::Volume),
         );
@@ -417,6 +439,72 @@ fn video_seeks_accumulate_in_input_order_before_the_worker_polls() {
         assert_eq!(clip.timeline.lock().unwrap().seek, Some(expected));
         if expected == 35. {
             assert_eq!(clip.timeline.lock().unwrap().dispatch(), Some(expected));
+        }
+    }
+}
+
+#[test]
+fn video_paused_seek_track_shows_played_buffered_and_remaining_sections() {
+    use crate::test_ui::TestContext;
+    for theme in [egui::Theme::Dark, egui::Theme::Light] {
+        let ctx = Context::default();
+        ctx.set_theme(theme);
+        for width in [210., 512.] {
+            let bounds = Rect::from_min_size(Pos2::ZERO, vec2(width, 128.));
+            let seek = Bar::new(bounds).seek;
+            let mut clip = Clip::new("clip.webm".into(), "webm", false, 65);
+            clip.paused.store(true, Ordering::Release);
+            {
+                let mut state = clip.timeline.lock().unwrap();
+                state.timing = [Some(10.), Some(40.)];
+                state.buffered_until = Some(30.);
+            }
+            let draw = |clip: &mut Clip| {
+                let out = ctx.test_ui(
+                    egui::RawInput {
+                        screen_rect: Some(bounds),
+                        events: vec![egui::Event::PointerMoved(seek.center())],
+                        ..Default::default()
+                    },
+                    |_| {
+                        assert!(clip.overlay(
+                            &ctx,
+                            bounds,
+                            &mut false,
+                            &mut 65,
+                            &Default::default()
+                        ));
+                    },
+                );
+                let fill_at = |fraction| {
+                    let point = seek.shrink(5.).lerp_inside(vec2(fraction, 0.5));
+                    out.shapes
+                        .iter()
+                        .rev()
+                        .find_map(|s| match &s.shape {
+                            Shape::Rect(r) if r.rect.contains(point) => Some(r.fill),
+                            _ => None,
+                        })
+                        .unwrap()
+                };
+                [fill_at(0.1), fill_at(0.5), fill_at(0.9)]
+            };
+            let [played, buffered, remaining] = draw(&mut clip);
+            assert_eq!(played, ctx.global_style().visuals.hyperlink_color);
+            assert_ne!(buffered, played);
+            assert_ne!(buffered, remaining);
+            clip.timeline.lock().unwrap().seek_to(5.);
+            assert_eq!(draw(&mut clip), [played, remaining, remaining]);
+            clip.timeline.lock().unwrap().dispatch();
+            assert_eq!(draw(&mut clip), [played, remaining, remaining]);
+            {
+                let mut state = clip.timeline.lock().unwrap();
+                state.in_flight = None;
+                state.buffered_until = Some(50.);
+            }
+            assert_eq!(draw(&mut clip), [played, buffered, buffered]);
+            clip.timeline.lock().unwrap().timing[1] = None;
+            assert_eq!(draw(&mut clip), [remaining; 3]);
         }
     }
 }

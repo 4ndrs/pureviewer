@@ -21,11 +21,17 @@ static ENABLED: OnceLock<bool> = OnceLock::new();
 #[derive(Default)]
 struct Timeline {
     timing: [Option<f64>; 2],
+    buffered_until: Option<f64>,
+    show_buffer: bool,
     seek: Option<f64>,
     in_flight: Option<f64>,
 }
 
 impl Timeline {
+    fn duration(&self) -> Option<f64> {
+        self.timing[1].filter(|d| d.is_finite() && *d > 0.)
+    }
+
     fn position(&self) -> f64 {
         self.seek
             .or(self.in_flight)
@@ -34,7 +40,7 @@ impl Timeline {
     }
 
     fn seek_to(&mut self, target: f64) {
-        let end = self.timing[1].filter(|d| *d > 0.).unwrap_or(f64::INFINITY);
+        let end = self.duration().unwrap_or(f64::INFINITY);
         self.seek = Some(target.min(end - 0.04).max(0.));
     }
 
@@ -232,6 +238,7 @@ impl Clip {
                 let mut stopped = false;
                 let mut level = 100;
                 let mut timing = [None; 2];
+                let mut buffered_until = None;
                 let mut last_seek = None;
                 while !cancel.load(Ordering::Acquire) {
                     let pause = paused.load(Ordering::Acquire);
@@ -274,16 +281,22 @@ impl Clip {
                     // A missing restart event must not leave the UI stuck on
                     // a failed request. Count from dispatch, never from input.
                     let settled = last_seek.is_some_and(|sent| player.seek_settled(sent.elapsed()));
-                    if timing != player.timing || settled {
+                    let clock_changed = timing != player.timing;
+                    if clock_changed || buffered_until != player.buffered_until || settled {
+                        buffered_until = player.buffered_until;
                         timing = player.timing;
                         let mut state = timeline.lock().unwrap();
                         state.timing = timing;
+                        state.buffered_until = buffered_until;
                         if settled {
                             state.in_flight = None;
                             last_seek = None;
                         }
+                        // Playing frames repaint already. A paused cache update only
+                        // matters while the seek track is on screen.
+                        let repaint = settled || (stopped && (clock_changed || state.show_buffer));
                         drop(state);
-                        if stopped || settled {
+                        if repaint {
                             wake.request()
                         }
                     }
@@ -317,6 +330,9 @@ impl Clip {
     }
 
     pub fn poll(&mut self, ctx: &egui::Context, content: &mut Content, retiring: bool) {
+        // The overlay can be skipped entirely. Only a visible timeline
+        // opts into paused buffer repaints for the next frame.
+        self.timeline.lock().unwrap().show_buffer = false;
         if !self.worker_started {
             if retiring {
                 ctx.request_repaint_after(Duration::from_millis(12));

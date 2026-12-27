@@ -1850,9 +1850,14 @@ empty file named `broken.mp4` to check error handling.
    Space pauses and resumes, J and L seek five seconds in each direction
    and M toggles sound without waking the pointer. In gallery search,
    type `j l m` and confirm all characters reach the search field.
-   Close search and open a clip at least 15 seconds long.
-   Hold J or L to repeat seeks. Click halfway along a trimmed MKV with a
-   stale duration and check playback resumes near the middle of the clip.
+   Close search and open a longer clip, ideally with a visible clock.
+   Pause near the beginning and look for the subtle timeline segment ahead
+   of the playhead when read-ahead is available. Seek forward and backward,
+   including a jump well ahead in the clip, and check that the displayed
+   frame matches each requested time and playback stays paused. Resume
+   and check that playback continues from the new position. Hold J or L
+   to repeat seeks. Click halfway along a trimmed MKV with a stale duration
+   and check playback resumes near the middle of the clip.
    Try another seek immediately after dragging and check the last target
    wins without the slider jumping back.
 4. Start a clip with continuous motion and sound. Confirm it starts

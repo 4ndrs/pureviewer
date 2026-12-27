@@ -1,4 +1,5 @@
 mod audio;
+mod probe;
 
 use audio::{Change, Changes};
 
@@ -78,6 +79,7 @@ const SW_POINTER: c_int = 20;
 
 const SET_PROPERTY: u64 = 1;
 const SEEK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+const CACHE_TIME: u64 = 6;
 const FIRST_SEEK: u64 = 10; // Our command token, distinct from observed property IDs.
 const END: Param = Param(0, ptr::null_mut());
 type Result<T> = std::result::Result<T, &'static str>;
@@ -138,6 +140,7 @@ bindings! {
     terminate_destroy(Handle) -> ();
     set_option_string(Handle, Str, Str) -> c_int;
     observe_property(Handle, u64, Str, c_int) -> c_int;
+    unobserve_property(Handle, u64) -> c_int;
     command_async(Handle, u64, *const Str) -> c_int;
     wait_event(Handle, f64) -> *const Event;
     render_context_create(*mut Handle, Handle, *mut Param) -> c_int;
@@ -161,13 +164,15 @@ pub struct Player {
     api: &'static Api,
     handle: Handle,
     render: Handle,
-    _file: File,
+    file: File,
     pub dimensions: [usize; 2],
     redraw: bool,
     paused: bool,
     seek_token: u64,
     seek: Seek,
     pub timing: [Option<f64>; 2],
+    cache_end: Option<f64>,
+    pub buffered_until: Option<f64>,
     pub has_audio: Option<bool>,
 }
 
@@ -203,13 +208,15 @@ impl Player {
                 api,
                 handle,
                 render: ptr::null_mut(),
-                _file: file,
+                file,
                 dimensions: [0; 2],
                 redraw: false,
                 paused: false,
                 seek_token: FIRST_SEEK,
                 seek: Seek::Idle,
                 timing: [None; 2],
+                cache_end: None,
+                buffered_until: None,
                 has_audio: None,
                 changes: Changes::default(),
             };
@@ -244,8 +251,12 @@ impl Player {
                     )
                 },
                 ("demuxer-lavf-o", "protocol_whitelist=none"),
-                ("cache", "no"),
-                ("demuxer-max-bytes", "4MiB"),
+                ("cache", if poster { "no" } else { "yes" }),
+                ("cache-on-disk", "no"),
+                ("cache-pause", "no"),
+                ("cache-secs", "12"),
+                ("demuxer-max-bytes", if poster { "4MiB" } else { "16MiB" }),
+                ("demuxer-max-back-bytes", "4MiB"),
                 ("demuxer-readahead-secs", "0"),
                 ("vo", "libmpv"),
                 ("hwdec", "no"),
@@ -264,6 +275,14 @@ impl Player {
                     eprintln!("video: unsupported libmpv option {key}");
                     return Err("Incompatible libmpv options");
                 }
+            }
+            if probe_duration && probe::full(&player.file) {
+                // Older libmpv builds retain the "yes" setting if "full" fails.
+                (api.set_option_string)(
+                    handle,
+                    c"demuxer-mkv-probe-video-duration".as_ptr(),
+                    c"full".as_ptr(),
+                );
             }
             // Built-in helpers vary by version and are separate from user scripts.
             for name in [
@@ -307,7 +326,11 @@ impl Player {
                 check((api.observe_property)(handle, 4, c"aid".as_ptr(), STRING))?;
                 #[cfg(all(target_os = "macos", not(test)))]
                 (api.observe_property)(handle, 5, c"current-ao".as_ptr(), STRING);
-                for (id, key) in [(2, c"time-pos"), (3, c"duration")] {
+                for (id, key) in [
+                    (2, c"time-pos"),
+                    (3, c"duration"),
+                    (CACHE_TIME, c"demuxer-cache-time"),
+                ] {
                     check((api.observe_property)(handle, id, key.as_ptr(), DOUBLE))?;
                 }
             }
@@ -376,6 +399,8 @@ impl Player {
             &CString::new(format!("{seconds:.6}")).unwrap(),
             c"absolute+exact",
         )?;
+        self.cache_end = None;
+        self.buffered_until = None;
         self.seek = Seek::Submitted;
         Ok(())
     }
@@ -407,7 +432,19 @@ impl Player {
                 PLAYBACK_RESTART if self.seek == Seek::Accepted => self.seek = Seek::Restarted,
                 // The new time-pos can follow the restart event. Drain pending
                 // property changes before handing the clock back to the UI.
-                NONE if self.seek == Seek::Restarted => self.seek = Seek::Idle,
+                NONE if self.seek == Seek::Restarted => {
+                    self.seek = Seek::Idle;
+                    // Request a fresh initial event even if a cached seek
+                    // left the end timestamp unchanged. Both calls are
+                    // render-thread safe and don't wait for the demuxer.
+                    (self.api.unobserve_property)(self.handle, CACHE_TIME);
+                    (self.api.observe_property)(
+                        self.handle,
+                        CACHE_TIME,
+                        c"demuxer-cache-time".as_ptr(),
+                        DOUBLE,
+                    );
+                }
                 COMMAND_REPLY if event.token == SET_PROPERTY => {
                     if event.error >= 0 {
                         self.changes.complete();
@@ -424,12 +461,18 @@ impl Player {
                             (*property.data.cast::<i64>()).clamp(1, 65536) as usize;
                     }
                 }
-                PROPERTY_CHANGE if matches!(event.token, 2 | 3) => {
+                PROPERTY_CHANGE if matches!(event.token, 2 | 3 | CACHE_TIME) => {
                     let property = event.data.cast::<Property>().as_ref().ok_or(INVALID)?;
-                    self.timing[event.token as usize - 2] = (property.format == DOUBLE
-                        && !property.data.is_null())
-                    .then(|| *property.data.cast::<f64>())
-                    .filter(|v| v.is_finite() && *v >= 0.);
+                    let value = (property.format == DOUBLE && !property.data.is_null())
+                        .then(|| *property.data.cast::<f64>())
+                        .filter(|v| v.is_finite() && *v >= 0.);
+                    if event.token == CACHE_TIME {
+                        if !self.seeking() {
+                            self.cache_end = value;
+                        }
+                    } else {
+                        self.timing[event.token as usize - 2] = value;
+                    }
                 }
                 PROPERTY_CHANGE if matches!(event.token, 4 | 5) => {
                     let property = event.data.cast::<Property>().as_ref().ok_or(INVALID)?;
@@ -450,6 +493,13 @@ impl Player {
                 }
                 _ => {}
             }
+            // This estimate can extend beyond the last video timestamp.
+            let [position, duration] = self.timing;
+            self.buffered_until = self
+                .cache_end
+                .zip(duration)
+                .map(|(end, duration)| end.min(duration))
+                .filter(|&end| position.is_some_and(|pos| pos < end));
             self.changes.poll(
                 self.has_audio == Some(false),
                 !self.dimensions.contains(&0),

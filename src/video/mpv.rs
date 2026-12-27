@@ -24,6 +24,7 @@ mod disabled {
     pub struct Player {
         pub dimensions: [usize; 2],
         pub timing: [Option<f64>; 2],
+        pub buffered_until: Option<f64>,
         pub has_audio: Option<bool>,
     }
     impl Player {
@@ -157,5 +158,36 @@ fn video_timed_out_seek_ignores_its_late_reply() {
         assert!(start.elapsed() < Duration::from_secs(5));
         player.frame(96).unwrap();
         assert!(!player.seeking(), "late seek reply blocked audio again");
+    }
+}
+
+#[cfg(any(target_os = "macos", feature = "video"))]
+#[test]
+#[ignore = "requires libmpv and two-second bars.webm under PUREVIEWER_TEST_CLIPS"]
+fn video_reports_the_buffer_end_during_playback_only() {
+    let dir = std::path::PathBuf::from(std::env::var_os("PUREVIEWER_TEST_CLIPS").unwrap());
+    for poster in [true, false] {
+        let file = std::fs::File::open(dir.join("bars.webm")).unwrap();
+        let mut player = Player::new(file, "webm", poster).unwrap();
+        let start = std::time::Instant::now();
+        let mut rendered = false;
+        while !rendered || (!poster && player.buffered_until.is_none_or(|end| end < 1.5)) {
+            assert!(start.elapsed().as_secs() < 5);
+            rendered |= player.frame(96).unwrap().is_some();
+        }
+        if poster {
+            assert_eq!(player.buffered_until, None);
+        } else {
+            assert!(player.buffered_until.unwrap() <= 2.);
+            player.pause(true).unwrap();
+            player.seek_to(1.).unwrap();
+            assert_eq!(player.buffered_until, None);
+            while player.buffered_until.is_none() {
+                assert!(start.elapsed().as_secs() < 5);
+                player.frame(96).unwrap();
+            }
+            assert!(!player.seeking());
+            assert!(player.buffered_until.unwrap() > 1.);
+        }
     }
 }
