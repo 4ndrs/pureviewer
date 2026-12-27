@@ -274,6 +274,9 @@ impl Recent {
                             let response = ui
                                 .add_enabled(!menu_active, button)
                                 .on_hover_text(name.to_string_lossy());
+                            if response.gained_focus() {
+                                response.scroll_to_me(None);
+                            }
                             if matches!(&entry.image, Some((_, _, true))) {
                                 crate::animation::mark(ui.painter(), response.rect);
                             }
@@ -666,6 +669,55 @@ mod tests {
             std::thread::sleep(Duration::from_millis(2));
         }
         assert_eq!(store.history().unwrap().paths, [next]);
+    }
+
+    #[test]
+    fn recent_keyboard_focus_scrolls_in_both_directions_in_a_short_window() {
+        let ctx = egui::Context::default();
+        let mut v = crate::ViewerConfig {
+            store: None,
+            budget: Budget::new(32 << 20),
+            prefetch: [0; 2],
+            alpha: false,
+        }
+        .viewer(&ctx, egui::ViewportId::ROOT);
+        for n in 0..8 {
+            v.recent.thumbnails.entries.push(Entry {
+                path: format!("{n}.png").into(),
+                image: None,
+            });
+        }
+        let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(180., 96.));
+        let mut draw = |events| {
+            ctx.test_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |ui| v.draw(ui, None),
+            )
+        };
+        draw(vec![]);
+        for _ in 0..8 {
+            draw(
+                [true, false]
+                    .map(|pressed| egui::Event::Key {
+                        key: egui::Key::Tab,
+                        pressed,
+                        physical_key: None,
+                        modifiers: Default::default(),
+                        repeat: false,
+                    })
+                    .into(),
+            );
+            for _ in 0..20 {
+                draw(vec![]);
+            }
+            let id = ctx.memory(|m| m.focused()).unwrap();
+            let control = ctx.read_response(id).unwrap().rect;
+            assert!(bounds.with_min_y(40.).contains_rect(control), "{control:?}");
+        }
     }
 
     #[test]

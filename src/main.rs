@@ -956,14 +956,19 @@ impl Viewer {
                 eprintln!("Cannot save PureViewer file path preference: {error}");
             }
         };
-        let mut close = self.gallery.window_frame(ctx, empty).is_some_and(|frame| {
-            let blocked = menu_was_open
-                || self.background.editing()
-                || self.picker.is_open()
-                || egui::Popup::is_any_open(ctx)
-                || ctx.memory(|m| m.top_modal_layer().is_some());
-            frame.input(ctx, managed, blocked, &mut self.close_pressed)
-        });
+        let frame_input = self
+            .gallery
+            .window_frame(ctx, empty)
+            .map(|frame| {
+                let blocked = menu_was_open
+                    || self.background.editing()
+                    || self.picker.is_open()
+                    || egui::Popup::is_any_open(ctx)
+                    || ctx.memory(|m| m.top_modal_layer().is_some());
+                frame.input(ctx, managed, blocked, &mut self.close_pressed)
+            })
+            .unwrap_or_default();
+        let mut close = frame_input.close;
         let image_menu_active = !self.initial_load && self.loader.showing_image();
         if let Ok(Some(session)) = &self.session
             && let Some(pos) = menu::secondary_press(ctx)
@@ -1348,14 +1353,15 @@ impl Viewer {
             Ok(Some(session)) => session,
             Ok(None) => {
                 self.loader.poll(ctx, Instant::now());
-                // Egui may still deliver the release to a button under a dismissed menu.
+                // Egui can deliver a click beneath a menu or frame control even
+                // when the press and release arrive in the same pass.
                 let blocked = menu_was_open
                     || self.menu.is_open()
                     || self.picker.is_open()
                     || self.background.editing()
                     || egui::Popup::is_any_open(ui.ctx())
                     || ui.memory(|m| m.top_modal_layer().is_some())
-                    || self.close_pressed
+                    || frame_input.consumed_press
                     || self.prompt_press_blocked;
                 self.prompt_press_blocked = blocked && ui.input(|i| i.pointer.any_down());
                 let mut bounds = ui.available_rect_before_wrap();
@@ -1372,6 +1378,7 @@ impl Viewer {
                 let mut body = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
                 body.shrink_clip_rect(bounds);
                 let scroll = &mut body.spacing_mut().scroll;
+                let original_width = scroll.floating_allocated_width;
                 scroll.floating_allocated_width = scroll.bar_width + scroll.bar_outer_margin;
                 let mut area = egui::ScrollArea::vertical();
                 if blocked {
@@ -1380,6 +1387,8 @@ impl Viewer {
                 let choice = area
                     .min_scrolled_height(0.)
                     .show(&mut body, |ui| {
+                        // Only the vertical bar needs a gutter for window dragging.
+                        ui.spacing_mut().scroll.floating_allocated_width = original_width;
                         ui.set_height(bounds.height().max(min_height));
                         let recent =
                             recent_height.and_then(|height| self.recent.show(ui, blocked, height));

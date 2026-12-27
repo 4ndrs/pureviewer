@@ -381,9 +381,11 @@ fn cancelled_close_above_scrolled_open_folder_leaves_the_prompt_alone() {
     draw_at(&ctx, &mut v, &[], size);
     crate::test_ui::scroll_to_bottom(&ctx, &mut v);
     draw_at(&ctx, &mut v, &[], size);
-    for (pressed, y) in [(true, 39.), (false, 42.)] {
-        let pos = egui::pos2(155., y);
-        let input = pointer(pos, egui::PointerButton::Primary, pressed);
+    let down = pointer(egui::pos2(155., 39.), egui::PointerButton::Primary, true);
+    let up = pointer(egui::pos2(155., 42.), egui::PointerButton::Primary, false);
+    let mut combined = down.clone();
+    combined.events.extend(up.events.clone());
+    for input in [down, up, combined] {
         let out = ctx.test_ui(input, |ui| v.draw(ui, None));
         assert!(
             !out.viewport_output[&egui::ViewportId::ROOT]

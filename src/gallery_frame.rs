@@ -3,6 +3,12 @@ use eframe::egui::{self, Context, Event, PointerButton, Rect, vec2};
 
 const RADIUS: u8 = 14;
 
+#[derive(Default)]
+pub struct FrameInput {
+    pub close: bool,
+    pub consumed_press: bool,
+}
+
 pub struct Frame {
     close: Rect,
     grip: Rect,
@@ -73,10 +79,10 @@ impl Frame {
         managed: bool,
         blocked: bool,
         close_pressed: &mut bool,
-    ) -> bool {
+    ) -> FrameInput {
         let window = ctx.content_rect();
         let radius = f32::from(RADIUS).min(window.size().min_elem() * 0.5);
-        let mut close = false;
+        let mut result = FrameInput::default();
         let mut drag = false;
         ctx.input_mut(|input| {
             let active = !blocked
@@ -103,7 +109,7 @@ impl Frame {
                 let primary = button == PointerButton::Primary;
                 if !pressed {
                     if primary && std::mem::take(close_pressed) {
-                        close |= self.close.contains(pos);
+                        result.close |= self.close.contains(pos);
                         return false;
                     }
                     return true;
@@ -113,16 +119,18 @@ impl Frame {
                     *close_pressed = active && on_close;
                     drag = active && self.grip.contains(pos);
                 }
-                !on_close
-                    && !self.grip.contains(pos)
-                    && window.shrink(radius).distance_to_pos(pos) <= radius
+                let consumed = on_close
+                    || self.grip.contains(pos)
+                    || window.shrink(radius).distance_to_pos(pos) > radius;
+                result.consumed_press |= primary && consumed;
+                !consumed
             });
             drag &= input.pointer.primary_down();
         });
-        if drag && !managed && !close {
+        if drag && !managed && !result.close {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
-        close
+        result
     }
 
     fn paint_controls(&self, ctx: &Context) {
