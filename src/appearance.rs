@@ -79,11 +79,3 @@ pub fn notice(painter: &egui::Painter, message: &str) {
     painter.rect_filled(rect.expand(5.), 4., overlay(v).fill);
     painter.galley(rect.min, galley, v.strong_text_color());
 }
-
-pub fn dialog(ctx: &egui::Context) -> egui::Frame {
-    let v = &ctx.global_style().visuals;
-    egui::Frame::new()
-        .fill(v.window_fill)
-        .stroke(v.window_stroke)
-        .corner_radius(12)
-}

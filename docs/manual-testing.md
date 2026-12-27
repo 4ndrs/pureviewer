@@ -1684,7 +1684,10 @@ and press Enter in the gallery to start each image-view check.
    Both commands should exit successfully without opening a window. On a
    development build, click the short ID and verify the full commit URL in
    your browser. Release builds should have no commit link.
-   Resize to a short, narrow window and scroll to **Close**.
+   In light and dark themes, check that **Close** turns gray on hover.
+   Resize to a short, narrow window. Use Tab and Shift+Tab
+   through the links and **Close**. Focus should scroll into view, with a
+   blue outline on **Close**. Press Enter there to return to the viewer.
 2. Click the email address and paste it into a text editor. Verify that
    the project, contributors, issue form, and license links open in
    the default browser.

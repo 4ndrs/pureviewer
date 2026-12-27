@@ -1,3 +1,4 @@
+use crate::dialog;
 use eframe::egui::{self, Context, RichText, TextureHandle, Ui};
 
 const EMAIL: &str = "me@4ndrs.dev";
@@ -18,13 +19,14 @@ impl About {
 
     pub fn show(&self, ctx: &Context) -> bool {
         let viewport = ctx.content_rect().size();
-        let padding = (viewport.min_elem() / 12.).clamp(0., 20.) as i8;
-        let size = (viewport - egui::Vec2::splat(2. * f32::from(padding) + 24.))
-            .max(egui::Vec2::splat(1.));
-        let frame = crate::appearance::dialog(ctx).inner_margin(padding);
-        let dialog = egui::Modal::new(egui::Id::unique("about"))
-            .frame(frame)
+        let short = viewport.y < 200.;
+        let available = dialog::available(viewport, short);
+        let (padding, _) = dialog::spacing(available.x, short, available.x < 400.);
+        let size = (available - egui::Vec2::splat(2. * padding)).max(egui::Vec2::splat(1.));
+        let dialog = dialog::modal(ctx, egui::Id::unique("about"))
+            .frame(dialog::frame(ctx).inner_margin(padding as i8))
             .show(ctx, |ui| {
+                dialog::apply(ui);
                 ui.set_width(size.x.min(368.));
                 ui.set_max_height(size.y);
                 egui::ScrollArea::vertical()
@@ -33,6 +35,7 @@ impl About {
                     .show(ui, |ui| {
                         ui.vertical_centered(|ui| {
                             self.show_contents(ui);
+                            dialog::reveal_focus(ui);
                         });
                     });
             });
@@ -40,10 +43,14 @@ impl About {
     }
 
     fn show_contents(&self, ui: &mut Ui) {
-        ui.spacing_mut().item_spacing = egui::vec2(4., 4.);
         let icon_size = ui.available_width().min(70.);
         ui.image((self.0.id(), egui::Vec2::splat(icon_size)));
-        ui.label(RichText::new(crate::PRODUCT_NAME).size(24.).strong());
+        ui.label(
+            RichText::new(crate::PRODUCT_NAME)
+                .size(24.)
+                .strong()
+                .color(ui.visuals().text_color()),
+        );
         ui.add_space(4.);
         let commit = env!("PUREVIEWER_COMMIT");
         let label = |text: &str| RichText::new(text).size(LINK_SIZE).weak();
@@ -83,7 +90,8 @@ impl About {
         ui.label(
             RichText::new("Andres Eloy Rivera Garcia")
                 .size(16.)
-                .strong(),
+                .strong()
+                .color(ui.visuals().text_color()),
         );
         ui.add_space(5.);
         if ui
@@ -128,10 +136,9 @@ impl About {
         );
 
         ui.add_space(18.);
-        let close = egui::Button::new(RichText::new("Close").size(14.).strong())
-            .corner_radius(8)
-            .min_size(egui::vec2(ui.available_width().min(84.), 28.));
-        if ui.add(close).clicked() {
+        let close =
+            egui::Button::new("Close").min_size(egui::vec2(ui.available_width().min(84.), 0.));
+        if ui.add(dialog::Action::Secondary.button(close)).clicked() {
             ui.close();
         }
     }
