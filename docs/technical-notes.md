@@ -675,8 +675,8 @@ to `rfd` as a hint. A failed check or a wait of 150 ms leaves the dialog
 at its platform default. Each window allows one outstanding check per
 picker kind. A blocked check prevents further hints of that kind until
 the filesystem returns. The XDG portal receives `current_folder`.
-On macOS, `rfd` checks the path again when setting the AppKit panel URL.
-A share that stalls during this native step can still delay the dialog.
+On macOS, `rfd` passes the directory URL directly to the AppKit panel.
+A stalled share can still delay the dialog if AppKit accesses it.
 
 The preferences file stores each directory as hexadecimal path bytes.
 Anyone who can read the file can recover these paths. Clearing or turning
