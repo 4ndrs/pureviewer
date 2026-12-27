@@ -1273,7 +1273,7 @@ mod tests {
         ctx.test_pass(Default::default(), |ctx| {
             viewer.apply_tab_command(ctx, crate::tabs::Command::New);
         });
-        assert_eq!(viewer.tab_count(), 2);
+        assert!(viewer.empty_prompt());
         install_file(&mut viewer, next);
         selection.send(vec![original.into()]).unwrap();
         finish_opening(&ctx, &mut viewer);
