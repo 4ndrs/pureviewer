@@ -1,5 +1,9 @@
 use super::classic::{self, Colors};
 use crate::Depth;
+use crate::dialog::{
+    self,
+    Action::{Primary, Secondary},
+};
 use eframe::egui::{self, Color32, Context, Key, Stroke, Ui, vec2};
 
 #[derive(Default)]
@@ -34,14 +38,15 @@ const PRESETS: [(&str, Option<Depth>); 5] = [
 
 fn preset(ui: &mut Ui, label: &str, selected: bool, custom: bool) -> egui::Response {
     let width = ui.available_width();
+    let indent = 4. + ui.spacing().icon_width + ui.spacing().icon_spacing;
     let title = ui.painter().layout(
         label.into(),
         classic::font(),
         Color32::PLACEHOLDER,
-        (width - if custom { 42. } else { 30. }).max(1.),
+        (width - indent - if custom { 26. } else { 8. }).max(1.),
     );
     let (rect, response) = ui.allocate_exact_size(
-        vec2(width, (title.size().y + 4.).max(24.)),
+        vec2(width, (title.size().y + 6.).max(30.)),
         egui::Sense::click(),
     );
     response.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, selected, label));
@@ -49,7 +54,7 @@ fn preset(ui: &mut Ui, label: &str, selected: bool, custom: bool) -> egui::Respo
     let painter = ui.painter();
     let text = if selected {
         painter.rect_filled(rect, 6., colors.blue);
-        classic::check(painter, rect.left_center() + vec2(6., 0.), Color32::WHITE);
+        classic::check(painter, rect.left_center() + vec2(7., 0.), Color32::WHITE);
         Color32::WHITE
     } else {
         if response.hovered() {
@@ -58,36 +63,29 @@ fn preset(ui: &mut Ui, label: &str, selected: bool, custom: bool) -> egui::Respo
         colors.text
     };
     painter.galley(
-        rect.left_center() + vec2(21., -title.size().y * 0.5),
+        rect.left_center() + vec2(indent, -title.size().y * 0.5),
         title,
         text,
     );
     if custom {
-        classic::chevron(painter, rect.right_center() - vec2(10., 0.), text);
+        classic::chevron(painter, rect.right_center() - vec2(12., 0.), text);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-fn caption(ui: &mut Ui, label: &str) {
-    let colors = Colors::new(ui.visuals().dark_mode);
-    egui::Frame::NONE
-        .inner_margin(egui::Margin::symmetric(7, 4))
-        .show(ui, |ui| {
-            ui.label(egui::RichText::new(label).size(13.).color(colors.soft));
-        });
-}
-
 fn panel_style(ui: &mut Ui, colors: &Colors) {
     let style = ui.style_mut();
+    style.visuals.disabled_alpha = dialog::DISABLED_ALPHA;
     style.override_font_id = Some(classic::font());
-    style.spacing.item_spacing.y = 1.;
+    style.spacing.item_spacing.y = 2.;
     style.spacing.interact_size.y = 24.;
-    style.spacing.icon_width = 15.;
-    style.spacing.icon_spacing = 6.;
+    style.spacing.icon_width = 16.;
+    style.spacing.icon_spacing = 8.;
     style.visuals.selection.stroke = Stroke::new(1.5, colors.blue);
     style.visuals.selection.bg_fill = colors.blue.gamma_multiply(0.25);
     let widgets = &mut style.visuals.widgets;
     widgets.noninteractive.fg_stroke.color = colors.text;
+    widgets.noninteractive.bg_stroke = Stroke::new(1., colors.line);
     widgets.inactive.fg_stroke = Stroke::new(1.6, colors.text);
     widgets.inactive.bg_fill = colors.surface;
     widgets.inactive.weak_bg_fill = colors.line.gamma_multiply(0.35);
@@ -114,13 +112,10 @@ impl Options {
     pub fn show(&mut self, ctx: &Context) -> Outcome {
         let window = ctx.content_rect().size();
         let frame_space = 10.;
-        let (margin, width) = if self.custom.is_some() {
-            // Grow the inset only after both choices fit side by side.
-            let spare = window.x - frame_space - CUSTOM_ROW_WIDTH;
-            ((spare / 2.).clamp(7., 14.) as i8, 284.)
-        } else {
-            (4, 260.)
-        };
+        // Keep both steps the same width. Grow the inset only after both
+        // custom depth choices fit side by side.
+        let spare = window.x - frame_space - CUSTOM_ROW_WIDTH;
+        let margin = (spare / 2.).clamp(7., 14.) as i8;
         let inset = frame_space + 2. * f32::from(margin);
         let size = (window - egui::Vec2::splat(inset)).max(egui::Vec2::splat(1.));
         let id = egui::Id::unique(("folder depth", self.custom.is_some()));
@@ -139,12 +134,12 @@ impl Options {
         });
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
         let dark = ctx.global_style().visuals.dark_mode;
-        let modal = egui::Modal::new(id)
+        let modal = dialog::modal(ctx, id)
             .area(egui::Modal::default_area(id).fade_in(false))
-            .frame(super::surface(dark, true).inner_margin(margin))
+            .frame(dialog::frame(ctx).inner_margin(margin))
             .show(ctx, |ui| {
                 panel_style(ui, &Colors::new(dark));
-                ui.set_width(size.x.min(width));
+                ui.set_width(size.x.min(284.));
                 ui.set_max_height(size.y);
                 egui::ScrollArea::vertical()
                     .min_scrolled_height(1.)
@@ -153,14 +148,7 @@ impl Options {
                             Some(custom) => custom.show(ui),
                             None => self.presets(ui),
                         };
-                        if let Some(control) = ui
-                            .memory(|m| m.focused())
-                            .and_then(|id| ui.ctx().read_response(id))
-                            && control.layer_id == ui.layer_id()
-                            && control.gained_focus()
-                        {
-                            control.scroll_to_me(None);
-                        }
+                        dialog::reveal_focus(ui);
                         outcome
                     })
                     .inner
@@ -175,12 +163,12 @@ impl Options {
     fn presets(&mut self, ui: &mut Ui) -> Outcome {
         let presets = &PRESETS;
         let hidden = egui::Frame::NONE
-            .inner_margin(egui::Margin::symmetric(6, 2))
+            .inner_margin(egui::Margin::symmetric(4, 0))
             .show(ui, |ui| {
                 ui.checkbox(&mut self.include_hidden, "Include hidden files and folders")
             })
             .inner;
-        super::separator(ui);
+        ui.add(egui::Separator::default().spacing(16.));
         // Enter follows the highlighted row. Consume it before egui can also
         // activate a button that held focus during arrow-key navigation.
         let checkbox_focused = hidden.has_focus();
@@ -225,10 +213,13 @@ impl Options {
             });
             ui.ctx().request_repaint();
         }
-        super::separator(ui);
-        caption(
-            ui,
-            "Applies to every selected folder. Each starts at level 1. Only names starting with a dot count as hidden.",
+        ui.add(egui::Separator::default().spacing(16.));
+        ui.label(
+            egui::RichText::new(
+                "Each selected folder starts at level 1.\nHidden names start with a dot.",
+            )
+            .size(13.)
+            .color(Colors::new(ui.visuals().dark_mode).soft),
         );
         Outcome::Open
     }
@@ -317,23 +308,12 @@ impl Custom {
         };
         ui.painter().rect_filled(row, 6., fill);
         let step = |ui: &mut Ui, label: &str, enabled: bool, rect, radius| {
-            let response = ui.place(rect, |ui: &mut Ui| {
-                ui.add_enabled(
-                    enabled,
-                    egui::Button::new(egui::RichText::new(label).size(18.))
-                        .stroke(Stroke::NONE)
-                        .corner_radius(radius),
-                )
-            });
-            if response.has_focus() {
-                ui.painter().rect_stroke(
-                    rect.shrink(1.),
-                    radius,
-                    (1.5, colors.blue),
-                    egui::StrokeKind::Inside,
-                );
-            }
-            response.clicked()
+            ui.place(rect, |ui: &mut Ui| {
+                let button =
+                    egui::Button::new(egui::RichText::new(label).size(18.)).corner_radius(radius);
+                ui.add_enabled(enabled, Secondary.button(button))
+            })
+            .clicked()
         };
         let lower = self.limit().filter(|n| *n > 2);
         if step(
@@ -435,16 +415,10 @@ impl Custom {
             );
         }
         ui.add_space(if compact { 8. } else { 18. });
-        Self::actions(ui, &colors, compact, depth, submit)
+        Self::actions(ui, compact, depth, submit)
     }
 
-    fn actions(
-        ui: &mut Ui,
-        colors: &Colors,
-        compact: bool,
-        depth: Option<Depth>,
-        submit: bool,
-    ) -> Outcome {
+    fn actions(ui: &mut Ui, compact: bool, depth: Option<Depth>, submit: bool) -> Outcome {
         let (_, footer) =
             ui.allocate_space(vec2(ui.available_width(), if compact { 70. } else { 32. }));
         let (primary, secondary) = if compact {
@@ -458,35 +432,17 @@ impl Custom {
         };
         // Keep Tab moving from + to Choose and then Cancel in either layout.
         let choose = ui.place(primary, |ui: &mut Ui| {
-            let button = if depth.is_some() {
-                egui::Button::new(egui::RichText::new("Choose Folder…").color(Color32::WHITE))
-                    .fill(colors.blue)
-            } else {
-                egui::Button::new("Choose Folder…")
-            };
-            ui.add_enabled(depth.is_some(), button.stroke(Stroke::NONE))
+            ui.add_enabled(
+                depth.is_some(),
+                Primary.button(egui::Button::new("Choose Folder…")),
+            )
         });
-        if choose.has_focus() || choose.hovered() {
-            ui.painter().rect_stroke(
-                primary.shrink(2.),
-                4.,
-                (1., Color32::WHITE),
-                egui::StrokeKind::Inside,
-            );
-        }
         if (choose.clicked() || submit)
             && let Some(depth) = depth
         {
             return Outcome::Choose(depth);
         }
-        let cancel = ui.place(secondary, egui::Button::new("Cancel").stroke(Stroke::NONE));
-        let border = if cancel.has_focus() || cancel.hovered() {
-            (1.5, colors.blue)
-        } else {
-            (1., colors.line)
-        };
-        ui.painter()
-            .rect_stroke(secondary, 6., border, egui::StrokeKind::Inside);
+        let cancel = ui.place(secondary, Secondary.button(egui::Button::new("Cancel")));
         if cancel.clicked() {
             Outcome::Cancel
         } else {

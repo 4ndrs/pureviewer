@@ -529,6 +529,25 @@ mod recovery_tests {
                 if !with_recent || heading.is_some() {
                     if size.y >= 400. {
                         assert_reopening_buttons_match(&frame);
+                        let mut hover = None;
+                        for name in [
+                            "Open File",
+                            "Open Folder",
+                            "Saved galleries…",
+                            "Restore previous tabs",
+                        ] {
+                            let idle = opening_button(&frame, name).0;
+                            let over = ctx.test_ui(
+                                egui::RawInput {
+                                    events: vec![egui::Event::PointerMoved(idle.rect.center())],
+                                    ..Default::default()
+                                },
+                                |ui| v.draw(ui, None),
+                            );
+                            let fill = opening_button(&over, name).0.fill;
+                            assert_ne!(fill, idle.fill, "{name}");
+                            assert_eq!(*hover.get_or_insert(fill), fill, "{name}");
+                        }
                     }
                     break (frame, heading);
                 }

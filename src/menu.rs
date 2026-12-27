@@ -1892,6 +1892,73 @@ mod tests {
     }
 
     #[test]
+    fn opening_and_adding_folders_align_presets_with_the_custom_panel() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = Context::default();
+            ctx.set_theme(theme);
+            let surface =
+                egui::Color32::from_gray(if theme == egui::Theme::Dark { 32 } else { 246 });
+            let panel = |out: &crate::test_ui::TestOutput| {
+                out.shapes
+                    .iter()
+                    .find_map(|s| {
+                        let egui::Shape::Vec(group) = &s.shape else {
+                            return None;
+                        };
+                        group.iter().find_map(|shape| match shape {
+                            egui::Shape::Rect(r) if r.fill == surface && r.rect.width() > 250. => {
+                                Some(r.rect)
+                            }
+                            _ => None,
+                        })
+                    })
+                    .expect("missing Classic dialog frame")
+            };
+            for (add, size, width) in [
+                (false, egui::vec2(360., 420.), 314.),
+                (true, egui::vec2(276., 320.), 268.),
+            ] {
+                let mut menu = Menu::default();
+                if add {
+                    menu.add_folder_options(&ctx);
+                } else {
+                    menu.folder_options(&ctx);
+                }
+                let mut draw = |events| compact_folder_frame(&ctx, &mut menu, size, events);
+                draw(vec![]);
+                let choices = draw(vec![]);
+                let outer = panel(&choices);
+                assert_eq!(outer.width(), width);
+                let left = |label| {
+                    choices
+                        .shapes
+                        .iter()
+                        .find_map(|s| match &s.shape {
+                            egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos.x),
+                            _ => None,
+                        })
+                        .unwrap()
+                };
+                let first = "This folder only";
+                assert!((left(first) - left("Include hidden files and folders")).abs() <= 1.);
+                let row = center(&choices, first).unwrap();
+                assert!(choices.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                    if r.rect.contains(row) && r.rect.height() == 30. && r.rect.x_range() == outer.shrink(15.).x_range())));
+                let note =
+                    "Each selected folder starts at level 1.\nHidden names start with a dot.";
+                assert!(choices.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                    if t.galley.text() == note && t.galley.rows.len()==2 && s.clip_rect.contains_rect(t.visual_bounding_rect()))));
+                choices.assert_contrast(theme, &[note]);
+                draw(vec![press(Key::ArrowUp)]);
+                draw(vec![press(Key::Enter)]);
+                draw(vec![release_enter()]);
+                assert_eq!(panel(&draw(vec![])).x_range(), outer.x_range());
+                draw(vec![press(Key::Escape)]);
+            }
+        }
+    }
+
+    #[test]
     fn folder_choices_keep_a_classic_highlight_without_a_pointer() {
         for (theme, blue) in [
             (egui::Theme::Light, egui::Color32::from_rgb(8, 103, 220)),
@@ -2480,7 +2547,67 @@ mod tests {
             out.assert_contrast(theme, &["All subfolders", "Cancel", "−", "+"]);
             let invalid = draw(vec![Event::Text("1".into())]);
             assert!(!enabled(&invalid));
+            invalid.assert_contrast(theme, &["Choose Folder…"]);
             assert!(center(&invalid, "Enter a whole number from 2 to 4,294,967,295.").is_some());
+        }
+    }
+
+    #[test]
+    fn compact_folder_actions_separate_hover_press_and_keyboard_focus() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = Context::default();
+            ctx.set_theme(theme);
+            let size = egui::vec2(180., 340.);
+            let mut menu = open_custom_depth(&ctx, size);
+            let mut draw = |events| compact_folder_frame(&ctx, &mut menu, size, events);
+            let idle = draw(vec![]);
+            let button = |out: &crate::test_ui::TestOutput, label| {
+                let pos = center(out, label).unwrap();
+                out.shapes
+                    .iter()
+                    .rev()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Rect(r)
+                            if r.rect.contains(pos) && r.fill != egui::Color32::TRANSPARENT =>
+                        {
+                            Some(r.fill)
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            for label in ["Cancel", "−", "+"] {
+                let hover = draw(vec![Event::PointerMoved(center(&idle, label).unwrap())]);
+                let fill = button(&hover, label);
+                assert_ne!(fill, button(&idle, label), "{label}");
+                assert!(fill.r().abs_diff(fill.b()) < 10, "{fill:?}");
+                hover.assert_contrast(theme, &[label]);
+            }
+            let choose = "Choose Folder…";
+            let pos = center(&idle, choose).unwrap();
+            let hover = draw(vec![Event::PointerMoved(pos)]);
+            let blue = button(&hover, choose);
+            assert_ne!(blue, button(&idle, choose));
+            assert!(blue.b() > blue.r());
+            hover.assert_contrast(egui::Theme::Dark, &[choose]);
+            for (target, other) in [("+", choose), (choose, "+")] {
+                let frame = draw(vec![press(Key::Tab)]);
+                let outlined = |name| {
+                    let center = center(&frame, name).unwrap();
+                    frame.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                        if r.rect.contains(center) && r.stroke.width >= 2. && s.clip_rect.contains_rect(r.rect)))
+                };
+                assert!(outlined(target), "missing focus on {target}");
+                assert!(!outlined(other), "stale focus on {other}");
+            }
+            let pressed = draw(vec![Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            }]);
+            assert!(button(&pressed, choose).b() < blue.b());
+            pressed.assert_contrast(egui::Theme::Dark, &[choose]);
         }
     }
 

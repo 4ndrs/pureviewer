@@ -908,6 +908,23 @@ to check the current state before trying again.
 
 See [Keep a reference visible](usage.md#keep-a-reference-visible) for the controls.
 
+## Classic action buttons
+
+Use `dialog::Action` for commands. Choose `Primary` for the main action,
+`Secondary` for peers and dismissals, and `Risk` for actions such as
+closing a tab. Reserve `ConfirmDelete` for the final button that confirms
+deletion. Its solid red fill darkens on hover.
+
+Wrap standard buttons with the role, for example
+`ui.add_enabled(valid, Primary.button(egui::Button::new("Choose Folder…")))`.
+Disabled actions use the neutral palette. Classic panels use
+`dialog::DISABLED_ALPHA` to keep disabled labels legible.
+
+For custom painting, call `Secondary.style(ui, Some(&response))` after
+interaction. Use its `fill`, `ink` (including icons) and `border(&response)` together
+so the focus outline remains visible during hover. Keep menu navigation,
+toggle states and selected values separate from action roles.
+
 ## Text rendering
 
 All windows share egui’s font selection. PureViewer tries the bundled

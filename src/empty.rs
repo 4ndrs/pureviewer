@@ -333,28 +333,20 @@ impl Icon {
 }
 
 fn action_button(ui: &egui::Ui, rect: egui::Rect, label: &str, icon: Icon) -> egui::Response {
-    use egui::Color32;
     let response = ui
         .interact(rect, ui.make_persistent_id(label), egui::Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
-    let colors = classic::Colors::new(ui.visuals().dark_mode);
-    // A parked pointer must not look like a second Enter target.
-    let active = response.has_focus()
-        || response.is_pointer_button_down_on()
-        || (response.hovered() && ui.memory(|m| m.focused().is_none()));
-    let (fill, text) = if active {
-        (colors.blue, Color32::WHITE)
-    } else {
-        (colors.surface, colors.text)
-    };
-    let border = if response.hovered() && !active {
-        (1.5, colors.blue)
-    } else {
-        (1., colors.line)
-    };
+    let style = crate::dialog::Action::Secondary.style(ui, Some(&response));
     let painter = ui.painter();
-    painter.rect(rect, 6., fill, border, egui::StrokeKind::Inside);
+    painter.rect(
+        rect,
+        6.,
+        style.fill,
+        style.border(&response),
+        egui::StrokeKind::Inside,
+    );
+    let text = style.ink;
 
     // Keep the normal type size as long as possible. Let the icons go first.
     let mut font = classic::font();
@@ -495,24 +487,20 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
-    fn open_buttons_use_the_classic_highlight_on_hover_and_tab() {
-        for (theme, blue) in [
-            (egui::Theme::Light, egui::Color32::from_rgb(8, 103, 220)),
-            (egui::Theme::Dark, egui::Color32::from_rgb(18, 101, 206)),
-        ] {
+    fn opening_actions_stay_neutral_and_enter_follows_focus_over_hover() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
             let ctx = egui::Context::default();
             ctx.set_theme(theme);
-            let draw = |events| {
+            let mut menu = crate::menu::Menu::default();
+            let mut action = None;
+            let mut draw = |events| {
                 ctx.test_ui(
                     RawInput {
+                        screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(180., 120.))),
                         events,
                         ..Default::default()
                     },
-                    |ui| {
-                        Picker::default().show(ui, &mut Default::default(), false, false, |_| {
-                            std::future::ready(None)
-                        });
-                    },
+                    |ui| action = prompt(ui, &mut menu, false, false, &mut None),
                 )
             };
             let idle = draw(vec![]);
@@ -527,38 +515,47 @@ mod tests {
                     })
                     .unwrap()
             };
-            let highlighted = |frame: &crate::test_ui::TestOutput, label| {
-                frame.shapes.iter().any(|s| {
-                    matches!(&s.shape, egui::Shape::Rect(r)
-                    if r.rect.contains(center(label)) && r.fill == blue)
-                })
+            let button = |frame: &crate::test_ui::TestOutput, label| {
+                frame
+                    .shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Rect(r)
+                            if r.rect.contains(center(label)) && r.rect.height() <= 32. =>
+                        {
+                            Some((r.fill, r.stroke.width))
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
             };
             for label in ["Open File", "Open Folder"] {
-                assert!(!highlighted(&idle, label));
-                assert!(highlighted(
-                    &draw(vec![Event::PointerMoved(center(label))]),
-                    label
-                ));
+                let hover = draw(vec![Event::PointerMoved(center(label))]);
+                let fill = button(&hover, label).0;
+                assert_ne!(fill, button(&idle, label).0);
+                assert!(fill.r().abs_diff(fill.b()) < 10, "{fill:?}");
+                hover.assert_contrast(theme, &[label]);
             }
             // Leave the pointer parked on Open Folder as the keyboard takes over.
-            let tab = || {
-                draw(
-                    [true, false]
-                        .map(|pressed| Event::Key {
-                            key: Key::Tab,
-                            pressed,
-                            repeat: false,
-                            modifiers: Modifiers::NONE,
-                            physical_key: None,
-                        })
-                        .into(),
-                )
+            let key = |key| {
+                [true, false]
+                    .map(|pressed| Event::Key {
+                        key,
+                        pressed,
+                        repeat: false,
+                        modifiers: Modifiers::NONE,
+                        physical_key: None,
+                    })
+                    .into()
             };
-            tab(); // Drop hint
-            let file = tab();
-            assert!(highlighted(&file, "Open File"));
-            assert!(!highlighted(&file, "Open Folder"));
-            assert!(highlighted(&tab(), "Open Folder"));
+            draw(key(Key::Tab)); // Drop hint
+            let file = draw(key(Key::Tab));
+            assert!(button(&file, "Open File").1 >= 2.);
+            assert!(button(&file, "Open Folder").1 < 2.);
+            assert_eq!(button(&file, "Open File").0, button(&idle, "Open File").0);
+            draw(key(Key::Enter));
+            assert_eq!(action, Some(Action::File));
+            assert!(!menu.is_open());
         }
     }
 
