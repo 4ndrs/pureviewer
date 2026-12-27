@@ -63,6 +63,7 @@ impl Editor {
         let field = id().with(ctx.viewport_id());
         let mut save =
             ctx.memory(|m| m.has_focus(field)) && ctx.input(|i| i.key_pressed(Key::Enter));
+        let close_button = || dialog::Action::Risk.button(egui::Button::new("Close tab"));
         let mut close = false;
         let mut action = None;
         let cancel = ctx.input(|i| i.key_pressed(Key::Escape));
@@ -97,7 +98,7 @@ impl Editor {
                                 ui.spacing_mut().item_spacing.y = 4.;
                                 action = self.fields(ui, field);
                                 if width < 236. {
-                                    close = Self::close_button(ui);
+                                    close = ui.add(close_button()).clicked();
                                 }
                             });
                         ui.add(egui::Separator::default().spacing(0.));
@@ -123,7 +124,7 @@ impl Editor {
                                 if width >= 236. {
                                     ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
                                         ui.add_space(padding);
-                                        close = Self::close_button(ui);
+                                        close = ui.add(close_button()).clicked();
                                     });
                                 }
                             },
@@ -153,15 +154,6 @@ impl Editor {
         ctx.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(field));
         ctx.request_repaint();
         Some(result)
-    }
-
-    fn close_button(ui: &mut Ui) -> bool {
-        ui.scope(|ui| {
-            ui.visuals_mut().widgets.inactive.fg_stroke.color = ui.visuals().error_fg_color;
-            ui.add(egui::Button::new("Close tab").frame_when_inactive(false))
-                .clicked()
-        })
-        .inner
     }
 
     fn fields(&mut self, ui: &mut Ui, field: Id) -> Option<Command> {
@@ -230,7 +222,10 @@ impl Editor {
                 ("Saved galleries…", Command::Saved, true),
             ] {
                 if ui
-                    .add_enabled(!dirty && enabled, egui::Button::new(label))
+                    .add_enabled(
+                        !dirty && enabled,
+                        dialog::Action::Secondary.button(egui::Button::new(label)),
+                    )
                     .on_disabled_hover_text(if dirty {
                         "Save tab edits first."
                     } else {

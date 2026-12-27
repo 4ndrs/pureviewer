@@ -1,5 +1,8 @@
 mod shortcuts;
-use crate::dialog as style;
+use crate::dialog::{
+    self as style,
+    Action::{Risk, Secondary},
+};
 
 use eframe::egui::{self, Align, Color32, Context, Key, Layout, Rect, Ui, vec2};
 use egui::{AtomExt as _, RichText};
@@ -178,9 +181,11 @@ impl Dialog {
         header.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
                 .add(
-                    egui::Button::new(RichText::new("×").size(19.))
-                        .frame_when_inactive(false)
-                        .min_size(vec2(26., ui.spacing().interact_size.y)),
+                    Secondary.button(
+                        egui::Button::new(RichText::new("×").size(19.))
+                            .frame_when_inactive(false)
+                            .min_size(vec2(26., ui.spacing().interact_size.y)),
+                    ),
                 )
                 .on_hover_text("Close without saving")
                 .clicked()
@@ -537,10 +542,12 @@ impl Draft {
                     ui,
                     "Save the last Open File and Open Folder directories locally across launches. Turning this off clears both on Save.",
                 );
+                let can_clear = self.remember_picker_locations && !self.clear_picker_locations;
+                let role = if can_clear { Risk } else { Secondary };
                 if ui
                     .add_enabled(
-                        self.remember_picker_locations && !self.clear_picker_locations,
-                        egui::Button::new("Clear both locations"),
+                        can_clear,
+                        role.button(egui::Button::new("Clear both locations")),
                     )
                     .clicked()
                 {
@@ -578,11 +585,10 @@ impl Draft {
                     .size(13.)
                     .weak(),
             );
-            ui.visuals_mut().widgets.inactive.fg_stroke.color = ui.visuals().hyperlink_color;
             let reset = RichText::new("Reset to 0").size(13.);
             ui.add_space((ui.available_size_before_wrap().x - 84.).max(0.));
             if ui
-                .add(egui::Button::new(reset).frame_when_inactive(false))
+                .add(Secondary.button(egui::Button::new(reset).frame_when_inactive(false)))
                 .clicked()
             {
                 self.forward = "0".into();
@@ -718,8 +724,10 @@ fn stepper<T>(
     action_row(ui, title, 145., |ui, label| {
         ui.spacing_mut().item_spacing.x = 5.;
         let n = text.parse::<u64>().unwrap_or_default();
-        let button =
-            |symbol| egui::Button::new(RichText::new(symbol).size(18.)).min_size(vec2(32., 30.));
+        let button = |symbol| {
+            Secondary
+                .button(egui::Button::new(RichText::new(symbol).size(18.)).min_size(vec2(32., 30.)))
+        };
         if ui
             .add_enabled(n > min, button("−"))
             .on_hover_text(format!("Decrease {title}"))

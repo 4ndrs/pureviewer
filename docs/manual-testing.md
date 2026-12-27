@@ -328,9 +328,11 @@ Wayland. Check both a floating window and a tiled window where available.
 
 1. In Light and Dark, compare **Edit tab** with Settings at normal size
    and in a narrow, short window. Use F6 and F2 on an inactive tab.
-   Check the name is selected, Save starts neutral and Cancel turns blue
-   on hover. Type a replacement and press Enter. Only that tab should
-   change, without switching the current view.
+   Check the name is selected and Save starts neutral. Hover Cancel and
+   check it stays gray. Tab to **Close tab**, then hover it. The red label
+   should turn white on a red fill with the focus outline still visible.
+   Return to the name, type a replacement and check Save turns blue.
+   Press Enter. Only that tab should change, without switching the view.
 2. Reopen with **…**. Hover and Tab through all eight colors. The current
    color keeps a ring while focus moves with a blue outline. Use Space
    to pick a different color. Check Save turns blue, the gallery commands

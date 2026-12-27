@@ -1840,6 +1840,55 @@ fn edit_tab_keeps_footer_commands_separate_and_accepts_an_unchanged_name() {
 }
 
 #[test]
+fn compact_tab_editor_keeps_close_red_and_keyboard_focus_visible_on_hover() {
+    use super::settings::{button_fill, tab_to};
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let ctx = egui::Context::default();
+        ctx.set_theme(theme);
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut v = viewer(&ctx, None);
+        let size = egui::vec2(236., 480.);
+        draw_at(&ctx, &mut v, &[Key::G], size);
+        draw_at(&ctx, &mut v, &[Key::F6, Key::F2], size);
+        draw_at(&ctx, &mut v, &[], size);
+        let mut draw = |events| panel_frame(&ctx, &mut v, ctx.input(|i| i.time) + 0.02, events);
+        let name = "Close tab";
+        let rest = draw(vec![]);
+        rest.assert_contrast(theme, &[name]);
+        let ink = |out: &crate::test_ui::TestOutput| {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == name => {
+                        Some(t.override_text_color.unwrap_or(t.fallback_color))
+                    }
+                    _ => None,
+                })
+                .unwrap()
+        };
+        let red = ink(&rest);
+        assert!(red.r() > red.g() && red.r() > red.b(), "{red:?}");
+        let close = label(&rest, name).unwrap().center();
+        let focused = tab_to(&ctx, &mut draw, Modifiers::NONE, name);
+        assert_eq!(button_fill(&focused, name), button_fill(&rest, name));
+        let hover = draw(vec![Event::PointerMoved(close)]);
+        assert!(hover.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+            if r.rect.contains(close) && r.stroke.width >= 2. && s.clip_rect.contains_rect(r.rect))));
+        let press = draw(vec![mouse(close, true)]);
+        assert!(button_fill(&press, name).r() < button_fill(&hover, name).r());
+        for out in [hover, press] {
+            assert_eq!(ink(&out), Color32::WHITE);
+            let fill = button_fill(&out, name);
+            assert!(
+                fill.r() > fill.b().saturating_mul(2) && fill.g() < 90,
+                "{fill:?}"
+            );
+            out.assert_contrast(egui::Theme::Dark, &[name]);
+        }
+    }
+}
+
+#[test]
 fn compact_tab_editor_reveals_keyboard_focus_and_saves_the_chosen_color() {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let ctx = egui::Context::default();
@@ -2660,8 +2709,10 @@ fn appearance_keeps_tab_labels_and_editor_actions_legible() {
         );
         let edited = draw_at(&ctx, &mut v, &[], size);
         assert_eq!(button_fill(&edited, "Save"), palette.blue);
-        assert_eq!(button_fill(&edited, "Cancel"), palette.blue);
-        edited.assert_contrast(egui::Theme::Dark, &["Save", "Cancel"]);
+        assert_ne!(button_fill(&edited, "Cancel"), palette.blue);
+        assert_ne!(button_fill(&edited, "Cancel"), palette.surface);
+        edited.assert_contrast(theme, &["Cancel"]);
+        edited.assert_contrast(egui::Theme::Dark, &["Save"]);
     }
 }
 

@@ -1,5 +1,5 @@
 use crate::menu::classic;
-use eframe::egui::{self, Color32, Stroke, Ui, class::HasClasses as _, vec2};
+use eframe::egui::{self, Color32, Stroke, Ui, vec2};
 
 pub(super) fn frame(ctx: &egui::Context) -> egui::Frame {
     let dark = ctx.global_style().visuals.dark_mode;
@@ -49,9 +49,78 @@ pub(super) fn apply(ui: &mut Ui) {
     w.active.bg_stroke = Stroke::new(2., Color32::WHITE);
 }
 
-pub(super) fn primary(title: &str) -> egui::Button<'_> {
-    // Use the theme’s selection colors without announcing an action as a toggle.
-    egui::Button::new(title).with_class(egui::Button::CLASS_SELECTED)
+pub(super) enum Action {
+    Primary,
+    Secondary,
+    Risk,
+}
+
+impl Action {
+    pub(super) fn button(self, button: egui::Button<'_>) -> impl egui::Widget + '_ {
+        move |ui: &mut Ui| {
+            // egui styles focus and press alike. Read the same response as Button
+            // to keep keyboard focus independent of the pointer treatment.
+            let previous = ui
+                .ctx()
+                .read_response(ui.next_auto_id())
+                .filter(|_| ui.is_enabled());
+            let pressed = previous
+                .as_ref()
+                .is_some_and(egui::Response::is_pointer_button_down_on);
+            let over = pressed || previous.is_some_and(|r| r.hovered());
+            let dark = ui.visuals().dark_mode;
+            let rgb = |dark_color, light_color| {
+                let [r, g, b] = if dark { dark_color } else { light_color };
+                Color32::from_rgb(r, g, b)
+            };
+            let palette = classic::Colors::new(dark);
+            let warning = rgb([255, 157, 152], [172, 39, 36]);
+            let (mut fill, ink, edge) = match (&self, over) {
+                (Self::Risk, false) => (Color32::TRANSPARENT, warning, warning),
+                (Self::Risk, true) => (
+                    rgb([191, 52, 53], [189, 48, 45]),
+                    Color32::WHITE,
+                    Color32::WHITE,
+                ),
+                (Self::Primary, true) => (
+                    rgb([21, 109, 215], [0, 90, 197]),
+                    Color32::WHITE,
+                    Color32::WHITE,
+                ),
+                (Self::Primary, false) => (palette.blue, Color32::WHITE, Color32::WHITE),
+                (Self::Secondary, _) => (
+                    if over {
+                        rgb([64, 64, 68], [230, 230, 233])
+                    } else {
+                        palette.surface
+                    },
+                    palette.text,
+                    rgb([130, 195, 255], [0, 95, 190]),
+                ),
+            };
+            if pressed {
+                fill = fill.lerp_to_gamma(Color32::BLACK, 0.12);
+            }
+            let original = ui.visuals().widgets.clone();
+            let w = &mut ui.visuals_mut().widgets;
+            for state in [&mut w.inactive, &mut w.hovered, &mut w.active] {
+                state.weak_bg_fill = fill;
+                state.fg_stroke.color = ink;
+                state.bg_stroke = if matches!(self, Self::Secondary) {
+                    Stroke::new(1., palette.line)
+                } else {
+                    Stroke::NONE
+                };
+            }
+            let response = ui.add(button);
+            ui.visuals_mut().widgets = original;
+            if response.has_focus() {
+                ui.painter()
+                    .rect_stroke(response.rect, 5., (2., edge), egui::StrokeKind::Inside);
+            }
+            response
+        }
+    }
 }
 
 // Within a choice group, reserve solid blue for the selected value.
@@ -155,18 +224,18 @@ pub(super) fn save_cancel(actions: &mut Ui, narrow: bool, state: Save) -> bool {
     } else {
         65.
     };
-    let button = if matches!(state, Save::Edited) {
-        primary("Save")
+    let role = if matches!(state, Save::Edited) {
+        Action::Primary
     } else {
-        egui::Button::new("Save")
+        Action::Secondary
     };
+    let button = |label| egui::Button::new(label).min_size(vec2(button_width, 0.));
     let save = actions.add_enabled(
         !matches!(state, Save::Disabled),
-        button.min_size(vec2(button_width, 0.)),
+        role.button(button("Save")),
     );
-    blue_edge(actions, &save);
     if actions
-        .add(egui::Button::new("Cancel").min_size(vec2(button_width, 0.)))
+        .add(Action::Secondary.button(button("Cancel")))
         .clicked()
     {
         actions.close();

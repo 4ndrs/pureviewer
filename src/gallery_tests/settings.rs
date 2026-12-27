@@ -281,17 +281,31 @@ fn settings_use_the_empty_window_palette_for_buttons_and_selection() {
         draw(vec![Event::PointerMoved(label(&out, "Cancel").center())]);
         let out = draw(vec![]);
         assert_eq!(button_fill(&out, "Save"), blue);
-        assert_eq!(button_fill(&out, "Cancel"), blue);
-        out.assert_contrast(egui::Theme::Dark, &["Save", "Cancel"]);
+        assert_ne!(button_fill(&out, "Cancel"), blue);
+        assert_ne!(button_fill(&out, "Cancel"), surface);
+        out.assert_contrast(theme, &["Cancel"]);
+        out.assert_contrast(egui::Theme::Dark, &["Save"]);
+        let over = draw(vec![Event::PointerMoved(label(&out, "Save").center())]);
+        assert_ne!(button_fill(&over, "Save"), blue);
+        over.assert_contrast(egui::Theme::Dark, &["Save"]);
         draw(vec![Event::PointerMoved(
             label(&out, "Reset to 0").center(),
         )]);
-        draw(vec![]).assert_contrast(egui::Theme::Dark, &["Reset to 0"]);
+        draw(vec![]).assert_contrast(theme, &["Reset to 0"]);
         draw(click(label(&out, "Window").center()));
         let window = draw(vec![]);
         let option = "Style gallery and empty windows";
         draw(vec![Event::PointerMoved(label(&window, option).center())]);
         draw(vec![]).assert_contrast(theme, &[option, "Window frame"]);
+        draw(click(label(&window, "Folders").center()));
+        let folders = draw(vec![]);
+        let clear = "Clear both locations";
+        folders.assert_contrast(theme, &[clear]);
+        draw(click(label(&folders, "Remember picker locations").center()));
+        let over = draw(vec![Event::PointerMoved(label(&folders, clear).center())]);
+        let red = button_fill(&over, clear);
+        assert!(red.r() > red.g() && red.r() > red.b());
+        over.assert_contrast(egui::Theme::Dark, &[clear]);
     }
 }
 
@@ -396,6 +410,28 @@ fn short_settings_category_list_reveals_the_last_choice_by_keyboard() {
     draw(key(Key::Enter, Modifiers::NONE));
     draw(vec![]);
     label(&draw(vec![]), "New windows");
+}
+
+#[test]
+fn compact_settings_keep_secondary_actions_neutral_on_hover() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let ctx = egui::Context::default();
+        let dir = tempfile::tempdir().unwrap();
+        let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
+        ctx.set_theme(theme);
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut draw = |events| frame(&ctx, &mut v, vec2(236., 260.), events);
+        draw(shortcut());
+        draw(vec![]);
+        let out = draw(vec![]);
+        for name in ["×", "Cancel"] {
+            let hover = draw(vec![Event::PointerMoved(label(&out, name).center())]);
+            let fill = button_fill(&hover, name);
+            assert_ne!(fill, button_fill(&out, name));
+            assert!(fill.r().abs_diff(fill.b()) < 10, "{name} {fill:?}");
+            hover.assert_contrast(theme, &[name]);
+        }
+    }
 }
 
 #[test]
