@@ -170,6 +170,15 @@ pub fn poster(
     Err("Poster unavailable")
 }
 
+fn playback_image(frame: &image::RgbaImage) -> egui::ColorImage {
+    let size = [frame.width() as usize, frame.height() as usize];
+    // mpv's output already has opaque RGBA pixels. Copy in bulk so per-pixel
+    // conversion doesn't delay the worker's next control or seek event.
+    let mut image = egui::ColorImage::filled(size, egui::Color32::TRANSPARENT);
+    image.as_raw_mut().copy_from_slice(frame);
+    image
+}
+
 // Do not queue stale frames behind a slow UI. When playback is paused,
 // the last frame of a seek may be the last one the worker ever sends.
 #[derive(Default)]
@@ -232,6 +241,11 @@ impl Clip {
             started: Instant::now(),
         }
     }
+    #[cfg(all(test, any(target_os = "macos", feature = "video")))]
+    pub fn playback_position(&self) -> f64 {
+        self.timeline.lock().unwrap().position()
+    }
+
     #[cfg(all(test, any(target_os = "macos", feature = "video")))]
     pub fn seek_pending(&self) -> bool {
         let state = self.timeline.lock().unwrap();
@@ -396,10 +410,7 @@ impl Clip {
                             break;
                         }
                         first = false;
-                        let pixels = egui::ColorImage::from_rgba_premultiplied(
-                            [frame.width() as usize, frame.height() as usize],
-                            &frame,
-                        );
+                        let pixels = playback_image(&frame);
                         updates.lock().unwrap().frame = Some((pixels, player.dimensions));
                         wake.request();
                     } else if first && started.elapsed().as_secs() >= 8 {
@@ -642,7 +653,8 @@ fn video_stalled_viewer_receives_the_final_paused_frame() {
     let mut content = Content::Waiting(Duration::ZERO);
     clip.worker_started = true;
     for value in [10, 40, 100] {
-        let pixels = egui::ColorImage::filled([3, 2], egui::Color32::from_gray(value));
+        let frame = image::RgbaImage::from_pixel(3, 2, image::Rgba([value, 20, 70, 255]));
+        let pixels = playback_image(&frame);
         clip.updates.lock().unwrap().frame = Some((pixels, [3000, 2000]));
     }
     let output = ctx.test_ui(Default::default(), |_| clip.poll(&ctx, &mut content, false));
@@ -653,7 +665,7 @@ fn video_stalled_viewer_receives_the_final_paused_frame() {
             (image.resolution() == [3, 2]).then(|| image.pixels()[0])
         })
         .last();
-    assert_eq!(last, Some(egui::Color32::from_gray(100)));
+    assert_eq!(last.unwrap().to_array(), [100, 20, 70, 255]);
     assert_eq!(clip.metadata.reduced_from, Some([3000, 2000]));
 }
 

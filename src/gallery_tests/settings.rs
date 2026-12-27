@@ -2095,6 +2095,35 @@ fn experimental_video_playback_is_staged_until_saved() {
 
 #[test]
 #[cfg(any(target_os = "macos", feature = "video"))]
+fn video_resolution_edits_require_playback_and_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    let limit = "Limit video resolution to 1,280 px";
+    for action in ["Cancel", "Save"] {
+        draw(shortcut());
+        draw(vec![]);
+        let mut out = draw(vec![]);
+        for item in ["Experimental", limit, "Video playback", limit] {
+            draw(click(label(&out, item).center()));
+            draw(vec![]);
+            out = draw(vec![]);
+        }
+        label(&out, "2 edited");
+        assert!(store.read().unwrap().limit_video_resolution);
+        draw(click(label(&out, action).center()));
+        draw(vec![]);
+        assert_eq!(
+            store.read().unwrap().limit_video_resolution,
+            action == "Cancel"
+        );
+    }
+}
+
+#[test]
+#[cfg(any(target_os = "macos", feature = "video"))]
 fn compact_settings_keep_video_playback_and_restart_notice_visible() {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let dir = tempfile::tempdir().unwrap();
@@ -2158,34 +2187,5 @@ fn experimental_video_has_one_bordered_notice_below_the_checkbox() {
         });
         assert_eq!(notices.count(), 1);
         out.assert_contrast(theme, &["Video playback", "Applies after restart", message]);
-    }
-}
-
-#[test]
-#[cfg(any(target_os = "macos", feature = "video"))]
-fn video_resolution_edits_require_playback_and_save() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = Store::new(dir.path().join("preferences.toml"));
-    let ctx = egui::Context::default();
-    let mut v = viewer(&ctx, Some(store.clone()));
-    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
-    let limit = "Limit video resolution to 1,280 px";
-    for action in ["Cancel", "Save"] {
-        draw(shortcut());
-        draw(vec![]);
-        let mut out = draw(vec![]);
-        for item in ["Experimental", limit, "Video playback", limit] {
-            draw(click(label(&out, item).center()));
-            draw(vec![]);
-            out = draw(vec![]);
-        }
-        label(&out, "2 edited");
-        assert!(store.read().unwrap().limit_video_resolution);
-        draw(click(label(&out, action).center()));
-        draw(vec![]);
-        assert_eq!(
-            store.read().unwrap().limit_video_resolution,
-            action == "Cancel"
-        );
     }
 }

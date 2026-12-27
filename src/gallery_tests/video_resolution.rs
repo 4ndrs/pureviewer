@@ -84,10 +84,23 @@ fn check_clips(limited: bool) {
             draw(&ctx, &mut v, &[Key::Space]);
             let seek = Instant::now();
             draw(&ctx, &mut v, &[Key::L]);
-            assert!(v.loader.clip.as_ref().unwrap().seek_pending());
-            while v.loader.clip.as_ref().unwrap().seek_pending() {
+            let clip = v.loader.clip.as_ref().unwrap();
+            assert!(clip.seek_pending());
+            // The UI previews the destination until mpv reports the new clock.
+            let target = clip.playback_position();
+            assert!(target >= 5.);
+            loop {
+                let clip = v.loader.clip.as_ref().unwrap();
+                let pending = clip.seek_pending();
+                let time = clip.playback_position();
+                assert!(
+                    seek.elapsed() < Duration::from_secs(5),
+                    "{info}: paused seek to {target} stalled at {time:?}"
+                );
+                if !pending && (time - target).abs() < 0.1 {
+                    break;
+                }
                 draw(&ctx, &mut v, &[]);
-                assert!(seek.elapsed() < Duration::from_secs(5));
                 std::thread::sleep(Duration::from_millis(5));
             }
             eprintln!(
