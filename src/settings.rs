@@ -156,7 +156,8 @@ impl Dialog {
         header.heading(
             RichText::new("Settings")
                 .size(if compact { 15. } else { 17. })
-                .strong(),
+                .strong()
+                .color(ui.visuals().text_color()),
         );
         if compact {
             header.spacing_mut().button_padding = vec2(4., 2.);
@@ -168,11 +169,12 @@ impl Dialog {
                 .show_ui(&mut header, |ui| {
                     ui.ctx().move_to_top(ui.layer_id());
                     style::apply(ui);
+                    style::choices(ui);
                     ui.spacing_mut().interact_size.y = 22.;
                     for (category, title) in categories {
                         let item = ui.selectable_value(&mut self.category, category, title);
                         if category == self.category {
-                            style::blue_focus(ui, &item);
+                            style::blue_edge(ui, &item);
                         }
                         if item.gained_focus() {
                             item.scroll_to_me(None);
@@ -207,6 +209,7 @@ impl Dialog {
                 Color32::from_gray(if ui.visuals().dark_mode { 25 } else { 233 }),
             );
             let mut tabs = region(ui, nav.shrink(10.), Layout::top_down(Align::Min));
+            style::choices(&mut tabs);
             for (category, title) in categories {
                 let text = title.atom_grow(true).atom_align(egui::Align2::LEFT_CENTER);
                 let tab = tabs.add(
@@ -214,7 +217,7 @@ impl Dialog {
                         .min_size(vec2(115., 30.)),
                 );
                 if category == self.category {
-                    style::blue_focus(&tabs, &tab);
+                    style::blue_edge(&tabs, &tab);
                 }
                 if tab.clicked() {
                     self.category = category;
@@ -278,11 +281,13 @@ impl Dialog {
         } else {
             65.
         };
-        let save = actions.add_enabled(
-            edits.is_some(),
-            style::primary("Save").min_size(vec2(button_width, 0.)),
-        );
-        style::blue_focus(&actions, &save);
+        let button = if edits.is_some() {
+            style::primary("Save")
+        } else {
+            egui::Button::new("Save")
+        };
+        let save = actions.add_enabled(edits.is_some(), button.min_size(vec2(button_width, 0.)));
+        style::blue_edge(&actions, &save);
         if save.clicked()
             && let (Some(store), Some(draft), Some(edits)) = (store, &self.draft, edits)
         {
@@ -420,6 +425,7 @@ impl Draft {
             Category::Appearance => {
                 group(ui, "Interface", None);
                 action_row(ui, "Theme", 204., |ui, _| {
+                    style::choices(ui);
                     ui.spacing_mut().item_spacing.x = 4.;
                     let width = (ui.available_width() - 8.) / 3.;
                     for (mode, title) in crate::appearance::CHOICES {
@@ -429,7 +435,7 @@ impl Draft {
                                 .min_size(vec2(width, 30.)),
                         );
                         if self.appearance == mode {
-                            style::blue_focus(ui, &theme);
+                            style::blue_edge(ui, &theme);
                         }
                         if theme.clicked() {
                             self.appearance = mode;
@@ -463,7 +469,11 @@ impl Draft {
                     "Fit window to image waits up to 150 ms for the image dimensions. If they’re unavailable, this window stays at gallery size. Your preference stays unchanged.",
                 );
                 group(ui, "Window frame", None);
-                ui.checkbox(&mut self.gallery_frame, "Style gallery and empty windows");
+                ui.checkbox(
+                    &mut self.gallery_frame,
+                    RichText::new("Style gallery and empty windows")
+                        .color(ui.visuals().text_color()),
+                );
                 note(
                     ui,
                     "Show rounded corners, an outline, a drag handle and a close button in the gallery and on the empty prompt, including blank tabs.",
@@ -481,7 +491,10 @@ impl Draft {
                     ui,
                     "Applies here on Save. Other windows update when focused.",
                 );
-                ui.checkbox(&mut self.restore_previous_tabs, "Restore previous tabs");
+                ui.checkbox(
+                    &mut self.restore_previous_tabs,
+                    RichText::new("Restore previous tabs").color(ui.visuals().text_color()),
+                );
                 note(
                     ui,
                     "Keep paths, searches and tab details locally for the last window with two or more collections. Empty tabs and pipes are skipped. Turn off and Save to clear.",
@@ -528,7 +541,7 @@ impl Draft {
                 group(ui, "File and folder pickers", None);
                 ui.checkbox(
                     &mut self.remember_picker_locations,
-                    "Remember picker locations",
+                    RichText::new("Remember picker locations").color(ui.visuals().text_color()),
                 );
                 note(
                     ui,
@@ -575,9 +588,8 @@ impl Draft {
                     .size(13.)
                     .weak(),
             );
-            let reset = RichText::new("Reset to 0")
-                .size(13.)
-                .color(ui.visuals().hyperlink_color);
+            ui.visuals_mut().widgets.inactive.fg_stroke.color = ui.visuals().hyperlink_color;
+            let reset = RichText::new("Reset to 0").size(13.);
             ui.add_space((ui.available_size_before_wrap().x - 84.).max(0.));
             if ui
                 .add(egui::Button::new(reset).frame_when_inactive(false))
@@ -613,7 +625,11 @@ fn group(ui: &mut Ui, title: &str, hint: Option<RichText>) {
     ui.add_space(14.);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 5.;
-        ui.strong(title);
+        ui.label(
+            RichText::new(title)
+                .strong()
+                .color(ui.visuals().text_color()),
+        );
         if let Some(hint) = hint {
             let hint = hint.size(13.);
             let width = ui
@@ -672,10 +688,11 @@ fn choice<T: Copy + PartialEq, const N: usize>(
                 // Keep a reopened dropdown above the Settings modal.
                 ui.ctx().move_to_top(ui.layer_id());
                 style::apply(ui);
+                style::choices(ui);
                 for value in choices {
                     let item = ui.selectable_value(selected, value, label(value));
                     if *selected == value {
-                        style::blue_focus(ui, &item);
+                        style::blue_edge(ui, &item);
                     }
                     if item.gained_focus() {
                         item.scroll_to_me(None);
@@ -788,7 +805,7 @@ fn strip(ui: &mut Ui, forward: usize, backward: usize) {
             painter.rect_stroke(
                 rect.expand(2.),
                 4.,
-                (1.5, ui.visuals().strong_text_color()),
+                (1.5, ui.visuals().text_color()),
                 egui::StrokeKind::Inside,
             );
         }

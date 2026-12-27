@@ -1,6 +1,5 @@
-use eframe::egui::{self, Color32, RichText, Stroke, Ui, vec2};
-
-const BLUE: Color32 = Color32::from_rgb(7, 94, 128);
+use crate::menu::classic;
+use eframe::egui::{self, Color32, Stroke, Ui, class::HasClasses as _, vec2};
 
 pub(super) fn frame(ctx: &egui::Context) -> egui::Frame {
     let dark = ctx.global_style().visuals.dark_mode;
@@ -15,51 +14,64 @@ pub(super) fn frame(ctx: &egui::Context) -> egui::Frame {
 pub(super) fn apply(ui: &mut Ui) {
     let style = ui.style_mut();
     for key in [egui::TextStyle::Body, egui::TextStyle::Button] {
-        style.text_styles.insert(key, crate::menu::classic::font());
+        style.text_styles.insert(key, classic::font());
     }
     style.spacing.interact_size.y = 30.;
     style.spacing.item_spacing = vec2(7., 4.);
     style.spacing.button_padding = vec2(10., 3.);
     let v = &mut style.visuals;
     let dark = v.dark_mode;
-    v.disabled_alpha = 0.82;
-    let gray = |a, b| Color32::from_gray(if dark { a } else { b });
-    v.widgets.noninteractive.fg_stroke.color = gray(228, 39);
-    v.widgets.noninteractive.bg_stroke = Stroke::new(1., gray(66, 200));
-    v.weak_text_color = Some(gray(179, 87));
-    v.extreme_bg_color = gray(20, 255);
-    v.hyperlink_color = if dark {
-        Color32::from_rgb(156, 218, 255)
+    let colors = classic::Colors::new(dark);
+    v.disabled_alpha = 0.78;
+    v.widgets.noninteractive.fg_stroke.color = colors.text;
+    v.widgets.noninteractive.bg_stroke = Stroke::new(1., colors.line);
+    v.weak_text_color = Some(colors.soft);
+    v.extreme_bg_color = if dark {
+        Color32::from_gray(20)
     } else {
-        Color32::from_rgb(0, 91, 133)
+        Color32::WHITE
     };
-    v.selection.bg_fill = BLUE;
+    v.selection.bg_fill = colors.blue;
     v.selection.stroke = Stroke::new(1., Color32::WHITE);
     let w = &mut v.widgets;
     for state in [&mut w.inactive, &mut w.hovered, &mut w.active, &mut w.open] {
-        state.weak_bg_fill = gray(80, 210);
-        state.bg_fill = state.weak_bg_fill;
-        state.fg_stroke.color = gray(228, 39);
+        state.weak_bg_fill = colors.blue;
+        state.bg_fill = colors.blue;
+        state.fg_stroke.color = Color32::WHITE;
         state.corner_radius = 5.into();
         state.bg_stroke = Stroke::NONE;
         state.expansion = 0.;
     }
-    w.inactive.weak_bg_fill = gray(57, 225);
-    w.active.fg_stroke.color = gray(240, 20);
-    w.active.bg_stroke = Stroke::new(2., v.hyperlink_color);
+    w.inactive.weak_bg_fill = colors.surface;
+    w.inactive.bg_fill = colors.surface;
+    w.inactive.fg_stroke.color = colors.text;
+    w.inactive.bg_stroke = Stroke::new(1., colors.line);
+    w.active.bg_stroke = Stroke::new(2., Color32::WHITE);
 }
 
 pub(super) fn primary(title: &str) -> egui::Button<'_> {
-    egui::Button::new(RichText::new(title).color(Color32::WHITE)).fill(BLUE)
+    // Use the theme’s selection colors without announcing an action as a toggle.
+    egui::Button::new(title).with_class(egui::Button::CLASS_SELECTED)
 }
 
-// The normal light-theme focus color is too close to the blue selection fill.
-pub(super) fn blue_focus(ui: &Ui, response: &egui::Response) {
-    if !ui.visuals().dark_mode && response.has_focus() {
+// Within a choice group, reserve solid blue for the selected value.
+pub(super) fn choices(ui: &mut Ui) {
+    let v = ui.visuals_mut();
+    let w = &mut v.widgets;
+    w.hovered = w.inactive;
+    w.active = w.inactive;
+    w.hovered.bg_stroke = Stroke::new(1., v.selection.bg_fill);
+    w.active.bg_stroke = Stroke::new(2., v.selection.bg_fill);
+}
+
+// A blue outline disappears into an already blue selection.
+pub(super) fn blue_edge(ui: &Ui, response: &egui::Response) {
+    if response.hovered() || response.has_focus() {
+        let width = if response.has_focus() { 2. } else { 1. };
         ui.painter().rect_stroke(
             response.rect.shrink(1.),
             4.,
-            (2., Color32::WHITE),
+            (width, Color32::WHITE),
             egui::StrokeKind::Inside,
         );
     }

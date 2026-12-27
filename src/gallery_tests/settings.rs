@@ -241,27 +241,139 @@ fn tab_to(
     panic!("never visibly focused {name}");
 }
 
+fn button_fill(out: &TestOutput, name: &str) -> Color32 {
+    let center = label(out, name).center();
+    out.shapes
+        .iter()
+        .rev()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.rect.contains(center) && r.fill != Color32::TRANSPARENT => {
+                Some(r.fill)
+            }
+            _ => None,
+        })
+        .unwrap()
+}
+
 #[test]
-fn light_settings_show_keyboard_focus_on_blue_buttons() {
-    let dir = tempfile::tempdir().unwrap();
-    let ctx = egui::Context::default();
-    let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
-    ctx.set_theme(egui::Theme::Light);
-    ctx.global_style_mut(|s| s.animation_time = 0.);
-    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
-    draw(shortcut());
-    draw(vec![]);
-    let out = draw(vec![]);
-    draw(click(button_in_row(&out, "Forward", "+")));
-    draw(click(label(&out, "Appearance").center()));
-    draw(vec![]);
-    for name in ["Appearance", "Auto", "Save"] {
-        let out = tab_to(&ctx, &mut draw, Modifiers::NONE, name);
-        let text = label(&out, name);
-        out.assert_contrast(egui::Theme::Dark, &[name]);
-        let visible_focus = out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+fn settings_use_the_empty_window_palette_for_buttons_and_selection() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
+        v.session = Ok(None);
+        ctx.set_theme(theme);
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        let empty = draw(vec![]);
+        let surface = button_fill(&empty, "Open File");
+        let hover = Event::PointerMoved(label(&empty, "Open Folder").center());
+        let blue = button_fill(&draw(vec![hover]), "Open Folder");
+        assert_ne!(surface, blue);
+        draw(shortcut());
+        draw(vec![Event::PointerGone]);
+        let out = draw(vec![]);
+        assert_eq!(button_fill(&out, "Loading"), blue);
+        assert_eq!(button_fill(&out, "Cancel"), surface);
+        assert_ne!(button_fill(&out, "Save"), blue);
+        out.assert_contrast(theme, &["Save", "Cancel", "Load nearby images"]);
+        draw(click(button_in_row(&out, "Forward", "+")));
+        draw(vec![Event::PointerMoved(label(&out, "Cancel").center())]);
+        let out = draw(vec![]);
+        assert_eq!(button_fill(&out, "Save"), blue);
+        assert_eq!(button_fill(&out, "Cancel"), blue);
+        out.assert_contrast(egui::Theme::Dark, &["Save", "Cancel"]);
+        draw(vec![Event::PointerMoved(
+            label(&out, "Reset to 0").center(),
+        )]);
+        draw(vec![]).assert_contrast(egui::Theme::Dark, &["Reset to 0"]);
+        draw(click(label(&out, "Window").center()));
+        let window = draw(vec![]);
+        let option = "Style gallery and empty windows";
+        draw(vec![Event::PointerMoved(label(&window, option).center())]);
+        draw(vec![]).assert_contrast(theme, &[option, "Window frame"]);
+    }
+}
+
+#[test]
+fn hovering_or_focusing_alternatives_keeps_only_the_selected_choice_blue() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
+        ctx.set_theme(theme);
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        draw(shortcut());
+        draw(vec![]);
+        let out = draw(vec![]);
+        let blue = button_fill(&out, "Loading");
+        draw(click(label(&out, "Appearance").center()));
+        let mut out = draw(vec![]);
+        let check = |out: &TestOutput, name: &str, focused: bool| {
+            assert_ne!(button_fill(out, name), blue, "{name} looks selected");
+            out.assert_contrast(theme, &[name]);
+            let text = label(out, name);
+            let min = if focused { 2. } else { 1. };
+            assert!(
+                out.shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape,egui::Shape::Rect(r)
+                if r.rect.contains_rect(text) && r.rect.height() < 40. && r.stroke.width >= min
+                && r.stroke.color == blue)),
+                "{name} missing outline"
+            );
+        };
+        for name in ["Light", "Gallery"] {
+            draw(vec![Event::PointerMoved(label(&out, name).center())]);
+            out = draw(vec![]);
+            check(&out, name, false);
+            draw(vec![Event::PointerGone]);
+            out = tab_to(&ctx, &mut draw, Modifiers::NONE, name);
+            check(&out, name, true);
+            for selected in ["Auto", "Appearance"] {
+                assert_eq!(button_fill(&out, selected), blue);
+            }
+        }
+        draw(click(label(&out, "Gallery").center()));
+        out = draw(vec![]);
+        draw(click(label(&out, "256 pt").center()));
+        draw(vec![]);
+        out = draw(vec![]);
+        draw(vec![Event::PointerMoved(label(&out, "128 pt").center())]);
+        check(&draw(vec![]), "128 pt", false);
+        draw(vec![Event::PointerGone]);
+        check(
+            &tab_to(&ctx, &mut draw, Modifiers::NONE, "128 pt"),
+            "128 pt",
+            true,
+        );
+    }
+}
+
+#[test]
+fn settings_show_keyboard_focus_on_blue_buttons() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
+        ctx.set_theme(theme);
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        draw(shortcut());
+        draw(vec![]);
+        let out = draw(vec![]);
+        draw(click(button_in_row(&out, "Forward", "+")));
+        draw(click(label(&out, "Appearance").center()));
+        draw(vec![]);
+        for name in ["Appearance", "Auto", "Save"] {
+            let out = tab_to(&ctx, &mut draw, Modifiers::NONE, name);
+            let text = label(&out, name);
+            out.assert_contrast(egui::Theme::Dark, &[name]);
+            let visible_focus = out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
             if r.rect.contains_rect(text) && r.stroke.width >= 2. && r.stroke.color == egui::Color32::WHITE));
-        assert!(visible_focus, "missing contrasting focus on {name}");
+            assert!(visible_focus, "missing contrasting focus on {name}");
+        }
     }
 }
 
@@ -1407,7 +1519,7 @@ fn appearance_changes_on_save_and_follows_system_only_in_auto() {
             .shapes
             .iter()
             .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
-        if r.rect.contains_rect(auto) && r.fill == egui::Color32::from_rgb(7,94,128)))
+        if r.rect.contains_rect(auto) && r.fill == egui::Color32::from_rgb(18, 101, 206)))
     );
 }
 
@@ -1486,9 +1598,9 @@ fn appearance_keeps_menu_settings_and_about_legible() {
         let settings = draw(vec![]);
         settings.assert_contrast(
             theme,
-            &["Settings", "Off (default)", "Cancel", "Reset to 0"],
+            &["Settings", "Off (default)", "Cancel", "Reset to 0", "Save"],
         );
-        settings.assert_contrast(egui::Theme::Dark, &["Loading", "Save"]);
+        settings.assert_contrast(egui::Theme::Dark, &["Loading"]);
         draw(key(Key::Escape, Modifiers::NONE));
         v.menu.open_about(&ctx);
         frame(&ctx, &mut v, LARGE, vec![]);
