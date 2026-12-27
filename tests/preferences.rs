@@ -397,3 +397,23 @@ fn gif_thumbnails_default_to_still_and_merge_independent_window_edits() {
     assert_eq!(saved.thumbnail_size, 320);
     assert!(std::fs::read_to_string(path).unwrap().contains("other = 1"));
 }
+
+#[test]
+fn video_playback_requires_opt_in_and_survives_other_windows_saving() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    let original = store.read().unwrap().settings();
+    assert!(!original.video_playback);
+    let mut draft = original;
+    draft.video_playback = true;
+    store.save_settings(original, draft).unwrap();
+    let mut other = original;
+    other.forward = 2;
+    store.save_settings(original, other).unwrap();
+    let restarted = Store::new(path.clone()).read().unwrap();
+    assert!(restarted.video_playback);
+    assert_eq!(restarted.prefetch_forward, 2);
+    std::fs::write(path, "video_playback = 'yes'").unwrap();
+    assert!(store.read().is_err());
+}

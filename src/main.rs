@@ -36,6 +36,7 @@ mod startup;
 mod tabs;
 #[cfg(test)]
 mod test_ui;
+mod video;
 mod view;
 mod watch;
 #[cfg(target_os = "linux")]
@@ -302,19 +303,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     use pureviewer::preferences::{DEFAULT_MEMORY_BUDGET_MIB, MIB, Store};
-    let (budget_mib, prefetch, gallery_size, fit_window) =
+    let (budget_mib, prefetch, gallery_size, fit_window, video_playback) =
         match Store::for_user().and_then(|store| store.read()) {
             Ok(preferences) => (
                 preferences.memory_budget_mib,
                 [preferences.prefetch_backward, preferences.prefetch_forward],
                 preferences.gallery_window_size,
                 preferences.fit_window_to_image,
+                preferences.video_playback,
             ),
             Err(error) => {
                 eprintln!("Cannot load PureViewer preferences: {error}");
-                (DEFAULT_MEMORY_BUDGET_MIB, [0, 0], None, false)
+                (DEFAULT_MEMORY_BUDGET_MIB, [0, 0], None, false, false)
             }
         };
+    video::configure(video_playback);
     let budget = memory::Budget::new(budget_mib * MIB);
     let fit_selection = fit_window
         && !gallery
@@ -889,6 +892,10 @@ impl Viewer {
                 )
             });
         });
+        // The track menu owns input before tab and viewer shortcuts run.
+        if let Some(clip) = &mut self.loader.clip {
+            clip.track_input(ctx);
+        }
         // Tab editors and Saved Galleries can consume the focus event.
         let previous_prefetch = self.prefetch;
         let pending = self.sync_preferences(ctx);
@@ -989,11 +996,21 @@ impl Viewer {
             } else {
                 self.loader
                     .file_info()
-                    .filter(|_| image_menu_active && self.loader.playing().is_none())
+                    .filter(|_| {
+                        image_menu_active
+                            && self.loader.playing().is_none()
+                            && self.loader.clip.is_none()
+                    })
                     .and_then(|info| info.source.version)
                     .map(|version| (session.index(), version))
             };
             self.copy.target(session, index, self.gallery.visible);
+            if let Some(clip) = &mut self.loader.clip
+                && !self.gallery.visible
+                && clip.path == session.current()
+            {
+                clip.menu_version = clip.metadata.version;
+            }
         }
         #[cfg(target_os = "macos")]
         let pin = (!fullscreen).then_some(self.always_on_top);
@@ -1013,6 +1030,23 @@ impl Viewer {
         } else {
             match &self.session {
                 Err(_) => Some(menu::Mode::Error),
+                Ok(Some(session))
+                    if !self.gallery.visible
+                        && !self.initial_load
+                        && self
+                            .loader
+                            .clip
+                            .as_ref()
+                            .is_some_and(|clip| clip.path == session.current()) =>
+                {
+                    Some(menu::Mode::Video(
+                        session.sort(),
+                        self.loader
+                            .clip
+                            .as_ref()
+                            .is_some_and(|clip| clip.menu_version.is_some()),
+                    ))
+                }
                 Ok(Some(session)) if image_menu_active => Some(match self.loader.playing() {
                     Some(playing) => menu::Mode::Animated(session.sort(), playing),
                     None => menu::Mode::Image(session.sort()),
@@ -1052,8 +1086,10 @@ impl Viewer {
             );
             #[cfg(target_os = "macos")]
             let action = native_action.or(action);
-            if matches!(mode, menu::Mode::Image(_) | menu::Mode::Animated(..))
-                && let Ok(Some(session)) = &mut self.session
+            if matches!(
+                mode,
+                menu::Mode::Image(_) | menu::Mode::Animated(..) | menu::Mode::Video(..)
+            ) && let Ok(Some(session)) = &mut self.session
             {
                 if self.loader.playing().is_some() {
                     let blocked = menu_was_open || self.menu.is_open() || action.is_some();
@@ -1105,6 +1141,11 @@ impl Viewer {
                 Some(menu::Action::About) => self.menu.open_about(ctx),
                 Some(menu::Action::Close) => close = true,
                 Some(menu::Action::Animation(command)) => self.loader.command(command),
+                Some(menu::Action::OpenExternally) => {
+                    if let Some(clip) = &mut self.loader.clip {
+                        clip.open_external(ctx)
+                    }
+                }
                 Some(menu::Action::CopyImage) => self.copy.start(
                     ctx,
                     #[cfg(target_os = "linux")]
@@ -1577,6 +1618,7 @@ impl Viewer {
             self.recent.no_current_image();
         }
         if !image_menu_active
+            && self.loader.clip.is_none()
             && (self.loader.showing_error()
                 || session.current_open_error().is_some()
                 || session.pending_since().is_some()
@@ -1639,6 +1681,13 @@ impl Viewer {
                 session.current(),
                 session.neighbors(backward, forward),
             );
+        }
+        let playable = !self.loader.showing_error();
+        if let Some(clip) = &mut self.loader.clip {
+            if playable && shortcuts && !self.picker.is_open() && !self.background.editing() {
+                clip.controls(ctx, &mut self.loader.sound, &mut self.loader.volume);
+            }
+            clip.status(ctx);
         }
         // Texture frees run after paint, so the preview remains usable on
         // the frame that releases its reservation for playback.
@@ -1714,6 +1763,38 @@ impl Viewer {
                 menu_was_open || self.menu.is_open(),
                 &mut self.copy,
             );
+        }
+        if self.loader.showing_image()
+            && self.idle_pointer.on_canvas
+            && let Some(clip) = &mut self.loader.clip
+        {
+            let mut bounds = window;
+            if let Some(top) = self.file_info_hud.top {
+                bounds.set_bottom(top);
+            }
+            if clip.overlay(
+                ctx,
+                bounds,
+                &mut self.loader.sound,
+                &mut self.loader.volume,
+                &self.idle_pointer,
+            ) {
+                self.idle_pointer.on_canvas = false;
+                session
+                    .view
+                    .suspend_pan(ctx.input(|i| i.pointer.latest_pos()));
+                ctx.input_mut(|i| {
+                    i.events.retain(|e| {
+                        !matches!(
+                            e,
+                            egui::Event::PointerButton { .. }
+                                | egui::Event::PointerMoved(_)
+                                | egui::Event::Zoom(_)
+                                | egui::Event::MouseWheel { .. }
+                        )
+                    })
+                });
+            }
         }
         let rotation = session.rotation();
         let target = ctx.input(|input| {

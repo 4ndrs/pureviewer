@@ -65,7 +65,7 @@ pub(super) struct Bar {
     pub(super) pending_move: Option<Event>,
 }
 
-const TYPES: [(FileType, &str); 9] = [
+const TYPES: [(FileType, &str); 13] = [
     (FileType::Jpeg, "JPEG"),
     (FileType::Png, "PNG"),
     (FileType::Gif, "GIF"),
@@ -74,6 +74,10 @@ const TYPES: [(FileType, &str); 9] = [
     (FileType::Tiff, "TIFF"),
     (FileType::Bmp, "BMP"),
     (FileType::Ico, "ICO"),
+    (FileType::Webm, "WebM"),
+    (FileType::Mp4, "MP4"),
+    (FileType::Mov, "MOV"),
+    (FileType::Mkv, "MKV"),
     (FileType::Other, "Other"),
 ];
 

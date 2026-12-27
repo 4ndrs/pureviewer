@@ -11,10 +11,18 @@ pub enum FileType {
     Tiff,
     Bmp,
     Ico,
+    Webm,
+    Mp4,
+    Mov,
+    Mkv,
     Other,
 }
 
 impl FileType {
+    pub fn available(&self) -> bool {
+        !matches!(self, Self::Webm | Self::Mp4 | Self::Mov | Self::Mkv) || crate::video::enabled()
+    }
+
     fn of(path: &Path) -> Self {
         use image::ImageFormat;
         let Some(ext) = path.extension() else {
@@ -22,6 +30,13 @@ impl FileType {
         };
         if ext.eq_ignore_ascii_case("heic") || ext.eq_ignore_ascii_case("heif") {
             return Self::Heic;
+        }
+        match crate::video::format(path) {
+            Some("webm") => return Self::Webm,
+            Some("mp4") => return Self::Mp4,
+            Some("mov") => return Self::Mov,
+            Some("mkv") => return Self::Mkv,
+            _ => {}
         }
         match ImageFormat::from_extension(ext) {
             Some(ImageFormat::Jpeg) => Self::Jpeg,
@@ -133,6 +148,8 @@ impl Session {
         }
     }
     pub fn set_filter(&mut self, mut filter: Filter) {
+        // Keep unavailable choices in the saved tab, but never hide results behind an invisible filter.
+        filter.types.retain(FileType::available);
         if !filter.case {
             filter.text = filter.text.to_lowercase();
         }

@@ -161,7 +161,12 @@ impl PathStream {
                     ));
                 }
             } else if matches!(session, Ok(None)) {
-                *session = Err(LoadError::new(source, "No images in standard input"));
+                let reason = if crate::video::enabled() {
+                    "No files in standard input"
+                } else {
+                    "No images in standard input"
+                };
+                *session = Err(LoadError::new(source, reason));
             }
             return appended;
         }

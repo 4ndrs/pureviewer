@@ -46,6 +46,11 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
       - run: cargo test --locked
+      - name: Check optional Linux video support
+        if: runner.os == 'Linux'
+        run: |
+          cargo clippy --locked --all-targets --features video -- -D warnings
+          cargo test --locked --features video
 
   dmg:
     needs: checks

@@ -55,6 +55,55 @@ Playback suspends when the backend reports a minimized window. Some Wayland
 compositors do not report this state. Navigation cancels playback, although
 an in-progress filesystem read or frame decode may take time to return.
 
+### Video playback
+
+[Experimental video playback](usage.md#experimental-video-playback)
+is a process startup preference. With the option off, folder discovery
+uses the ordinary image rules and the viewer never loads libmpv.
+When enabled, opening a clip or preparing its first gallery preview
+can load the library. It remains loaded until process exit.
+
+Each gallery starts at most two video previews at a time for visible
+cells. Each window plays one clip at a time in the active tab. PureViewer
+uses libmpv’s software renderer and limits the longer side of playback
+frames to 1,280 pixels. File Info also shows the original display dimensions
+when a frame is reduced. PureViewer opens regular files, rejects symbolic
+links to clips and disables mpv configuration, scripts, external track
+discovery and input bindings. These restrictions do not sandbox media decoders.
+The track menu depends on track selection support in the installed
+libmpv. PureViewer offers embedded tracks reported for the current
+clip. It neither loads external subtitle files nor searches for them.
+PureViewer inspects the first 256 track-list entries, including video
+entries, and reads up to 256 bytes per metadata label. Plain subtitles use libmpv’s
+normal bottom placement. Styled subtitles retain their own positioning.
+Playback read-ahead applies only to the active clip. Image prefetch skips
+neighboring clips, and gallery previews use separate workers. mpv targets
+up to 12 seconds of read-ahead with approximate packet budgets of 16 MiB
+ahead and 4 MiB behind. At end of file, mpv may make unused forward
+capacity available for backward seeks. It uses no disk cache. Libmpv
+memory is outside the image memory budget, and the packet budgets do not
+cap playback RAM. Stopping a worker is cooperative, so blocked storage
+or decoder cleanup can delay the next clip.
+
+For MKV and WebM playback, mpv builds a full index for regular files up
+to 96 MiB on known local storage. This helps seeking when the file lacks
+an index and helps correct stale durations, such as when a trimmed clip
+still advertises its original length. Larger files, files on remote or
+unidentified storage, and older libmpv versions that reject the full
+probe use a lighter last-timestamp check. Even that check can scan the
+entire file when it lacks an index, including on remote storage, and can
+exceed the eight-second startup timeout. Gallery previews skip this work.
+
+On macOS, AVFoundation can queue over a second of audio. When libmpv
+offers AVFoundation, PureViewer selects it exclusively and verifies
+the active output before changing the clip’s renderer volume. This
+adjusts queued sound without seeking. Playback starts muted while the
+renderer is configured. If the selected output fails to open, the clip
+can play without sound.
+
+Other builds use mpv’s software volume. Changes can take longer to
+reach the speakers when the output has already queued audio.
+
 ### GIF thumbnail previews
 
 With [GIF thumbnails](usage.md#thumbnail-gallery) enabled, each window

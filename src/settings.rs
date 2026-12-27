@@ -10,7 +10,7 @@ use pureviewer::{
     discovery::Sort,
     preferences::{
         Appearance, GifPreviewLimit, GifThumbnails, MIB, Settings, Store, THUMBNAIL_SIZES,
-        THUMBNAIL_SPACINGS, TabDots,
+        THUMBNAIL_SPACINGS, TabDots, VIDEO_SUPPORTED,
     },
 };
 
@@ -33,6 +33,7 @@ enum Category {
     Window,
     Appearance,
     Shortcuts,
+    Experimental,
 }
 
 #[derive(Clone, Copy)]
@@ -137,6 +138,7 @@ impl Dialog {
             (Category::Folders, "Folders"),
             (Category::Window, "Window"),
             (Category::Shortcuts, "Shortcuts"),
+            (Category::Experimental, "Experimental"),
         ];
         let compact = size.x <= 583. || size.y < categories.len() as f32 * 34. + 130.;
         let (padding, bar) = style::spacing(size.x, short, compact);
@@ -342,6 +344,7 @@ struct Draft {
     restore_previous_tabs: bool,
     fit_window_to_image: bool,
     gallery_frame: bool,
+    video_playback: bool,
     gif_thumbnails: GifThumbnails,
     gif_preview_limit: GifPreviewLimit,
     tab_dots: TabDots,
@@ -363,6 +366,7 @@ impl Draft {
             restore_previous_tabs: original.restore_previous_tabs,
             fit_window_to_image: original.fit_window_to_image,
             gallery_frame: original.gallery_frame,
+            video_playback: original.video_playback,
             gif_thumbnails: original.gif_thumbnails,
             gif_preview_limit: original.gif_preview_limit,
             tab_dots: original.tab_dots,
@@ -385,6 +389,7 @@ impl Draft {
             saved.picker_generation != edits.picker_generation,
             saved.fit_window_to_image != edits.fit_window_to_image,
             saved.gallery_frame != edits.gallery_frame,
+            saved.video_playback != edits.video_playback,
             saved.gif_thumbnails != edits.gif_thumbnails,
             saved.gif_preview_limit != edits.gif_preview_limit,
             saved.tab_dots != edits.tab_dots,
@@ -413,6 +418,7 @@ impl Draft {
             recovery_generation: self.original.recovery_generation,
             fit_window_to_image: self.fit_window_to_image,
             gallery_frame: self.gallery_frame,
+            video_playback: self.video_playback,
             gif_thumbnails: self.gif_thumbnails,
             gif_preview_limit: self.gif_preview_limit,
             tab_dots: self.tab_dots,
@@ -428,6 +434,24 @@ impl Draft {
     fn page(&mut self, ui: &mut Ui, category: Category) {
         match category {
             Category::Shortcuts => self.shortcuts.rows(ui),
+            Category::Experimental => {
+                ui.add_space(14.);
+                if !VIDEO_SUPPORTED {
+                    note(
+                        ui,
+                        "Video playback is unavailable in this build. Build with the video feature to enable it.",
+                    );
+                    return;
+                }
+                ui.checkbox(
+                    &mut self.video_playback,
+                    RichText::new("Video playback").color(ui.visuals().text_color()),
+                );
+                ui.add_space(9.);
+                video_notice(ui);
+                ui.add_space(4.);
+                note(ui, "Requires mpv to be installed.");
+            }
             Category::Appearance => {
                 group(ui, "Interface", None);
                 action_row(ui, "Theme", 204., |ui, _| {
@@ -652,6 +676,44 @@ impl Draft {
             ui.colored_label(ui.visuals().error_fg_color, message);
         }
     }
+}
+
+fn video_notice(ui: &mut Ui) {
+    let rgb = Color32::from_rgb;
+    let (fill, edge, ink, accent) = if ui.visuals().dark_mode {
+        (
+            rgb(57, 48, 28),
+            rgb(116, 92, 40),
+            rgb(255, 232, 175),
+            rgb(255, 201, 72),
+        )
+    } else {
+        (
+            rgb(255, 248, 224),
+            rgb(226, 198, 121),
+            rgb(91, 61, 8),
+            rgb(164, 103, 0),
+        )
+    };
+    egui::Frame::new()
+        .fill(fill)
+        .stroke((1., edge))
+        .corner_radius(8)
+        .inner_margin(egui::Margin { left: 36, right: 12, top: 10, bottom: 11 })
+        .show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            let title = ui.label(RichText::new("Applies after restart").size(14.).strong().color(ink));
+            let center = title.rect.left_center() - vec2(16., 0.);
+            let painter = ui.painter();
+            painter.add(egui::Shape::closed_line(
+                vec![center + vec2(0., -7.), center + vec2(8., 7.), center + vec2(-8., 7.)],
+                (1.5, accent),
+            ));
+            painter.line_segment([center - vec2(0., 2.), center + vec2(0., 2.)], (1.6, accent));
+            painter.circle_filled(center + vec2(0., 4.5), 1., accent);
+            ui.add_space(4.);
+            ui.label(RichText::new("Video playback and thumbnails can use extra CPU and exceed the image memory budget.").color(ink).size(13.));
+        });
 }
 
 fn note(ui: &mut Ui, message: &str) {

@@ -20,6 +20,15 @@ pub const SORTED_PATHS_PER_FRAME: usize = 4096;
 
 static NEXT_ORDER: AtomicU64 = AtomicU64::new(0);
 
+pub fn empty_directory_error(path: &Path) -> LoadError {
+    let reason = if crate::video::enabled() {
+        "No supported files in directory"
+    } else {
+        "No supported images in directory"
+    };
+    LoadError::new(path, reason)
+}
+
 fn check_discovery(path: &Path, cancelled: &AtomicBool) -> Result<(), LoadError> {
     if cancelled.load(Ordering::Relaxed) {
         return Err(LoadError::new(path, "Selection cancelled"));
@@ -761,7 +770,7 @@ impl OpenPaths {
         }
         let mut session = entries
             .into_session()
-            .ok_or_else(|| LoadError::new(&self.first, "No supported images in directory"))?;
+            .ok_or_else(|| empty_directory_error(&self.first))?;
         session.order = Order::build(&session.images, sort, cancelled)
             .ok_or_else(|| LoadError::new(&self.first, "Selection cancelled"))?;
         Ok(Some(session))

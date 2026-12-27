@@ -1825,6 +1825,111 @@ rotated. Open a second PureViewer window through Finder.
    separately launched terminal viewer stays open and Finder defaults
    are unchanged.
 
+## Experimental video playback
+
+Use a fresh profile and a trusted local folder with a PNG, an animated
+GIF and short WebM, MP4, MKV and MOV clips. Include a clip with sound
+and one with spaces and non-ASCII characters in its filename. Add an
+empty file named `broken.mp4` to check error handling. Use a multitrack
+clip with two audibly distinct embedded audio tracks and an embedded
+subtitle cue at a known time. Use a clip without a default subtitle and
+one with a later subtitle track marked as default.
+
+1. With defaults, check that only images appear. In a default Linux
+   build, **Settings → Experimental** should explain that playback is
+   unavailable. Use a [supported build](install.md#optional-video-support)
+   for the remaining checks. Select **Video playback** and cancel.
+   Reopen Settings and confirm it is still off. Select it again, save
+   and check that folders still show images only until you quit and
+   relaunch PureViewer.
+2. With [libmpv installed](install.md#optional-video-support), check
+   that the gallery includes still video previews and images. Open a
+   clip and wait through a loop. It should start muted. Open
+   `broken.mp4` and check for an error. Navigate back to a working clip.
+3. Move the pointer and check the bar in a small window and fullscreen.
+   Pause, drag to a different time and resume. Confirm the image stays in
+   place and no extra mute notice appears. Move off the bar and wait
+   two seconds. The bar and pointer should hide together. Check that
+   Space pauses and resumes, J and L seek five seconds in each direction
+   and M toggles sound without waking the pointer. In gallery search,
+   type `j l m` and confirm all characters reach the search field.
+   Close search and open a longer clip, ideally with a visible clock.
+   Pause near the beginning and look for the subtle timeline segment ahead
+   of the playhead when read-ahead is available. Drag beyond that segment
+   and hold. Check that the thumb follows the pointer and the segment stays
+   at its previous position until the estimate updates or clears shortly
+   after the seek. Seek forward and backward,
+   including a jump well ahead in the clip, and check that the displayed
+   frame matches each requested time and playback stays paused. Resume
+   and check that playback continues from the new position. Hold J or L
+   to repeat seeks. Click halfway along a trimmed MKV with a stale duration
+   and check playback resumes near the middle of the clip.
+   Try another seek immediately after dragging and check the last target
+   wins without the slider jumping back.
+4. Start a clip with continuous motion and sound. Confirm it starts
+   muted. Toggle M several times and drag the volume slider. Check
+   that the picture keeps moving and the timeline advances without
+   jumping. On macOS with AVFoundation, listen for a prompt change
+   in volume. Check that the system volume stays unchanged. Pause,
+   mute and resume. Listen for sound leaking through on resume or
+   when playback loops.
+   With sound on, navigate to a clip without an audio track and try M
+   and the volume slider. It should stay muted. Return to the first clip
+   and check that sound is still on. Switch tabs and listen for leftover
+   sound. A fresh tab and a fresh launch should both start muted.
+5. Open a clip with one audio track and no subtitles. Check that the
+   playback bar has no **Tracks** button. Open the multitrack clip and
+   check that **Tracks** fits in the bar in a narrow window. Open it
+   with the pointer and check that **Audio** marks the active track
+   and **Subtitles** marks **Off**. Pause on a subtitle cue and choose
+   the subtitle track. Let the bar hide and check that the plain cue
+   appears at the bottom while playback stays paused. Choose **Off**
+   using the keyboard and check that the cue clears. Press V twice to
+   restore the subtitle and then turn it off, checking that playback
+   stays paused. Choose the other audio track while paused, then resume
+   and listen for the new track. Reopen the menu to confirm the check marks.
+   Navigate to the clip with one audio track and no subtitles, then back.
+   Check that the bar reflects each clip, the multitrack clip starts over
+   with its default audio and subtitles off, and mute and volume follow
+   the tab. Press V before choosing a subtitle and check that the first
+   track turns on. Open the clip with a default subtitle and check that
+   the marked track starts active. Select a different subtitle, then
+   press V twice and confirm that it restores your selection. Assign V to a
+   custom image shortcut and check that the custom shortcut takes priority.
+6. Check **Open Externally** with a known system association. Verify
+   the intended file opens and the current selection stays in place.
+7. Start a fresh process with `PUREVIEWER_LIBMPV` pointing to a missing
+   absolute path. Check for an error on the clip and navigate to the PNG.
+   Try selecting WebM, MP4, MKV and MOV separately and together in the
+   gallery Type filter. Add PNG and check the mixed results.
+   Disable video, save and restart. Confirm image-only browsing returns
+   and those four choices disappear.
+
+### Opt-in embedded track decoder test
+
+With ffmpeg and libmpv installed, generate a synthetic fixture from
+the repository root and run the ignored decoder test.
+
+```bash
+fixture_dir=$(mktemp -d)
+printf '1\n00:00:00,100 --> 00:00:04,000\nEmbedded caption\n' > "$fixture_dir/caption.srt"
+ffmpeg -v error -f lavfi -i 'color=c=black:s=1280x720:r=25:d=5' \
+  -f lavfi -i 'anullsrc=r=48000:cl=stereo' -i "$fixture_dir/caption.srt" \
+  -map 0:v -map 1:a -map 1:a -map 2:s -t 5 \
+  -c:v libx264 -c:a aac -c:s srt \
+  -metadata:s:a:0 language=jpn -metadata:s:a:1 language=ita \
+  -metadata:s:s:0 language=eng -disposition:s:0 0 "$fixture_dir/tracks.mkv"
+ffmpeg -v error -i "$fixture_dir/tracks.mkv" -map 0 -map 0:s:0 -c copy \
+  -disposition:s:0 0 -disposition:s:1 default "$fixture_dir/default-tracks.mkv"
+PUREVIEWER_TEST_TRACKS="$fixture_dir/tracks.mkv" \
+PUREVIEWER_TEST_DEFAULT_TRACKS="$fixture_dir/default-tracks.mkv" \
+  cargo test --features video video_embedded_tracks -- --ignored
+```
+
+Omit `PUREVIEWER_TEST_DEFAULT_TRACKS` to skip the default-track check.
+The two audio tracks are silent. Use the clip with audibly distinct
+tracks described above for the manual listening check.
+
 ## GIF thumbnail previews
 
 Use a gallery with at least six small looping GIFs on screen, a GIF over

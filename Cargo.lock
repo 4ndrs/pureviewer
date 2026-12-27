@@ -2145,6 +2145,7 @@ dependencies = [
  "gif",
  "image",
  "libc",
+ "libloading",
  "mozjpeg-sys",
  "notify",
  "objc2-foundation 0.3.2",

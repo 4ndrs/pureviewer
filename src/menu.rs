@@ -52,6 +52,7 @@ pub enum Mode {
     Empty,
     Image(Sort),
     Animated(Sort, bool),
+    Video(Sort, bool),
     Collection(Sort, bool),
     ImageError(Sort),
 }
@@ -110,6 +111,7 @@ pub enum Action {
     ToggleHistory,
     ClearHistory,
     CopyImage,
+    OpenExternally,
     Settings,
     About,
     AboutClosed,
@@ -224,7 +226,7 @@ pub fn hard_refresh(ctx: &Context) -> bool {
     modified_shortcut(ctx, chord.0, chord.1)
 }
 
-fn shortcuts_allowed(ctx: &Context) -> bool {
+pub(crate) fn shortcuts_allowed(ctx: &Context) -> bool {
     (!ctx.egui_wants_keyboard_input() || crate::gallery::status_focused(ctx))
         && !egui::Popup::is_any_open(ctx)
         && ctx.memory(|m| m.top_modal_layer().is_none())
@@ -394,10 +396,11 @@ impl Menu {
             custom,
             local,
         } = background;
-        let image = matches!(mode, Mode::Image(_) | Mode::Animated(..));
+        let image = matches!(mode, Mode::Image(_) | Mode::Animated(..) | Mode::Video(..));
         let sort = match mode {
             Mode::Error | Mode::Empty => Sort::Original,
-            Mode::Animated(sort, _)
+            Mode::Video(sort, _)
+            | Mode::Animated(sort, _)
             | Mode::Image(sort)
             | Mode::Collection(sort, _)
             | Mode::ImageError(sort) => sort,
@@ -437,6 +440,14 @@ impl Menu {
                 Entry::Run(Action::CopyImage)
             };
             items.push((copy, "Copy Image", "", false));
+        }
+        if let Mode::Video(_, available) = mode {
+            let action = if available {
+                Entry::Run(Action::OpenExternally)
+            } else {
+                Entry::Disabled
+            };
+            items.push((action, "Open Externally", "", false));
         }
         if let Mode::Animated(_, playing) = mode {
             items.extend([
@@ -874,7 +885,7 @@ impl Menu {
     }
 }
 
-fn surface(dark: bool, opaque: bool) -> egui::Frame {
+pub(crate) fn surface(dark: bool, opaque: bool) -> egui::Frame {
     let color = classic::Colors::new(dark).surface;
     egui::Frame::new()
         .inner_margin(4)
@@ -907,7 +918,7 @@ fn appearance_heading(ui: &mut egui::Ui) {
     );
 }
 
-fn separator(ui: &mut egui::Ui) {
+pub(crate) fn separator(ui: &mut egui::Ui) {
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 9.));
     let color = classic::Colors::new(ui.visuals().dark_mode).line;
     ui.painter()

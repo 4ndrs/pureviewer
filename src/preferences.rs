@@ -1,6 +1,7 @@
 use crate::{discovery::Sort, shortcuts::Bindings};
 use std::{io, path::PathBuf};
 
+pub const VIDEO_SUPPORTED: bool = cfg!(any(target_os = "macos", feature = "video"));
 pub const DEFAULT_MEMORY_BUDGET_MIB: u64 = 512;
 pub const MIB: u64 = 1024 * 1024;
 
@@ -110,6 +111,7 @@ pub struct Preferences {
     pub recovery_generation: i64,
     pub fit_window_to_image: bool,
     pub gallery_frame: bool,
+    pub video_playback: bool,
     pub appearance: Appearance,
     pub gif_thumbnails: GifThumbnails,
     pub gif_preview_limit: GifPreviewLimit,
@@ -141,6 +143,7 @@ pub struct Settings {
     pub recovery_generation: i64,
     pub fit_window_to_image: bool,
     pub gallery_frame: bool,
+    pub video_playback: bool,
     pub appearance: Appearance,
     pub gif_thumbnails: GifThumbnails,
     pub gif_preview_limit: GifPreviewLimit,
@@ -162,6 +165,7 @@ impl Preferences {
             recovery_generation: self.recovery_generation,
             fit_window_to_image: self.fit_window_to_image,
             gallery_frame: self.gallery_frame,
+            video_playback: self.video_playback,
             appearance: self.appearance,
             gif_thumbnails: self.gif_thumbnails,
             gif_preview_limit: self.gif_preview_limit,
@@ -256,6 +260,12 @@ impl Store {
                 .as_bool()
                 .ok_or_else(|| io::Error::other("expected boolean gallery_frame"))?,
         };
+        let video_playback = match doc.get("video_playback") {
+            None => false,
+            Some(item) => item
+                .as_bool()
+                .ok_or_else(|| io::Error::other("expected boolean video_playback"))?,
+        };
         let gif_thumbnails = match doc.get("gif_thumbnails") {
             None => GifThumbnails::default(),
             Some(item) => GifThumbnails::ALL
@@ -320,6 +330,7 @@ impl Store {
             tab_dots,
             fit_window_to_image,
             gallery_frame,
+            video_playback,
             directory_sort,
             show_file_info,
             background,
@@ -444,6 +455,9 @@ impl Store {
         }
         if draft.gallery_frame != original.gallery_frame {
             replace("gallery_frame", draft.gallery_frame.into());
+        }
+        if draft.video_playback != original.video_playback {
+            replace("video_playback", draft.video_playback.into());
         }
         if draft.appearance != original.appearance {
             replace("appearance", draft.appearance.name().into());

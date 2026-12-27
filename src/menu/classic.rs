@@ -34,7 +34,7 @@ impl Colors {
     }
 }
 
-pub(super) fn check(painter: &Painter, start: Pos2, color: Color32) {
+pub(crate) fn check(painter: &Painter, start: Pos2, color: Color32) {
     painter.add(Shape::line(
         vec![start, start + vec2(3., 3.), start + vec2(9., -4.)],
         (1.7, color),

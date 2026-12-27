@@ -1038,7 +1038,7 @@ impl Opening {
                 }
             }
             if self.empty.is_some() {
-                *session = Err(LoadError::new(&root, "No supported images in directory"));
+                *session = Err(crate::session::empty_directory_error(&root));
             }
             ctx.request_repaint();
         }
@@ -1092,9 +1092,8 @@ impl Opening {
                         }
                         if current.len() == 0 {
                             self.empty = Some(current.sort());
-                            *session = Err(LoadError::new(
+                            *session = Err(crate::session::empty_directory_error(
                                 path.parent().unwrap(),
-                                "No supported images in directory",
                             ));
                         }
                     }

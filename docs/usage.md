@@ -461,6 +461,63 @@ and search text. Turn the setting off and **Save** to remove the record.
 Recent images have [separate controls](#open-files-and-directories).
 See [recovery storage](technical-notes.md#recovery-storage) for limits.
 
+## Experimental video playback
+
+To browse clips alongside pictures, [install mpv](install.md#optional-video-support)
+and turn on **Settings → Experimental → Video playback**. Save, quit
+PureViewer completely and reopen it. The same restart applies when you
+turn playback off. New installations start with video disabled.
+If Settings reports that playback is unavailable, you need a
+[build with video support](install.md#optional-video-support).
+
+Use trusted local files. Even the still previews in a folder can use
+significant CPU and memory beyond the image budget. Some memory can
+remain in use until you quit.
+
+Open a folder with WebM, MP4, MKV or MOV files. The gallery shows still
+previews. Open a clip to play it on a loop. New tabs start muted.
+Sound and volume follow the tab while you browse. Clips without an audio
+track stay muted and leave that choice intact for the next clip.
+Leaving the clip stops
+playback. Returning starts it from the beginning.
+
+Move the pointer to show the playback bar. Use the left button to
+pause or resume. Narrow windows hide the elapsed time to leave room
+for the controls. Click or drag the timeline to seek, even while paused.
+When available, a subtle segment ahead of the playhead shows roughly how
+far the player has read ahead. Seeking within that segment can still take
+time. While you seek, the thumb follows your target and the segment stays
+at its last reported position. It disappears if the player reports
+no new estimate shortly after the seek.
+Click the speaker to toggle mute or raise the volume
+to turn on sound. The bar disappears with the idle pointer. Keyboard
+playback controls leave it hidden. If you’ve assigned a playback key to a
+[custom image shortcut](#customize-keyboard-shortcuts), your shortcut takes
+priority.
+
+The playback bar shows a **Tracks** button when the clip has more than
+one embedded audio track or any embedded subtitles. Open **Tracks** to
+choose under **Audio** or **Subtitles**. A check mark shows each active
+choice. Playback starts with the first embedded subtitle track marked
+as default, or with **Off** if none is marked. Track choices apply to
+the current playback and reset when you reopen the clip. Sound and volume still
+follow the tab. In very narrow windows, the bar keeps the mute button
+and hides the volume slider. The controls can cover subtitles. Move the
+pointer off the bar and let it hide to see the picture.
+
+| Key | Action |
+| --- | --- |
+| Space | Pause or resume |
+| J / L | Seek back or forward five seconds. Hold to repeat. |
+| M | Toggle mute |
+| V | Turn subtitles off or restore the last selected track for this playback. If none has been selected, turn on the first embedded subtitle track. |
+| Left / Right | Browse the collection as usual |
+
+For full player controls, right-click the clip and choose **Open Externally**.
+PureViewer asks the system to open the original file in its default app.
+Codec support depends on your installed library. If a clip cannot play,
+you can keep browsing. See [playback limits](technical-notes.md#video-playback).
+
 ## Animation controls
 
 An animated GIF, WebP or APNG starts at the beginning each time you open it. Zoom, pan
@@ -763,13 +820,17 @@ Select all the text and press Backspace to clear it.
 
 - **Path** includes the folder names in the stored path.
 - **Match Case** makes capitalization matter.
-- **Type** keeps images with any of the checked extensions. Leave the
+- **Type** keeps files with any of the checked extensions. Leave the
   field blank to filter by type alone. JPEG includes `.jpg`, `.jpeg`
   and `.jfif`, PNG includes `.apng`, HEIC includes `.heif`, and TIFF
   includes `.tif`. **Other** includes missing and unrecognized extensions.
-  The extension determines the group even if the image contents differ.
+  With [video playback](#experimental-video-playback) enabled, you can
+  select WebM, MP4, MKV and MOV individually or alongside images.
+  The extension determines the group even if the file contents differ.
 
-**Clear types** removes all type selections. The × in the field clears
+**Clear types** removes all visible type selections. When playback is off,
+saved video filters stay inactive until you enable it again.
+The × in the field clears
 only the text. Escape or a click outside the panel dismisses it and
 returns focus to the field. The sliders badge counts each enabled switch
 and each selected type.
@@ -988,6 +1049,8 @@ Loading** appears, correct the values in **Loading** before saving.
 If the window is too small for Settings, enlarge it to continue editing
 or press Escape to cancel.
 
+- **Experimental → Video playback** enables [video browsing](#experimental-video-playback)
+  on the next launch in supported builds.
 - **Shortcuts** lets you [customize keyboard shortcuts](#customize-keyboard-shortcuts).
 - **Appearance → Theme** controls menus,
   dialogs, tabs and overlays. The default, **Auto**, follows the system
@@ -1082,6 +1145,7 @@ Create the parent directory if needed.
 
 ```toml
 appearance = "auto"
+video_playback = false
 memory_budget_mib = 512
 prefetch_backward = 0
 prefetch_forward = 0

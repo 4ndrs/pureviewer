@@ -20,7 +20,8 @@ pub fn is_candidate(path: &Path, cancelled: &AtomicBool) -> bool {
 }
 
 pub fn check_candidate(path: &Path, cancelled: &AtomicBool) -> std::io::Result<bool> {
-    if heic_extension(path)
+    if crate::video::format(path).is_some()
+        || heic_extension(path)
         || image::ImageFormat::from_path(path).is_ok_and(|format| format.reading_enabled())
     {
         return Ok(true);
@@ -238,8 +239,11 @@ pub struct SourceVersion {
 }
 impl SourceVersion {
     pub fn read(path: &Path) -> Option<Self> {
+        Self::from_metadata(&path.metadata().ok()?)
+    }
+
+    pub fn from_metadata(m: &std::fs::Metadata) -> Option<Self> {
         use std::os::unix::fs::MetadataExt;
-        let m = path.metadata().ok()?;
         m.is_file().then(|| Self {
             device: m.dev(),
             inode: m.ino(),
@@ -565,6 +569,21 @@ pub fn load_thumbnail(
     budget: &Budget,
     cancelled: &AtomicBool,
 ) -> Result<(image::RgbaImage, Reservation, ImageMetadata), LoadError> {
+    if let Some(format) = crate::video::format(path) {
+        let version = SourceVersion::read(path);
+        let side = (edge as usize * 2).min(max_side).min(512);
+        let hold = reserve(path, budget, 8 * (side as u64).pow(2))?;
+        let image = crate::video::poster(path, format, side, cancelled)
+            .map_err(|why| LoadError::new(path, why))?;
+        return Ok((
+            image,
+            hold,
+            ImageMetadata {
+                version,
+                ..Default::default()
+            },
+        ));
+    }
     load_with_reader(
         path,
         max_side,
@@ -1449,4 +1468,40 @@ fn gallery_keeps_full_jpeg_detail_when_only_the_standard_decoder_fits() {
     )
     .unwrap();
     assert_eq!(pixels.dimensions(), (512, 512));
+}
+
+#[test]
+fn video_discovery_requires_opt_in() {
+    let enabled = crate::video::test_process(false) && pureviewer::preferences::VIDEO_SUPPORTED;
+    let dir = tempfile::tempdir().unwrap();
+    let cancelled = AtomicBool::new(false);
+    for extension in ["WEBM", "Mov", "mkv", "mp4"] {
+        let path = dir.path().join(format!("clip.{extension}"));
+        std::fs::write(&path, b"broken clip").unwrap();
+        assert_eq!(is_candidate(&path, &cancelled), enabled);
+    }
+    assert!(is_candidate(Path::new("still.png"), &cancelled));
+}
+
+#[cfg(any(target_os = "macos", feature = "video"))]
+#[test]
+#[ignore = "requires PUREVIEWER_LIBMPV and synthetic PUREVIEWER_TEST_CLIPS"]
+fn video_posters_are_real_frames() {
+    if !crate::video::test_process(true) {
+        return;
+    }
+    let dir = PathBuf::from(std::env::var_os("PUREVIEWER_TEST_CLIPS").unwrap());
+    for ext in ["webm", "mkv", "mp4", "mov"] {
+        let path = dir.join(format!("bars.{ext}"));
+        let cancelled = AtomicBool::new(false);
+        assert!(is_candidate(&path, &cancelled), "{ext} missing");
+        let (pixels, _, _) =
+            load_thumbnail(&path, 90, 1024, &Budget::new(BUDGET), &cancelled).unwrap();
+        assert_eq!(pixels.dimensions(), (160, 90));
+        assert!(
+            pixels
+                .pixels()
+                .any(|p| p[0] > 170 && p[1] < 60 && p[3] == 255)
+        );
+    }
 }
