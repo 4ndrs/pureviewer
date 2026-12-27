@@ -1,0 +1,128 @@
+<!doctype html>
+<!-- Throwaway PureViewer #400. Compare the hierarchy of actions in existing dialogs via ?variant=A, B or C. -->
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PureViewer · Button study</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.4 system-ui,sans-serif;background:#19191c;color:#fff;--bg:#202020;--line:#494949;--surface:#29292c;--over:#404044;--field:#141414;--muted:#c4c4c4;--blue:#1265ce;--bright:#156dd7;--ring:#82c3ff;--warning:#ff9d98;--danger:#bf3435;--tint:#402628;--border:#955450;--chrome:#1a1a1a;color-scheme:dark}
+body.light{color:#202023;--bg:#f6f6f6;--line:#cecece;--surface:#f8f8f9;--over:#e6e6e9;--field:white;--muted:#5c5c5c;--blue:#0867dc;--bright:#005ac5;--ring:#005fbe;--warning:#ac2724;--danger:#bd302d;--tint:#fbe7e5;--border:#d49b99;--chrome:#ededed;color-scheme:light}
+#gallery{position:fixed;inset:0;background:linear-gradient(#0009,#0009),url(../assets/gallery-still.webp) center/cover}
+main{position:fixed;inset:0;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr);place-items:center;padding:66px 10px 87px}
+section{width:min(376px,100%);max-height:100%;overflow:auto;background:var(--bg);border:1px solid var(--line);border-radius:11px;box-shadow:0 12px 40px #0007}
+header,footer,.row,.tools,.swatches,.mix{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+header,footer{padding:12px 16px;min-height:55px}header{font-size:17px;border-bottom:1px solid var(--line)}footer{border-top:1px solid var(--line);justify-content:flex-end}
+article{padding:15px 16px 16px}.push{margin-right:auto}.right{margin-left:auto}
+button,input,select{font:inherit;color:inherit;min-width:0}button,select{border:1px solid var(--line);background:var(--surface);padding:3px 10px;min-height:30px;border-radius:5px;cursor:pointer;white-space:nowrap}
+button{transition:background-color .09s,border-color .09s,color .09s}
+footer button{min-width:65px}
+button:disabled, .off{opacity:.55;cursor:default}
+input[type=text]{height:30px;background:var(--field);border-radius:5px;border:1px solid var(--line);width:100%;padding:5px}
+input[type=checkbox]{accent-color:var(--blue);height:16px;width:16px;margin:0}
+label{display:flex;align-items:center;gap:7px}
+button:enabled:is(:hover,.over){background:var(--over);border-color:color-mix(in srgb,var(--line),currentColor 24%)}
+button:is(:focus-visible,.focus),select:focus-visible,input:focus-visible{outline:2px solid var(--ring);outline-offset:2px}
+button:enabled:is(:active,.down){box-shadow:inset 0 0 0 50px #0002}
+button.primary,button.chosen{color:white;background:var(--blue);border-color:transparent}
+button.primary:enabled:is(:hover,.over){background:var(--bright);border-color:#ffffff60}
+button.risk{background:transparent;color:var(--warning);border-color:transparent}
+button.final,button.risk:enabled:is(:hover,.over){background:var(--danger);color:white;border-color:transparent}
+button.final:enabled:is(:hover,.over){background:#a92226;border-color:#fff5}
+button:is(.risk,.final):is(:focus-visible,.focus){outline-color:var(--warning)}
+button.choice:enabled:hover{border-color:var(--ring);background:var(--surface)}
+button.chosen:enabled:hover{border-color:white;background:var(--blue)}
+button.flat{background:transparent;border-color:transparent}
+.swatches{margin:4px 0 10px}.swatches button{width:30px;padding:0;display:grid;place-items:center;border:1px solid transparent;background:none}
+.swatches i{width:18px;height:18px;border-radius:50%;background:var(--dot)}.light .swatches i{background:color-mix(in srgb,var(--dot) 54%,black)}
+.swatches button[aria-pressed=true] i{outline:1.5px solid currentColor;outline-offset:2.5px}
+.swatches button:enabled:hover{border-color:var(--ring);background:none}
+p{margin:6px 0 12px;color:var(--muted);font-size:13px}
+hr{border:none;border-top:1px solid var(--line);margin:14px 0}
+[data-v=B] button.risk:not(:hover,.over){background:var(--tint);border-color:var(--border)}
+[data-v=B] button.cancel:not(:hover,.over){background:none;border-color:transparent}
+[data-v=B] button.risk:is([data-op=close],.matrix .risk):before{content:"×";font-size:16px;line-height:1;margin-right:6px}
+[data-v=B] button.final:before{content:"";display:inline-block;width:12px;height:12px;vertical-align:-1px;margin-right:6px;background:center/contain no-repeat url("data:image/svg+xml,%3Csvg viewBox='0 0 16 16' fill='none' stroke='white' stroke-width='1.5' xmlns='http://www.w3.org/2000/svg'%3E%3Cpath d='M1 4h14M5 4V2h6v2M3 4l1 10h8l1-10M6.5 6v6m3-6v6'/%3E%3C/svg%3E")}
+[data-v=C] button.risk:not(:hover,.over){color:inherit;background:var(--surface);border-color:var(--line)}
+[data-v=C] button.risk:enabled:is(:hover,.over){background:var(--tint);color:var(--warning);border-color:var(--warning)}
+[data-v=C] button.secondary:enabled:is(:hover,.over){background:var(--surface);border-color:var(--ring)}
+[data-v=C] .separate{margin-top:14px;border-top:1px solid var(--line);padding-top:12px}
+[data-v=C] .separate button{width:100%}
+[data-v=C] footer button{flex:1}
+.settings{width:min(725px,100%)}.cols{display:grid;grid-template-columns:135px 1fr;min-height:min(464px,50vh)}
+aside{background:var(--chrome);padding:10px}aside div{border-radius:5px;padding:6px 10px;margin-bottom:3px}
+aside .current{background:var(--blue);color:white}
+.settings h3{margin:0 0 12px;padding-bottom:10px;border-bottom:1px solid var(--line);font-size:14px;font-weight:500}
+.study{width:min(505px,100%)}.matrix{display:grid;grid-template-columns:auto repeat(3,1fr);align-items:center;gap:12px 13px}
+.matrix small{color:var(--muted)}.matrix button{pointer-events:none}
+#nav,#dock,#notice{position:fixed;left:50%;transform:translateX(-50%);display:flex;align-items:center;justify-content:center;gap:5px;padding:5px;color:#fafafa;background:#17171bee;border:1px solid #ffffff35;box-shadow:0 3px 15px #0005;border-radius:14px;max-width:96vw;color-scheme:dark;font:13px/1.4 system-ui}
+#nav{top:12px}#dock{bottom:18px;padding:6px;flex-wrap:wrap;gap:4px;width:max-content}
+#nav button,#dock button,#nav select{border:0;background:none;color:white;border-radius:8px;min-height:32px;padding:4px 10px}
+#nav button:hover,#dock button:hover,#nav select:hover{background:#ffffff1a}
+#nav select{cursor:pointer;background:#ffffff0e}
+#nav button.on{background:#ffffff29}
+#nav span{height:20px;border-left:1px solid #ffffff38}
+#dock button{font-size:19px;width:38px;line-height:1}
+#dock div{width:182px;text-align:center}#dock b{font-weight:550;font-size:14px}#dock small{display:block;color:#ccccd5;font-size:11px}
+#notice{bottom:87px;width:max-content;max-width:90vw;padding:6px 12px;pointer-events:none}
+#notice:empty{display:none}
+@media(max-width:580px){.cols{grid-template-columns:1fr}aside{display:none}.matrix{gap:9px 7px}.matrix button{padding:3px 4px;font-size:12px}.matrix small{font-size:11px}.matrix button.focus{outline-offset:1px}.matrix button.risk:before{display:none!important}.matrix b{font-size:11px}article,header,footer{padding:10px}.swatches{gap:3px}#nav button,#nav select{padding:4px 6px}}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
+</style>
+<body><div id="gallery"></div>
+<main><section id="panel" aria-label="PureViewer dialog preview"></section></main>
+<div id="nav"><select aria-label="Dialog" id="which"><option value="edit">Edit tab</option><option value="settings">Settings</option><option value="manage">Saved galleries</option><option value="delete">Delete confirmation</option><option value="folder">Open Folder</option><option value="matrix">Button states</option></select><span></span><button id="theme">Light</button><button id="compare">States</button></div>
+<div id="notice" role="status"></div>
+<div id="dock"><button id="prev" aria-label="Previous variant">←</button><div><b id="variant"></b><small id="caption"></small></div><button id="next" aria-label="Next variant">→</button></div>
+<script>
+const $=id=>document.getElementById(id),panel=$('panel'),url=new URL(location.href),names=['A · Classic','B · Tinted','C · Separated'],captions=['Red label, solid red hover','Tinted action, quiet Cancel','Separate row, soft red hover'];
+let v=Math.max(0,'ABC'.indexOf(url.searchParams.get('variant')||'A')),page='edit',prior='edit',light=matchMedia('(prefers-color-scheme: light)').matches,selected=0,nameDraft='Field study',sort='Newest',depth=0,hidden=false,cleared=false,remember=true,timer;
+const dots=['ffb18a','a6eabd','9bd8ff','c6b5ff','ffabc7','f5df8e','a5ecea','eeeeed'],labels=['Peach','Mint','Sky','Lilac','Rose','Lemon','Ice','Pearl'];
+const btn=(text,cls='',op='',attrs='')=>'<button class="'+cls+'" data-op="'+op+'" '+attrs+'>'+text+'</button>';
+const cancel=btn('Cancel','secondary cancel','cancel');
+function shell(title,body,foot){return '<header>'+title+'</header><article>'+body+'</article>'+(foot?'<footer>'+foot+'</footer>':'')}
+function edit(){
+ const close=btn('Close tab','risk','close');
+ return shell('Edit tab','<input aria-label="Tab name" type="text" id="name"><div class="swatches">'+dots.map((c,i)=>btn('<i style="--dot:#'+c+'"></i>','','dot'+i,'aria-label="'+labels[i]+'" aria-pressed="'+(i===selected)+'"')).join('')+'</div><div class="row">'+btn('Save all tabs…','secondary','saveAll','disabled')+btn('Saved galleries…','secondary','manage','disabled')+'</div>'+(v===2?'<div class="separate">'+close+'</div>':''),(v===2?'':'<div class="push">'+close+'</div>')+cancel+btn('Save','primary','save','id="save"'));
+}
+function settings(){
+ return '<header>Settings <span style="font-size:14px;color:var(--muted)">› Folders</span>'+btn('×','right flat','cancel','aria-label="Dismiss"')+'</header><div class="cols"><aside>'+['Appearance','Loading','Gallery','Folders','Window','Shortcuts'].map(t=>'<div class="'+(t==='Folders'?'current':'')+'">'+t+'</div>').join('')+'</aside><article><h3>Sorting</h3><div class="row"><span class="push">Default folder order</span><select id="sort" aria-label="Default folder order">'+['Newest','Oldest','Name','Folder, then Name','Shuffle'].map(t=>'<option '+(sort===t?'selected':'')+'>'+t+'</option>').join('')+'</select></div><p>Applies the next time you open a single folder. An explicit launch order takes priority.</p><br><h3>File and folder pickers</h3><label><input id="remember" type="checkbox" '+(remember?'checked':'')+'>Remember picker locations</label><p>Save the last Open File and Open Folder directories locally across launches. Turning this off clears both on Save.</p>'+btn('Clear both locations','risk','clear',remember&&!cleared?'':'disabled')+(cleared||!remember?'<p>Both locations will be cleared on Save.</p>':'')+'</article></div><footer>'+cancel+btn('Save','primary','save')+'</footer>'
+}
+function manage(){return shell('Manage saved gallery','Field study<p>3 tabs · Landscapes, Coast, Dusk</p>'+btn('Update from this window…','secondary','update')+'<div class="row" style="margin-top:7px">'+btn('Rename…','secondary','rename')+btn('Delete…','risk','delete')+'</div>',btn('Cancel','secondary cancel','edit')+btn('Add to this window','primary','open'))}
+function folder(){return shell('Open Folder',['This folder only','One level down','Two levels down','All subfolders','Custom depth…'].map((t,i)=>'<div style="margin-bottom:4px">'+btn(t,(depth===i?'chosen':'choice'),'depth'+i,'style="width:100%;text-align:left" aria-pressed="'+(depth===i)+'"')+'</div>').join('')+(depth===4?'<label>Depth <input type="number" min="1" value="4"></label>':'')+'<hr><label><input id="hidden" type="checkbox" '+(hidden?'checked':'')+'>Include hidden files and folders</label>',cancel+btn('Choose Folder…','primary','choose'))}
+function matrix(){return shell('Button states','<div class="matrix"><span></span><b>Primary</b><b>Secondary</b><b>Destructive</b>'+['Rest','Hover','Press','Focus','Disabled'].map((t,i)=>'<small>'+t+'</small>'+['Save','Cancel','Close tab'].map((n,j)=>btn(n,['primary','secondary cancel','risk'][j]+' '+['','over','over down','focus','off'][i],'','tabindex="-1" '+(i===4?'disabled':''))).join('')).join('')+'</div><hr><p>Final deletion</p><div class="row">'+btn('Cancel','secondary cancel','manage')+btn('Delete','final','delete')+'</div>','')}
+function render(){
+ document.body.dataset.v='ABC'[v];document.body.classList.toggle('light',light);$('theme').textContent=light?'Dark':'Light';$('theme').title='Switch to '+$('theme').textContent.toLowerCase()+' mode';
+ $('variant').textContent=names[v];$('caption').textContent=captions[v];$('which').value=page;$('compare').classList.toggle('on',page==='matrix');$('compare').textContent=page==='matrix'?'Back':'States';
+ url.searchParams.set('variant','ABC'[v]);try{history.replaceState(null,'',url)}catch{}
+ panel.className=page==='matrix'?'study':page;
+ panel.innerHTML=({edit,settings,folder,manage,matrix,delete:()=>shell('Delete saved gallery?','Field study<p>Open tabs, files and previous window recovery stay unchanged.</p>',btn('Cancel','secondary cancel','manage')+btn('Delete','final','remove'))})[page]();
+ if($('name')){$('name').value=nameDraft;$('save').disabled=!nameDraft.trim();if($('save').disabled)$('save').className='secondary'}
+}
+function go(to){if(page!=='matrix')prior=page;page=to;render()}
+function shift(n){v=(v+n+3)%3;render()}
+$('prev').onclick=()=>shift(-1);$('next').onclick=()=>shift(1);$('theme').onclick=()=>{light=!light;render()};
+$('compare').onclick=()=>go(page==='matrix'?prior:'matrix');$('which').onchange=e=>go(e.target.value);
+function note(t){clearTimeout(timer);$('notice').textContent=t;timer=setTimeout(()=>$('notice').textContent='',1700)}
+panel.oninput=e=>{
+ const el=e.target;
+ if(el.id==='name'){nameDraft=el.value;$('save').disabled=!nameDraft.trim();$('save').className=$('save').disabled?'secondary':'primary'}
+ if(el.id==='remember'){remember=el.checked;render();$('remember').focus()}
+ if(el.id==='sort')sort=el.value;
+ if(el.id==='hidden')hidden=el.checked
+};
+panel.onclick=e=>{
+ const b=e.target.closest('button');if(!b)return;
+ const op=b.dataset.op;
+ if(op.startsWith('dot')||op.startsWith('depth')){if(op.startsWith('dot'))selected=+op.slice(3);else depth=+op.slice(5);render();panel.querySelector('[data-op="'+op+'"]').focus();return}
+ if(['manage','delete','edit'].includes(op)){go(op);return}
+ if(op==='clear'){cleared=true;render();return}
+ if(op==='cancel'){if(page==='edit'){nameDraft='Field study';selected=0}if(page==='settings'){cleared=false;remember=true;sort='Newest'}render()}
+ if(op==='remove')go('manage');
+ note('Preview only · '+b.textContent)
+};
+document.onkeydown=e=>{
+ if(e.target.matches('input,select,textarea,[contenteditable]')||e.metaKey||e.altKey||e.ctrlKey)return;
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft'){e.preventDefault();shift(e.key==='ArrowRight'?1:-1)}
+ if(e.key==='Escape')go(page==='matrix'?prior:page==='delete'?'manage':'edit')
+};
+render()
+</script></body></html>
