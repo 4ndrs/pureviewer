@@ -1,0 +1,26 @@
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: "/"
+    schedule:
+      interval: weekly
+    ignore:
+      # The JPEG fallback builds this exact version from vendored sources.
+      - dependency-name: mozjpeg-sys
+    groups:
+      # First match wins. Review this stack together even across minor releases.
+      egui:
+        patterns: ["eframe", "egui", "egui_system_font_provider"]
+      cargo-patches:
+        patterns: ["*"]
+        # Rust 0.x minor releases can break compatibility.
+        update-types: ["patch"]
+
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+    groups:
+      routine-actions:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]
