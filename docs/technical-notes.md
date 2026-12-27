@@ -80,11 +80,15 @@ extra reads on slow storage. Damaged files or files without an index may
 require a full scan and can exceed the eight-second startup timeout.
 Gallery previews skip this check.
 
-On macOS, mpv’s AVFoundation output can buffer over a second of audio
-at the previous volume. PureViewer asks mpv to seek to its current
-position to discard queued samples after changing mute or settling on
-a volume. This can briefly interrupt playback. Volume changes stay local
-to the player.
+On macOS, AVFoundation can queue over a second of audio. When libmpv
+offers AVFoundation, PureViewer selects it exclusively and verifies
+the active output before changing the clip’s renderer volume. This
+adjusts queued sound without seeking. Playback starts muted while the
+renderer is configured. If the selected output fails to open, the clip
+can play without sound.
+
+Other builds use mpv’s software volume. Changes can take longer to
+reach the speakers when the output has already queued audio.
 
 ### GIF thumbnail previews
 

@@ -1,5 +1,7 @@
 mod audio;
 
+use audio::{Change, Changes};
+
 use libloading::os::unix::{Library, RTLD_LOCAL, RTLD_NOW};
 use std::{
     ffi::{CStr, CString, OsString, c_char, c_int, c_ulong, c_void},
@@ -63,6 +65,7 @@ const NONE: c_int = 0;
 const SHUTDOWN: c_int = 1;
 const COMMAND_REPLY: c_int = 5;
 const END_FILE: c_int = 7;
+const AUDIO_RECONFIG: c_int = 18;
 const PLAYBACK_RESTART: c_int = 21;
 const PROPERTY_CHANGE: c_int = 22;
 const API_TYPE: c_int = 1;
@@ -130,6 +133,8 @@ macro_rules! bindings {
 bindings! {
     create() -> Handle;
     initialize(Handle) -> c_int;
+    get_property_string(Handle, Str) -> *mut c_char;
+    free(Handle) -> ();
     terminate_destroy(Handle) -> ();
     set_option_string(Handle, Str, Str) -> c_int;
     observe_property(Handle, u64, Str, c_int) -> c_int;
@@ -147,44 +152,8 @@ static API: OnceLock<Result<Api>> = OnceLock::new();
 enum Seek {
     Idle,
     Submitted,
-    Refreshing(Instant),
     Accepted,
     Restarted,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Change {
-    Sound(bool),
-    Volume(u8),
-    Pause(bool),
-}
-
-// mpv can reorder asynchronous commands. Keep one property change in flight
-// and at most one pending value per control, even on a long slider drag.
-#[derive(Default)]
-struct Changes {
-    sent: Option<Change>,
-    pending: std::collections::VecDeque<Change>,
-}
-
-impl Changes {
-    fn request(&mut self, value: Change) {
-        self.pending
-            .retain(|v| std::mem::discriminant(v) != std::mem::discriminant(&value));
-        self.pending.push_back(value);
-    }
-
-    fn next_ready(&mut self) -> Option<Change> {
-        if self.sent.is_some() {
-            return None;
-        }
-        self.sent = self.pending.pop_front();
-        self.sent
-    }
-
-    fn complete(&mut self) -> Option<Change> {
-        self.sent.take()
-    }
 }
 
 pub struct Player {
@@ -200,7 +169,6 @@ pub struct Player {
     seek: Seek,
     pub timing: [Option<f64>; 2],
     pub has_audio: Option<bool>,
-    audio: audio::Audio,
 }
 
 impl Drop for Player {
@@ -243,7 +211,6 @@ impl Player {
                 seek: Seek::Idle,
                 timing: [None; 2],
                 has_audio: None,
-                audio: audio::Audio::default(),
                 changes: Changes::default(),
             };
             let matroska = matches!(format, "webm" | "mkv");
@@ -311,6 +278,19 @@ impl Player {
                 (api.set_option_string)(handle, name.as_ptr(), c"no".as_ptr());
             }
             check((api.initialize)(handle)).map_err(|_| "Cannot initialize libmpv")?;
+            // Query synchronously only before creating the render context. The
+            // string is owned by mpv and released once we finish inspecting it.
+            if cfg!(all(target_os = "macos", not(test))) && !poster {
+                let drivers = (api.get_property_string)(handle, c"option-info/ao/choices".as_ptr());
+                if !drivers.is_null() {
+                    player
+                        .changes
+                        .pin(CStr::from_ptr(drivers).to_bytes(), |name, value| {
+                            (api.set_option_string)(handle, name.as_ptr(), value.as_ptr()) >= 0
+                        });
+                    (api.free)(drivers.cast());
+                }
+            }
             let mut params = [Param(API_TYPE, c"sw".as_ptr().cast_mut().cast()), END];
             let mut render = ptr::null_mut();
             check((api.render_context_create)(
@@ -325,8 +305,7 @@ impl Player {
             }
             if !poster {
                 check((api.observe_property)(handle, 4, c"aid".as_ptr(), STRING))?;
-                // Older builds without this property retain normal software gain.
-                #[cfg(target_os = "macos")]
+                #[cfg(all(target_os = "macos", not(test)))]
                 (api.observe_property)(handle, 5, c"current-ao".as_ptr(), STRING);
                 for (id, key) in [(2, c"time-pos"), (3, c"duration")] {
                     check((api.observe_property)(handle, id, key.as_ptr(), DOUBLE))?;
@@ -359,32 +338,21 @@ impl Player {
     }
 
     fn send_change(&mut self) -> Result<()> {
-        match self.changes.next_ready() {
-            Some(Change::Pause(on)) => self.command(
+        if let Some(change) = self.changes.next_ready() {
+            let (property, value) = change.property();
+            self.command(
                 SET_PROPERTY,
                 c"set",
-                c"pause",
-                if on { c"yes" } else { c"no" },
-            ),
-            Some(Change::Sound(on)) => self.command(
-                SET_PROPERTY,
-                c"set",
-                c"mute",
-                if on { c"no" } else { c"yes" },
-            ),
-            Some(Change::Volume(amount)) => self.command(
-                SET_PROPERTY,
-                c"set",
-                c"volume",
-                &CString::new(amount.to_string()).unwrap(),
-            ),
-            None => Ok(()),
+                property,
+                &CString::new(value).unwrap(),
+            )?;
         }
+        Ok(())
     }
 
     pub fn can_seek(&self) -> bool {
         // libmpv need not execute asynchronous commands in submission order.
-        !matches!(self.seek, Seek::Submitted | Seek::Refreshing(_))
+        self.seek != Seek::Submitted
     }
 
     fn invalidate_seek(&mut self) {
@@ -408,13 +376,12 @@ impl Player {
             &CString::new(format!("{seconds:.6}")).unwrap(),
             c"absolute+exact",
         )?;
-        self.audio.seek();
         self.seek = Seek::Submitted;
         Ok(())
     }
 
     pub fn seeking(&self) -> bool {
-        !matches!(self.seek, Seek::Idle | Seek::Refreshing(_))
+        self.seek != Seek::Idle
     }
 
     pub fn frame(&mut self, side: usize) -> Result<Option<image::RgbaImage>> {
@@ -429,10 +396,7 @@ impl Player {
                 SHUTDOWN | END_FILE => return Err(INVALID),
                 COMMAND_REPLY if event.token >= FIRST_SEEK => {
                     if event.token == self.seek_token {
-                        self.seek = if matches!(self.seek, Seek::Refreshing(_)) {
-                            // A failed refresh leaves software gain at normal latency.
-                            Seek::Idle
-                        } else if event.error < 0 {
+                        self.seek = if event.error < 0 {
                             eprintln!("video seek unavailable");
                             Seek::Idle
                         } else {
@@ -444,16 +408,15 @@ impl Player {
                 // The new time-pos can follow the restart event. Drain pending
                 // property changes before handing the clock back to the UI.
                 NONE if self.seek == Seek::Restarted => self.seek = Seek::Idle,
-                COMMAND_REPLY if event.error < 0 => return Err(INVALID),
-                // Wait for mpv to apply the gain before flushing queued samples.
                 COMMAND_REPLY if event.token == SET_PROPERTY => {
-                    match self.changes.complete() {
-                        Some(Change::Sound(on)) => self.audio.sound(on, Instant::now()),
-                        Some(Change::Volume(_)) => self.audio.volume(Instant::now()),
-                        _ => {}
+                    if event.error >= 0 {
+                        self.changes.complete();
+                    } else if !self.changes.recover() {
+                        return Err("Cannot apply playback controls");
                     }
-                    self.send_change()?;
                 }
+                COMMAND_REPLY if event.error < 0 => return Err(INVALID),
+                AUDIO_RECONFIG => self.changes.reconfigure(),
                 PROPERTY_CHANGE if event.token < 2 => {
                     let property = event.data.cast::<Property>().as_ref().ok_or(INVALID)?;
                     if property.format == INT64 && !property.data.is_null() {
@@ -476,7 +439,7 @@ impl Player {
                         .filter(|s| !s.is_null())
                         .map(|s| CStr::from_ptr(s).to_bytes());
                     if event.token == 5 {
-                        self.audio.output(value, Instant::now());
+                        self.changes.output(value);
                     } else {
                         self.has_audio = match value {
                             None | Some(b"auto") => None,
@@ -487,23 +450,12 @@ impl Player {
                 }
                 _ => {}
             }
-            if matches!(self.seek, Seek::Refreshing(sent) if sent.elapsed() >= SEEK_TIMEOUT) {
-                self.invalidate_seek();
-            }
-            let playing = !self.paused
-                && self.changes.sent.is_none()
-                && self.seek == Seek::Idle
-                && self.has_audio == Some(true)
-                && self.timing[0].is_some();
-            if event.id == NONE && self.audio.refresh(playing, Instant::now()) {
-                self.invalidate_seek();
-                if self
-                    .command(self.seek_token, c"seek", c"0", c"relative+exact")
-                    .is_ok()
-                {
-                    self.seek = Seek::Refreshing(Instant::now());
-                }
-            }
+            self.changes.poll(
+                self.has_audio == Some(false),
+                !self.dimensions.contains(&0),
+                Instant::now(),
+            );
+            self.send_change()?;
             let frame = (self.api.render_context_update)(self.render) & 1 != 0;
             if !frame && event.id == NONE && (!self.redraw || self.dimensions.contains(&0)) {
                 std::thread::sleep(std::time::Duration::from_millis(if self.paused {

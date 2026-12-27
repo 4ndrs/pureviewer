@@ -1855,7 +1855,13 @@ empty file named `broken.mp4` to check error handling.
    stale duration and check playback resumes near the middle of the clip.
    Try another seek immediately after dragging and check the last target
    wins without the slider jumping back.
-4. Adjust the volume. Check that muting and unmuting respond promptly.
+4. Start a clip with continuous motion and sound. Confirm it starts
+   muted. Toggle M several times and drag the volume slider. Check
+   that the picture keeps moving and the timeline advances without
+   jumping. On macOS with AVFoundation, listen for a prompt change
+   in volume. Check that the system volume stays unchanged. Pause,
+   mute and resume. Listen for sound leaking through on resume or
+   when playback loops.
    With sound on, navigate to a clip without an audio track and try M
    and the volume slider. It should stay muted. Return to the first clip
    and check that sound is still on. Switch tabs and listen for leftover
