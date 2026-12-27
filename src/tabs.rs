@@ -58,6 +58,8 @@ struct Appearance {
 }
 
 struct Tab {
+    sound: bool,
+    volume: u8,
     appearance: Appearance,
     opening: crate::opening::Opening,
     startup: Option<crate::OpenPaths>,
@@ -317,6 +319,8 @@ impl Viewer {
         };
         let next = match command {
             Command::New => Tab {
+                sound: false,
+                volume: 65,
                 appearance: Appearance {
                     name: None,
                     color: Some(editor::COLORS[count % editor::COLORS.len()].1),
@@ -358,6 +362,8 @@ impl Viewer {
             next.session.as_ref().ok().and_then(Option::as_ref),
         );
         let current = Tab {
+            volume: std::mem::replace(&mut self.loader.volume, next.volume),
+            sound: std::mem::replace(&mut self.loader.sound, next.sound),
             appearance: std::mem::replace(&mut tabs.appearance, next.appearance),
             opening: std::mem::replace(&mut self.opening, next.opening),
             startup: std::mem::replace(&mut self.startup, next.startup),

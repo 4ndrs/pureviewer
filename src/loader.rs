@@ -241,6 +241,9 @@ type StartDecode =
     dyn Fn(PathBuf, Option<PrefetchTask>, Arc<AtomicBool>) -> Receiver<Decoded> + Send;
 
 pub struct Loader {
+    pub clip: Option<crate::video::Clip>,
+    pub sound: bool,
+    pub volume: u8,
     start: Box<StartDecode>,
     request_id: u64,
     wanted: Option<Request>,
@@ -284,6 +287,9 @@ impl Loader {
         current: &Path,
     ) -> Vec<(PathBuf, Option<loading::SourceVersion>)> {
         let mut sources = Vec::new();
+        if let Some(clip) = &self.clip {
+            sources.push((clip.path.clone(), clip.metadata.version));
+        }
         if let Some(displayed) = &self.displayed {
             sources.push((displayed.path.clone(), displayed.metadata.version));
         }
@@ -336,6 +342,14 @@ impl Loader {
     }
 
     pub fn file_info(&self) -> Option<FileInfo<'_>> {
+        if let Some(clip) = &self.clip
+            && let Content::Image(texture) = &self.content
+        {
+            return Some(FileInfo {
+                dimensions: texture.resolution(),
+                source: &clip.metadata,
+            });
+        }
         let displayed = self.displayed.as_ref()?;
         Some(FileInfo {
             dimensions: displayed.dimensions,
@@ -356,6 +370,9 @@ impl Loader {
     ) -> Self {
         Self {
             start: Box::new(start),
+            clip: None,
+            sound: false,
+            volume: 65,
             request_id: 0,
             wanted: None,
             active: None,
@@ -433,6 +450,17 @@ impl Loader {
         now: Instant,
     ) {
         self.cancel_foreground();
+        if let Some(format) = crate::video::format(&path) {
+            self.clear(ctx);
+            self.content = Content::Waiting(DELAY);
+            self.clip = Some(crate::video::Clip::new(
+                path,
+                format,
+                self.sound,
+                self.volume,
+            ));
+            return;
+        }
         self.content = Content::Waiting(DELAY);
         let same_order = self.prefetch.order == order;
         self.prefetch.move_window(order, &path, neighbors);
@@ -457,6 +485,9 @@ impl Loader {
     }
 
     fn retire_display(&mut self, ctx: &egui::Context, same_order: bool) {
+        if let Some(clip) = self.clip.take() {
+            self.stopping.push(clip.worker());
+        }
         if let Some(playback) = self.playback.take() {
             self.stopping.push(playback.worker());
         }
@@ -699,7 +730,8 @@ impl Loader {
             return;
         }
         let Some(path) = self.prefetch.neighbors.iter().find(|&path| {
-            !self.prefetch.cached.contains_key(path)
+            crate::video::format(path).is_none()
+                && !self.prefetch.cached.contains_key(path)
                 && !self.prefetch.failed.contains(path)
                 && !self.prefetch.budget_skipped.contains(path)
         }) else {
@@ -746,6 +778,11 @@ impl Loader {
             }
         }
         self.finish_prefetch();
+        let retiring = self.retiring();
+        if let Some(clip) = &mut self.clip {
+            clip.poll(ctx, &mut self.content, retiring);
+            return &self.content;
+        }
         self.present_ready(ctx, now, release_preview);
         if let Some(playback) = &mut self.playback
             && let Content::Image(texture) = &mut self.content

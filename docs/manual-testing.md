@@ -1825,6 +1825,40 @@ rotated. Open a second PureViewer window through Finder.
    separately launched terminal viewer stays open and Finder defaults
    are unchanged.
 
+## Experimental video playback
+
+Use a fresh profile and a trusted local folder with a PNG, an animated
+GIF and short WebM, MP4, MKV and MOV clips. Include a clip with sound
+and one with spaces and non-ASCII characters in its filename. Add an
+empty file named `broken.mp4` to check error handling.
+
+1. With defaults, check that only images appear. In a default Linux
+   build, **Settings → Experimental** should explain that playback is
+   unavailable. Use a [supported build](install.md#optional-video-support)
+   for the remaining checks. Select **Video playback** and cancel.
+   Reopen Settings and confirm it is still off. Select it again, save
+   and check that folders still show images only until you quit and
+   relaunch PureViewer.
+2. With [libmpv installed](install.md#optional-video-support), check
+   that the gallery includes still video previews and images. Open a
+   clip and wait through a loop. It should start muted. Open
+   `broken.mp4` and check for an error. Navigate back to a working clip.
+3. Move the pointer and check the bar in a small window and fullscreen.
+   Pause, drag to a different time and resume. Confirm the image stays in
+   place and no extra mute notice appears. Move off the bar and wait
+   two seconds. The bar and pointer should hide together. Check that
+   Space pauses and resumes, J and L seek five seconds in each direction
+   and M toggles sound without waking the pointer. In gallery search,
+   type `j l m` and confirm all characters reach the search field.
+4. Adjust the volume. Navigate to another clip and check the same sound
+   choice. Switch tabs and listen for leftover sound. A fresh tab and
+   a fresh launch should both start muted.
+5. Check **Open Externally** with a known system association. Verify
+   the intended file opens and the current selection stays in place.
+6. Start a fresh process with `PUREVIEWER_LIBMPV` pointing to a missing
+   absolute path. Check for an error on the clip and navigate to the PNG.
+   Disable video, save and restart. Confirm image-only browsing returns.
+
 ## GIF thumbnail previews
 
 Use a gallery with at least six small looping GIFs on screen, a GIF over

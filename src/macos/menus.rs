@@ -475,7 +475,11 @@ impl Viewer {
         if self.gallery.visible {
             return self.gallery.selected_copy_target(session);
         }
-        if self.initial_load || !self.loader.showing_image() || self.loader.playing().is_some() {
+        if self.initial_load
+            || !self.loader.showing_image()
+            || self.loader.playing().is_some()
+            || self.loader.clip.is_some()
+        {
             return None;
         }
         Some((session.index(), self.loader.file_info()?.source.version?))

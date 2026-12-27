@@ -5,6 +5,9 @@ edition = "2024"
 rust-version = "1.95"
 license = "GPL-3.0-or-later"
 
+[features]
+video = ["dep:libloading"]
+
 [dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["clipboard", "default_fonts", "glow", "links", "wayland"] }
 # eframe's default fonts alone lack the menu's ▶ and ⌘ symbols.
@@ -32,7 +35,11 @@ url = "2"
 wayland-client = { version = "0.31", features = ["system"] }
 winit = { version = "0.30", default-features = false, features = ["wayland", "rwh_06"] }
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+libloading = { version = "0.8", optional = true }
+
 [target.'cfg(target_os = "macos")'.dependencies]
+libloading = "0.8"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSAppleEventDescriptor", "NSURL"] }
 
 [build-dependencies]

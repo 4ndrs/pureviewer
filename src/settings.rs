@@ -10,7 +10,7 @@ use pureviewer::{
     discovery::Sort,
     preferences::{
         Appearance, GifPreviewLimit, GifThumbnails, MIB, Settings, Store, THUMBNAIL_SIZES,
-        THUMBNAIL_SPACINGS, TabDots,
+        THUMBNAIL_SPACINGS, TabDots, VIDEO_SUPPORTED,
     },
 };
 
@@ -33,6 +33,7 @@ enum Category {
     Window,
     Appearance,
     Shortcuts,
+    Experimental,
 }
 
 #[derive(Clone, Copy)]
@@ -137,6 +138,7 @@ impl Dialog {
             (Category::Folders, "Folders"),
             (Category::Window, "Window"),
             (Category::Shortcuts, "Shortcuts"),
+            (Category::Experimental, "Experimental"),
         ];
         let compact = size.x <= 583. || size.y < categories.len() as f32 * 34. + 130.;
         let (padding, bar) = style::spacing(size.x, short, compact);
@@ -342,6 +344,7 @@ struct Draft {
     restore_previous_tabs: bool,
     fit_window_to_image: bool,
     gallery_frame: bool,
+    video_playback: bool,
     gif_thumbnails: GifThumbnails,
     gif_preview_limit: GifPreviewLimit,
     tab_dots: TabDots,
@@ -363,6 +366,7 @@ impl Draft {
             restore_previous_tabs: original.restore_previous_tabs,
             fit_window_to_image: original.fit_window_to_image,
             gallery_frame: original.gallery_frame,
+            video_playback: original.video_playback,
             gif_thumbnails: original.gif_thumbnails,
             gif_preview_limit: original.gif_preview_limit,
             tab_dots: original.tab_dots,
@@ -385,6 +389,7 @@ impl Draft {
             saved.picker_generation != edits.picker_generation,
             saved.fit_window_to_image != edits.fit_window_to_image,
             saved.gallery_frame != edits.gallery_frame,
+            saved.video_playback != edits.video_playback,
             saved.gif_thumbnails != edits.gif_thumbnails,
             saved.gif_preview_limit != edits.gif_preview_limit,
             saved.tab_dots != edits.tab_dots,
@@ -413,6 +418,7 @@ impl Draft {
             recovery_generation: self.original.recovery_generation,
             fit_window_to_image: self.fit_window_to_image,
             gallery_frame: self.gallery_frame,
+            video_playback: self.video_playback,
             gif_thumbnails: self.gif_thumbnails,
             gif_preview_limit: self.gif_preview_limit,
             tab_dots: self.tab_dots,
@@ -428,6 +434,36 @@ impl Draft {
     fn page(&mut self, ui: &mut Ui, category: Category) {
         match category {
             Category::Shortcuts => self.shortcuts.rows(ui),
+            Category::Experimental => {
+                group(
+                    ui,
+                    "Local video",
+                    VIDEO_SUPPORTED.then(|| RichText::new("Applies after restart").weak()),
+                );
+                if !VIDEO_SUPPORTED {
+                    note(
+                        ui,
+                        "Video playback is unavailable in this build. Build with the video feature to enable it.",
+                    );
+                    return;
+                }
+                ui.checkbox(
+                    &mut self.video_playback,
+                    RichText::new("Video playback").color(ui.visuals().text_color()),
+                );
+                note(
+                    ui,
+                    "Even video thumbnails can use extra CPU and memory beyond the image budget. Open only trusted local files.",
+                );
+                note(
+                    ui,
+                    if cfg!(target_os = "macos") {
+                        "Install libmpv separately with Homebrew (brew install mpv)."
+                    } else {
+                        "Install libmpv separately using your package manager."
+                    },
+                );
+            }
             Category::Appearance => {
                 group(ui, "Interface", None);
                 action_row(ui, "Theme", 204., |ui, _| {

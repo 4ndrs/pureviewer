@@ -8,6 +8,32 @@ pub struct IdlePointer {
 }
 
 impl IdlePointer {
+    pub fn controls_alpha(&self, ctx: &Context) -> f32 {
+        if ctx.input(|i| {
+            i.pointer.any_down()
+                || i.raw.events.iter().any(|e| {
+                    matches!(
+                        e,
+                        Event::PointerMoved(_)
+                            | Event::PointerButton { .. }
+                            | Event::MouseWheel { .. }
+                            | Event::Zoom(_)
+                    )
+                })
+        }) {
+            return 1.;
+        }
+        let Some(deadline) = self.deadline else {
+            return 1.;
+        };
+        let until = deadline - ctx.input(|i| i.time);
+        if until > 0.18 {
+            ctx.request_repaint_after(Duration::from_secs_f64(until - 0.18));
+        } else if until > 0. {
+            ctx.request_repaint();
+        }
+        (until / 0.18).clamp(0., 1.) as f32
+    }
     pub fn update(&mut self, ctx: &Context) {
         if !std::mem::take(&mut self.on_canvas)
             || ctx.is_pointer_over_egui()

@@ -1102,7 +1102,12 @@ impl Gallery {
         index: usize,
     ) -> Option<(usize, crate::loading::SourceVersion)> {
         match self.tiles.loaded.get(&session.occurrence(index))? {
-            Tile::Image(preview) if preview.animation.is_none() => Some((index, preview.version?)),
+            Tile::Image(preview)
+                if preview.animation.is_none()
+                    && crate::video::format(session.image(index)).is_none() =>
+            {
+                Some((index, preview.version?))
+            }
             _ => None,
         }
     }
@@ -1292,7 +1297,10 @@ impl Gallery {
                 &painter,
                 &style.visuals,
                 tile,
-                session.occurrence(hits.session_index(n)),
+                (
+                    session.occurrence(hits.session_index(n)),
+                    crate::video::format(session.image(hits.session_index(n))).is_some(),
+                ),
                 (selected == n).then(|| grid.highlight(tile, painter.pixels_per_point())),
                 self.scrollbar.defer_until,
             );
@@ -1646,7 +1654,7 @@ impl Tiles {
         painter: &egui::Painter,
         visuals: &egui::Visuals,
         rect: Rect,
-        occurrence: Occurrence,
+        (occurrence, video): (Occurrence, bool),
         highlight: Option<Rect>,
         settle: f64,
     ) {
@@ -1660,7 +1668,7 @@ impl Tiles {
                         |id| (id, Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.))),
                     );
                 painter.image(texture, rect, uv, Color32::WHITE);
-                if preview.animation.is_some() {
+                if video || preview.animation.is_some() {
                     crate::animation::mark(painter, rect);
                 }
             }
@@ -2060,6 +2068,17 @@ impl Tiles {
                 Some(Tile::Retry(at)) if !started_retry && *at != Some(self.releases) => true,
                 _ => continue,
             };
+            // Leave slots for images while video decoders start.
+            if crate::video::format(session.image(index)).is_some()
+                && self
+                    .active
+                    .iter()
+                    .filter(|job| crate::video::format(&job.path).is_some())
+                    .count()
+                    >= 2
+            {
+                continue;
+            }
             self.stop_gifs(ctx);
             self.start(ctx, session, index, max_side, retry);
             started_retry |= retry;

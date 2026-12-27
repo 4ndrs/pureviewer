@@ -32,6 +32,8 @@ browse several collections in one window. Press `q` to close the window.
 PureViewer opens JPEG, PNG, GIF, WebP, BMP, TIFF and ICO files, plus
 HEIC/HEIF photos with an HEVC decoder. It plays
 [GIF, WebP and APNG animations](docs/usage.md#animation-controls).
+[Experimental video playback](docs/usage.md#experimental-video-playback)
+uses a separate libmpv installation and starts disabled.
 
 ## Zoom and pan
 

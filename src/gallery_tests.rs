@@ -2632,3 +2632,280 @@ fn mac_window_drag_waits_for_movement_of_the_held_press() {
 }
 mod gif_thumbnails;
 mod idle_pointer;
+
+#[cfg(any(target_os = "macos", feature = "video"))]
+#[test]
+fn unavailable_video_keeps_external_handoff_and_image_navigation() {
+    if !crate::video::test_process(false) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("test.webm");
+    std::fs::write(&path, b"\x1a\x45\xdf\xa3webm").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = OpenPaths::new(path, vec!["tests/images/red.png".into()], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    let start = Instant::now();
+    while !v.loader.showing_error() {
+        draw(&ctx, &mut v, &[]);
+        assert!(start.elapsed().as_secs() < 5);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    let error = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert!(error.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().starts_with("Video unavailable"))));
+    let _ = ctx.test_ui(
+        egui::RawInput {
+            events: vec![Event::PointerButton {
+                pos: egui::pos2(60., 60.),
+                button: egui::PointerButton::Secondary,
+                pressed: true,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    assert!(v.menu.is_open());
+    let out = draw_at(&ctx, &mut v, &[], egui::vec2(740., 600.));
+    assert!(
+        out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Open Externally"))
+    );
+    draw(&ctx, &mut v, &[Key::Escape]);
+    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    while !v.loader.showing_image() {
+        draw(&ctx, &mut v, &[]);
+        assert!(start.elapsed().as_secs() < 5);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+#[cfg(any(target_os = "macos", feature = "video"))]
+#[test]
+#[ignore = "requires PUREVIEWER_LIBMPV and synthetic PUREVIEWER_TEST_CLIPS"]
+fn video_frames_change_and_sound_belongs_to_the_active_tab() {
+    if !crate::video::test_process(true) {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let dir = PathBuf::from(std::env::var_os("PUREVIEWER_TEST_CLIPS").unwrap());
+    v.session = OpenPaths::new(
+        dir.join("bars.webm"),
+        vec!["tests/images/red.png".into(), dir.join("bars.mov")],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
+    let observe = |v: &mut Viewer| {
+        let start = Instant::now();
+        let mut first = None;
+        while start.elapsed().as_secs() < 5 {
+            let frame = draw_at(&ctx, v, &[], egui::vec2(512., 256.));
+            assert!(!v.loader.showing_error(), "clip failed");
+            for (_, upload) in frame.uploads() {
+                let egui::ImageData::Color(image) = &upload.image;
+                if image.resolution() == [160, 90]
+                    && first.get_or_insert_with(|| image.clone()).pixels() != image.pixels()
+                {
+                    return;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+        panic!("no motion");
+    };
+    draw(&ctx, &mut v, &[]);
+    // An early seek and one beyond the end of the short sample must leave it playable.
+    draw(&ctx, &mut v, &[Key::L]);
+    observe(&mut v);
+    draw(&ctx, &mut v, &[Key::L]);
+    observe(&mut v);
+    draw(&ctx, &mut v, &[Key::Space]);
+    let pointer = |v: &mut Viewer, time, events| {
+        ctx.test_ui(
+            egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(512., 256.),
+                )),
+                time: Some(time),
+                events,
+                ..Default::default()
+            },
+            |ui| v.draw(ui, None),
+        )
+    };
+    let clock = |out: &crate::test_ui::TestOutput| {
+        out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().starts_with("0:")))
+    };
+    let active = pointer(
+        &mut v,
+        10.,
+        vec![Event::PointerMoved(egui::pos2(200., 80.))],
+    );
+    assert!(clock(&active), "missing playback time");
+    let idle = pointer(&mut v, 12., vec![]);
+    assert_eq!(idle.platform_output.cursor_icon, egui::CursorIcon::None);
+    assert!(!clock(&idle));
+    let hidden = draw_at(&ctx, &mut v, &[Key::M], egui::vec2(512., 256.));
+    assert_eq!(hidden.platform_output.cursor_icon, egui::CursorIcon::None);
+    assert!(!clock(&hidden));
+    assert!(
+        !hidden
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Sound on"))
+    );
+    draw(&ctx, &mut v, &[Key::M]);
+    {
+        let y = active
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text().starts_with("0:") => {
+                    Some(t.visual_bounding_rect().center().y)
+                }
+                _ => None,
+            })
+            .unwrap();
+        let press = |x, pressed| Event::PointerButton {
+            pos: egui::pos2(x, y),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        pointer(&mut v, 13., vec![Event::PointerMoved(egui::pos2(73., y))]);
+        let hover = pointer(&mut v, 16., vec![]);
+        assert_ne!(hover.platform_output.cursor_icon, egui::CursorIcon::None);
+        pointer(&mut v, 17., vec![press(445., true)]);
+        assert!(v.loader.sound);
+        let drag = pointer(&mut v, 20., vec![Event::PointerMoved(egui::pos2(30., 80.))]);
+        assert!(clock(&drag));
+        assert_eq!(v.loader.volume, 0);
+        pointer(&mut v, 21., vec![press(30., false)]);
+        assert!(!v.loader.sound);
+        pointer(
+            &mut v,
+            22.,
+            vec![Event::PointerMoved(egui::pos2(200., 80.))],
+        );
+        pointer(&mut v, 24., vec![]);
+        draw(&ctx, &mut v, &[Key::M]);
+        assert!(v.loader.sound && v.loader.volume > 0);
+        draw(&ctx, &mut v, &[Key::M]);
+        pointer(&mut v, 25., vec![press(295., true), press(295., false)]);
+        let start = Instant::now();
+        loop {
+            let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+            if frame
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="0:01"))
+            {
+                break;
+            }
+            assert!(start.elapsed().as_secs() < 2, "paused seek did not settle");
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    }
+    // Allow any frames in flight to drain, then the displayed clip should stay still.
+    for i in 0..30 {
+        std::thread::sleep(std::time::Duration::from_millis(12));
+        let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+        if i >= 15 {
+            assert!(
+                frame
+                    .uploads()
+                    .all(|(_, upload)| upload.image.resolution() != [160, 90]),
+                "paused clip still moving"
+            );
+        }
+    }
+    draw(&ctx, &mut v, &[Key::Space]);
+    observe(&mut v);
+    assert!(!v.loader.sound);
+    draw(&ctx, &mut v, &[Key::M]);
+    assert!(v.loader.sound);
+    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    assert_eq!(
+        v.session.as_ref().unwrap().as_ref().unwrap().current(),
+        std::path::Path::new("tests/images/red.png")
+    );
+    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    observe(&mut v);
+    assert!(v.loader.sound);
+    v.apply_tab_command(&ctx, crate::tabs::Command::New);
+    assert!(!v.loader.sound);
+    let start = Instant::now();
+    while v.loader.draining() {
+        assert!(
+            start.elapsed().as_secs() < 5,
+            "inactive video worker still running"
+        );
+        draw(&ctx, &mut v, &[]);
+        std::thread::sleep(std::time::Duration::from_millis(8));
+    }
+    assert!(!v.loader.showing_image());
+    v.apply_tab_command(&ctx, crate::tabs::Command::Previous);
+    assert!(v.loader.sound);
+    observe(&mut v);
+    draw(&ctx, &mut v, &[Key::G]);
+    assert!(!v.loader.showing_image());
+    assert!(!viewer(&ctx, None).loader.sound);
+}
+
+#[cfg(any(target_os = "macos", feature = "video"))]
+#[test]
+fn video_audio_changes_while_loading_stay_in_the_current_tab() {
+    if !crate::video::test_process(false) {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::single_file("loading.webm".into())));
+    assert!(!v.loader.sound);
+    draw(&ctx, &mut v, &[Key::M]);
+    assert!(v.loader.sound);
+    v.apply_tab_command(&ctx, crate::tabs::Command::New);
+    assert!(!v.loader.sound);
+    v.apply_tab_command(&ctx, crate::tabs::Command::Previous);
+    assert!(v.loader.sound);
+    assert!(!viewer(&ctx, None).loader.sound);
+}
+
+#[cfg(any(target_os = "macos", feature = "video"))]
+#[test]
+fn assigned_navigation_keys_take_priority_over_video_controls() {
+    use pureviewer::shortcuts::{Action, Chord};
+    if !crate::video::test_process(false) {
+        return;
+    }
+    for key in [Key::M, Key::J, Key::L] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.session = OpenPaths::new(
+            "loading.webm".into(),
+            vec!["tests/images/red.png".into()],
+            Depth::Shallow,
+        )
+        .open(&Default::default())
+        .map(Some);
+        v.shortcuts
+            .edit(
+                Action::NextImage,
+                Some(0),
+                Some(Chord::new(key, egui::Modifiers::NONE)),
+            )
+            .unwrap();
+        draw(&ctx, &mut v, &[]);
+        draw(&ctx, &mut v, &[key]);
+        assert_eq!(gallery_session(&v).index(), 1);
+        assert!(!v.loader.sound);
+    }
+}

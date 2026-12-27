@@ -2065,3 +2065,57 @@ fn narrow_gallery_settings_can_reach_the_gif_preview_limit_by_keyboard() {
     assert!(label(&out, "4").bottom() < save.top());
     assert_eq!(label(&out, "Save"), save);
 }
+
+#[test]
+#[cfg(any(target_os = "macos", feature = "video"))]
+fn experimental_video_playback_is_staged_until_saved() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    for (action, expected) in [("Cancel", false), ("Save", true), ("Save", false)] {
+        let before = store.read().unwrap().video_playback;
+        draw(shortcut());
+        draw(vec![]);
+        let mut out = draw(vec![]);
+        for item in ["Experimental", "Video playback"] {
+            draw(click(label(&out, item).center()));
+            draw(vec![]);
+            out = draw(vec![]);
+        }
+        label(&out, "Applies after restart");
+        label(&out, "1 edited");
+        assert_eq!(store.read().unwrap().video_playback, before);
+        draw(click(label(&out, action).center()));
+        draw(vec![]);
+        assert_eq!(store.read().unwrap().video_playback, expected);
+    }
+}
+
+#[test]
+#[cfg(any(target_os = "macos", feature = "video"))]
+fn compact_settings_keep_video_playback_and_restart_notice_visible() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        ctx.set_theme(theme);
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
+        let mut draw = |events| frame(&ctx, &mut v, vec2(236., 260.), events);
+        draw(shortcut());
+        draw(vec![]);
+        let out = draw(vec![]);
+        let save = label(&out, "Save");
+        draw(click(label(&out, "Loading").center()));
+        draw(vec![]);
+        tab_to(&ctx, &mut draw, Modifiers::NONE, "Experimental");
+        draw(key(Key::Enter, Modifiers::NONE));
+        draw(vec![]);
+        let out = draw(vec![]);
+        assert!(label(&out, "Experimental").right() < label(&out, "×").left());
+        assert!(label(&out, "Applies after restart").bottom() < save.top());
+        assert!(label(&out, "Video playback").bottom() < save.top());
+        assert_eq!(label(&out, "Save"), save);
+    }
+}

@@ -52,6 +52,7 @@ pub enum Mode {
     Empty,
     Image(Sort),
     Animated(Sort, bool),
+    Video(Sort, bool),
     Collection(Sort, bool),
     ImageError(Sort),
 }
@@ -110,6 +111,7 @@ pub enum Action {
     ToggleHistory,
     ClearHistory,
     CopyImage,
+    OpenExternally,
     Settings,
     About,
     AboutClosed,
@@ -394,10 +396,11 @@ impl Menu {
             custom,
             local,
         } = background;
-        let image = matches!(mode, Mode::Image(_) | Mode::Animated(..));
+        let image = matches!(mode, Mode::Image(_) | Mode::Animated(..) | Mode::Video(..));
         let sort = match mode {
             Mode::Error | Mode::Empty => Sort::Original,
-            Mode::Animated(sort, _)
+            Mode::Video(sort, _)
+            | Mode::Animated(sort, _)
             | Mode::Image(sort)
             | Mode::Collection(sort, _)
             | Mode::ImageError(sort) => sort,
@@ -437,6 +440,14 @@ impl Menu {
                 Entry::Run(Action::CopyImage)
             };
             items.push((copy, "Copy Image", "", false));
+        }
+        if let Mode::Video(_, available) = mode {
+            let action = if available {
+                Entry::Run(Action::OpenExternally)
+            } else {
+                Entry::Disabled
+            };
+            items.push((action, "Open Externally", "", false));
         }
         if let Mode::Animated(_, playing) = mode {
             items.extend([

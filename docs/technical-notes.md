@@ -55,6 +55,23 @@ Playback suspends when the backend reports a minimized window. Some Wayland
 compositors do not report this state. Navigation cancels playback, although
 an in-progress filesystem read or frame decode may take time to return.
 
+### Video playback
+
+[Experimental video playback](usage.md#experimental-video-playback)
+is a process startup preference. With the option off, folder discovery
+uses the ordinary image rules and the viewer never loads libmpv.
+When enabled, opening a clip or preparing its first gallery preview
+can load the library. It remains loaded until process exit.
+
+Each gallery starts at most two video previews at a time for visible
+cells. Each window plays one clip at a time in the active tab. PureViewer
+uses libmpv’s software renderer. It opens regular files, rejects symbolic
+links to clips and disables mpv configuration, scripts, external track
+discovery and input bindings. These restrictions do not sandbox media decoders.
+The image memory budget cannot account for codec buffers and other
+memory allocated by libmpv. Stopping a worker is cooperative, so blocked
+storage or decoder cleanup can delay the next clip.
+
 ### GIF thumbnail previews
 
 With [GIF thumbnails](usage.md#thumbnail-gallery) enabled, each window

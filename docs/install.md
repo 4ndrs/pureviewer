@@ -35,6 +35,29 @@ repeat the build and executable install commands. The existing `pview` link
 points to the replacement. For development, run from the repository root
 with `cargo run -- path/to/image.png`.
 
+### Optional video support
+
+On macOS, the standard build includes the loader. To supply libmpv for
+[experimental video playback](usage.md#experimental-video-playback),
+install [mpv with Homebrew](https://formulae.brew.sh/formula/mpv) using
+`brew install mpv`. Use a Homebrew installation for the same architecture
+as PureViewer. The loader looks for `opt/mpv/lib/libmpv.2.dylib` under
+`/opt/homebrew` on Apple silicon and `/usr/local` on Intel. The app
+does not bundle mpv or register as a video player.
+
+On Linux, build with `cargo build --release --locked --features video`
+instead of the default build above. Install the libmpv 2 runtime from
+your distribution. On Gentoo, enable the `libmpv` USE flag on
+[`media-video/mpv`](https://packages.gentoo.org/packages/media-video/mpv).
+For **Open Externally**, install `xdg-utils`.
+
+For a custom installation, launch PureViewer from the terminal with
+`PUREVIEWER_LIBMPV` set to the absolute path of a trusted libmpv 2
+shared library. The library runs inside PureViewer. This setting replaces
+automatic lookup, so an invalid path prevents playback. Unset the variable
+and restart to restore automatic lookup. Installing mpv alone leaves
+playback disabled.
+
 ### Build identification
 
 Cargo builds and installs from a Git checkout use its current commit for

@@ -111,3 +111,16 @@ void pureviewer_gallery_shadow(bool enabled) {
 #pragma clang diagnostic pop
     if (window && window.hasShadow != enabled) window.hasShadow = enabled;
 }
+
+// A file URL preserves spaces and punctuation with no shell.
+bool pureviewer_open_external_clip(const char *path) {
+    @autoreleasepool {
+        NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
+        NSWorkspace *workspace = NSWorkspace.sharedWorkspace;
+        NSURL *app = [workspace URLForApplicationToOpenURL:url];
+        if (!app || [app isEqual:NSBundle.mainBundle.bundleURL] ||
+            [[NSBundle bundleWithURL:app].bundleIdentifier isEqualToString:@"dev.4ndrs.pureviewer"])
+            return false;
+        return [workspace openURL:url];
+    }
+}

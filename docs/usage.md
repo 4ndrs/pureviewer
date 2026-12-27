@@ -461,6 +461,45 @@ and search text. Turn the setting off and **Save** to remove the record.
 Recent images have [separate controls](#open-files-and-directories).
 See [recovery storage](technical-notes.md#recovery-storage) for limits.
 
+## Experimental video playback
+
+To browse clips alongside pictures, [install libmpv](install.md#optional-video-support)
+and turn on **Settings → Experimental → Video playback**. Save, quit
+PureViewer completely and reopen it. The same restart applies when you
+turn playback off. New installations start with video disabled.
+If Settings reports that playback is unavailable, you need a
+[build with video support](install.md#optional-video-support).
+
+Use trusted local files. Even the still previews in a folder can use
+significant CPU and memory beyond the image budget. Some memory can
+remain in use until you quit.
+
+Open a folder with WebM, MP4, MKV or MOV files. The gallery shows still
+previews. Open a clip to play it on a loop. New tabs start muted.
+Sound and volume follow the tab while you browse. Leaving the clip stops
+playback. Returning starts it from the beginning.
+
+Move the pointer to show the playback bar. Use the left button to
+pause or resume. Narrow windows hide the elapsed time to leave room
+for the controls. Drag the timeline to seek, even while paused.
+Click the speaker to toggle mute or raise the volume
+to turn on sound. The bar disappears with the idle pointer. Keyboard
+playback controls leave it hidden. If you’ve assigned a playback key to a
+[custom image shortcut](#customize-keyboard-shortcuts), your shortcut takes
+priority.
+
+| Key | Action |
+| --- | --- |
+| Space | Pause or resume |
+| J / L | Seek back or forward five seconds |
+| M | Toggle mute |
+| Left / Right | Browse the collection as usual |
+
+For full player controls, right-click the clip and choose **Open Externally**.
+PureViewer asks the system to open the original file in its default app.
+Codec support depends on your installed library. If a clip cannot play,
+you can keep browsing. See [playback limits](technical-notes.md#video-playback).
+
 ## Animation controls
 
 An animated GIF, WebP or APNG starts at the beginning each time you open it. Zoom, pan
@@ -988,6 +1027,8 @@ Loading** appears, correct the values in **Loading** before saving.
 If the window is too small for Settings, enlarge it to continue editing
 or press Escape to cancel.
 
+- **Experimental → Video playback** enables [video browsing](#experimental-video-playback)
+  on the next launch in supported builds.
 - **Shortcuts** lets you [customize keyboard shortcuts](#customize-keyboard-shortcuts).
 - **Appearance → Theme** controls menus,
   dialogs, tabs and overlays. The default, **Auto**, follows the system
@@ -1082,6 +1123,7 @@ Create the parent directory if needed.
 
 ```toml
 appearance = "auto"
+video_playback = false
 memory_budget_mib = 512
 prefetch_backward = 0
 prefetch_forward = 0
