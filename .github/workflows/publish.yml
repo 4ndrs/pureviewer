@@ -28,7 +28,7 @@ jobs:
       contents: write
     steps:
       # Run the publisher from main. Never execute code from the selected artifact.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
           fetch-depth: 0
