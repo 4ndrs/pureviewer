@@ -2144,6 +2144,258 @@ mod tests {
         }
     }
 
+    fn open_custom_depth(ctx: &Context, size: egui::Vec2) -> Menu {
+        let mut menu = Menu::default();
+        menu.folder_options(ctx);
+        frame(ctx, &mut menu, press(Key::ArrowUp));
+        frame(ctx, &mut menu, press(Key::Enter));
+        compact_folder_frame(ctx, &mut menu, size, vec![release_enter()]);
+        compact_folder_frame(ctx, &mut menu, size, vec![]);
+        menu
+    }
+
+    fn click_control(
+        draw: &mut impl FnMut(Vec<Event>) -> crate::test_ui::TestOutput,
+        pos: egui::Pos2,
+    ) -> crate::test_ui::TestOutput {
+        let [_, released] = [true, false].map(|pressed| {
+            draw(vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    button: PointerButton::Primary,
+                    pressed,
+                    modifiers: Modifiers::NONE,
+                },
+            ])
+        });
+        released
+    }
+
+    #[test]
+    fn custom_depth_offers_two_accessible_choices_in_one_row() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = Context::default();
+            ctx.set_theme(theme);
+            ctx.enable_accesskit();
+            let size = egui::vec2(640., 400.);
+            let mut menu = open_custom_depth(&ctx, size);
+            let mut draw = |events| compact_folder_frame(&ctx, &mut menu, size, events);
+            let out = draw(vec![]);
+            let all = center(&out, "All subfolders").unwrap();
+            let max = center(&out, "Max depth").unwrap();
+            assert!(
+                all.x < max.x && (all.y - max.y).abs() <= 2.,
+                "{all:?} {max:?}"
+            );
+            out.assert_contrast(
+                theme,
+                &[
+                    "Custom depth",
+                    "The chosen folder is level 1",
+                    "All subfolders",
+                ],
+            );
+            out.assert_contrast(egui::Theme::Dark, &["Max depth"]);
+            for label in ["All subfolders", "Max depth"] {
+                assert!(
+                    out.platform_output
+                        .accesskit_update
+                        .as_ref()
+                        .unwrap()
+                        .nodes
+                        .iter()
+                        .any(|(_, node)| {
+                            node.label() == Some(label) && node.role() == egui::Role::RadioButton
+                        })
+                );
+            }
+            let choose = center(&out, "Choose Folder…").unwrap();
+            click_control(&mut draw, all);
+            let unlimited = draw(vec![Event::PointerGone]);
+            unlimited.assert_contrast(egui::Theme::Dark, &["All subfolders"]);
+            unlimited.assert_contrast(theme, &["Max depth"]);
+            assert_eq!(center(&unlimited, "Choose Folder…"), Some(choose));
+        }
+    }
+
+    #[test]
+    fn switching_back_to_max_depth_paints_and_announces_one_selection_on_release() {
+        let ctx = Context::default();
+        ctx.set_theme(egui::Theme::Light);
+        ctx.enable_accesskit();
+        let size = egui::vec2(640., 400.);
+        let mut menu = open_custom_depth(&ctx, size);
+        let mut draw = |events| compact_folder_frame(&ctx, &mut menu, size, events);
+        let initial = draw(vec![]);
+        click_control(&mut draw, center(&initial, "All subfolders").unwrap());
+        let release = click_control(&mut draw, center(&initial, "Max depth").unwrap());
+        let selected: Vec<_> = release
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .filter(|(_, node)| {
+                node.role() == egui::Role::RadioButton
+                    && node.toggled() == Some(egui::accesskit::Toggled::True)
+            })
+            .filter_map(|(_, node)| node.label())
+            .collect();
+        assert_eq!(selected, ["Max depth"]);
+        release.assert_contrast(egui::Theme::Light, &["All subfolders"]);
+        release.assert_contrast(egui::Theme::Dark, &["Max depth"]);
+    }
+
+    #[test]
+    fn unlimited_depth_protects_the_saved_limit_from_accessibility_edits() {
+        use egui::accesskit::{Action, ActionData, ActionRequest, TreeId};
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let size = egui::vec2(640., 400.);
+        let mut menu = open_custom_depth(&ctx, size);
+        let mut draw = |events| compact_folder_frame(&ctx, &mut menu, size, events);
+        let initial = draw(vec![]);
+        let unlimited = click_control(&mut draw, center(&initial, "All subfolders").unwrap());
+        let (id, field) = unlimited
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes
+            .iter()
+            .find(|(_, node)| node.label() == Some("Maximum depth"))
+            .unwrap();
+        let edit = Event::AccessKitActionRequest(ActionRequest {
+            action: Action::SetValue,
+            target_tree: TreeId::ROOT,
+            target_node: *id,
+            data: Some(ActionData::Value("7".into())),
+        });
+        draw(vec![edit.clone()]);
+        let limited = click_control(&mut draw, center(&initial, "Max depth").unwrap());
+        assert!(center(&limited, "4").is_some());
+        assert!(!field.supports_action(Action::SetValue));
+        assert!(center(&draw(vec![edit]), "7").is_some());
+    }
+
+    #[test]
+    fn custom_depth_centers_a_high_contrast_selected_number_between_step_buttons() {
+        for (theme, blue) in [
+            (egui::Theme::Light, egui::Color32::from_rgb(8, 103, 220)),
+            (egui::Theme::Dark, egui::Color32::from_rgb(18, 101, 206)),
+        ] {
+            let ctx = Context::default();
+            ctx.set_theme(theme);
+            let size = egui::vec2(640., 400.);
+            let mut menu = open_custom_depth(&ctx, size);
+            let mut draw = |events| compact_folder_frame(&ctx, &mut menu, size, events);
+            let out = draw(vec![]);
+            let minus = center(&out, "−").unwrap();
+            let plus = center(&out, "+").unwrap();
+            let number = center(&out, "4").unwrap();
+            assert!((number.x - size.x / 2.).abs() <= 1., "{number:?}");
+            assert!(number.distance(minus.lerp(plus, 0.5)) <= 2.);
+            // Selection colors are baked into the text mesh, not the label style.
+            let row = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "4" => {
+                        Some(&t.galley.rows[0].visuals)
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            assert!(
+                row.mesh.vertices[row.glyph_vertex_range.clone()]
+                    .iter()
+                    .all(|v| v.color == egui::Color32::WHITE)
+            );
+            assert!(row.mesh.vertices.iter().any(|v| v.color == blue));
+            for (pos, expected) in [(plus, "5"), (minus, "4")] {
+                click_control(&mut draw, pos);
+                assert!(center(&draw(vec![]), expected).is_some());
+            }
+        }
+    }
+
+    #[test]
+    fn custom_depth_places_cancel_beside_choose_and_stacks_them_in_narrow_windows() {
+        // Raising the panel inset as the window grows must not re-stack the controls.
+        for width in [180., 259., 260., 266., 640.] {
+            let ctx = Context::default();
+            let size = egui::vec2(width, 340.);
+            let mut menu = open_custom_depth(&ctx, size);
+            let mut draw = |events| compact_folder_frame(&ctx, &mut menu, size, events);
+            let out = draw(vec![]);
+            let button = |label| {
+                let pos = center(&out, label).unwrap();
+                out.shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Rect(r)
+                            if r.rect.contains(pos) && s.clip_rect.contains_rect(r.rect) =>
+                        {
+                            Some(r.rect)
+                        }
+                        _ => None,
+                    })
+                    .min_by(|a, b| a.area().total_cmp(&b.area()))
+                    .unwrap()
+            };
+            let choose = button("Choose Folder…");
+            let cancel = button("Cancel");
+            for (label, rect) in [("Choose Folder…", choose), ("Cancel", cancel)] {
+                assert_eq!(rect.height(), 32.);
+                assert!(
+                    rect.center().distance(center(&out, label).unwrap()) <= 2.,
+                    "{label} {rect:?} {:?}",
+                    center(&out, label)
+                );
+            }
+            let all = center(&out, "All subfolders").unwrap();
+            let max = center(&out, "Max depth").unwrap();
+            if width >= 259. {
+                assert!((all.y - max.y).abs() <= 2., "stacked at {width}");
+                assert!(cancel.right() < choose.left());
+                assert_eq!(cancel.y_range(), choose.y_range());
+            } else {
+                assert!(all.y < max.y);
+                assert_eq!(cancel.x_range(), choose.x_range());
+                assert!(choose.bottom() < cancel.top());
+            }
+            click_control(&mut draw, cancel.center());
+            assert!(!menu.is_open());
+        }
+    }
+
+    #[test]
+    fn narrow_custom_depth_keeps_every_digit_of_the_maximum_visible_after_tab() {
+        let ctx = Context::default();
+        let size = egui::vec2(150., 300.);
+        let mut menu = open_custom_depth(&ctx, size);
+        let mut draw = |events| compact_folder_frame(&ctx, &mut menu, size, events);
+        let max = "4294967295";
+        draw(vec![Event::Text(max.into())]);
+        draw(vec![press(Key::Tab)]);
+        let out = draw(vec![]);
+        let (clip, digits) = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == max => {
+                    Some((s.clip_rect, t.visual_bounding_rect()))
+                }
+                _ => None,
+            })
+            .unwrap();
+        assert!(clip.contains_rect(digits), "{digits:?} clipped by {clip:?}");
+        assert!(digits.left() > center(&out, "−").unwrap().x);
+        assert!(digits.right() < center(&out, "+").unwrap().x);
+    }
+
     #[test]
     fn custom_depth_keeps_the_stepper_together_and_marks_a_valid_choice() {
         for (theme, blue) in [
@@ -2176,10 +2428,11 @@ mod tests {
             };
             assert!(enabled(&out));
             out.assert_contrast(egui::Theme::Dark, &["Choose Folder…"]);
-            out.assert_contrast(theme, &["Max depth", "All subfolders", "Cancel", "−", "+"]);
+            out.assert_contrast(egui::Theme::Dark, &["Max depth"]);
+            out.assert_contrast(theme, &["All subfolders", "Cancel", "−", "+"]);
             let invalid = draw(vec![Event::Text("1".into())]);
             assert!(!enabled(&invalid));
-            assert!(center(&invalid, "Enter a whole number from 2 to 4294967295.").is_some());
+            assert!(center(&invalid, "Enter a whole number from 2 to 4,294,967,295.").is_some());
         }
     }
 

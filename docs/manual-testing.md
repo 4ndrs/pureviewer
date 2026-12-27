@@ -55,10 +55,14 @@ empty window for each selection.
    highlighted depth. Repeat with **Open → Add Folders…** in a loaded tab.
    Try a tree with one image at each of five levels. Expect one, two and
    three images for **This folder only**, **One level down** and **Two
-   levels down**. In **Custom depth…**, try typing 4 and adjusting it
-   with the step buttons. Check that both steps and the number remain
-   together and keyboard focus is visible. A depth of 4 should show four
+   levels down**. In **Custom depth…**, check for a white selected
+   number on blue. Type 4, try − and +, then switch to **All subfolders**
+   and back to **Max depth**. The number should stay centered between
+   the two buttons and keep its value. A depth of 4 should show four
    images. Check that a blank value or 1 disables **Choose Folder…**.
+   Tab and Shift+Tab through the controls. Keep the focused control in
+   view, including when the choices and action buttons stack in a narrow
+   window. Check **Cancel** and Escape both close the panel.
 6. Try a slow mounted folder. Check that the viewer stays responsive.
    Where the desktop permits a file drop during selection, confirm a late
    picker result cannot replace the dropped image. Check that dropping a
