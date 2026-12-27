@@ -567,12 +567,7 @@ impl Menu {
         };
         let mut open = vec![
             (Action::Pick(crate::empty::Action::File), "Open File", None),
-            (
-                Action::Pick(crate::empty::Action::Folder(crate::Depth::Shallow.into())),
-                "Open Folder",
-                None,
-            ),
-            (Action::FolderOptions, "Open Folder Options…", None),
+            (Action::FolderOptions, "Open Folder…", None),
         ];
         if self.can_add {
             open.extend([
@@ -881,9 +876,7 @@ fn separator(ui: &mut egui::Ui) {
 fn shortcut_hint(choice: Action) -> &'static str {
     match (choice, cfg!(target_os = "macos")) {
         (Action::Pick(crate::empty::Action::File), true) => "⌘O",
-        (Action::Pick(crate::empty::Action::Folder(_)), true) => "Shift+⌘O",
         (Action::Pick(crate::empty::Action::File), false) => "Ctrl+O",
-        (Action::Pick(crate::empty::Action::Folder(_)), false) => "Ctrl+Shift+O",
         (Action::TogglePin, _) => "Shift+T",
         _ => "",
     }
@@ -1743,7 +1736,7 @@ mod tests {
     }
 
     #[test]
-    fn first_row_requests_open_file_even_in_short_windows() {
+    fn open_submenu_routes_file_and_folder_even_in_short_windows() {
         let sort = Sort::Original;
         for mode in [
             Mode::Image(sort),
@@ -1796,6 +1789,11 @@ mod tests {
                 draw(vec![press(Key::Enter)]).1,
                 Some(Action::Pick(crate::empty::Action::File))
             );
+            draw(vec![release_enter()]);
+            draw(vec![open()]);
+            draw(vec![press(Key::ArrowRight)]);
+            draw(vec![press(Key::ArrowDown)]);
+            assert_eq!(draw(vec![press(Key::Enter)]).1, Some(Action::FolderOptions));
         }
     }
 
@@ -1830,31 +1828,22 @@ mod tests {
     }
 
     #[test]
-    fn open_submenu_requests_the_clicked_picker() {
-        for (label, action) in [
-            ("Open File", crate::empty::Action::File),
-            (
-                "Open Folder",
-                crate::empty::Action::Folder(crate::Depth::Shallow.into()),
-            ),
-        ] {
-            assert_eq!(
-                click_option("Open", label, false, true, 540.),
-                Some(Action::Pick(action))
-            );
-        }
+    fn open_submenu_picks_files_directly_and_offers_folder_options() {
+        assert_eq!(
+            click_option("Open", "Open File", false, true, 540.),
+            Some(Action::Pick(crate::empty::Action::File))
+        );
+        assert_eq!(
+            click_option("Open", "Open Folder…", false, true, 540.),
+            Some(Action::FolderOptions)
+        );
     }
 
     #[test]
     fn folder_menu_waits_for_a_depth_before_requesting_a_picker() {
         let ctx = Context::default();
         let mut menu = Menu::default();
-        for event in [
-            open(),
-            press(Key::ArrowRight),
-            press(Key::ArrowDown),
-            press(Key::ArrowDown),
-        ] {
+        for event in [open(), press(Key::ArrowRight), press(Key::ArrowDown)] {
             assert_eq!(frame(&ctx, &mut menu, event), None);
         }
         assert_eq!(
@@ -2234,14 +2223,18 @@ mod tests {
                     _ => None,
                 })
                 .collect();
-            assert_eq!(
-                entries,
-                ["Open File", "Open Folder", "Open Folder Options…"]
+            assert_eq!(entries, ["Open File", "Open Folder…"]);
+            assert!(
+                !output
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                if matches!(t.galley.text(), "Shift+⌘O" | "Ctrl+Shift+O")))
             );
             let hint = if cfg!(target_os = "macos") {
-                "Shift+⌘O"
+                "⌘O"
             } else {
-                "Ctrl+Shift+O"
+                "Ctrl+O"
             };
             assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
                 if t.galley.text() == hint && s.clip_rect.contains_rect(t.visual_bounding_rect())
@@ -2255,8 +2248,7 @@ mod tests {
                     if matches!(
                         text.galley.text(),
                         "Open File"
-                            | "Open Folder"
-                            | "Open Folder Options…"
+                            | "Open Folder…"
                             | "Add Files…"
                             | "Add Folders…"
                             | "Show File Info"
@@ -2282,9 +2274,11 @@ mod tests {
             .collect();
         assert_eq!(
             labels.len(),
-            if matches!(parent, "Background" | "Sort by") || (parent == "Open" && !empty) {
+            if matches!(parent, "Background" | "Sort by") {
                 5
-            } else if parent == "Options" && !empty {
+            } else if parent == "Open" && empty {
+                2
+            } else if matches!(parent, "Options" | "Open") && !empty {
                 4
             } else {
                 3

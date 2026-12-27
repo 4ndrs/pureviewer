@@ -74,7 +74,8 @@ int main(void) {
             {"File", "", "New Tab", "⌘T", true, false},
             {"Edit", "", "Find in Gallery…", "⌘F", false, false},
             {"View", "Sort By", "Name", "", true, true},
-            {"File", "", "Open Folder…", "⇧⌘O", true, false},
+            {"File", "", "Open File…", "⌘O", true, false},
+            {"File", "", "Open Folder…", "", true, false},
             {"Window", "Tabs", "Flower.png", "", true, true},
             {"Window", "Tabs", "Other.png", "", true, false},
         };
@@ -91,7 +92,9 @@ int main(void) {
         assert([app.submenu itemAtIndex:3] == quit);
         assert([[app.submenu itemAtIndex:0].title isEqual:@"About PureViewer"]);
         NSMenu *file = [bar itemWithTitle:@"File"].submenu;
-        assert(file.numberOfItems == 2);
+        assert(file.numberOfItems == 3);
+        NSMenuItem *folder = [file itemWithTitle:@"Open Folder…"];
+        assert(folder && folder.keyEquivalent.length == 0);
         NSMenuItem *create = [file itemAtIndex:0];
         assert([create.accessibilityLabel isEqual:@"New Tab"]);
         assert([create.attributedTitle.string isEqual:@"New Tab\t⌘T"]);

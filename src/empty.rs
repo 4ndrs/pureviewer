@@ -1,4 +1,3 @@
-use crate::Depth;
 use eframe::egui::{self, emath::GuiRounding};
 use pureviewer::preferences::{PickerKind, Store};
 use std::time::{Duration, Instant};
@@ -326,39 +325,11 @@ fn prompt(
             let file = row
                 .with_max_x(row.left() + 91. * scale)
                 .round_to_pixels(density);
-            let arrow = row
-                .with_min_x(row.right() - 25. * scale)
-                .round_to_pixels(density);
-            // Keep at least one physical pixel between the two hit targets.
-            let divider = scale.round_to_pixels(density).max(1. / density);
             let folder = row
                 .with_min_x(file.right() + 8. * scale)
-                .with_max_x(arrow.left() - divider)
                 .round_to_pixels(density);
             let round = egui::CornerRadius::same((6. * scale).round() as u8);
-            for (action, label, rect, corners) in [
-                (Some(Action::File), "Open File", file, round),
-                (
-                    Some(Action::Folder(Depth::Shallow.into())),
-                    "Open Folder",
-                    folder,
-                    egui::CornerRadius {
-                        ne: 0,
-                        se: 0,
-                        ..round
-                    },
-                ),
-                (
-                    None,
-                    "Folder options",
-                    arrow,
-                    egui::CornerRadius {
-                        nw: 0,
-                        sw: 0,
-                        ..round
-                    },
-                ),
-            ] {
+            let button = |label: &str, rect| {
                 let response =
                     ui.interact(rect, ui.make_persistent_id(label), egui::Sense::click());
                 response.widget_info(|| {
@@ -367,38 +338,25 @@ fn prompt(
                 let visuals = ui.style().interact(&response);
                 painter.rect(
                     rect,
-                    corners,
+                    round,
                     visuals.weak_bg_fill,
                     visuals.bg_stroke,
                     egui::StrokeKind::Inside,
                 );
-                let color = visuals.text_color();
-                if action.is_some() {
-                    painter.text(
-                        rect.center(),
-                        egui::Align2::CENTER_CENTER,
-                        label,
-                        egui::FontId::proportional(15. * scale),
-                        color,
-                    );
-                } else {
-                    let middle = rect.center();
-                    painter.add(egui::Shape::line(
-                        vec![
-                            middle + egui::vec2(-4., -2.) * scale,
-                            middle + egui::vec2(0., 2.) * scale,
-                            middle + egui::vec2(4., -2.) * scale,
-                        ],
-                        egui::Stroke::new(1.5 * scale, color),
-                    ));
-                    response.clone().on_hover_text(label);
-                }
-                if response.clicked() && !menu_active {
-                    if action.is_none() {
-                        menu.folder_options(ui.ctx());
-                    }
-                    open = action;
-                }
+                painter.text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    label,
+                    egui::FontId::proportional(15. * scale),
+                    visuals.text_color(),
+                );
+                response.clicked() && !menu_active
+            };
+            if button("Open File", file) {
+                open = Some(Action::File);
+            }
+            if button("Open Folder", folder) {
+                menu.folder_options(ui.ctx());
             }
             *layout = Some(PromptBounds {
                 bottom: bounds.bottom(),
@@ -411,28 +369,13 @@ fn prompt(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Depth;
     use crate::test_ui::TestContext;
     use egui::{Event, Key, Modifiers, PointerButton, RawInput, Rect, pos2, vec2};
     use std::time::{Duration, Instant};
 
-    fn chevron(frame: &crate::test_ui::TestOutput) -> Rect {
-        frame
-            .shapes
-            .iter()
-            .find_map(|s| match &s.shape {
-                egui::Shape::Path(path) if path.points.len() == 3 => {
-                    let p = &path.points;
-                    assert!(p[0].x < p[1].x && p[1].x < p[2].x);
-                    assert!(p[0].y == p[2].y && p[1].y > p[0].y);
-                    Some(path.visual_bounding_rect())
-                }
-                _ => None,
-            })
-            .expect("downward chevron")
-    }
-
     #[test]
-    fn split_folder_control_keeps_a_single_row_at_retina_and_narrow_sizes() {
+    fn open_buttons_keep_a_single_row_at_retina_and_narrow_sizes() {
         for density in [2., 1.] {
             for size in [vec2(512., 300.), vec2(160., 220.), vec2(320., 64.)] {
                 let ctx = egui::Context::default();
@@ -461,7 +404,7 @@ mod tests {
                         _ => None,
                     })
                     .collect();
-                let [file, folder, arrow] = buttons.as_slice() else {
+                let [file, folder] = buttons.as_slice() else {
                     panic!("missing button frames")
                 };
                 for (button, label) in [(file, "Open File"), (folder, "Open Folder")] {
@@ -483,25 +426,16 @@ mod tests {
                             <= 1.
                     );
                 }
-                for button in [file, folder, arrow] {
+                for button in [file, folder] {
                     assert!(screen.contains_rect(button.rect));
                     assert_eq!(button.rect.y_range(), file.rect.y_range());
                 }
-                assert!(arrow.rect.left() - folder.rect.right() >= 1. / density);
-                assert_eq!(folder.corner_radius.ne, 0);
-                assert_eq!(folder.corner_radius.se, 0);
-                assert_eq!(arrow.corner_radius.nw, 0);
-                assert_eq!(arrow.corner_radius.sw, 0);
-                assert!(folder.corner_radius.nw > 0 && arrow.corner_radius.ne > 0);
+                assert_eq!(folder.corner_radius, file.corner_radius);
                 if size.x == 512. {
                     assert_eq!(file.rect.size(), vec2(91., 32.));
-                    assert_eq!(folder.rect.size(), vec2(111., 32.));
-                    assert_eq!(arrow.rect.size(), vec2(25., 32.));
+                    assert_eq!(folder.rect.size(), vec2(137., 32.));
                     assert_eq!(folder.rect.left() - file.rect.right(), 8.);
-                    assert_eq!(arrow.rect.left() - folder.rect.right(), 1.);
                 }
-                assert!(arrow.rect.contains_rect(chevron(&output)));
-                assert!(arrow.rect.center().distance(chevron(&output).center()) < 1.);
             }
         }
     }
@@ -542,7 +476,7 @@ mod tests {
     }
 
     #[test]
-    fn narrow_prompt_arrow_opens_presets_and_escape_returns_to_prompt() {
+    fn narrow_prompt_folder_button_opens_presets_and_escape_returns_to_prompt() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let mut viewer = crate::ViewerConfig {
@@ -570,20 +504,23 @@ mod tests {
             })
         };
         let frame = draw(vec![]);
+        let nodes = &frame
+            .platform_output
+            .accesskit_update
+            .as_ref()
+            .unwrap()
+            .nodes;
         assert!(
-            frame
-                .platform_output
-                .accesskit_update
-                .as_ref()
-                .unwrap()
-                .nodes
+            nodes
+                .iter()
+                .any(|(_, node)| node.label() == Some("Open Folder"))
+        );
+        assert!(
+            !nodes
                 .iter()
                 .any(|(_, node)| node.label() == Some("Folder options"))
         );
-        let arrow = chevron(&frame);
-        assert!(screen.contains_rect(arrow));
-        assert!(arrow.left() > label(&frame, "Open Folder").unwrap().right());
-        let pos = arrow.center();
+        let pos = label(&frame, "Open Folder").unwrap().center();
         for pressed in [true, false] {
             draw(vec![
                 Event::PointerMoved(pos),
@@ -619,14 +556,13 @@ mod tests {
     }
 
     #[test]
-    fn tab_reaches_the_arrow_and_keyboard_selection_requests_two_levels_down() {
+    fn tab_reaches_open_folder_and_keyboard_selection_requests_two_levels_down() {
         let ctx = egui::Context::default();
         let mut picker = Picker::default();
         let mut menu = crate::menu::Menu::default();
         let mut requests = Vec::new();
         for key in [
             None,
-            Some(Key::Tab),
             Some(Key::Tab),
             Some(Key::Tab),
             Some(Key::Tab),
@@ -681,7 +617,7 @@ mod tests {
     }
 
     #[test]
-    fn both_shortcuts_and_buttons_choose_the_right_dialog_after_cancellation() {
+    fn shortcuts_and_file_button_open_directly_while_folder_button_waits_for_options() {
         let ctx = egui::Context::default();
         let screen = Rect::from_min_size(pos2(0., 0.), vec2(180., 90.));
         let mut picker = Picker::default();
@@ -728,7 +664,6 @@ mod tests {
                 Action::File,
                 Action::Folder(Depth::Shallow.into()),
                 Action::File,
-                Action::Folder(Depth::Shallow.into())
             ]
         );
     }

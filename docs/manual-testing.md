@@ -27,21 +27,25 @@ empty window for each selection.
 1. Resize the window. Check that **Open File** and **Open Folder** remain
    distinct below the drop hint and above any recent images. Drag the empty
    space around them to move a floating window.
-2. Open each picker by clicking its button, then by keyboard. Use Command+O
-   on macOS or Ctrl+O on Linux for a file and add Shift for a folder. Leave
-   each picker open for ten seconds. Check desktop responsiveness and cancel
-   to return to the prompt. Try choosing an item with each input method.
+2. Click **Open File**, then try Command+O on macOS or Ctrl+O on Linux.
+   Click **Open Folder** and check that **This folder only** is highlighted
+   and **Include hidden files and folders** is clear. Press Enter and
+   check that the native folder picker opens. Cancel it, then use
+   Command+Shift+O on macOS or Ctrl+Shift+O on Linux. Check on each
+   platform that the shortcut opens the native picker immediately.
+   Leave each picker open for ten seconds. Check desktop responsiveness
+   and cancel to return to the prompt.
 3. In **Open File**, enter a folder and select an image. Confirm it opens
    in the same window and Right does not advance to its neighbor.
-4. In **Open Folder**, select a directory containing numbered images and
-   a nested folder. Compare with dropping that directory. Both should show
-   the same direct images in the gallery using the saved sort preference.
-   Repeat with empty and unreadable folders where the picker allows it.
+4. Choose a directory with numbered images and a nested folder through
+   the **Open Folder** button using the default options, then through the
+   shortcut. Compare with dropping that directory. All three should
+   show the same direct images in the gallery using the saved sort
+   preference. Repeat with empty and unreadable folders where permitted.
 5. At normal and Retina scale, resize to a narrow or short window. Check
-   that both labels stay on one line and all three controls have matching
-   heights. The folder button and its downward chevron should share a
-   straight divider with rounded outer corners. Tab to the arrow and press
-   Enter. Use the arrow keys to reach each choice, scrolling if needed.
+   that both labels stay on one line and the two buttons have matching
+   heights. Tab to **Open Folder** and press Enter. Use the arrow keys
+   to reach each depth choice, scrolling if needed.
    Try a tree with one image at each of five levels. Expect one, two and
    three images for **This folder only**, **One level down** and **Two
    levels down**. In **Custom depth…**, try typing 4 and adjusting it
@@ -58,8 +62,8 @@ empty window for each selection.
    and then Command+V. Expect the path once, with no beep. Try Command+A,
    Command+C, Command+X and Command+V to select, copy, cut and restore it.
 2. Cancel, reopen and use **Edit → Paste**. Navigate to the folder and
-   open a file. Repeat with **Open Folder** in a second window opened
-   through Finder. Check that cancellation preserves the collection,
+   open a file. Repeat with the native folder picker in a second window
+   opened through Finder. Check that cancellation preserves the collection,
    only the initiating window changes on success and **Edit** appears once.
 3. In gallery search, paste, select all, copy and cut a query. Check
    that only the query changes. Leave search and use **Copy Image** on
@@ -88,8 +92,9 @@ Record any step you cannot observe as unverified.
 1. Prepare two synthetic folders, each with a visible image, a hidden
    image named `.photo.png`, a PNG named `.entry`, a plain text file
    named `.other`, and an image at `.cache/.nested.png`.
-2. From the empty window arrow and **Open → Open Folder Options…**, check
-   **Include hidden files and folders** and choose **This folder only**.
+2. Use **Open Folder** from the empty window or **Open → Open Folder…**
+   from a loaded view. Check **Include hidden files and folders** and
+   choose **This folder only**.
    Select both folders and expect six images. Repeat with **One level
    down**, **Custom depth…** set to 2 and **All subfolders**. Expect eight
    each time. Compare with `pview -g --include-hidden --max-depth 2 A B`.
@@ -98,33 +103,42 @@ Record any step you cannot observe as unverified.
    live updates where available, then Refresh and Hard Refresh. Verify
    the same images after reopening a saved gallery and restoring tabs.
 4. Cancel the options dialog or picker and reopen it. The checkbox should
-   start clear. Quick **Open Folder** should show only the two visible
-   images. Try a large synthetic hidden tree and switch collections while
-   it opens. Check that the replacement stays free of late arrivals.
+   start clear. Select both folders with the direct picker shortcut and
+   check that only the two visible images appear. Try a large synthetic
+   hidden tree and switch collections while it opens. Check that the replacement stays free of late arrivals.
 
 ## Replace a collection
 
 1. Zoom an image. Right-click and check **Open** is first, even in a short
-   window. Choose **Open → Open Folder**. Cancel
-   and check the same image and zoom. Repeat from a scrolled, filtered
+   window. Choose **Open → Open Folder…** and cancel with Escape. Check
+   the same image and zoom. Repeat from a scrolled, filtered
    gallery with **Open → Open File**. Check the query, highlight and scroll.
-2. Try both shortcuts above in each view. Holding the shortcut should open
-   one dialog. Check that typing in search or navigating a menu keeps
-   shortcuts from opening a picker. Try choosing a file and a folder and
-   compare each result with dropping that path.
+2. Try both shortcuts from [the empty window checks](#empty-window-and-picker)
+   in each view. Holding a shortcut should open one native picker. On
+   macOS, check that Command+Shift+O opens the native picker directly.
+   Then choose **File → Open Folder…** and check that the options open.
+   On Linux, check that Ctrl+Shift+O opens the native picker directly.
+   Check that typing in search or navigating a menu keeps shortcuts
+   from opening a picker.
+   Compare the result of each picker with dropping the same path.
 3. Try a slow folder, navigate as images arrive, then open a different
    collection. Check that late images stay out. From an empty or unreadable
    folder’s error message, use **Open** to recover.
 4. On macOS open another viewer through Finder. Check that its dialog and
    selection belong to that window. Where possible, close the window with
    a pending picker and check that other viewers remain unchanged.
-5. Check that **Open Folder Options…** comes third under **Open**.
-   Cancel the depth menu, custom entry and native picker separately from a
-   filtered gallery. Verify the query, highlight and scroll. Repeat from
-   a zoomed image and verify the zoom. Choose **All subfolders**, then
-   select a folder with nested images and compare with `pview -r FOLDER`
-   using the same saved sort order. Reopen with **Open Folder** and check
-   that only direct images remain.
+5. Check that each context menu's **Open** submenu offers exactly one
+   **Open Folder…** command. On macOS, check the **File** menu in the
+   empty window, gallery and image view. It should offer exactly one
+   **Open Folder…** command. Check that choosing the command opens
+   the default options in each view and that the menus omit the direct
+   picker shortcut. From a filtered gallery, cancel the depth panel,
+   custom entry and native picker separately. Verify the query,
+   highlight and scroll. Repeat from a zoomed image and verify the
+   zoom. Choose **All subfolders**, then select a folder with nested
+   images and compare with `pview -r FOLDER` using the same saved sort
+   order. Reopen with the direct picker shortcut and check that only
+   direct images remain.
 6. Repeat the recursive choice with an empty tree, an unreadable folder
    where permitted, and a large tree. Compare errors and progress with
    `pview -r`. Try a drop or close while the picker is pending. Check for
@@ -139,7 +153,7 @@ keep its own history even after PureViewer clears both paths.
 
 1. In **Settings → Folders**, check that **Remember picker locations**
    starts off. Enable it and save. Use the empty prompt to open a file
-   in A, then the recursive menu to open a different folder B.
+   in A, then **Open Folder** with **All subfolders** to open folder B.
 2. Restart and try both shortcuts. Expect A for files and B for folders.
    Navigate elsewhere and cancel, then drop a file from C. The next
    suggestions should still be A and B. Try multiple folders and compare
