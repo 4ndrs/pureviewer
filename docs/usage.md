@@ -47,13 +47,9 @@ press Tab until the button turns blue and press Enter.
   the chosen files in the order the dialog returns them.
 - Choose **Open → Open Folder…** in the gallery or image view, **File →
   Open Folder…** on macOS, or the **Open Folder** button in an empty tab.
-  **This folder only** starts highlighted in blue with a check mark.
-  Hidden items start excluded.
-  Press Enter to continue to the native picker with that depth. Use
-  ↑ and ↓ to highlight a different depth, or Escape to cancel.
+  The dialog starts at **Max depth** 1 with hidden items excluded.
 - Press Command+Shift+O on macOS or Ctrl+Shift+O on Linux to open the
-  native folder picker directly with **This folder only** and hidden
-  items excluded.
+  native folder picker directly at depth 1 with hidden items excluded.
 
 Select one or more folders to open their images in a single gallery.
 One folder uses the saved directory sort order. Multiple folders start
@@ -63,21 +59,18 @@ On macOS, press Command+Shift+G in either picker to open **Go to Folder**.
 Use Command+V to paste a path. The **Edit** menu also offers Cut, Copy
 and Select All for the focused native text field.
 
-Each chosen folder is level 1. **This folder only**
-opens direct images. **One level down** includes immediate subfolders
-(`--max-depth 2`), and **Two levels down** includes their subfolders too
-(`--max-depth 3`). **All subfolders** has no depth limit (`-r`).
-For **Custom depth…**, enter a maximum level of 2 or more and select
-**Choose Folder…**. The depth applies to every folder in this
-selection. The usual [folder notification limits](technical-notes.md#folder-notifications)
-apply.
+Each chosen folder is level 1. **Max depth** 1 opens only direct images.
+Set the depth by typing a number or using − and +. Depth 2 includes
+immediate subfolders and depth 3 includes their subfolders too.
+Select **All subfolders** to browse without a depth limit. Turn on
+**Include hidden files and folders** to include names that start with a
+dot, including hidden subfolders within the chosen depth. The native
+picker controls which names it displays independently of this setting.
 
-To include hidden images, check **Include hidden files and folders**
-before choosing a depth. The choice applies to every selected folder.
-**This folder only** includes direct hidden images. Deeper choices also
-search hidden subfolders within the limit. PureViewer treats a name as
-hidden only when it starts with a dot. The native picker controls which
-names it displays independently of this setting.
+Select **Choose Folder…** to proceed to the native picker, or use
+**Cancel** or Escape to close the options. The depth and hidden-file
+setting apply to every selected folder. The usual
+[folder notification limits](technical-notes.md#folder-notifications) apply.
 
 On the command line, use `pview --include-hidden photos/` for direct
 images or `pview --include-hidden --max-depth 2 photos/ scans/` for one
@@ -401,8 +394,8 @@ spaces. The save form shows how many empty tabs, pipelines and tabs
 with unsupported paths were skipped.
 
 A save keeps the original inputs, folder options, Live Updates, search,
-sort, tab names and colors, tab order and active tab. Clear **Remember current image** to
-reopen without the saved image selection. Folders reopen with their
+sort, tab names and colors, tab order and active tab. Turn off **Remember
+current image** to reopen without the saved image selection. Folders reopen with their
 current contents and Shuffle creates a fresh order. Missing inputs may
 show an error while you continue to use the other tabs.
 
@@ -1045,7 +1038,8 @@ text share the same [font fallback](technical-notes.md#text-rendering).
 Right-click in the gallery, image view or empty window and choose
 **Settings…**. The default shortcut is Command+, on macOS and Ctrl+, on Linux.
 Choose a category in the sidebar or, in compact windows, from the list
-beside **Settings**. Use Tab and Shift+Tab to move between controls.
+beside **Settings**. Use Tab and Shift+Tab to move between controls and
+Space to toggle a focused switch.
 Changes stay in the dialog while you switch categories. When the sidebar
 is visible, the footer shows the number of edited settings. If **Check
 Loading** appears, correct the values in **Loading** before saving.

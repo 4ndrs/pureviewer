@@ -28,9 +28,9 @@ empty window for each selection.
    distinct below the drop hint and above any recent images. Drag the empty
    space around them to move a floating window.
 2. Click **Open File**, then try Command+O on macOS or Ctrl+O on Linux.
-   Click **Open Folder** and check that **This folder only** is highlighted
-   and **Include hidden files and folders** is clear. Press Enter and
-   check that the native folder picker opens. Cancel it, then use
+   Click **Open Folder** and check that **Max depth** starts at 1 and
+   **Include hidden files and folders** is off. Press Enter and check
+   that the native folder picker opens. Cancel it, then use
    Command+Shift+O on macOS or Ctrl+Shift+O on Linux. Check on each
    platform that the shortcut opens the native picker immediately.
    Leave each picker open for ten seconds. Check desktop responsiveness
@@ -53,23 +53,23 @@ empty window for each selection.
    All four buttons should match in height, with similar padding around
    their icons and labels. With and without **Recent images**, check that
    there is space below **Saved galleries…** after scrolling to the bottom.
-   Tab to **Open Folder** and press Enter. Move the pointer away and use
-   the arrow keys. Check that the blue row and check mark follow the
-   highlighted depth. Check that the checkbox label lines up with the
-   depth labels and that opening **Custom depth…** keeps the panel width.
-   Repeat with **Open → Add Folders…** in a loaded tab.
-   Try a tree with one image at each of five levels. Expect one, two and
-   three images for **This folder only**, **One level down** and **Two
-   levels down**. In **Custom depth…**, check for a white selected
-   number on blue. Type 4, try − and +, then switch to **All subfolders**
-   and back to **Max depth**. The number should stay centered between
-   the two buttons and keep its value. A depth of 4 should show four
-   images. Check that **Choose Folder…** is blue and changes shade on
-   hover, while Cancel and the steppers stay gray. A blank value or 1
-   should disable **Choose Folder…** and leave its label legible.
-   Tab and Shift+Tab through the controls. Keep the focused control in
-   view, including when the choices and action buttons stack in a narrow
-   window. Check **Cancel** and Escape both close the panel.
+   Tab to **Open Folder** and press Enter. Check that depth and hidden
+   options appear together. Repeat from the gallery and image view with
+   **Open → Open Folder…** and **Open → Add Folders…**.
+   Try a tree with one image at each of five levels. At **Max depth** 1,
+   2 and 3, expect one, two and three images. Select the number and
+   check that it stays legible against the highlight. Type 4, try − and
+   +, then switch to **All subfolders** and back to **Max depth**. The
+   number should stay centered between the buttons and keep its value.
+   Depth 4 should show four images and **All subfolders** should show
+   five. Check that **Choose Folder…** is blue and changes shade on
+   hover, while **Cancel** and the stepper buttons stay neutral.
+   Try a blank value and 0 in **Max depth**. **Choose Folder…** should
+   be disabled with a legible label. Confirm that depth 1 is valid.
+   Tab and Shift+Tab through the controls and toggle **Include hidden
+   files and folders** with Space and by pointer. Check that focus stays
+   visible in compact windows and both themes, and that **Cancel** and
+   Escape close the dialog.
 6. Try a slow mounted folder. Check that the viewer stays responsive.
    Where the desktop permits a file drop during selection, confirm a late
    picker result cannot replace the dropped image. Check that dropping a
@@ -112,17 +112,16 @@ Record any step you cannot observe as unverified.
    image named `.photo.png`, a PNG named `.entry`, a plain text file
    named `.other`, and an image at `.cache/.nested.png`.
 2. Use **Open Folder** from the empty window or **Open → Open Folder…**
-   from a loaded view. Check **Include hidden files and folders** and
-   choose **This folder only**.
-   Select both folders and expect six images. Repeat with **One level
-   down**, **Custom depth…** set to 2 and **All subfolders**. Expect eight
-   each time. Compare with `pview -g --include-hidden --max-depth 2 A B`.
+   from a loaded view. Turn on **Include hidden files and folders** at
+   **Max depth** 1. Select both folders and expect six images. Repeat
+   with **Max depth** 2 and **All subfolders**. Expect eight each time.
+   Compare with `pview -g --include-hidden --max-depth 2 A B`.
 3. Rename a hidden image to a visible name and back. Verify one occurrence
    after each change. Add an extensionless PNG under `.cache` and check
    live updates where available, then Refresh and Hard Refresh. Verify
    the same images after reopening a saved gallery and restoring tabs.
-4. Cancel the options dialog or picker and reopen it. The checkbox should
-   start clear. Select both folders with the direct picker shortcut and
+4. Cancel the options dialog or picker and reopen it. The switch should
+   start off. Select both folders with the direct picker shortcut and
    check that only the two visible images appear. Try a large synthetic
    hidden tree and switch collections while it opens. Check that the replacement stays free of late arrivals.
 
@@ -151,9 +150,9 @@ Record any step you cannot observe as unverified.
    empty window, gallery and image view. It should offer exactly one
    **Open Folder…** command. Check that choosing the command opens
    the default options in each view and that the menus omit the direct
-   picker shortcut. From a filtered gallery, cancel the depth panel,
-   custom entry and native picker separately. Verify the query,
-   highlight and scroll. Repeat from a zoomed image and verify the
+   picker shortcut. From a filtered gallery, cancel the folder options
+   and native picker separately. Verify the query, highlight and scroll.
+   Repeat from a zoomed image and verify the
    zoom. Choose **All subfolders**, then select a folder with nested
    images and compare with `pview -r FOLDER` using the same saved sort
    order. Reopen with the direct picker shortcut and check that only
@@ -181,7 +180,7 @@ keep its own history even after PureViewer clears both paths.
    while opening the folder dialog and the platform default is usable.
 4. Choose **Clear both locations**, then **Cancel**. Check that A remains.
    Repeat with **Save**. Both stored paths should disappear and the
-   checkbox should stay on. If a picker in another window was open
+   switch should stay on. If a picker in another window was open
    during the clear, accepting its result should leave both paths empty.
    Make new selections, turn the feature off
    and save. Check that neither stored path returns on restart.
@@ -196,8 +195,8 @@ fallback and any restrictions on selecting more than one folder.
    through only those files and wraparound. Repeat from a loaded gallery
    using the shortcut and **Open** submenu. Cancel once in each view.
 2. Select two folders with direct and nested images. Check one shallow
-   gallery grouped by folder. Repeat with **One level down**, **Custom
-   depth…** and **All subfolders**. Check the same cutoff in both trees.
+   gallery grouped by folder. Repeat with **Max depth** 2 and
+   **All subfolders**. Check the same cutoff in both trees.
 3. Add an eligible image to each root. Check arrivals and **Refresh**.
    Switch back to the second tab and check the original highlight.
    Where a drop is possible while choosing, drop an image and then
@@ -217,8 +216,8 @@ See [Add to the current tab](usage.md#add-to-the-current-tab).
    Keep another collection in a separate tab. Name and color the first
    tab, sort by **Name**, search for a shared part of the filenames and
    highlight the later repeat. Use **Add Folders…** in the gallery to
-   select overlapping roots with **One level down** and **Include hidden
-   files and folders**. Add another folder with **This folder only** and
+   select overlapping roots with **Max depth** 2 and **Include hidden
+   files and folders** on. Add another folder with **Max depth** 1 and
    hidden items excluded. Check that the repeats and highlight remain,
    each new path appears once in the sorted results, and each batch uses
    its own depth and hidden-file settings. Check the tab name and color,
@@ -416,7 +415,7 @@ Wayland, including a narrow window and light and dark appearance.
    uses the empty tab, the rest append in order, and existing work
    remains open. Check the active tab, names, colors, depth, search,
    sort and image selection. Repeat with **Remember current image**
-   cleared and with a missing path. Switch tabs while opening.
+   off and with a missing path. Switch tabs while opening.
    Reopen a large gallery sorted by **Newest** with a remembered image.
    Check that thumbnails appear during discovery and the saved highlight
    returns when available. Repeat and move the highlight while discovery
@@ -459,14 +458,14 @@ Wayland, including a narrow window and light and dark appearance.
    tabs and one skipped tab, and explains that separately opened tabs
    are included. Try **Cancel** and Escape separately. After each, reopen
    the saved gallery in a separate window to check the original contents.
-3. Confirm an update with **Remember current image** selected. Check
+3. Confirm an update with **Remember current image** on. Check
    that the name is preserved, the comparison save still opens as before
    and the open tabs stay in place. Reopen the updated save in a fresh
    window and check tab order, active tab, names, colors, search, sort,
    folder options and Live Updates. Let discovery finish without navigating
    and check that the folder tab highlights the selected image after the
    first match. From the original update window, repeat the update without
-   changing its tabs or selection and clear **Remember current image**.
+   changing its tabs or selection and turn off **Remember current image**.
    Reopen the save in another fresh window, let discovery finish and check
    that the folder tab highlights the first match.
 4. In a window with only an empty tab, check that the update action is
@@ -1602,6 +1601,14 @@ Use a disposable profile and a folder with enough images to scroll.
    Check the saved spacing in a second window on focus and after restart.
 6. Change the image budget. Verify the restart notice and repeat the
    [reduced image check](#reduced-images) before and after a full restart.
+7. In both themes, toggle **Remember picker locations** by clicking its
+   label and by tabbing to it and pressing Space. Check the focus outline,
+   the thumb animation and the disabled state of **Clear both locations**
+   when remembering is off. Repeat with reduced motion enabled and
+   expect an immediate thumb change. Test **Cancel** and **Save** with
+   a changed switch, then reopen Settings to verify the stored value.
+   Check the same focus and toggle behavior for the hidden-files switch
+   in the folder dialog and **Remember current image** in Saved Galleries.
 
 ### Appearance
 

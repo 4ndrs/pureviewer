@@ -301,12 +301,127 @@ fn settings_use_the_empty_window_palette_for_buttons_and_selection() {
         let folders = draw(vec![]);
         let clear = "Clear both locations";
         folders.assert_contrast(theme, &[clear]);
-        draw(click(label(&folders, "Remember picker locations").center()));
+        let picker = "Remember picker locations";
+        let thumb = |out: &TestOutput| {
+            let text = label(out, picker);
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Circle(c)
+                        if c.radius == 7.5
+                            && c.center.x > text.right()
+                            && text.y_range().contains(c.center.y) =>
+                    {
+                        Some(c.center)
+                    }
+                    _ => None,
+                })
+                .expect("switch thumb to the right of the label")
+        };
+        let off = thumb(&folders);
+        let on = draw(click(off));
+        assert_eq!(thumb(&on), off + vec2(13., 0.));
         let over = draw(vec![Event::PointerMoved(label(&folders, clear).center())]);
         let red = button_fill(&over, clear);
         assert!(red.r() > red.g() && red.r() > red.b());
         over.assert_contrast(egui::Theme::Dark, &[clear]);
     }
+}
+
+#[test]
+fn switches_in_different_windows_keep_independent_thumb_positions() {
+    let ctx = egui::Context::default();
+    let other = egui::ViewportId::from_hash_of("finder");
+    let thumb = |viewport_id, mut value| {
+        let mut input = egui::RawInput {
+            viewport_id,
+            ..Default::default()
+        };
+        input.viewports.entry(other).or_default();
+        let mut draw = || {
+            ctx.test_pass(input.clone(), |ctx| {
+                crate::dialog::modal(ctx, egui::Id::unique("Settings")).show(ctx, |ui| {
+                    ui.set_width(260.);
+                    crate::dialog::switch(ui, &mut value, "Remember picker locations");
+                });
+            })
+        };
+        draw();
+        let out = draw();
+        out.shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Circle(c) => Some(c.center.x),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let off = thumb(egui::ViewportId::ROOT, false);
+    assert_eq!(thumb(other, true), off + 13.);
+    assert_eq!(thumb(egui::ViewportId::ROOT, false), off);
+}
+
+#[test]
+fn compact_switch_wraps_and_reports_keyboard_changes_and_disabled_state() {
+    use egui::accesskit::Toggled;
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let name = "Style gallery and empty windows";
+    let mut value = false;
+    let mut draw = |enabled: bool, events| {
+        ctx.test_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                crate::dialog::apply(ui);
+                ui.set_width(150.);
+                if !enabled {
+                    ui.disable();
+                }
+                crate::dialog::switch(ui, &mut value, name);
+            },
+        )
+    };
+    let check = |out: &TestOutput, state, disabled| {
+        let tree = out.platform_output.accesskit_update.as_ref().unwrap();
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(name))
+            .unwrap();
+        assert_eq!(node.role(), egui::Role::CheckBox);
+        assert_eq!(node.toggled(), Some(state));
+        assert_eq!(node.is_disabled(), disabled);
+    };
+    let initial = draw(true, vec![]);
+    let text = label(&initial, name);
+    assert!(text.height() > 30.);
+    assert!(initial.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.rect.size() == vec2(32., 19.) && r.rect.left() > text.right() && r.rect.right() <= 150.)));
+    check(&initial, Toggled::False, false);
+    draw(true, key(Key::Tab, Modifiers::NONE));
+    let focused = draw(true, vec![]);
+    assert!(
+        focused
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.stroke.width >= 2. && r.rect.contains_rect(text)))
+    );
+    check(
+        &draw(true, key(Key::Space, Modifiers::NONE)),
+        Toggled::True,
+        false,
+    );
+    check(
+        &draw(true, key(Key::Enter, Modifiers::NONE)),
+        Toggled::False,
+        false,
+    );
+    check(&draw(false, click(text.center())), Toggled::False, true);
+    assert!(!value);
 }
 
 #[test]
@@ -2122,7 +2237,7 @@ fn compact_settings_keep_video_playback_and_restart_notice_visible() {
 
 #[test]
 #[cfg(any(target_os = "macos", feature = "video"))]
-fn experimental_video_has_one_bordered_notice_below_the_checkbox() {
+fn experimental_video_has_one_bordered_notice_below_the_switch() {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
