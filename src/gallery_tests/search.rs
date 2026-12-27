@@ -1,6 +1,10 @@
 use super::*;
 
 fn frame(ctx: &egui::Context, v: &mut Viewer, events: Vec<Event>) -> crate::test_ui::TestOutput {
+    ctx.test_ui(search_input(events), |ui| v.draw(ui, None))
+}
+
+fn search_input(events: Vec<Event>) -> egui::RawInput {
     let events = events
         .into_iter()
         .flat_map(|event| {
@@ -18,15 +22,14 @@ fn frame(ctx: &egui::Context, v: &mut Viewer, events: Vec<Event>) -> crate::test
             std::iter::once(event).chain(release)
         })
         .collect();
-    let input = egui::RawInput {
+    egui::RawInput {
         screen_rect: Some(egui::Rect::from_min_size(
             egui::Pos2::ZERO,
             egui::vec2(512., 300.),
         )),
         events,
         ..Default::default()
-    };
-    ctx.test_ui(input, |ui| v.draw(ui, None))
+    }
 }
 fn press(key: Key) -> Event {
     Event::Key {
@@ -1318,7 +1321,39 @@ fn gallery_search_slides_and_fades_both_ways_from_the_first_shortcut() {
 }
 
 #[test]
-fn gallery_filter_panel_animates_both_ways_then_rests_and_respects_reduced_motion() {
+fn gallery_filter_panel_stops_requesting_immediate_repaints_when_settled() {
+    for reduced in [false, true] {
+        let ctx = egui::Context::default();
+        if reduced {
+            ctx.global_style_mut(|s| s.animation_time = 0.);
+        }
+        // Drawing the grid would let thumbnail completions wake this viewport.
+        let mut gallery = gallery::Gallery::new(None, memory::Budget::new(32 << 20));
+        gallery.visible = true;
+        let mut frame = |time, events| {
+            let mut input = search_input(events);
+            input.time = Some(time);
+            ctx.test_ui(input, |ui| gallery.search_input(ui.ctx(), None, false))
+        };
+        frame(0., vec![press(Key::Slash)]);
+        frame(0.3, vec![]);
+        frame(0.4, vec![press(Key::Tab)]);
+        frame(0.5, vec![press(Key::Enter)]);
+        frame(0.6, vec![]);
+        frame(0.8, vec![]);
+        let shown = frame(1., vec![]);
+        assert!(shown.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Match Case")
+        }));
+        assert!(
+            shown.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+                > std::time::Duration::ZERO
+        );
+    }
+}
+
+#[test]
+fn gallery_filter_panel_animates_both_ways_and_respects_reduced_motion() {
     fn panel(out: &egui::FullOutput) -> Option<(f32, u8)> {
         out.shapes.iter().find_map(|s| match &s.shape {
             egui::Shape::Rect(r) if r.corner_radius.nw == 17 => Some((r.rect.top(), r.fill.a())),
@@ -1348,10 +1383,6 @@ fn gallery_filter_panel_animates_both_ways_then_rests_and_respects_reduced_motio
         let shown = frame(&ctx, &mut v, vec![]);
         let settled = panel(&shown).unwrap();
         assert_eq!(opening.0 < settled.0 && opening.1 < settled.1, !reduced);
-        assert!(
-            shown.viewport_output[&egui::ViewportId::ROOT].repaint_delay
-                > std::time::Duration::ZERO
-        );
         frame(&ctx, &mut v, vec![press(Key::Escape)]);
         for _ in 0..3 {
             frame(&ctx, &mut v, vec![]);
