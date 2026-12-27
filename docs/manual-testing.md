@@ -19,6 +19,9 @@ check in the relevant issue or pull request. Use the
 [v0.1.0 verification issue](https://github.com/4ndrs/pureviewer/issues/12)
 for release-candidate results.
 
+For repeatable image-only timing checks, see the
+[local performance workload](performance.md).
+
 ## Empty window and picker
 
 On macOS and Gentoo/Wayland, run `cargo run` without a path. Use a fresh
