@@ -65,3 +65,27 @@ fn native_menu_preserves_app_commands_and_routes_shortcuts_once() {
     );
     assert!(std::process::Command::new(test).status().unwrap().success());
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_drag_keeps_the_tile_crop_scale_and_grab_point() {
+    let dir = tempfile::tempdir().unwrap();
+    let test = dir.path().join("file-drag");
+    assert!(
+        std::process::Command::new("clang")
+            .args([
+                "-fobjc-arc",
+                "-framework",
+                "AppKit",
+                "-framework",
+                "CoreGraphics",
+                "tests/file_drag.m",
+                "-o",
+            ])
+            .arg(&test)
+            .status()
+            .unwrap()
+            .success()
+    );
+    assert!(std::process::Command::new(test).status().unwrap().success());
+}

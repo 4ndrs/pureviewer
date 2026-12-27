@@ -1221,9 +1221,10 @@ no extension. See [search controls](usage.md#search-the-gallery).
    Start dragging from the partial row and pause over another cell before
    leaving the window. On both platforms, check that the drag image shows the
    loaded picture you pressed with the correct orientation and proportions.
-   On Wayland, try small and large cells, different gap settings and
-   integer and fractional display scales. Grab near a corner and near the
-   center of wide, tall and transparent images. Check that the full square
+   Try small and large cells and different gap settings. Check Retina and
+   standard displays on macOS and integer and fractional display scales on
+   Wayland. Grab near a corner and near the center of wide, tall and
+   transparent images. Check that the full square
    preview matches the tile’s size and crop, the grabbed point stays under
    the pointer, and transparent areas stay clear. Compare the feel with the
    previous small preview on a real desktop. Check that the icon disappears

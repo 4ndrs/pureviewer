@@ -2173,6 +2173,12 @@ fn gallery_drag_shows_the_cached_pressed_picture_but_offers_the_original_file() 
     let icon = v.gallery.drag.icon.as_ref().unwrap();
     assert_eq!(icon.edge, 254);
     assert_eq!(icon.offset, [-92, -100]);
+    #[cfg(target_os = "macos")]
+    {
+        let tile = v.gallery.drag.native_tile.unwrap();
+        assert_eq!([tile.x, tile.y, tile.edge], [-92., -100., 254.]);
+        assert_eq!([tile.u, tile.v, tile.du, tile.dv], [0.25, 0., 0.5, 1.]);
+    }
     assert!(v.gallery.visible);
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
 }
