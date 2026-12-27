@@ -4,6 +4,26 @@ mod library;
 #[cfg(any(target_os = "macos", feature = "video"))]
 pub use library::Player;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Track {
+    pub id: i64,
+    pub language: Option<String>,
+    pub title: Option<String>,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Tracks {
+    pub audio: Vec<Track>,
+    pub subtitles: Vec<Track>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Selection {
+    Audio(i64),
+    Subtitle(Option<i64>),
+}
+
 #[cfg(not(any(target_os = "macos", feature = "video")))]
 #[test]
 fn build_without_video_refuses_to_start_a_player() {
@@ -29,6 +49,15 @@ mod disabled {
     }
     impl Player {
         pub fn new(_: std::fs::File, _: &str, _: bool) -> Result<Self> {
+            Err(DISABLED)
+        }
+        pub fn take_tracks(&mut self) -> Option<super::Tracks> {
+            None
+        }
+        pub fn take_track_failure(&mut self) -> bool {
+            false
+        }
+        pub fn select_track(&mut self, _: super::Selection) -> Result<()> {
             Err(DISABLED)
         }
         pub fn pause(&mut self, _: bool) -> Result<()> {
@@ -189,5 +218,81 @@ fn video_reports_the_buffer_end_during_playback_only() {
             assert!(!player.seeking());
             assert!(player.buffered_until.unwrap() > 1.);
         }
+    }
+}
+
+#[cfg(any(target_os = "macos", feature = "video"))]
+#[test]
+#[ignore = "requires libmpv and a multilingual MKV at PUREVIEWER_TEST_TRACKS"]
+fn video_embedded_tracks() {
+    let path = std::env::var_os("PUREVIEWER_TEST_TRACKS")
+        .expect("set PUREVIEWER_TEST_TRACKS to the multilingual MKV fixture");
+    let mut player = Player::new(std::fs::File::open(path).unwrap(), "mkv", false).unwrap();
+    let start = std::time::Instant::now();
+    let tracks = loop {
+        assert!(start.elapsed().as_secs() < 3, "missing embedded tracks");
+        player.frame(320).unwrap();
+        if let Some(tracks) = player.take_tracks()
+            && tracks.audio.iter().any(|t| t.selected)
+        {
+            break tracks;
+        }
+    };
+    assert_eq!(tracks.audio.len(), 2);
+    assert_eq!(tracks.audio[0].language.as_deref(), Some("jpn"));
+    assert_eq!(tracks.audio[1].language.as_deref(), Some("ita"));
+    assert_eq!(tracks.subtitles.len(), 1);
+    assert_eq!(tracks.subtitles[0].language.as_deref(), Some("eng"));
+    assert!(!tracks.subtitles[0].selected);
+    assert_eq!(player.take_tracks(), None);
+
+    let second = tracks.audio.iter().find(|t| !t.selected).unwrap().id;
+    let sub = tracks.subtitles[0].id;
+    while player.frame(640).unwrap().is_none() {
+        assert!(start.elapsed().as_secs() < 5);
+    }
+    player.pause(true).unwrap();
+    player.seek_to(1.).unwrap();
+    assert!(player.select_track(Selection::Audio(-1)).is_err());
+    assert!(player.select_track(Selection::Subtitle(Some(999))).is_err());
+    assert!(player.seeking());
+    while player.seeking() || !player.timing[0].is_some_and(|p| (0.9..1.1).contains(&p)) {
+        assert!(start.elapsed().as_secs() < 5);
+        player.frame(640).unwrap();
+    }
+    player.select_track(Selection::Audio(second)).unwrap();
+    player.select_track(Selection::Subtitle(Some(sub))).unwrap();
+    assert_eq!(player.take_tracks(), None);
+    let mut latest = tracks;
+    for enabled in [true, false] {
+        if !enabled {
+            player.select_track(Selection::Subtitle(None)).unwrap();
+        }
+        let mut rendered = false;
+        while !rendered
+            || latest.subtitles[0].selected != enabled
+            || !latest.audio.iter().any(|t| t.id == second && t.selected)
+        {
+            assert!(
+                start.elapsed().as_secs() < 6,
+                "caption {enabled}, rendered {rendered}, {latest:?}, {:?}",
+                player.timing
+            );
+            if let Some(frame) = player.frame(640).unwrap() {
+                // The fixture is black below 75% height. Its white caption
+                // should clear the playback controls near the bottom edge.
+                let caption = frame
+                    .rows()
+                    .skip(270)
+                    .take(48)
+                    .flatten()
+                    .any(|p| p[0] > 120);
+                rendered = caption == enabled;
+            }
+            if let Some(tracks) = player.take_tracks() {
+                latest = tracks;
+            }
+        }
+        assert!(player.timing[0].is_some_and(|p| (0.9..1.1).contains(&p)));
     }
 }

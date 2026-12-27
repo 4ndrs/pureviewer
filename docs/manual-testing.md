@@ -1830,7 +1830,9 @@ rotated. Open a second PureViewer window through Finder.
 Use a fresh profile and a trusted local folder with a PNG, an animated
 GIF and short WebM, MP4, MKV and MOV clips. Include a clip with sound
 and one with spaces and non-ASCII characters in its filename. Add an
-empty file named `broken.mp4` to check error handling.
+empty file named `broken.mp4` to check error handling. Use a multitrack
+clip with two audibly distinct embedded audio tracks and an embedded
+subtitle cue at a known time.
 
 1. With defaults, check that only images appear. In a default Linux
    build, **Settings → Experimental** should explain that playback is
@@ -1874,14 +1876,48 @@ empty file named `broken.mp4` to check error handling.
    and the volume slider. It should stay muted. Return to the first clip
    and check that sound is still on. Switch tabs and listen for leftover
    sound. A fresh tab and a fresh launch should both start muted.
-5. Check **Open Externally** with a known system association. Verify
+5. Open a clip with one audio track and no subtitles. Check that the
+   playback bar has no **Tracks** button. Open the multitrack clip and
+   check that **Tracks** fits in the bar in a narrow window. Open it
+   with the pointer and check that **Audio** marks the active track
+   and **Subtitles** marks **Off**. Pause on a subtitle cue and choose
+   the subtitle track. Check that the cue appears while playback stays
+   paused. Choose **Off** using the keyboard and check that the cue
+   clears. Choose the other audio track while paused, then resume and
+   listen for the new track. Reopen the menu to confirm the check marks.
+   Navigate to the clip with one audio track and no subtitles, then back.
+   Check that the bar reflects each clip, the multitrack clip starts over
+   with its default audio and subtitles off, and mute and volume follow
+   the tab.
+6. Check **Open Externally** with a known system association. Verify
    the intended file opens and the current selection stays in place.
-6. Start a fresh process with `PUREVIEWER_LIBMPV` pointing to a missing
+7. Start a fresh process with `PUREVIEWER_LIBMPV` pointing to a missing
    absolute path. Check for an error on the clip and navigate to the PNG.
    Try selecting WebM, MP4, MKV and MOV separately and together in the
    gallery Type filter. Add PNG and check the mixed results.
    Disable video, save and restart. Confirm image-only browsing returns
    and those four choices disappear.
+
+### Opt-in embedded track decoder test
+
+With ffmpeg and libmpv installed, generate a synthetic fixture from
+the repository root and run the ignored decoder test.
+
+```bash
+fixture_dir=$(mktemp -d)
+printf '1\n00:00:00,100 --> 00:00:04,000\nEmbedded caption\n' > "$fixture_dir/caption.srt"
+ffmpeg -v error -f lavfi -i 'color=c=black:s=1280x720:r=25:d=5' \
+  -f lavfi -i 'anullsrc=r=48000:cl=stereo' -i "$fixture_dir/caption.srt" \
+  -map 0:v -map 1:a -map 1:a -map 2:s -t 5 \
+  -c:v libx264 -c:a aac -c:s srt \
+  -metadata:s:a:0 language=jpn -metadata:s:a:1 language=ita \
+  -metadata:s:s:0 language=eng "$fixture_dir/tracks.mkv"
+PUREVIEWER_TEST_TRACKS="$fixture_dir/tracks.mkv" \
+  cargo test --features video video_embedded_tracks -- --ignored
+```
+
+The two audio tracks are silent. Use the clip with audibly distinct
+tracks described above for the manual listening check.
 
 ## GIF thumbnail previews
 

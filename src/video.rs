@@ -154,6 +154,8 @@ pub fn poster(
 // the last frame of a seek may be the last one the worker ever sends.
 #[derive(Default)]
 struct Updates {
+    tracks: Option<mpv::Tracks>,
+    selection_failed: bool,
     has_audio: Option<bool>,
     source: Option<ImageMetadata>,
     frame: Option<(egui::ColorImage, [usize; 2])>,
@@ -173,6 +175,9 @@ pub struct Clip {
     volume: Arc<AtomicU8>,
     timeline: Arc<Mutex<Timeline>>,
     drag: Option<controls::Target>,
+    tracks: controls::TrackList,
+    track_menu: Option<controls::TrackMenu>,
+    select: Option<mpsc::Sender<mpv::Selection>>,
     started: Instant,
     pub menu_version: Option<SourceVersion>,
     launch: Option<mpsc::Receiver<bool>>,
@@ -198,6 +203,9 @@ impl Clip {
             volume: Arc::new(AtomicU8::new(volume)),
             timeline: Default::default(),
             drag: None,
+            tracks: Default::default(),
+            track_menu: None,
+            select: None,
             has_audio: false,
             sound: Arc::new(AtomicBool::new(sound)),
             metadata: Default::default(),
@@ -233,6 +241,8 @@ impl Clip {
     fn start(&mut self, ctx: &egui::Context) {
         let updates = self.updates.clone();
         self.worker_started = true;
+        let (select, choices) = mpsc::channel();
+        self.select = Some(select);
         let wake = Repaint::current(ctx);
         let path = self.path.clone();
         let format = self.format;
@@ -300,7 +310,21 @@ impl Clip {
                         player.set_sound(requested)?;
                         audible = requested;
                     }
+                    for choice in choices.try_iter() {
+                        if player.select_track(choice).is_err() {
+                            updates.lock().unwrap().selection_failed = true;
+                            wake.request();
+                        }
+                    }
                     let frame = player.frame(side)?;
+                    if player.take_track_failure() {
+                        updates.lock().unwrap().selection_failed = true;
+                        wake.request();
+                    }
+                    if let Some(tracks) = player.take_tracks() {
+                        updates.lock().unwrap().tracks = Some(tracks);
+                        wake.request();
+                    }
                     if has_audio != (player.has_audio == Some(true)) {
                         has_audio = player.has_audio == Some(true);
                         updates.lock().unwrap().has_audio = Some(has_audio);
@@ -369,6 +393,12 @@ impl Clip {
             self.start(ctx);
         }
         let updates = std::mem::take(&mut *self.updates.lock().unwrap());
+        if let Some(tracks) = updates.tracks {
+            self.tracks = tracks.into();
+        }
+        if updates.selection_failed {
+            self.notify(ctx, "Cannot switch tracks");
+        }
         if let Some(has_audio) = updates.has_audio {
             self.has_audio = has_audio;
         }
@@ -376,6 +406,7 @@ impl Clip {
             self.metadata = metadata;
         }
         if let Some(why) = updates.error {
+            self.track_menu = None;
             *content = Content::Error(LoadError::new(&self.path, why));
         } else if let Some((frame, original)) = updates.frame {
             self.metadata.reduced_from =

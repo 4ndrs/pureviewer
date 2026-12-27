@@ -495,6 +495,15 @@ playback controls leave it hidden. If you’ve assigned a playback key to a
 [custom image shortcut](#customize-keyboard-shortcuts), your shortcut takes
 priority.
 
+The playback bar shows a **Tracks** button when the clip has more than
+one embedded audio track or any embedded subtitles. Open **Tracks** to
+choose under **Audio** or **Subtitles**. A check mark shows each active
+choice. Subtitles start **Off**. Track choices apply to the current
+playback and reset when you reopen the clip. Sound and volume still
+follow the tab. In very narrow windows, the bar keeps the mute button
+and hides the volume slider. The controls can cover subtitles in a small
+window. Move the pointer off the bar and let it hide to see the picture.
+
 | Key | Action |
 | --- | --- |
 | Space | Pause or resume |

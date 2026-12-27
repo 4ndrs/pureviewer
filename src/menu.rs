@@ -885,7 +885,7 @@ impl Menu {
     }
 }
 
-fn surface(dark: bool, opaque: bool) -> egui::Frame {
+pub(crate) fn surface(dark: bool, opaque: bool) -> egui::Frame {
     let color = classic::Colors::new(dark).surface;
     egui::Frame::new()
         .inner_margin(4)
@@ -918,7 +918,7 @@ fn appearance_heading(ui: &mut egui::Ui) {
     );
 }
 
-fn separator(ui: &mut egui::Ui) {
+pub(crate) fn separator(ui: &mut egui::Ui) {
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 9.));
     let color = classic::Colors::new(ui.visuals().dark_mode).line;
     ui.painter()

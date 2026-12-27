@@ -1,6 +1,8 @@
 mod audio;
 mod probe;
+mod tracks;
 
+use super::{Selection, Tracks};
 use audio::{Change, Changes};
 
 use libloading::os::unix::{Library, RTLD_LOCAL, RTLD_NOW};
@@ -80,6 +82,8 @@ const SW_POINTER: c_int = 20;
 const SET_PROPERTY: u64 = 1;
 const SEEK_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 const CACHE_TIME: u64 = 6;
+const TRACK_LIST: u64 = 7;
+const SELECT_TRACK: u64 = 8;
 const FIRST_SEEK: u64 = 10; // Our command token, distinct from observed property IDs.
 const END: Param = Param(0, ptr::null_mut());
 type Result<T> = std::result::Result<T, &'static str>;
@@ -161,6 +165,11 @@ enum Seek {
 
 pub struct Player {
     changes: Changes,
+    tracks: Tracks,
+    selecting: bool,
+    pending_tracks: std::collections::VecDeque<Selection>,
+    tracks_changed: bool,
+    track_failed: bool,
     api: &'static Api,
     handle: Handle,
     render: Handle,
@@ -219,6 +228,11 @@ impl Player {
                 buffered_until: None,
                 has_audio: None,
                 changes: Changes::default(),
+                tracks: Tracks::default(),
+                selecting: false,
+                pending_tracks: Default::default(),
+                tracks_changed: false,
+                track_failed: false,
             };
             let matroska = matches!(format, "webm" | "mkv");
             let probe_duration = matroska && !poster;
@@ -236,6 +250,10 @@ impl Player {
                 ("resume-playback", "no"),
                 ("save-position-on-quit", "no"),
                 ("autoload-files", "no"),
+                ("sub-auto", "no"),
+                ("audio-file-auto", "no"),
+                // Keep standard captions above the playback controls.
+                ("sub-pos", "84"),
                 ("access-references", "no"),
                 ("ordered-chapters", "no"),
                 ("sid", "no"),
@@ -323,6 +341,12 @@ impl Player {
                 check((api.observe_property)(handle, id, key.as_ptr(), INT64))?;
             }
             if !poster {
+                check((api.observe_property)(
+                    handle,
+                    TRACK_LIST,
+                    c"track-list".as_ptr(),
+                    tracks::NODE,
+                ))?;
                 check((api.observe_property)(handle, 4, c"aid".as_ptr(), STRING))?;
                 #[cfg(all(target_os = "macos", not(test)))]
                 (api.observe_property)(handle, 5, c"current-ao".as_ptr(), STRING);
@@ -344,6 +368,54 @@ impl Player {
         // SAFETY: null-terminated argv is copied before the async call returns.
         check(unsafe { (self.api.command_async)(self.handle, token, command.as_ptr()) })
     }
+
+    pub fn take_tracks(&mut self) -> Option<Tracks> {
+        std::mem::take(&mut self.tracks_changed).then(|| self.tracks.clone())
+    }
+
+    pub fn take_track_failure(&mut self) -> bool {
+        std::mem::take(&mut self.track_failed)
+    }
+
+    pub fn select_track(&mut self, choice: Selection) -> Result<()> {
+        let available = match choice {
+            // Never disable audio. Switching between actual tracks preserves
+            // the pinned gapless output and its renderer gain.
+            Selection::Audio(id) => self.tracks.audio.iter().any(|t| t.id == id),
+            Selection::Subtitle(Some(id)) => self.tracks.subtitles.iter().any(|t| t.id == id),
+            Selection::Subtitle(None) => !self.tracks.subtitles.is_empty(),
+        };
+        if !available {
+            return Err("Track unavailable");
+        }
+        // Async commands may execute out of order. Keep one in flight and
+        // only the latest request per kind. Only track-list confirms selection.
+        self.pending_tracks
+            .retain(|pending| std::mem::discriminant(pending) != std::mem::discriminant(&choice));
+        self.pending_tracks.push_back(choice);
+        self.send_track()
+    }
+
+    fn send_track(&mut self) -> Result<()> {
+        if !self.selecting
+            && let Some(choice) = self.pending_tracks.pop_front()
+        {
+            let (property, value) = match choice {
+                Selection::Audio(id) => (c"aid", id.to_string()),
+                Selection::Subtitle(Some(id)) => (c"sid", id.to_string()),
+                Selection::Subtitle(None) => (c"sid", "no".into()),
+            };
+            self.command(
+                SELECT_TRACK,
+                c"set",
+                property,
+                &CString::new(value).unwrap(),
+            )?;
+            self.selecting = true;
+        }
+        Ok(())
+    }
+
     pub fn pause(&mut self, pause: bool) -> Result<()> {
         self.paused = pause;
         self.changes.request(Change::Pause(pause));
@@ -445,6 +517,15 @@ impl Player {
                         DOUBLE,
                     );
                 }
+                COMMAND_REPLY if event.token == SELECT_TRACK => {
+                    self.selecting = false;
+                    self.track_failed |= event.error < 0;
+                    // Failed submissions have no reply. Each attempt consumes
+                    // a pending choice (at most one per kind). Keep playing.
+                    while self.send_track().is_err() {
+                        self.track_failed = true;
+                    }
+                }
                 COMMAND_REPLY if event.token == SET_PROPERTY => {
                     if event.error >= 0 {
                         self.changes.complete();
@@ -454,6 +535,14 @@ impl Player {
                 }
                 COMMAND_REPLY if event.error < 0 => return Err(INVALID),
                 AUDIO_RECONFIG => self.changes.reconfigure(),
+                PROPERTY_CHANGE if event.token == TRACK_LIST => {
+                    let property = event.data.cast::<Property>().as_ref().ok_or(INVALID)?;
+                    let tracks = tracks::read(property);
+                    if self.tracks != tracks {
+                        self.tracks = tracks;
+                        self.tracks_changed = true;
+                    }
+                }
                 PROPERTY_CHANGE if event.token < 2 => {
                     let property = event.data.cast::<Property>().as_ref().ok_or(INVALID)?;
                     if property.format == INT64 && !property.data.is_null() {
@@ -621,4 +710,31 @@ fn video_rapid_controls_wait_for_the_last_reply_and_only_send_the_latest_value()
     assert_eq!(changes.next_ready(), Some(Change::Pause(true)));
     changes.complete();
     assert_eq!(changes.next_ready(), None);
+}
+
+#[test]
+#[ignore = "requires libmpv and a multilingual MKV at PUREVIEWER_TEST_TRACKS"]
+fn video_rejected_track_switch_reports_once_and_keeps_playing() {
+    let path = std::env::var_os("PUREVIEWER_TEST_TRACKS")
+        .expect("set PUREVIEWER_TEST_TRACKS to the multilingual MKV fixture");
+    let mut player = Player::new(File::open(path).unwrap(), "mkv", false).unwrap();
+    let start = Instant::now();
+    while player.frame(320).unwrap().is_none() {
+        assert!(start.elapsed().as_secs() < 5);
+    }
+    // Send an invalid value directly to exercise a real asynchronous rejection
+    // independent of select_track's early validation against known IDs.
+    player
+        .command(SELECT_TRACK, c"set", c"aid", c"invalid")
+        .unwrap();
+    assert!(!player.take_track_failure());
+    while !player.take_track_failure() {
+        assert!(start.elapsed().as_secs() < 5, "no track failure reported");
+        player.frame(320).unwrap();
+    }
+    assert!(!player.take_track_failure());
+    while player.frame(320).unwrap().is_none() {
+        assert!(start.elapsed().as_secs() < 5);
+    }
+    assert!(!player.take_track_failure());
 }

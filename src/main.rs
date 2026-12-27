@@ -892,6 +892,10 @@ impl Viewer {
                 )
             });
         });
+        // The track menu owns input before tab and viewer shortcuts run.
+        if let Some(clip) = &mut self.loader.clip {
+            clip.track_input(ctx);
+        }
         // Tab editors and Saved Galleries can consume the focus event.
         let previous_prefetch = self.prefetch;
         let pending = self.sync_preferences(ctx);

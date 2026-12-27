@@ -1,12 +1,15 @@
+mod tracks;
 use super::*;
 use egui::{
     Align2, Color32, Context, FontId, Painter, Pos2, Rect, Shape, Stroke, StrokeKind, pos2, vec2,
 };
+pub(super) use tracks::{TrackList, TrackMenu};
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Target {
     Play,
     Mute,
+    Tracks,
     Seek,
     Volume,
     Padding,
@@ -16,22 +19,30 @@ struct Bar {
     panel: Rect,
     play: Rect,
     mute: Rect,
+    tracks: Option<Rect>,
     seek: Rect,
     volume: Rect,
     time: Option<Pos2>,
 }
 impl Bar {
-    fn new(bounds: Rect) -> Self {
+    fn new(bounds: Rect, choices: bool) -> Self {
         let w = (bounds.width() - 16.).min(480.);
         let y = bounds.bottom() - 32.;
         let panel = Rect::from_center_size(pos2(bounds.center().x, y), vec2(w, 40.));
         let button = |x| Rect::from_center_size(pos2(x, y), vec2(32., 32.));
         let track = |x1, x2| Rect::from_min_max(pos2(x1, y - 12.), pos2(x2, y + 12.));
-        let vol_w = (w * 0.19).clamp(28., 78.);
-        let mute = button(panel.right() - vol_w - 35.);
-        let volume = track(mute.right(), panel.right() - 10.);
+        let tracks = choices.then(|| button(panel.right() - 20.));
+        let right = tracks.map_or(panel.right() - 10., |r| r.left() - 2.);
+        let available = right - panel.left() + 10.;
+        // Keep mute and a usable seek track when both sliders cannot fit.
+        let (mute, volume) = if available < 142. {
+            (button(right - 16.), Rect::NOTHING)
+        } else {
+            let mute = button(right - (available * 0.19).clamp(28., 78.) - 25.);
+            (mute, track(mute.right(), right))
+        };
         let play = button(panel.left() + 20.);
-        let time = (w >= 240.).then(|| pos2(play.right() + 6., y));
+        let time = (available >= 240.).then(|| pos2(play.right() + 6., y));
         let seek = track(
             play.right() + if time.is_some() { 72. } else { 2. },
             mute.left(),
@@ -40,12 +51,16 @@ impl Bar {
             panel,
             play,
             mute,
+            tracks,
             seek,
             volume,
             time,
         }
     }
     fn hit(&self, p: Pos2, has_audio: bool) -> Option<Target> {
+        if self.tracks.is_some_and(|rect| rect.contains(p)) {
+            return Some(Target::Tracks);
+        }
         for (rect, target) in [
             (self.play, Target::Play),
             (self.mute, Target::Mute),
@@ -147,29 +162,39 @@ impl Clip {
         if !focused
             || ctx.text_edit_focused()
             || egui::Popup::is_any_open(ctx)
-            || ctx.memory(|m| m.top_modal_layer().is_some())
+            || (self.track_menu.is_none() && ctx.memory(|m| m.top_modal_layer().is_some()))
         {
             self.drag = None;
+            self.track_menu = None;
             return false;
         }
-        let alpha = idle.controls_alpha(ctx);
+        let alpha = if self.track_menu.is_some() {
+            1.
+        } else {
+            idle.controls_alpha(ctx)
+        };
         let visible =
             bounds.width() >= 158. && bounds.height() >= 54. && (alpha > 0. || self.drag.is_some());
         if !visible {
             self.drag = None;
         }
         let shortcuts = crate::menu::shortcuts_allowed(ctx);
-        let bar = Bar::new(bounds);
-        if !self.has_audio && matches!(self.drag, Some(Target::Mute | Target::Volume)) {
+        let bar = Bar::new(bounds, self.tracks.available());
+        if (!self.has_audio && matches!(self.drag, Some(Target::Mute | Target::Volume)))
+            || (self.drag == Some(Target::Volume) && !bar.volume.is_positive())
+        {
             self.drag = None;
         }
         let hit = pos.and_then(|p| bar.hit(p, self.has_audio));
         let duration = self.timeline.lock().unwrap().duration();
-        let mut captured = self.drag.is_some();
+        let mut captured = self.drag.is_some() || self.track_menu.is_some();
         // Other layers remove their button events before we run. Use only
         // remaining events, including each press/release pair in a busy frame.
         ctx.input(|input| {
             for event in &input.events {
+                if self.track_menu.is_some() {
+                    break;
+                }
                 // Read routed keys alongside pointer input, including repeats
                 // after a release in this very frame, even when the bar is hidden.
                 let (point, released) = match *event {
@@ -227,6 +252,7 @@ impl Clip {
                             self.paused.fetch_xor(true, Ordering::Release);
                         }
                         Target::Mute => self.toggle_sound(sound, volume),
+                        Target::Tracks => self.track_menu = Some(Default::default()),
                         _ => {}
                     },
                     _ => {}
@@ -239,9 +265,10 @@ impl Clip {
             }
         });
         if !visible {
+            self.track_menu = None;
             return false;
         }
-        if captured {
+        if captured && self.track_menu.is_none() {
             ctx.set_cursor_icon(if matches!(hit, Some(Target::Padding)) {
                 egui::CursorIcon::Default
             } else {
@@ -249,7 +276,7 @@ impl Clip {
             });
         }
         let alpha = if captured { 1. } else { alpha };
-        if alpha <= 0. || (pos.is_none() && self.drag.is_none()) {
+        if alpha <= 0. || (pos.is_none() && self.drag.is_none() && self.track_menu.is_none()) {
             return captured;
         }
         let (elapsed, duration, mut buffered, expires) = {
@@ -345,14 +372,37 @@ impl Clip {
                 v.weak_text_color()
             },
         );
-        track(
-            &p,
-            bar.volume,
-            self.has_audio.then_some(*volume as f64 / 100.),
-            None,
-            if *sound { accent } else { v.weak_text_color() },
-            hot == Some(Target::Volume),
-        );
+        if bar.volume.is_positive() {
+            track(
+                &p,
+                bar.volume,
+                self.has_audio.then_some(*volume as f64 / 100.),
+                None,
+                if *sound { accent } else { v.weak_text_color() },
+                hot == Some(Target::Volume),
+            );
+        }
+        if let Some(button) = bar.tracks {
+            let c = button.center();
+            if hot == Some(Target::Tracks) || self.track_menu.is_some() {
+                p.circle_filled(c, 15., ink.gamma_multiply(0.13));
+            }
+            let stroke = Stroke::new(1.6, ink);
+            p.rect_stroke(
+                Rect::from_center_size(c, vec2(18., 14.)),
+                3.,
+                stroke,
+                StrokeKind::Middle,
+            );
+            for y in [-2., 2.] {
+                p.line_segment([c + vec2(-5., y), c + vec2(5., y)], stroke);
+            }
+            if self.track_menu.is_some() {
+                self.show_tracks(ctx, bar.panel.right_top() - vec2(0., 6.));
+            }
+        } else {
+            self.track_menu = None;
+        }
         captured
     }
 }
@@ -365,7 +415,7 @@ fn video_drag_keeps_position_while_waiting_for_the_decoder() {
     let mut clip = Clip::new("clip.webm".into(), "webm", true, 65);
     clip.timeline.lock().unwrap().timing = [Some(0.), Some(10.)];
     let button = |pressed| egui::Event::PointerButton {
-        pos: Bar::new(bounds).seek.center(),
+        pos: Bar::new(bounds, false).seek.center(),
         button: egui::PointerButton::Primary,
         pressed,
         modifiers: Default::default(),
@@ -409,7 +459,7 @@ fn video_seeks_accumulate_in_input_order_before_the_worker_polls() {
     let mut clip = Clip::new("clip.webm".into(), "webm", true, 65);
     clip.timeline.lock().unwrap().timing = [Some(0.), Some(60.)];
     let button = |pressed| Event::PointerButton {
-        pos: Bar::new(bounds).seek.center(),
+        pos: Bar::new(bounds, false).seek.center(),
         button: egui::PointerButton::Primary,
         pressed,
         modifiers: Default::default(),
@@ -459,7 +509,7 @@ fn video_paused_seek_track_shows_played_buffered_and_remaining_sections() {
         ctx.set_theme(theme);
         for width in [210., 512.] {
             let bounds = Rect::from_min_size(Pos2::ZERO, vec2(width, 128.));
-            let seek = Bar::new(bounds).seek;
+            let seek = Bar::new(bounds, false).seek;
             let mut clip = Clip::new("clip.webm".into(), "webm", false, 65);
             clip.paused.store(true, Ordering::Release);
             {
@@ -539,6 +589,97 @@ fn video_paused_seek_track_shows_played_buffered_and_remaining_sections() {
             draw(&mut clip, button(false, 0.05));
             clip.timeline.lock().unwrap().timing[1] = None;
             assert_eq!(draw(&mut clip, hover()), [remaining; 3]);
+        }
+    }
+}
+
+#[test]
+fn video_track_picker_opens_only_for_choices() {
+    use crate::test_ui::TestContext;
+    let ctx = Context::default();
+    let bounds = Rect::from_min_size(Pos2::ZERO, vec2(512., 340.));
+    let mut clip = Clip::new("clip.webm".into(), "webm", false, 65);
+    let mut tracks = mpv::Tracks::default();
+    for count in 1..=2 {
+        tracks.audio.push(mpv::Track {
+            id: count,
+            language: None,
+            title: None,
+            selected: count == 1,
+        });
+        clip.tracks = tracks.clone().into();
+        let pos = pos2(472., 308.);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut frame = |events| {
+            ctx.test_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events,
+                    ..Default::default()
+                },
+                |_| {
+                    clip.overlay(&ctx, bounds, &mut false, &mut 65, &Default::default());
+                },
+            )
+        };
+        let _ = frame(vec![button(true), button(false)]);
+        let _ = frame(vec![]);
+        let out = frame(vec![]);
+        assert_eq!(
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape,Shape::Text(t) if t.galley.text()=="Audio 2")),
+            count == 2
+        );
+    }
+}
+
+#[test]
+fn video_track_button_preserves_seek_direction_at_minimum_width() {
+    use crate::test_ui::TestContext;
+    let ctx = Context::default();
+    let mut clip = Clip::new("clip.webm".into(), "webm", false, 65);
+    clip.timeline.lock().unwrap().timing = [Some(0.), Some(60.)];
+    clip.has_audio = true;
+    clip.tracks = mpv::Tracks {
+        audio: vec![],
+        subtitles: vec![mpv::Track {
+            id: 1,
+            title: None,
+            language: None,
+            selected: false,
+        }],
+    }
+    .into();
+    for width in [158., 166.] {
+        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(width, 128.));
+        let mut previous = 0.;
+        let mut sound = false;
+        for x in [53., 62., 74.] {
+            let events = [true, false].map(|pressed| egui::Event::PointerButton {
+                pos: pos2(x, 96.),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            });
+            let _ = ctx.test_ui(
+                egui::RawInput {
+                    screen_rect: Some(bounds),
+                    events: events.into(),
+                    ..Default::default()
+                },
+                |_| {
+                    clip.overlay(&ctx, bounds, &mut sound, &mut 65, &Default::default());
+                },
+            );
+            let now = clip.timeline.lock().unwrap().position();
+            assert!(now > previous && !sound);
+            previous = now;
         }
     }
 }
