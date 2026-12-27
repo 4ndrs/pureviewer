@@ -113,6 +113,8 @@ impl<const N: usize> From<[(usize, PathBuf); N]> for RootSet {
 
 struct Live {
     roots: Roots,
+    first_added: Option<usize>,
+    absolute_roots: HashMap<PathBuf, Vec<usize>>,
     // Keep paths relative to their argument in each directory index. An explicit file
     // can share pixels and invalidations without joining that index.
     names: BTreeMap<usize, BTreeMap<OsString, usize>>,
@@ -146,18 +148,64 @@ impl Live {
             .unwrap_or_default()
     }
 
+    fn index_roots(&mut self) {
+        self.absolute_roots.clear();
+        for (segment, root) in self.roots.folder_inputs() {
+            self.absolute_roots
+                .entry(self.roots.file_key(root))
+                .or_default()
+                .push(segment);
+        }
+    }
+
+    fn group(&self, roots: &Roots) -> Roots {
+        if roots.folders.is_empty() {
+            self.roots.clone()
+        } else {
+            roots.clone()
+        }
+    }
+
+    fn folder_sources<'a>(
+        &'a self,
+        path: &'a Path,
+        absolute: bool,
+    ) -> impl Iterator<Item = usize> + 'a {
+        path.ancestors()
+            .skip(1)
+            .enumerate()
+            .take_while(|(level, _)| {
+                self.first_added.is_some() || self.roots.options.depth.lists_directory(*level)
+            })
+            .flat_map(move |(_, root)| {
+                let segments = if absolute {
+                    self.absolute_roots.get(root).map_or(&[][..], Vec::as_slice)
+                } else {
+                    self.roots.at(root)
+                };
+                segments.iter().filter_map(move |i| {
+                    self.names
+                        .get(i)?
+                        .get(path.strip_prefix(root).ok()?.as_os_str())
+                        .copied()
+                })
+            })
+    }
+
+    // Use the existing per-folder name indexes, including entries not yet
+    // published by the current sort. Avoid copying an index of all filenames.
+    fn contains_added_path(&self, path: &Path) -> bool {
+        let key = self.roots.file_key(path);
+        self.fixed.contains_key(&key)
+            || !self.names.is_empty() && self.folder_sources(&key, true).next().is_some()
+    }
+
     fn sources(&self, path: &Path) -> Vec<usize> {
         let mut sources = self.fixed_sources(path);
-        for (level, root) in path.ancestors().skip(1).enumerate() {
-            if !self.roots.options.depth.lists_directory(level) {
-                break;
-            }
-            sources.extend(self.roots.at(root).iter().filter_map(|i| {
-                self.names
-                    .get(i)?
-                    .get(path.strip_prefix(root).ok()?.as_os_str())
-                    .copied()
-            }));
+        if self.first_added.is_some() {
+            sources.extend(self.folder_sources(&self.roots.file_key(path), true));
+        } else {
+            sources.extend(self.folder_sources(path, false));
         }
         sources
     }
@@ -304,11 +352,41 @@ impl SelectionEntries {
     }
 
     pub fn into_session(self) -> Option<Session> {
+        let sort = self.sort;
+        let mut session = self.new_session()?;
+        session.append(self);
+        if sort != Sort::Original {
+            session.start_progressive(sort);
+        }
+        Some(session)
+    }
+
+    // On replay, earlier groups may now be empty. Index the active roots
+    // before inserting the first addition so overlaps are still suppressed.
+    pub fn into_added_session(
+        self,
+        sort: Sort,
+        first_offset: usize,
+        groups: impl IntoIterator<Item = Roots>,
+    ) -> Option<Session> {
+        let mut session = self.new_session()?;
+        session.begin_addition(first_offset);
+        for roots in groups {
+            session.enable_roots(roots);
+        }
+        session.append_addition(self);
+        if sort != Sort::Original {
+            session.start_progressive(sort);
+        }
+        Some(session)
+    }
+
+    fn new_session(&self) -> Option<Session> {
         if self.items.is_empty() {
             return None;
         }
         let session_id = NEXT_ORDER.fetch_add(1, Ordering::Relaxed);
-        let mut session = Session {
+        Some(Session {
             search: None,
             images: Arc::new(Vec::with_capacity(self.items.len())),
             live: None,
@@ -324,13 +402,7 @@ impl SelectionEntries {
             view: Default::default(),
             rotations: HashMap::new(),
             unreadable_directories: Vec::new(),
-        };
-        let sort = self.sort;
-        session.append(self);
-        if sort != Sort::Original {
-            session.start_progressive(sort);
-        }
-        Some(session)
+        })
     }
 }
 
@@ -342,6 +414,15 @@ pub struct OpenPaths {
     options: FolderOptions,
     sort: Option<Sort>,
     pub gallery: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    additions: Vec<Addition>,
+}
+
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+struct Addition {
+    paths: Vec<PathBuf>,
+    #[serde(flatten)]
+    options: FolderOptions,
 }
 
 #[derive(Debug, PartialEq)]
@@ -380,39 +461,95 @@ impl OpenPaths {
             options: options.into(),
             sort: None,
             gallery: false,
+            additions: Vec::new(),
         }
     }
 
+    pub fn add(&mut self, added: OpenPaths, session: Option<&Session>) -> Option<(usize, Self)> {
+        let options = added.options;
+        let base = std::env::current_dir().unwrap_or_default();
+        // Keep the original arguments intact. An identical folder with
+        // different options can contribute more images and needs its own scan.
+        let mut seen = HashSet::new();
+        if self.options == options {
+            seen.extend(
+                std::iter::once(&self.first)
+                    .chain(&self.remaining)
+                    .map(|p| base.join(p)),
+            );
+        }
+        for group in &self.additions {
+            if group.options == options {
+                seen.extend(group.paths.iter().map(|p| base.join(p)));
+            }
+        }
+        let live = session.and_then(|session| session.live.as_ref());
+        let mut paths = std::iter::once(added.first)
+            .chain(added.remaining)
+            .filter(|path| {
+                seen.insert(base.join(path))
+                    && !live.is_some_and(|live| live.contains_added_path(path))
+            });
+        let group = Self::new(paths.next()?, paths.collect(), options);
+        let offset = self.input_paths().count();
+        self.additions.push(Addition {
+            paths: group.input_paths().cloned().collect(),
+            options,
+        });
+        Some((offset, group))
+    }
+
+    pub fn take_additions(&mut self) -> Vec<Self> {
+        std::mem::take(&mut self.additions)
+            .into_iter()
+            .filter_map(|group| {
+                let mut paths = group.paths.into_iter();
+                Some(Self::new(paths.next()?, paths.collect(), group.options))
+            })
+            .collect()
+    }
+
     pub fn absolute(&self, base: &Path) -> Self {
-        Self::new(
-            base.join(&self.first),
-            self.remaining.iter().map(|p| base.join(p)).collect(),
-            self.options,
-        )
-        .sorted(self.sort)
-        .for_gallery(self.gallery)
+        let mut inputs = self.clone();
+        for path in std::iter::once(&mut inputs.first)
+            .chain(&mut inputs.remaining)
+            .chain(
+                inputs
+                    .additions
+                    .iter_mut()
+                    .flat_map(|group| &mut group.paths),
+            )
+        {
+            *path = base.join(&*path);
+        }
+        inputs
     }
 
     pub fn input_paths(&self) -> impl Iterator<Item = &PathBuf> {
-        std::iter::once(&self.first).chain(&self.remaining)
+        std::iter::once(&self.first)
+            .chain(&self.remaining)
+            .chain(self.additions.iter().flat_map(|group| &group.paths))
     }
 
     pub fn utf8_paths(&self) -> bool {
-        self.first.to_str().is_some() && self.remaining.iter().all(|p| p.to_str().is_some())
+        self.input_paths().all(|path| path.to_str().is_some())
     }
 
     pub fn absolute_paths(&self) -> bool {
-        self.first.is_absolute() && self.remaining.iter().all(|p| p.is_absolute())
+        self.input_paths().all(|path| path.is_absolute())
     }
 
     pub fn single_path(&self) -> Option<(&Path, Depth)> {
-        self.remaining
-            .is_empty()
+        (self.remaining.is_empty() && self.additions.is_empty())
             .then_some((&self.first, self.options.depth))
     }
 
     pub fn streams_gallery(&self) -> bool {
         self.gallery && self.sort != Some(Sort::Shuffle)
+    }
+
+    pub fn sort(&self) -> Sort {
+        self.sort.unwrap_or_default()
     }
 
     pub fn sorted(mut self, sort: Option<Sort>) -> Self {
@@ -466,21 +603,42 @@ impl OpenPaths {
         self,
         cancelled: &AtomicBool,
         store: Option<&Store>,
+        publish: Option<&mut dyn FnMut(SelectionBatch)>,
+        progress: impl FnMut(DiscoveryProgress) -> Option<crate::watch::recursive::Client>,
+    ) -> Result<Option<Session>, LoadError> {
+        self.discover_group(0, cancelled, store, publish, progress)
+    }
+
+    pub fn discover_addition(
+        self,
+        offset: usize,
+        cancelled: &AtomicBool,
+        publish: &mut dyn FnMut(SelectionBatch),
+        progress: impl FnMut(DiscoveryProgress) -> Option<crate::watch::recursive::Client>,
+    ) -> Result<(), LoadError> {
+        self.sorted(None)
+            .discover_group(offset, cancelled, None, Some(publish), progress)
+            .map(|_| ())
+    }
+
+    fn discover_group(
+        self,
+        offset: usize,
+        cancelled: &AtomicBool,
+        store: Option<&Store>,
         mut publish: Option<&mut dyn FnMut(SelectionBatch)>,
         mut progress: impl FnMut(DiscoveryProgress) -> Option<crate::watch::recursive::Client>,
     ) -> Result<Option<Session>, LoadError> {
         let mut client = None;
-        let selection = !self.remaining.is_empty();
+        let selection = offset > 0 || !self.remaining.is_empty();
         let mut entries = SelectionEntries::default();
-        let mut sort = self.sort.unwrap_or_default();
+        let mut sort = self.sort();
         let mut batches = Batches::default();
         let mut roots: Option<Roots> = None;
         // Only repeated roots need a replay buffer. Keep relative paths
         // from their first walk, including any directory error at its end.
         let mut repeated: HashMap<PathBuf, Option<Vec<Option<OsString>>>> = HashMap::new();
-        let mut inputs = std::iter::once(&self.first)
-            .chain(&self.remaining)
-            .enumerate();
+        let mut inputs = (offset..).zip(std::iter::once(&self.first).chain(&self.remaining));
         while let Some((index, path)) = inputs.next() {
             check_discovery(path, cancelled)?;
             let identity = roots
@@ -525,7 +683,7 @@ impl OpenPaths {
                 client = progress(DiscoveryProgress::Watch(folders.clone()));
                 roots = Some(folders);
             }
-            let segment = (selection && roots.is_some()).then_some(index);
+            let segment = (offset > 0 || selection && roots.is_some()).then_some(index);
             let mut add = |entry| {
                 if (sort == Sort::Original
                     || (entries.directory || self.gallery) && sort != Sort::Shuffle)
@@ -596,10 +754,15 @@ impl OpenPaths {
         if (entries.directory || roots.is_some()) && entries.items.is_empty() {
             progress(DiscoveryProgress::EmptyFolder(sort));
         }
+        // An empty addition still contributes its watched roots, and must
+        // not interrupt replay of subsequent groups.
+        if offset > 0 {
+            return Ok(None);
+        }
         let mut session = entries
             .into_session()
             .ok_or_else(|| LoadError::new(&self.first, "No supported images in directory"))?;
-        session.order = Order::build(&session.images, sort, cancelled, roots.is_some())
+        session.order = Order::build(&session.images, sort, cancelled)
             .ok_or_else(|| LoadError::new(&self.first, "Selection cancelled"))?;
         Ok(Some(session))
     }
@@ -648,7 +811,7 @@ impl Session {
         if !roots.folders.is_empty() && segments.is_empty() {
             return None;
         }
-        let directory = roots.folders.len() <= 1;
+        let directory = roots.folders.is_empty() || roots.folders.len() == 1 && segments == [0];
         let mut session = SelectionEntries {
             items: (0..segments.len().max(1))
                 .map(|_| (path.to_owned(), None))
@@ -688,11 +851,22 @@ impl Session {
     }
 
     pub fn enable_roots(&mut self, roots: Roots) {
+        if let Some(live) = &mut self.live
+            && live.first_added.is_some()
+        {
+            let mut folders = live.roots.folders.clone();
+            folders.extend(roots.folders.clone());
+            live.roots = Arc::new(RootSet::new(folders, live.roots.base.clone()));
+            live.index_roots();
+            return;
+        }
         if !self.directory && self.segments.is_empty() {
             self.track_leading_files(self.images.len());
         }
         let mut live = Live {
             roots,
+            first_added: None,
+            absolute_roots: Default::default(),
             names: Default::default(),
             fixed: Default::default(),
         };
@@ -705,6 +879,7 @@ impl Session {
                 );
             }
         }
+        live.index_roots();
         self.live = Some(live);
         if self.pending.is_none()
             && matches!(
@@ -716,18 +891,18 @@ impl Session {
         }
     }
 
-    pub fn refresh_names(
+    pub fn refresh_names_in_group(
         &self,
         root: &Path,
         after: Option<&OsString>,
         limit: usize,
+        roots: &Roots,
     ) -> Option<Vec<KnownImage>> {
         use std::ops::Bound::{Excluded, Unbounded};
         let Some(live) = &self.live else {
             return Some(Vec::new());
         };
-        let Some(names) = live
-            .roots
+        let Some(names) = roots
             .by_parent
             .get(root)
             .and_then(|segments| segments.first())
@@ -758,9 +933,9 @@ impl Session {
             .filter_map(|source| self.position_of((self.session_id, source)))
     }
 
-    fn take_folder_source(&mut self, path: &Path, root: &Path) -> Option<usize> {
+    fn take_folder_source(&mut self, path: &Path, root: &Path, roots: &Roots) -> Option<usize> {
         let live = self.live.as_mut()?;
-        live.roots.at(root).iter().find_map(|i| {
+        roots.at(root).iter().find_map(|i| {
             live.names
                 .get_mut(i)?
                 .remove(path.strip_prefix(root).ok()?.as_os_str())
@@ -774,12 +949,62 @@ impl Session {
 
     #[cfg(test)]
     pub fn arrive_all(&mut self, path: &Path) -> Vec<Arrival> {
-        self.arrive_in(path, path.parent().unwrap())
+        let roots = self.live.as_ref().unwrap().roots.clone();
+        self.arrive_in_group(path, path.parent().unwrap(), &roots)
     }
 
-    pub fn arrive_in(&mut self, path: &Path, root: &Path) -> Vec<Arrival> {
-        let roots = self.live.as_ref().unwrap().roots.clone();
-        let segments = roots.at(root);
+    pub fn skipped_overlap(&self, path: &Path, root: &Path, roots: &Roots) -> bool {
+        let Some(live) = &self.live else {
+            return false;
+        };
+        let Some(first) = live.first_added else {
+            return false;
+        };
+        if roots
+            .at(root)
+            .first()
+            .is_some_and(|&segment| segment >= first)
+        {
+            live.contains_added_path(path)
+        } else {
+            live.sources(path)
+                .iter()
+                .any(|&source| self.segments[source].0 >= first)
+        }
+    }
+
+    pub fn arrive_in_group(&mut self, path: &Path, root: &Path, roots: &Roots) -> Vec<Arrival> {
+        let live = self.live.as_ref().unwrap();
+        let roots = live.group(roots);
+        let mut segments = roots.at(root);
+        if let Some(first) = live.first_added {
+            let added = segments.first().is_some_and(|&segment| segment >= first);
+            let sources = live.sources(path);
+            // The original arguments still own their intentional repeats.
+            // No added group may create a second occurrence for the same path.
+            if !sources.is_empty()
+                && (added
+                    || sources
+                        .iter()
+                        .any(|&source| self.segments[source].0 >= first))
+            {
+                return sources
+                    .into_iter()
+                    .map(|source| {
+                        if matches!(self.sort(), Sort::Newest | Sort::Oldest) {
+                            self.refresh_key(source);
+                        }
+                        Arrival {
+                            occurrence: (self.session_id, source),
+                            added: false,
+                        }
+                    })
+                    .collect();
+            }
+            if added {
+                segments = &segments[..1];
+            }
+        }
         let selected = self.current_occurrence();
         let mut arrivals: Vec<_> = self
             .fixed_occurrences(path)
@@ -850,6 +1075,14 @@ impl Session {
     }
 
     pub fn can_pair(&self, from: &Path, to: &Path) -> bool {
+        // A destination can already belong to a fixed input or another scan.
+        // Let normal removal and arrival keep its existing occurrence.
+        if let Some(live) = &self.live
+            && live.first_added.is_some()
+            && live.contains_added_path(to)
+        {
+            return false;
+        }
         from.parent() == to.parent()
             || self.live.as_ref().is_some_and(|live| {
                 live.roots.segments(from).len() == 1 && live.roots.segments(to).len() == 1
@@ -860,7 +1093,8 @@ impl Session {
         if from == to {
             return None;
         }
-        let source = self.take_folder_source(from, from.parent()?)?;
+        let roots = self.live.as_ref()?.roots.clone();
+        let source = self.take_folder_source(from, from.parent()?, &roots)?;
         let live = self.live.as_mut()?;
         let old = self.segments.get(source).map_or(0, |key| key.0);
         let destination = if from.parent() == to.parent() {
@@ -899,11 +1133,13 @@ impl Session {
 
     #[cfg(test)]
     pub fn remove(&mut self, path: &Path) -> Option<Removal> {
-        self.remove_in(path, path.parent()?)
+        let roots = self.live.as_ref()?.roots.clone();
+        self.remove_in_group(path, path.parent()?, &roots)
     }
 
-    pub fn remove_in(&mut self, path: &Path, root: &Path) -> Option<Removal> {
-        let source = self.take_folder_source(path, root)?;
+    pub fn remove_in_group(&mut self, path: &Path, root: &Path, roots: &Roots) -> Option<Removal> {
+        let roots = self.live.as_ref()?.group(roots);
+        let source = self.take_folder_source(path, root, &roots)?;
         Some(self.remove_source(path, source))
     }
 
@@ -954,6 +1190,58 @@ impl Session {
             .extend((0..count).map(|source| self.original.insert(0, source)));
     }
 
+    pub fn begin_addition(&mut self, offset: usize) {
+        self.directory = false;
+        if self.live.is_none() {
+            let base = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            self.enable_roots(Arc::new(RootSet::new(BTreeMap::new(), base)));
+        }
+        if self.segments.is_empty() {
+            self.track_leading_files(self.images.len());
+            self.original.hidden = self.removed.clone();
+        }
+        self.live
+            .as_mut()
+            .unwrap()
+            .first_added
+            .get_or_insert(offset);
+    }
+
+    // Buffered replay resolves the saved selection only after every group
+    // has contributed to the same order. No sort worker has started yet.
+    pub fn finish_replay(&mut self, sort: Sort, cancelled: &AtomicBool) -> bool {
+        let Some(order) = Order::build(&self.images, sort, cancelled) else {
+            return false;
+        };
+        self.pending = None;
+        self.order = order;
+        if !matches!(sort, Sort::Original | Sort::Shuffle) {
+            self.queue_sort(sort, None);
+        }
+        true
+    }
+
+    pub fn append_addition(&mut self, entries: SelectionEntries) -> usize {
+        let images = Arc::get_mut(&mut self.images).expect("no shuffle during additions");
+        let before = images.len();
+        let live = self.live.as_mut().unwrap();
+        for (segment, (path, error)) in entries.segments.into_iter().zip(entries.items) {
+            let source = images.len();
+            if let Some(error) = error {
+                self.unreadable_directories.push((source, error));
+            } else {
+                if live.contains_added_path(&path) {
+                    continue;
+                }
+                live.add(segment, &path, source);
+            }
+            self.segments.push(self.original.insert(segment, source));
+            self.order.append_shuffled(source);
+            images.push(path);
+        }
+        images.len() - before
+    }
+
     pub fn append(&mut self, entries: SelectionEntries) {
         if self.segments.is_empty() && !entries.segments.is_empty() {
             self.track_leading_files(self.images.len() + entries.len() - entries.segments.len());
@@ -987,7 +1275,8 @@ impl Session {
     }
 
     pub fn find_appended_path(&self, path: &Path, count: usize) -> Option<usize> {
-        let start = self.images.len() - count;
+        // A replay's first batch can include paths skipped as duplicates.
+        let start = self.images.len().saturating_sub(count);
         self.images[start..]
             .iter()
             .position(|p| p == path)
@@ -1219,6 +1508,346 @@ mod tests {
     use super::*;
     use crate::test_ui::TestContext;
     use std::fs;
+
+    #[test]
+    fn addition_skips_identical_inputs_but_keeps_wider_options_and_original_repeats() {
+        let root = PathBuf::from("album");
+        let file = root.join("first.png");
+        let mut inputs = OpenPaths::new(file.clone(), vec![file.clone()], Depth::Shallow);
+        let same = OpenPaths::new(
+            root.clone(),
+            vec![root.clone(), file.clone()],
+            Depth::Shallow,
+        );
+        inputs.add(same.clone(), None).unwrap();
+        assert!(inputs.add(same, None).is_none());
+        inputs
+            .add(OpenPaths::new(root.clone(), vec![], Depth::Recursive), None)
+            .unwrap();
+        assert_eq!(
+            inputs.input_paths().collect::<Vec<_>>(),
+            [&file, &file, &root, &root]
+        );
+        assert_eq!(
+            inputs.take_additions(),
+            [
+                OpenPaths::new(root.clone(), vec![], Depth::Shallow),
+                OpenPaths::new(root, vec![], Depth::Recursive),
+            ]
+        );
+    }
+
+    #[test]
+    fn addition_does_not_save_an_explicit_copy_of_a_folder_image() {
+        let root = PathBuf::from("album");
+        let file = std::env::current_dir()
+            .unwrap()
+            .join(root.join("photo.png"));
+        let session = Session::from_empty(
+            root.join("photo.png"),
+            Sort::Original,
+            Arc::new([(0, root.clone())].into()),
+        )
+        .unwrap();
+        let mut inputs = OpenPaths::new(root.clone(), Vec::new(), Depth::Shallow);
+        assert!(
+            inputs
+                .add(
+                    OpenPaths::new(file, Vec::new(), Depth::Shallow),
+                    Some(&session)
+                )
+                .is_none()
+        );
+        assert_eq!(inputs.single_path(), Some((root.as_path(), Depth::Shallow)));
+    }
+
+    #[test]
+    fn addition_inputs_survive_saved_paths_without_changing_original_repeats() {
+        let saved = r#"{
+            "first":"one.png","remaining":["one.png"],"depth":"Shallow","gallery":true,
+            "additions":[{"paths":["two.png","three.png"],"depth":"Recursive","include_hidden":true}]
+        }"#;
+        let inputs: OpenPaths = serde_json::from_str(saved).unwrap();
+        assert!(inputs.single_path().is_none());
+        assert!(!inputs.absolute_paths());
+        let absolute = inputs.absolute(Path::new("/test"));
+        let restored: OpenPaths =
+            serde_json::from_slice(&serde_json::to_vec(&absolute).unwrap()).unwrap();
+        assert_eq!(restored, absolute);
+        assert!(restored.absolute_paths());
+        assert_eq!(
+            restored.input_paths().cloned().collect::<Vec<_>>(),
+            [
+                "/test/one.png",
+                "/test/one.png",
+                "/test/two.png",
+                "/test/three.png"
+            ]
+            .map(PathBuf::from)
+        );
+    }
+
+    fn extend(session: &mut Session, paths: OpenPaths, offset: usize) -> Option<Roots> {
+        let mut roots = None;
+        let mut entries = Vec::new();
+        paths
+            .discover_addition(
+                offset,
+                &AtomicBool::new(false),
+                &mut |batch| entries.push(batch),
+                |progress| {
+                    if let DiscoveryProgress::Watch(group) = progress {
+                        roots = Some(group);
+                    }
+                    None
+                },
+            )
+            .unwrap();
+        session.begin_addition(offset);
+        if let Some(group) = &roots {
+            session.enable_roots(group.clone());
+        }
+        for batch in entries {
+            session.append_addition(batch.take());
+        }
+        roots
+    }
+
+    #[test]
+    fn addition_preserves_the_selected_repeat_and_extends_search_in_original_order() {
+        let mut inputs = OpenPaths::new("one.png".into(), vec!["one.png".into()], Depth::Shallow);
+        let mut session = inputs.clone().open(&AtomicBool::new(false)).unwrap();
+        session.select(1);
+        let selected = session.current_occurrence();
+        session.set_filter(Filter {
+            text: ".png".into(),
+            ..Default::default()
+        });
+        session.advance_search();
+        let same = std::env::current_dir().unwrap().join("one.png");
+        let (offset, added) = inputs
+            .add(
+                OpenPaths::new(
+                    "z.jpg".into(),
+                    vec![same, "a.png".into(), "z.jpg".into()],
+                    Depth::Shallow,
+                ),
+                Some(&session),
+            )
+            .unwrap();
+        assert_eq!(offset, 2);
+        extend(&mut session, added, offset);
+        session.advance_search();
+        assert_eq!(session.current_occurrence(), selected);
+        assert_eq!(session.len(), 4);
+        assert_eq!(session.image(2), Path::new("z.jpg"));
+        assert_eq!(session.image(3), Path::new("a.png"));
+        assert_eq!(session.matches().len(), 3);
+        assert_eq!(session.matches().session_index(2), 3);
+    }
+
+    #[test]
+    fn addition_keeps_live_folder_holes_and_indexes_overlapping_scans_separately() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let nested = root.join("child");
+        fs::create_dir(&nested).unwrap();
+        let top = root.join("top.png");
+        let retired = root.join("gone.png");
+        let deep = nested.join("deep.png");
+        for file in [&top, &retired, &deep] {
+            fs::write(file, b"").unwrap();
+        }
+        let mut original = None;
+        let mut session = OpenPaths::new(root.into(), vec![], Depth::Shallow)
+            .discover(&AtomicBool::new(false), None, None, |progress| {
+                if let DiscoveryProgress::Watch(group) = progress {
+                    original = Some(group);
+                }
+            })
+            .unwrap()
+            .unwrap();
+        let original = original.unwrap();
+        session.enable_roots(original.clone());
+        fs::remove_file(&retired).unwrap();
+        session.remove(&retired).unwrap();
+        let selected = session.current_occurrence();
+        let added = extend(
+            &mut session,
+            OpenPaths::new(root.into(), vec![], Depth::Recursive),
+            1,
+        )
+        .unwrap();
+        assert_eq!(session.len(), 2);
+        assert_eq!(session.current_occurrence(), selected);
+        assert_eq!(session.image(0), top);
+        assert_eq!(session.image(1), deep);
+        assert_eq!(session.live_indices(&deep).collect::<Vec<_>>(), [1]);
+        assert!(session.skipped_overlap(&top, root, &added));
+        assert!(!session.skipped_overlap(&top, root, &original));
+        let nested_group = extend(
+            &mut session,
+            OpenPaths::new(nested.clone(), vec![], Depth::Shallow),
+            2,
+        )
+        .unwrap();
+        assert_eq!(session.len(), 2);
+        let fresh = nested.join("fresh.png");
+        session.arrive_in_group(&fresh, &nested, &nested_group);
+        session.arrive_in_group(&fresh, root, &added);
+        assert_eq!(session.len(), 3);
+        assert_eq!(
+            session
+                .refresh_names_in_group(root, None, 10, &original)
+                .unwrap()[0]
+                .name,
+            "top.png"
+        );
+        assert_eq!(
+            session
+                .refresh_names_in_group(root, None, 10, &added)
+                .unwrap()[0]
+                .name,
+            "child/deep.png"
+        );
+        assert!(session.remove_in_group(&deep, root, &original).is_none());
+        assert!(session.remove_in_group(&deep, root, &added).is_some());
+        assert_eq!(session.len(), 2);
+        assert_eq!(session.image(1), fresh);
+    }
+
+    #[test]
+    fn addition_does_not_duplicate_a_fixed_image_when_a_folder_file_is_renamed_onto_it() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        let fixed = root.join("fixed.png");
+        let from = root.join("before.png");
+        for file in [&fixed, &from] {
+            fs::write(file, b"").unwrap();
+        }
+        let mut session = Session::single_file(fixed.clone());
+        let group = extend(
+            &mut session,
+            OpenPaths::new(root.into(), vec![], Depth::Shallow),
+            1,
+        )
+        .unwrap();
+        assert_eq!(session.len(), 2);
+        let selected = session.current_occurrence();
+        if session.can_pair(&from, &fixed) {
+            session.rename(&from, &fixed);
+        } else {
+            session.remove_in_group(&from, root, &group);
+        }
+        session.arrive_in_group(&fixed, root, &group);
+        assert_eq!(session.current_occurrence(), selected);
+        assert_eq!(session.len(), 1);
+    }
+
+    #[test]
+    fn addition_after_an_empty_original_sorts_once_and_skips_unpublished_duplicates() {
+        let added = OpenPaths::new(
+            "z.jpg".into(),
+            vec!["a.png".into(), "z.jpg".into()],
+            Depth::Shallow,
+        );
+        let mut batches = vec![];
+        added
+            .discover_addition(
+                1,
+                &AtomicBool::new(false),
+                &mut |batch| batches.push(batch),
+                |_| None,
+            )
+            .unwrap();
+        let mut session = batches
+            .pop()
+            .unwrap()
+            .take()
+            .into_added_session(Sort::Name, 1, [])
+            .unwrap();
+        assert_eq!(session.find_appended_path(Path::new("a.png"), 3), Some(1));
+        extend(
+            &mut session,
+            OpenPaths::new("a.png".into(), vec!["m.png".into()], Depth::Shallow),
+            4,
+        );
+        let selected = session.current_occurrence();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let ctx = egui::Context::default();
+        let workers = SortWorkers::default();
+        while !session.all_entries_published() {
+            session.update_sort(&ctx, false, &workers);
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(session.len(), 3);
+        assert_eq!(session.image(0), Path::new("a.png"));
+        assert_eq!(session.image(1), Path::new("m.png"));
+        assert_eq!(session.image(2), Path::new("z.jpg"));
+        assert_eq!(session.current_occurrence(), selected);
+    }
+
+    #[test]
+    fn addition_extends_each_sort_without_losing_the_selected_occurrence_or_rereading_dates() {
+        use std::time::{Duration, Instant, UNIX_EPOCH};
+
+        let temp = tempfile::tempdir().unwrap();
+        let [a, b, c] = ["z/a.png", "x/b.png", "y/c.png"].map(|name| temp.path().join(name));
+        for (file, seconds) in [(&a, 30), (&b, 10), (&c, 20)] {
+            fs::create_dir(file.parent().unwrap()).unwrap();
+            fs::File::create(file)
+                .unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_secs(seconds))
+                .unwrap();
+        }
+        let ctx = egui::Context::default();
+        for sort in [
+            Sort::Shuffle,
+            Sort::Name,
+            Sort::Folder,
+            Sort::Newest,
+            Sort::Oldest,
+        ] {
+            let mut session = OpenPaths::new(b.clone(), vec![a.clone()], Depth::Shallow)
+                .sorted(Some(sort))
+                .open(&AtomicBool::new(false))
+                .unwrap();
+            session.select(1);
+            let selected = session.current_occurrence();
+            let previous = [session.image(0).to_owned(), session.image(1).to_owned()];
+            extend(
+                &mut session,
+                OpenPaths::new(c.clone(), vec![a.clone()], Depth::Shallow),
+                2,
+            );
+            let added = c.clone();
+            let workers = SortWorkers::new(move |path| {
+                (path == added).then(|| UNIX_EPOCH + Duration::from_secs(20))
+            });
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !session.all_entries_published() {
+                session.update_sort(&ctx, false, &workers);
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(session.current_occurrence(), selected);
+            let expected = match sort {
+                Sort::Shuffle => [&previous[0], &previous[1], &c],
+                Sort::Name => [&a, &b, &c],
+                Sort::Folder | Sort::Oldest => [&b, &c, &a],
+                Sort::Newest => [&a, &c, &b],
+                Sort::Original => unreachable!(),
+            };
+            assert_eq!(
+                (0..session.len())
+                    .map(|i| session.image(i))
+                    .collect::<Vec<_>>(),
+                expected,
+                "{sort:?}"
+            );
+        }
+    }
 
     #[test]
     fn a_waiting_viewer_can_take_partial_batches_before_the_next_path() {

@@ -17,6 +17,7 @@ use std::{
 
 const MAX_DISCOVERIES: usize = 2;
 const CHANGE_LIMIT: usize = 256;
+mod add;
 mod refresh;
 
 #[derive(Debug, PartialEq)]
@@ -34,6 +35,7 @@ pub struct Update {
 
 enum Message {
     Folder,
+    Adding(usize),
     Watch(Watch, Roots),
     EmptyFolder(Sort),
     Batch(SelectionBatch),
@@ -168,10 +170,28 @@ struct Arrivals {
     watch: Watch,
     roots: Roots,
     waiting: std::collections::VecDeque<(Change, Option<Arc<crate::watch::recursive::Scope>>)>,
-    empty: Option<Sort>,
+    refresh: Option<refresh::Run>,
+    cached: refresh::Cached,
+    refresh_requested: Option<Instant>,
 }
 
 impl Arrivals {
+    fn new(watch: Watch, roots: Roots, refresh_requested: Option<Instant>) -> Self {
+        Self {
+            watch,
+            roots,
+            refresh_requested,
+            refresh: None,
+            cached: Default::default(),
+            interrupted: Default::default(),
+            dirty: Default::default(),
+            all_roots: false,
+            hard_refresh: false,
+            recovery: Default::default(),
+            waiting: Default::default(),
+        }
+    }
+
     fn pause(&self, paused: bool) {
         self.watch.pause(paused);
         if let Some(replacement) = &self.recovery.replacement {
@@ -179,7 +199,8 @@ impl Arrivals {
         }
     }
 
-    fn interrupt(&mut self, run: &mut refresh::Run) {
+    fn interrupt(&mut self) {
+        let mut run = self.refresh.take().unwrap();
         if let Some(requested) = run.requested.take() {
             self.interrupted.extend(requested);
         } else {
@@ -223,16 +244,19 @@ pub struct Opening {
     resume_after_folder: Option<mpsc::Receiver<()>>,
     #[cfg(test)]
     resume_after_prefix: Option<mpsc::Receiver<()>>,
-    refresh: Option<refresh::Run>,
     refresh_slots: Arc<AtomicUsize>,
-    cached: refresh::Cached,
-    refresh_requested: Option<Instant>,
+    status: FolderStatus,
+    empty: Option<Sort>,
+    first_added_input: Option<usize>,
     store: Option<pureviewer::preferences::Store>,
     active: Option<Discovery>,
     discovery_slots: Arc<AtomicUsize>,
-    arrivals: Option<Arrivals>,
+    // Each picker submission keeps its own traversal options and watch.
+    // The groups share one session, worker budgets and folder status panel.
+    arrivals: Vec<Arrivals>,
     watch_workers: WatchWorkers,
     latest: Option<OpenPaths>,
+    current_addition_offset: Option<usize>,
     buffered_images: Arc<AtomicUsize>,
     started_at: Option<Instant>,
     folder_since: Option<f64>,
@@ -274,10 +298,10 @@ impl Opening {
             // Retire that registration without cancelling the walk itself.
             self.retire_discovery_watch.store(true, Ordering::Relaxed);
             self.resume_at = None;
-            self.refresh = None;
-            self.refresh_requested = None;
-            self.cached = Default::default();
-            if let Some(arrivals) = &mut self.arrivals {
+            for arrivals in &mut self.arrivals {
+                arrivals.refresh = None;
+                arrivals.refresh_requested = None;
+                arrivals.cached = Default::default();
                 arrivals.watch = Watch::inactive();
                 arrivals.waiting.clear();
                 arrivals.interrupted.clear();
@@ -286,16 +310,16 @@ impl Opening {
                 arrivals.all_roots = false;
                 let recovery = &mut arrivals.recovery;
                 recovery.replacement = None;
-                recovery.status.paused = true;
+                self.status.paused = true;
                 // Keep failed listings actionable until a successful retry.
                 for (input, root) in arrivals.roots.folder_inputs() {
                     if !recovery.failed_roots.contains(root) {
-                        recovery.status.set(input, Coverage::Paused);
+                        self.status.set(input, Coverage::Paused);
                     }
                 }
             }
-        } else if let Some(arrivals) = &mut self.arrivals {
-            let status = &mut arrivals.recovery.status;
+        } else {
+            let status = &mut self.status;
             status.paused = false;
             for coverage in status.inputs.values_mut() {
                 if matches!(coverage, Coverage::Paused) {
@@ -309,23 +333,21 @@ impl Opening {
 
     pub fn suspend(&mut self) {
         self.inactive = true;
-        if let Some(arrivals) = &self.arrivals {
+        for arrivals in &mut self.arrivals {
             arrivals.pause(true);
+            // A cancelled refresh may already have retired a root. Reconcile
+            // on return, but keep the other subscriptions and pending changes.
+            if arrivals.refresh.is_some() {
+                arrivals.refresh_requested.get_or_insert_with(Instant::now);
+                arrivals.interrupt();
+            }
+            arrivals.cached = Default::default();
         }
-        // A cancelled refresh may already have retired a root. Reconcile
-        // on return, but keep the other subscriptions and pending changes.
-        if let Some(mut run) = self.refresh.take()
-            && let Some(arrivals) = &mut self.arrivals
-        {
-            self.refresh_requested.get_or_insert_with(Instant::now);
-            arrivals.interrupt(&mut run);
-        }
-        self.cached = Default::default();
     }
 
     pub fn resume(&mut self, ctx: &egui::Context) {
         self.inactive = false;
-        if let Some(arrivals) = &self.arrivals {
+        for arrivals in &self.arrivals {
             arrivals.pause(false);
         }
         if !self.updates_paused && self.folder_status().is_some() {
@@ -338,52 +360,65 @@ impl Opening {
     }
 
     pub fn can_refresh(&self) -> bool {
-        self.arrivals.is_some()
+        !self.arrivals.is_empty()
     }
 
     pub fn request_refresh(&mut self, ctx: &egui::Context) {
-        if let Some(arrivals) = &mut self.arrivals {
-            self.resume_at = None;
+        self.resume_at = None;
+        for arrivals in &mut self.arrivals {
             arrivals.recovery.attempts = 0;
             arrivals.all_roots = true;
-            self.refresh_requested.get_or_insert_with(Instant::now);
-            ctx.request_repaint();
+            arrivals.refresh_requested.get_or_insert_with(Instant::now);
         }
+        ctx.request_repaint();
     }
 
     pub fn request_hard_refresh(&mut self, ctx: &egui::Context) {
-        if let Some(arrivals) = &mut self.arrivals {
+        for arrivals in &mut self.arrivals {
             arrivals.hard_refresh = true;
-            self.request_refresh(ctx);
         }
+        self.request_refresh(ctx);
     }
 
     pub fn refreshing_since(&self) -> Option<Instant> {
-        self.refresh
-            .as_ref()
-            .map(|run| run.started)
-            .or(self.refresh_requested)
+        self.arrivals
+            .iter()
+            .filter_map(|a| {
+                a.refresh
+                    .as_ref()
+                    .map(|run| run.started)
+                    .or(a.refresh_requested)
+            })
+            .min()
     }
 
     pub fn refresh_progress(&self) -> Option<RefreshProgress> {
-        self.refresh.as_ref().map(refresh::Run::progress)
+        let (mut initial, mut catch_up) = (None, None);
+        for run in self.arrivals.iter().filter_map(|a| a.refresh.as_ref()) {
+            match run.progress() {
+                RefreshProgress::Initial(n) => *initial.get_or_insert(0) += n,
+                RefreshProgress::CatchUp(n) => *catch_up.get_or_insert(0) += n,
+                RefreshProgress::Both(n, m) => {
+                    *initial.get_or_insert(0) += n;
+                    *catch_up.get_or_insert(0) += m;
+                }
+            }
+        }
+        match (initial, catch_up) {
+            (Some(n), Some(m)) => Some(RefreshProgress::Both(n, m)),
+            (Some(n), None) => Some(RefreshProgress::Initial(n)),
+            (None, Some(n)) => Some(RefreshProgress::CatchUp(n)),
+            _ => None,
+        }
     }
 
     pub fn folder_status(&self) -> Option<&FolderStatus> {
-        self.arrivals
-            .as_ref()
-            .map(|a| &a.recovery.status)
-            .filter(|s| s.paused || s.affected > 0)
+        (self.status.paused || self.status.affected > 0).then_some(&self.status)
     }
 
     #[cfg(test)]
     pub fn set_coverage(&mut self, input: usize, coverage: Coverage) {
-        self.arrivals
-            .as_mut()
-            .unwrap()
-            .recovery
-            .status
-            .set(input, coverage);
+        self.status.set(input, coverage);
     }
 
     pub fn refreshing(&self) -> bool {
@@ -392,8 +427,8 @@ impl Opening {
 
     pub fn refresh_failed(&self) -> bool {
         self.arrivals
-            .as_ref()
-            .is_some_and(|a| a.recovery.retry_needed(self.refresh.as_ref()))
+            .iter()
+            .any(|a| a.recovery.retry_needed(a.refresh.as_ref()))
     }
 
     pub fn prepare_refresh(
@@ -402,30 +437,29 @@ impl Opening {
         gallery: &crate::gallery::Gallery,
         loader: &crate::loader::Loader,
     ) {
-        let Some(arrivals) = &mut self.arrivals else {
-            return;
-        };
-        if arrivals.take_rescan() {
-            self.refresh_requested.get_or_insert_with(Instant::now);
-        }
-        let starting = self.refresh_requested.is_some()
-            && self.refresh.is_none()
-            && self.started_at.is_none()
-            && arrivals.waiting.is_empty();
-        if (starting || arrivals.recovery.replacement.is_some())
-            && let Some(s) = session
-        {
-            let cached = refresh::Cached::new(
-                arrivals.roots.clone(),
-                gallery
-                    .refresh_sources(s)
-                    .into_iter()
-                    .chain(loader.refresh_sources(s.current())),
-            );
-            if let Some(run) = &mut self.refresh {
-                run.cached = Arc::new(cached);
-            } else {
-                self.cached = cached;
+        for arrivals in &mut self.arrivals {
+            if arrivals.take_rescan() {
+                arrivals.refresh_requested.get_or_insert_with(Instant::now);
+            }
+            let starting = arrivals.refresh_requested.is_some()
+                && arrivals.refresh.is_none()
+                && self.started_at.is_none()
+                && arrivals.waiting.is_empty();
+            if (starting || arrivals.recovery.replacement.is_some())
+                && let Some(s) = session
+            {
+                let cached = refresh::Cached::new(
+                    arrivals.roots.clone(),
+                    gallery
+                        .refresh_sources(s)
+                        .into_iter()
+                        .chain(loader.refresh_sources(s.current())),
+                );
+                if let Some(run) = &mut arrivals.refresh {
+                    run.cached = Arc::new(cached);
+                } else {
+                    arrivals.cached = cached;
+                }
             }
         }
     }
@@ -471,16 +505,19 @@ impl Opening {
         selection: Option<(usize, std::path::PathBuf)>,
     ) {
         self.remember_inputs(&paths);
+        #[cfg(target_os = "macos")]
+        self.watch_workers.new_collection();
+        self.current_addition_offset = None;
         self.restore_image_view = false;
         self.restored = restored;
         self.selection = selection;
         self.path_match = None;
         self.resume_at = None;
-        self.cached = Default::default();
-        self.refresh = None;
-        self.refresh_requested = None;
         self.started_at = Some(Instant::now());
-        self.arrivals = None;
+        self.arrivals.clear();
+        self.status = FolderStatus::default();
+        self.empty = None;
+        self.first_added_input = None;
         self.folder_since = None;
         // Disconnect blocked sends and release any queued watch immediately.
         // The retiring worker still owns its slot until the thread returns.
@@ -508,6 +545,7 @@ impl Opening {
         };
         let (sender, result) = mpsc::sync_channel(16);
         let first = paths.first.clone();
+        let addition = self.current_addition_offset;
         let selection = self.selection.clone();
         let open_gallery = (selection.is_none() && !self.restore_image_view) || paths.gallery;
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -531,8 +569,6 @@ impl Opening {
                     repaint.request();
                 }
             };
-            let mut watching = None;
-            let mut watch_repaint = Some(watch_repaint);
             // Galleries can show a prefix immediately. For image view, resolve
             // the saved occurrence before displaying or recording any image.
             let mut batch = |entries| {
@@ -547,52 +583,56 @@ impl Opening {
                     }
                 }
             };
-            let mut opened = paths.discover_watched(
+            let progress = |progress| {
+                match progress {
+                    DiscoveryProgress::Folder => {
+                        if open_gallery {
+                            send(Message::Folder);
+                        }
+                        #[cfg(test)]
+                        if let Some(wait) = resume_after_folder.take() {
+                            // Dropping the sender also releases discovery on test panic.
+                            let _ = wait.recv();
+                        }
+                    }
+                    DiscoveryProgress::Watch(roots) => {
+                        let watch = if retired.load(Ordering::Relaxed) {
+                            Watch::inactive()
+                        } else if roots.options.depth == pureviewer::discovery::Depth::Shallow {
+                            watch_workers
+                                .start(&roots, watch_repaint.clone(), &worker_cancelled)
+                                .unwrap_or_else(Watch::inactive)
+                        } else {
+                            watch_workers
+                                .recursive(roots.clone(), watch_repaint.clone())
+                                .unwrap_or_else(Watch::inactive)
+                        };
+                        let client = watch.registration().recursive;
+                        send(Message::Watch(watch, roots));
+                        return client;
+                    }
+                    DiscoveryProgress::EmptyFolder(sort) => send(Message::EmptyFolder(sort)),
+                    DiscoveryProgress::BufferedImage => {
+                        buffered_images.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+                None
+            };
+            if let Some(offset) = addition {
+                send(Message::Adding(offset));
+                let result =
+                    paths.discover_addition(offset, &worker_cancelled, &mut batch, progress);
+                send(Message::Done(result.map(|_| None)));
+                return;
+            }
+            let mut opened = add::discover(
+                paths,
                 &worker_cancelled,
                 store.as_ref(),
                 if open_gallery { Some(&mut batch) } else { None },
-                |progress| {
-                    match progress {
-                        DiscoveryProgress::Folder => {
-                            if open_gallery {
-                                send(Message::Folder);
-                            }
-                            #[cfg(test)]
-                            if let Some(wait) = resume_after_folder.take() {
-                                // Dropping the sender also releases discovery on test panic.
-                                let _ = wait.recv();
-                            }
-                        }
-                        DiscoveryProgress::Watch(roots) => {
-                            let watch = if retired.load(Ordering::Relaxed) {
-                                Watch::inactive()
-                            } else if roots.options.depth == pureviewer::discovery::Depth::Shallow {
-                                watch_workers
-                                    .start(&roots, watch_repaint.take().unwrap(), &worker_cancelled)
-                                    .unwrap_or_else(Watch::inactive)
-                            } else {
-                                watch_workers
-                                    .recursive(roots.clone(), watch_repaint.take().unwrap())
-                                    .unwrap_or_else(Watch::inactive)
-                            };
-                            watching = Some(roots.clone());
-                            let client = watch.registration().recursive;
-                            send(Message::Watch(watch, roots));
-                            return client;
-                        }
-                        DiscoveryProgress::EmptyFolder(sort) => send(Message::EmptyFolder(sort)),
-                        DiscoveryProgress::BufferedImage => {
-                            buffered_images.fetch_add(1, Ordering::Relaxed);
-                        }
-                    }
-                    None
-                },
+                progress,
+                |offset| send(Message::Adding(offset)),
             );
-            if let Some(roots) = watching
-                && let Ok(Some(session)) = &mut opened
-            {
-                session.enable_roots(roots);
-            }
             if let Some((source, path)) = selection
                 && let Ok(Some(session)) = &mut opened
                 && let Some(index) = session
@@ -662,15 +702,19 @@ impl Opening {
             while received < limit && started.elapsed() < std::time::Duration::from_millis(1) {
                 match discovery.result.try_recv() {
                     Ok(Message::Folder) => update.folder = true,
+                    Ok(Message::Adding(offset)) => {
+                        self.current_addition_offset = Some(offset);
+                        self.first_added_input.get_or_insert(offset);
+                        if let Ok(Some(current)) = session {
+                            current.begin_addition(offset);
+                        }
+                    }
                     Ok(Message::Watch(watch, roots)) => {
                         if let Ok(Some(current)) = session {
                             current.enable_roots(roots.clone());
                         }
-                        let (watch, status) = if self.retire_discovery_watch.load(Ordering::Relaxed)
-                        {
-                            if !self.updates_paused {
-                                self.refresh_requested.get_or_insert_with(Instant::now);
-                            }
+                        let retired = self.retire_discovery_watch.load(Ordering::Relaxed);
+                        let (watch, status) = if retired {
                             (
                                 Watch::inactive(),
                                 FolderStatus::waiting(&roots, self.updates_paused),
@@ -680,61 +724,71 @@ impl Opening {
                             (watch, status)
                         };
                         watch.pause(self.inactive);
-                        self.arrivals = Some(Arrivals {
-                            interrupted: Default::default(),
-                            dirty: Default::default(),
-                            all_roots: false,
-                            hard_refresh: false,
-                            recovery: refresh::Recovery {
-                                status,
-                                ..Default::default()
-                            },
+                        self.status.paused = status.paused;
+                        self.status.affected += status.affected;
+                        self.status.inputs.extend(status.inputs);
+                        self.arrivals.push(Arrivals::new(
                             watch,
                             roots,
-                            waiting: Default::default(),
-                            empty: None,
-                        });
+                            (retired && !self.updates_paused).then(Instant::now),
+                        ));
                     }
                     Ok(Message::EmptyFolder(sort)) => {
-                        if let Some(arrivals) = &mut self.arrivals {
-                            arrivals.empty = Some(sort);
+                        if !matches!(session, Ok(Some(_))) {
+                            self.empty.get_or_insert(sort);
                         }
                     }
                     Ok(Message::Batch(entries)) => {
                         let entries = entries.take();
-                        let count = entries.len();
+                        let mut count = entries.len();
                         received += count;
-                        if let Ok(current) = session {
-                            if let Some(current) = current {
-                                current.append(entries);
-                            } else {
-                                *current = entries.into_session();
-                                if let Some(arrivals) = &self.arrivals
-                                    && let Some(first) = current
-                                {
-                                    first.enable_roots(arrivals.roots.clone());
+                        match session {
+                            Ok(Some(s)) if self.current_addition_offset.is_some() => {
+                                count = s.append_addition(entries)
+                            }
+                            Ok(Some(s)) => s.append(entries),
+                            _ => {
+                                let first = if let Some(offset) = self.first_added_input {
+                                    entries.into_added_session(
+                                        self.empty.unwrap_or_default(),
+                                        offset,
+                                        self.arrivals.iter().map(|a| a.roots.clone()),
+                                    )
+                                } else {
+                                    entries.into_session().map(|mut first| {
+                                        if let Some(arrivals) = self.arrivals.first() {
+                                            first.enable_roots(arrivals.roots.clone());
+                                        }
+                                        first
+                                    })
+                                };
+                                if let Some(first) = first {
+                                    *session = Ok(Some(first));
+                                    self.empty = None;
                                 }
                             }
-                            if self.path_match.is_none()
-                                && let Some((_, path)) = &self.selection
-                                && let Some(current) = current
-                            {
-                                self.path_match = current.find_appended_path(path, count);
-                            }
-                            update.appended = true;
                         }
+                        if self.path_match.is_none()
+                            && let Some((_, path)) = &self.selection
+                            && let Ok(Some(current)) = session
+                        {
+                            self.path_match = current.find_appended_path(path, count);
+                        }
+                        update.appended = true;
                     }
                     Ok(Message::Done(result)) => {
                         match result {
                             Ok(Some(complete)) => {
                                 // Image view and Shuffle resolved the selection on the worker.
                                 self.selection = None;
+                                self.empty = None;
                                 *session = Ok(Some(*complete));
                             }
+                            Err(_) if matches!(session, Ok(Some(_))) => {}
                             Err(error) => {
-                                if self.arrivals.as_ref().is_some_and(|a| a.empty.is_none()) {
-                                    self.arrivals = None;
-                                    self.refresh_requested = None;
+                                if self.empty.is_none() {
+                                    self.arrivals.clear();
+                                    self.status = Default::default();
                                 }
                                 *session = Err(error);
                             }
@@ -743,9 +797,13 @@ impl Opening {
                         self.started_at = None;
                         return false;
                     }
+                    Err(TryRecvError::Disconnected) if self.current_addition_offset.is_some() => {
+                        self.started_at = None;
+                        return false;
+                    }
                     Err(TryRecvError::Disconnected) => {
-                        self.arrivals = None;
-                        self.refresh_requested = None;
+                        self.arrivals.clear();
+                        self.status = Default::default();
                         *session =
                             Err(LoadError::new(&discovery.first, "Could not open selection"));
                         self.started_at = None;
@@ -757,14 +815,11 @@ impl Opening {
             ctx.request_repaint();
             true
         });
-        if let Some(arrivals) = &mut self.arrivals
-            && let Some(trees) = &arrivals.watch.trees
-        {
-            for (root, status) in trees.status.try_iter() {
-                arrivals
-                    .recovery
-                    .status
-                    .scanned(&arrivals.roots, &root, status);
+        for arrivals in &self.arrivals {
+            if let Some(trees) = &arrivals.watch.trees {
+                for (root, status) in trees.status.try_iter() {
+                    self.status.scanned(&arrivals.roots, &root, status);
+                }
             }
         }
         if update.folder {
@@ -778,11 +833,11 @@ impl Opening {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
             } else {
                 self.resume_at = None;
-                if let Some(arrivals) = &mut self.arrivals {
+                for arrivals in &mut self.arrivals {
                     let recovery = &mut arrivals.recovery;
                     for (input, root) in arrivals.roots.folder_inputs() {
                         if matches!(
-                            recovery.status.inputs.get(&input),
+                            self.status.inputs.get(&input),
                             Some(Coverage::Snapshot(_) | Coverage::Unavailable)
                         ) {
                             arrivals.interrupted.insert(root.to_owned());
@@ -790,14 +845,14 @@ impl Opening {
                     }
                     if !arrivals.interrupted.is_empty() {
                         recovery.attempts = 0;
-                        self.refresh_requested.get_or_insert_with(Instant::now);
+                        arrivals.refresh_requested.get_or_insert_with(Instant::now);
                         ctx.request_repaint();
                     }
                 }
             }
         }
         if self.latest.is_some() && (!self.inactive || self.restored.is_some()) {
-            self.start_latest(crate::window::Repaint::current(ctx));
+            self.start_when_ready(ctx, session);
         }
         update
     }
@@ -814,20 +869,9 @@ impl Opening {
         empty: Option<Sort>,
     ) -> mpsc::SyncSender<Change> {
         let (watch, send) = Watch::synthetic();
-        self.arrivals = Some(Arrivals {
-            interrupted: Default::default(),
-            dirty: Default::default(),
-            all_roots: false,
-            hard_refresh: false,
-            recovery: refresh::Recovery {
-                status: FolderStatus::new(&roots, &watch),
-                ..Default::default()
-            },
-            watch,
-            roots,
-            waiting: Default::default(),
-            empty,
-        });
+        self.status = FolderStatus::new(&roots, &watch);
+        self.empty = empty;
+        self.arrivals = vec![Arrivals::new(watch, roots, None)];
         send
     }
 
@@ -840,14 +884,28 @@ impl Opening {
         hold: bool,
         mut received: impl FnMut(FileUpdate, &std::path::Path, &Session),
     ) -> bool {
-        let Some(arrivals) = &mut self.arrivals else {
-            return false;
-        };
+        let mut changed = false;
+        for index in 0..self.arrivals.len() {
+            changed |= self.receive_group(index, ctx, session, hold, &mut received);
+        }
+        changed
+    }
+
+    fn receive_group(
+        &mut self,
+        index: usize,
+        ctx: &egui::Context,
+        session: &mut Result<Option<Session>, LoadError>,
+        hold: bool,
+        received: &mut impl FnMut(FileUpdate, &std::path::Path, &Session),
+    ) -> bool {
+        let (earlier, rest) = self.arrivals.split_at_mut(index);
+        let (arrivals, later) = rest.split_first_mut().unwrap();
         if arrivals.recovery.replacement.is_some() {
             let unfinished = arrivals.watch.unfinished_roots();
             if !unfinished.is_empty() {
                 arrivals.interrupted.extend(unfinished);
-                self.refresh_requested.get_or_insert_with(Instant::now);
+                arrivals.refresh_requested.get_or_insert_with(Instant::now);
             }
         }
         // Drain events that predate a request before collecting its baseline.
@@ -858,7 +916,7 @@ impl Opening {
                 // switching, then drain events accumulated by the new watch.
                 if let Some(replacement) = arrivals.recovery.replacement.take() {
                     if arrivals.take_rescan() {
-                        self.refresh_requested.get_or_insert_with(Instant::now);
+                        arrivals.refresh_requested.get_or_insert_with(Instant::now);
                     }
                     arrivals.watch = replacement;
                     arrivals.recovery.attempts += 1;
@@ -870,21 +928,20 @@ impl Opening {
                 continue;
             }
             arrivals.recovery.attempts = 0;
-            if let Some(run) = &mut self.refresh
+            if let Some(run) = &mut arrivals.refresh
                 && run.saturated_by(&change, scope.as_ref())
             {
                 // An interrupted pass may have detached a root before a
                 // blocked listing. Preserve that request alongside newer loss.
-                arrivals.interrupt(run);
-                self.refresh = None;
-                self.refresh_requested.get_or_insert_with(Instant::now);
+                arrivals.interrupt();
+                arrivals.refresh_requested.get_or_insert_with(Instant::now);
             }
             arrivals.waiting.push_back((change, scope));
         }
         if self.started_at.is_none()
-            && self.refresh.is_none()
+            && arrivals.refresh.is_none()
             && arrivals.waiting.is_empty()
-            && let Some(started) = self.refresh_requested.take()
+            && let Some(started) = arrivals.refresh_requested.take()
         {
             if !self.updates_paused
                 && arrivals.roots.options.depth != pureviewer::discovery::Depth::Shallow
@@ -895,32 +952,34 @@ impl Opening {
             {
                 arrivals.watch = watch;
             }
-            self.refresh = Some(refresh::Run::new(
+            let cached = std::mem::take(&mut arrivals.cached);
+            arrivals.refresh = Some(refresh::Run::new(
                 started,
                 arrivals,
                 self.watch_workers.clone(),
-                std::mem::take(&mut self.cached),
+                cached,
             ));
             arrivals.hard_refresh = false;
             arrivals.all_roots = false;
             arrivals.dirty.clear();
             arrivals.interrupted.clear();
         }
-        if let Some(run) = &mut self.refresh
+        if let Some(run) = &mut arrivals.refresh
             && run.poll(
                 ctx,
                 session.as_ref().ok().and_then(Option::as_ref),
                 &self.refresh_slots,
                 &mut arrivals.recovery,
+                &mut self.status,
                 self.updates_paused,
             )
         {
-            self.refresh = None;
+            arrivals.refresh = None;
             ctx.request_repaint();
         }
         if arrivals.take_rescan() {
             // A signal after prepare_refresh needs a new cache snapshot.
-            self.refresh_requested.get_or_insert_with(Instant::now);
+            arrivals.refresh_requested.get_or_insert_with(Instant::now);
             ctx.request_repaint();
         }
         if self.started_at.is_some()
@@ -933,10 +992,10 @@ impl Opening {
                 .waiting
                 .iter()
                 .map(|(change, _)| change)
-                .chain(self.refresh.iter().flat_map(refresh::Run::changes))
+                .chain(arrivals.refresh.iter().flat_map(refresh::Run::changes))
                 .peekable();
             if held.peek().is_some()
-                || self
+                || arrivals
                     .refresh
                     .as_ref()
                     .is_some_and(|run| run.recovered.is_some())
@@ -964,22 +1023,26 @@ impl Opening {
             return false;
         }
         let mut appended = false;
-        if let Some(root) = self.refresh.as_mut().and_then(|run| run.recovered.take()) {
+        if let Some(root) = arrivals
+            .refresh
+            .as_mut()
+            .and_then(|run| run.recovered.take())
+        {
             if let Ok(Some(current)) = session {
                 while let Some(removal) = current.retire_directory_error(&root) {
                     received(FileUpdate::Removed(removal), &root, current);
                     appended = true;
                 }
                 if current.len() == 0 {
-                    arrivals.empty = Some(current.sort());
+                    self.empty = Some(current.sort());
                 }
             }
-            if arrivals.empty.is_some() {
+            if self.empty.is_some() {
                 *session = Err(LoadError::new(&root, "No supported images in directory"));
             }
             ctx.request_repaint();
         }
-        if self.refresh_requested.is_some() && self.refresh.is_none() {
+        if arrivals.refresh_requested.is_some() && arrivals.refresh.is_none() {
             ctx.request_repaint();
         }
         for _ in 0..CHANGE_LIMIT {
@@ -995,7 +1058,7 @@ impl Opening {
                 .waiting
                 .pop_front()
                 .map(|(change, scope)| (change, scope.map(|s| s.root.clone())))
-                .or_else(|| self.refresh.as_mut().and_then(refresh::Run::next))
+                .or_else(|| arrivals.refresh.as_mut().and_then(refresh::Run::next))
             else {
                 return appended;
             };
@@ -1019,15 +1082,16 @@ impl Opening {
                                 current,
                             );
                         }
-                        while let Some(removal) = current.remove_in(
+                        while let Some(removal) = current.remove_in_group(
                             &path,
                             root.as_deref().unwrap_or_else(|| path.parent().unwrap()),
+                            &arrivals.roots,
                         ) {
                             received(FileUpdate::Removed(removal), &path, current);
                             appended = true;
                         }
                         if current.len() == 0 {
-                            arrivals.empty = Some(current.sort());
+                            self.empty = Some(current.sort());
                             *session = Err(LoadError::new(
                                 path.parent().unwrap(),
                                 "No supported images in directory",
@@ -1060,19 +1124,26 @@ impl Opening {
                 Change::Upsert(to) => to,
             };
             let root = root.as_deref().unwrap_or_else(|| path.parent().unwrap());
-            if let Some(sort) = arrivals.empty {
-                let Some(first) = Session::from_empty_in(&path, sort, arrivals.roots.clone(), root)
+            if let Some(sort) = self.empty {
+                let Some(mut first) =
+                    Session::from_empty_in(&path, sort, arrivals.roots.clone(), root)
                 else {
                     continue;
                 };
-                arrivals.empty = None;
+                if let Some(offset) = self.first_added_input {
+                    first.begin_addition(offset);
+                    for other in earlier.iter().chain(later.iter()) {
+                        first.enable_roots(other.roots.clone());
+                    }
+                }
+                self.empty = None;
                 for index in 0..first.len() {
                     received(FileUpdate::Present(first.occurrence(index)), &path, &first);
                 }
                 *session = Ok(Some(first));
                 appended = true;
             } else if let Ok(Some(current)) = session {
-                for arrival in current.arrive_in(&path, root) {
+                for arrival in current.arrive_in_group(&path, root, &arrivals.roots) {
                     received(
                         FileUpdate::Present(arrival.occurrence),
                         current.occurrence_path(arrival.occurrence),
@@ -1087,10 +1158,9 @@ impl Opening {
     }
 
     pub fn changes_full(&self) -> bool {
-        self.arrivals
-            .as_ref()
-            .is_some_and(|a| a.waiting.len() == CHANGE_LIMIT)
-            || self.refresh.as_ref().is_some_and(refresh::Run::full)
+        self.arrivals.iter().any(|a| {
+            a.waiting.len() == CHANGE_LIMIT || a.refresh.as_ref().is_some_and(refresh::Run::full)
+        })
     }
 
     pub fn folder_since(&self) -> Option<f64> {
@@ -1244,7 +1314,7 @@ mod tests {
         finish_discovery(&ctx, &mut opening, &mut session);
         assert_eq!(opening.folder_status().unwrap().affected, 1);
         std::fs::remove_dir_all(tree.join("too")).unwrap();
-        let arrivals = opening.arrivals.as_ref().unwrap();
+        let arrivals = &opening.arrivals[0];
         let client = arrivals.watch.registration().recursive.unwrap();
         // Keep the request running behind occupied listing workers.
         opening
@@ -1252,7 +1322,7 @@ mod tests {
             .store(refresh::MAX_WORKERS, Ordering::Relaxed);
         opening.request_refresh(&ctx);
         opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
-        opening.refresh.as_mut().unwrap().touch_limit = 1;
+        opening.arrivals[0].refresh.as_mut().unwrap().touch_limit = 1;
         client.inject(
             notify::Event::new(notify::EventKind::Any).add_path(active.canonicalize().unwrap()),
         );
@@ -1262,7 +1332,7 @@ mod tests {
         ));
         client.inject(notify::Event::new(close).add_path(file.canonicalize().unwrap()));
         let deadline = Instant::now() + Duration::from_secs(3);
-        while opening.refresh.is_some() {
+        while opening.arrivals[0].refresh.is_some() {
             opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
@@ -1371,21 +1441,14 @@ mod tests {
         std::fs::copy("tests/images/red.png", &image).unwrap();
         opening.request_refresh(&ctx);
         let deadline = Instant::now() + Duration::from_secs(3);
-        let client = opening
-            .arrivals
-            .as_ref()
-            .unwrap()
-            .watch
-            .registration()
-            .recursive
-            .unwrap();
+        let client = opening.arrivals[0].watch.registration().recursive.unwrap();
         loop {
             opening.receive_arrivals(&ctx, &mut session, true, |_, _, _| {});
             let close = notify::EventKind::Access(notify::event::AccessKind::Close(
                 notify::event::AccessMode::Write,
             ));
             client.inject(notify::Event::new(close).add_path(image.canonicalize().unwrap()));
-            if !opening.arrivals.as_ref().unwrap().waiting.is_empty() {
+            if !opening.arrivals[0].waiting.is_empty() {
                 break;
             }
             assert!(Instant::now() < deadline);
@@ -1407,14 +1470,7 @@ mod tests {
         opening.submit(OpenPaths::new(root.into(), vec![], Depth::Limited(2)), &ctx);
         finish_discovery(&ctx, &mut opening, &mut session);
         assert!(opening.folder_status().is_none());
-        let client = opening
-            .arrivals
-            .as_ref()
-            .unwrap()
-            .watch
-            .registration()
-            .recursive
-            .unwrap();
+        let client = opening.arrivals[0].watch.registration().recursive.unwrap();
         let added = root.join("incoming");
         let photo = added.join("photo.png");
         std::fs::create_dir_all(added.join("too-deep")).unwrap();
@@ -1463,14 +1519,7 @@ mod tests {
         let close = notify::EventKind::Access(notify::event::AccessKind::Close(
             notify::event::AccessMode::Write,
         ));
-        let client = opening
-            .arrivals
-            .as_ref()
-            .unwrap()
-            .watch
-            .registration()
-            .recursive
-            .unwrap();
+        let client = opening.arrivals[0].watch.registration().recursive.unwrap();
         // FSEvents can deliver the initial directory creation after startup.
         client.inject(
             notify::Event::new(notify::EventKind::Create(notify::event::CreateKind::Folder))
@@ -1814,7 +1863,7 @@ mod tests {
         fs::remove_file(&photo).unwrap();
         with_unreadable_path(&blocked, || {
             // Queue loss on the old watch before the listing retires it.
-            let arrivals = opening.arrivals.as_ref().unwrap();
+            let arrivals = &opening.arrivals[0];
             let client = arrivals.watch.registration().recursive.unwrap();
             opening
                 .refresh_slots
@@ -1872,7 +1921,7 @@ mod tests {
 
         let added = healthy.join("added.png");
         fs::write(&added, []).unwrap();
-        let arrivals = opening.arrivals.as_ref().unwrap();
+        let arrivals = &opening.arrivals[0];
         let client = arrivals.watch.registration().recursive.unwrap();
         client.inject(
             notify::Event::new(notify::EventKind::Other).set_flag(notify::event::Flag::Rescan),
@@ -2070,7 +2119,7 @@ mod tests {
             })
             .unwrap()
             .unwrap();
-        current.enable_roots(opening.arrivals.as_ref().unwrap().roots.clone());
+        current.enable_roots(opening.arrivals[0].roots.clone());
         assert_eq!(current.len(), 3);
         assert_eq!(current.discovered_len(), 1);
         let mut session = Ok(Some(current));
@@ -2175,13 +2224,13 @@ mod tests {
         let mut session = Ok(Some(current));
         let mut opening = Opening::default();
         opening.silent_folders(roots, None);
-        opening.arrivals.as_mut().unwrap().watch = Watch::inactive();
+        opening.arrivals[0].watch = Watch::inactive();
         std::fs::remove_file(&file).unwrap();
         std::fs::write(root.join("underlying.png"), []).unwrap();
         opening.request_refresh(&ctx);
         finish_refresh(&ctx, &mut opening, &mut session);
         assert!(opening.refresh_failed());
-        let registration = opening.arrivals.as_ref().unwrap().watch.registration();
+        let registration = opening.arrivals[0].watch.registration();
         assert!(registration.device(&root).is_none());
         assert!(registration.device(sibling.path()).is_some());
         let status = opening.folder_status().expect("uncovered shallow input");
@@ -2202,19 +2251,19 @@ mod tests {
         let mut opening = Opening::default();
         opening.silent_folders(roots, Some(Sort::Original));
         let (_release, stalled) = mpsc::channel();
-        let arrivals = opening.arrivals.as_mut().unwrap();
+        let arrivals = &mut opening.arrivals[0];
         arrivals.watch = Watch::inactive();
         arrivals.recovery.delay = Some(stalled);
         let mut session = Ok(None);
         opening.request_refresh(&ctx);
         let deadline = Instant::now() + Duration::from_secs(3);
-        while opening.arrivals.as_ref().unwrap().recovery.delay.is_some() {
+        while opening.arrivals[0].recovery.delay.is_some() {
             opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
         }
         let (watch, events) = Watch::synthetic();
-        opening.arrivals.as_mut().unwrap().watch = watch;
+        opening.arrivals[0].watch = watch;
         let silent = root.join("silent.png");
         std::fs::write(&silent, []).unwrap();
         for batch in 0..refresh::MAX_TOUCHED / CHANGE_LIMIT {
@@ -2225,7 +2274,7 @@ mod tests {
             }
             opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
         }
-        assert!(opening.refresh_requested.is_some());
+        assert!(opening.arrivals[0].refresh_requested.is_some());
         finish_refresh(&ctx, &mut opening, &mut session);
         assert_eq!(session.unwrap().unwrap().current(), silent);
     }
@@ -2241,7 +2290,7 @@ mod tests {
         let path = moved.path().join("moved.png");
         std::fs::write(&path, []).unwrap();
         std::fs::write(quiet.path().join("silent.png"), []).unwrap();
-        let arrivals = opening.arrivals.as_mut().unwrap();
+        let arrivals = &mut opening.arrivals[0];
         arrivals.watch = opening
             .watch_workers
             .start_many_with(
@@ -2287,7 +2336,7 @@ mod tests {
         let save = healthy.path().join("late.png");
         std::fs::copy("tests/images/red.png", &save).unwrap();
         std::fs::write(quiet.path().join("silent.png"), []).unwrap();
-        let arrivals = opening.arrivals.as_mut().unwrap();
+        let arrivals = &mut opening.arrivals[0];
         arrivals.watch = opening
             .watch_workers
             .start_with(
@@ -2337,7 +2386,7 @@ mod tests {
         opening.silent_folders(roots, Some(Sort::Original));
         let (resume, blocked) = mpsc::channel();
         let (install, registration) = mpsc::channel();
-        let arrivals = opening.arrivals.as_mut().unwrap();
+        let arrivals = &mut opening.arrivals[0];
         arrivals.watch = Watch::inactive();
         arrivals.recovery.delay = Some(registration);
         arrivals.recovery.delay_listing = Some((slow.path().to_owned(), blocked));
@@ -2346,7 +2395,7 @@ mod tests {
         std::fs::write(healthy.path().join("first.png"), []).unwrap();
         opening.request_refresh(&ctx);
         let deadline = Instant::now() + Duration::from_secs(3);
-        while opening.arrivals.as_ref().unwrap().recovery.delay.is_some() {
+        while opening.arrivals[0].recovery.delay.is_some() {
             opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
             assert!(Instant::now() < deadline);
             std::thread::sleep(Duration::from_millis(1));
@@ -2382,7 +2431,7 @@ mod tests {
         let mut opening = Opening::default();
         let _events = opening.silent_folders(roots, Some(Sort::Original));
         let (release, stalled) = mpsc::channel();
-        let arrivals = opening.arrivals.as_mut().unwrap();
+        let arrivals = &mut opening.arrivals[0];
         arrivals.watch = Watch::inactive();
         arrivals.recovery.delay = Some(stalled);
         let mut session = Ok(None);
@@ -2506,7 +2555,7 @@ mod tests {
         events.send(Change::Remove(file.clone())).unwrap();
         opening.receive_arrivals(&ctx, &mut session, true, |_, _, _| {});
         std::fs::write(&file, []).unwrap();
-        opening.arrivals.as_ref().unwrap().watch.request_rescan();
+        opening.arrivals[0].watch.request_rescan();
         opening.receive_arrivals(&ctx, &mut session, true, |_, _, _| {});
         assert!(opening.refreshing());
         finish_refresh(&ctx, &mut opening, &mut session);
@@ -2599,9 +2648,9 @@ mod tests {
             ..Default::default()
         };
         let changes = opening.synthetic_arrivals();
-        let arrivals = opening.arrivals.as_mut().unwrap();
+        let arrivals = &mut opening.arrivals[0];
         arrivals.roots = Arc::new([(0, "a".into()), (1, "b".into()), (2, "a".into())].into());
-        arrivals.empty = Some(Sort::Original);
+        opening.empty = Some(Sort::Original);
         let mut session = Ok(None);
         changes.send("a/one.png".into()).unwrap();
         changes.send("a/one.png".into()).unwrap();

@@ -84,15 +84,16 @@ Use separate dialogs for files and folders. To mix them, pass paths
 on the command line or drop them together. See
 [native dialog limits](technical-notes.md#native-open-dialogs).
 
-Choosing or dropping paths replaces only the [active tab](#collection-tabs).
+Opening or dropping paths replaces only the [active tab](#collection-tabs).
+Use [Add Files or Add Folders](#add-to-the-current-tab) to extend it.
 Cancel to keep your current image, zoom, gallery position and
 search. Leave the search field before using the shortcuts.
 
 To suggest a starting folder across launches, enable **Settings → Folders →
 Remember picker locations** and choose **Save**. This is off by default.
 All windows share two directory paths in [preferences.toml](#preferences-file).
-**Open File** remembers the directory containing the first file returned.
-**Open Folder** and all recursive options share the first folder returned.
+File pickers remember the directory containing the first file returned.
+Folder pickers remember the first folder returned.
 Canceling, dropping files or launching with paths leaves both unchanged.
 The native dialog can ignore the suggestion or remember its own location.
 
@@ -347,6 +348,32 @@ On return, the gallery checks visible files and can reuse recently seen
 thumbnails. Slow storage can delay these checks. If memory is tight, older
 thumbnails may need to load again. Animations stop when you leave and start
 over on return. A pipeline keeps delivering paths while you browse other tabs.
+
+### Add to the current tab
+
+In a file or folder tab, right-click in the gallery or image view and
+choose **Open → Add Files…** or **Open → Add Folders…**. On macOS, use
+**File → Add Files…** or **File → Add Folders…**. Piped lists do not offer
+these commands.
+
+**Add Folders…** uses the same [depth and hidden-file choices](#open-files-and-directories)
+as **Open Folder Options…**. Each batch of folders shares the choices
+you make for that batch. Earlier folders keep their own settings.
+Adding the same folder with identical options skips it. On macOS,
+adding the same root with different options can use another of the
+collection’s 64 recursive root streams. See
+[folder notifications](technical-notes.md#folder-notifications).
+
+PureViewer skips image paths already in the tab, including overlaps between
+folders, and keeps any repeated entries that were already there. New
+images follow the current sort order. In **Original** order, new inputs
+go at the end in the order returned by the picker. The current view,
+selection, search and Live Updates setting stay in place. Other tabs
+stay intact.
+
+Added inputs are included in Refresh, subsequent [saves](#saved-galleries)
+and [tab recovery](#restore-previous-tabs). To change an existing named
+save, use **Update from this window…**.
 
 ### Saved galleries
 

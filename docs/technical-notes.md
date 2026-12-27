@@ -729,12 +729,14 @@ A second process-wide ceiling conservatively counts up to 4,096 recursive
 mark reservations, including those shared across tabs. If a bind mount
 presents a watched inode under another canonical path, the additional
 root stays a snapshot to preserve the original route. On macOS, recursive
-FSEvents streams cover up to 64 distinct canonical roots per collection.
-A shallow selection uses one stream for all its roots. Streams share a
-serial dispatch queue, so adding a tab leaves existing streams running.
-Additional roots beyond capacity open as snapshots. Events are matched against the
-directories reached by the walk. Discovery and live events use the same
-per-collection rule for dot-prefixed names. Platform-specific hidden
+FSEvents can use up to 64 recursive root streams per collection.
+Adding the same root with different folder options can require a separate
+stream. Adding the same path with identical options skips that input.
+Each shallow batch uses one subscription for all its roots. Streams
+share a serial dispatch queue, so adding a tab leaves existing streams
+running. Additional roots beyond capacity open as snapshots. Events are
+matched against the directories reached by the walk. Discovery and live
+events use each batch’s own rule for dot-prefixed names. Platform-specific hidden
 attributes do not affect eligibility. The walk skips descendant directory
 symlinks and folders outside the requested depth.
 
@@ -791,8 +793,8 @@ tab-count limit. A new collection without coverage can still browse and
 use Refresh to retry registration.
 
 Each subscription can queue 1,024 paths for checking and 256 ready changes for
-delivery across its roots. The viewer can hold another 256 changes
-during input or while a sort catches up. At capacity, fresh names take
+delivery across its roots. The viewer can hold another 256 changes per
+group of inputs during input or while a sort catches up. At capacity, fresh names take
 priority over retries. Detected
 loss can trigger background reconciliation, including overflows and
 native rescan requests. Recovery can re-establish watches when the
@@ -800,14 +802,18 @@ viewer detects that a root has returned. Overlapping refresh requests
 are combined, newer events are retained, and replacing the session
 discards its outstanding refresh work.
 
-Manual Refresh works without a watch. Each distinct argument path
-gets one walk at the original depth. The viewer applies changes by
-argument position and relative path, so overlapping roots, repeated
-arguments and identical filenames retain independent occurrences.
-A move found by scanning counts as a removal and an addition.
+Manual Refresh works without a watch. Within each group of inputs, each
+distinct argument path gets one walk with that group’s depth and hidden-file
+options. The viewer applies changes by argument position and relative path.
+The original selection retains independent occurrences for overlapping
+roots and repeated arguments. Overlapping added paths contribute at most
+one occurrence of each path, and only when that path is absent from the
+original selection. Files with the same name at different paths stay
+separate. A move found by scanning counts as a removal and an addition.
 
-Two workers per window can compare roots concurrently. Cancelled jobs
-still count toward the four-worker ceiling until their file calls return.
+Up to two workers can compare roots concurrently per input group.
+Each window has four worker slots. Cancelled jobs keep their slots until
+their file calls return.
 Workers receive the previous index in pages of 2,048 and send changes
 in batches of 256. Temporary storage scales with the files and directories
 in those roots. Date sorts can require metadata checks across the tree.

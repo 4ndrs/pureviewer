@@ -118,7 +118,7 @@ impl SortWorkers {
             let removed = removed.0.clone();
             std::thread::spawn(move || {
                 if let Some(mut order) =
-                    Order::build_with(&images, sort, &cancelled, read.as_ref(), false, Some(&slot))
+                    Order::build_with(&images, sort, &cancelled, read.as_ref(), Some(&slot))
                 {
                     order.hide_removed(removed.into_iter());
                     slot.publish(order);
@@ -204,7 +204,7 @@ impl Drop for SortSlot {
 
 // A removal must not renumber later occurrences or rebuild a large
 // permutation on the UI thread. Store just the holes in each ordering.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct Gaps(Vec<usize>);
 
 impl Gaps {
@@ -254,7 +254,7 @@ struct Run {
 #[derive(Default)]
 pub(super) struct Original {
     runs: Vec<Run>,
-    hidden: Gaps,
+    pub(super) hidden: Gaps,
     next: usize,
 }
 
@@ -488,13 +488,8 @@ fn merge(
 }
 
 impl Order {
-    pub fn build(
-        images: &[PathBuf],
-        sort: Sort,
-        cancelled: &AtomicBool,
-        live: bool,
-    ) -> Option<Self> {
-        Self::build_with(images, sort, cancelled, &modified, live, None)
+    pub fn build(images: &[PathBuf], sort: Sort, cancelled: &AtomicBool) -> Option<Self> {
+        Self::build_with(images, sort, cancelled, &modified, None)
     }
 
     fn build_with(
@@ -502,7 +497,6 @@ impl Order {
         sort: Sort,
         cancelled: &AtomicBool,
         read: &Modified,
-        live: bool,
         slot: Option<&SortSlot>,
     ) -> Option<Self> {
         if sort == Sort::Original {
@@ -537,9 +531,8 @@ impl Order {
             &[],
             (cancelled, slot),
         )?;
-        if live {
-            order.known_times = times.into_iter().map(Some).collect();
-        }
+        // A later addition can turn even a fixed file list into a live order.
+        order.known_times = times.into_iter().map(Some).collect();
         Some(order)
     }
 

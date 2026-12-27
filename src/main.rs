@@ -987,6 +987,7 @@ impl Viewer {
         let mut open_settings = false;
         let mut pick = None;
         self.menu.updates_paused = self.opening.updates_paused;
+        self.menu.can_add = self.can_add_to_tab();
         let can_refresh = self.opening.can_refresh();
         let mode = if empty {
             Some(menu::Mode::Empty)
@@ -1078,8 +1079,13 @@ impl Viewer {
                 Some(menu::Action::TogglePin) => change_pin = true,
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 Some(menu::Action::Settings) => open_settings = true,
-                Some(menu::Action::Pick(action)) => pick = Some(action),
+                Some(menu::Action::Pick(action)) if !action.adds() || self.menu.can_add => {
+                    pick = Some(action)
+                }
                 Some(menu::Action::FolderOptions) => self.menu.folder_options(ctx),
+                Some(menu::Action::AddFolderOptions) if self.menu.can_add => {
+                    self.menu.add_folder_options(ctx)
+                }
                 Some(menu::Action::AboutClosed) => self.restore_focus = self.menu.previous_focus,
                 _ => {}
             }
@@ -1192,9 +1198,12 @@ impl Viewer {
             })
         };
         if (pick.is_some() || (!empty && shortcuts && !self.background.editing()))
-            && let Some(paths) = self.picker.update(ctx, pick, pick_paths)
+            && let Some(choice) = self.picker.update(ctx, pick, pick_paths)
         {
-            self.replace_collection(ctx, paths);
+            match choice {
+                empty::Choice::Open(paths) => self.replace_collection(ctx, paths),
+                empty::Choice::Add(paths) => self.add_to_tab(ctx, paths),
+            }
             ctx.request_repaint();
             return;
         }

@@ -1138,6 +1138,7 @@ fn gallery_page(ctx: &egui::Context, v: &mut Viewer, pages: f32) -> crate::test_
 }
 
 mod activation;
+mod add;
 mod arrivals;
 mod multi_folder;
 mod preview;

@@ -97,6 +97,81 @@ fn manage_first_gallery(ctx: &egui::Context, v: &mut Viewer) {
 }
 
 #[test]
+fn additions_replay_in_saved_and_recovered_tabs_with_independent_folder_options() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = config(Store::new(dir.path().join("preferences.toml")));
+    let ctx = egui::Context::default();
+    let mut viewer = config.viewer(&ctx, egui::ViewportId::ROOT);
+    let root = dir.path().join("album");
+    fs::create_dir_all(root.join("child")).unwrap();
+    let image = |name| {
+        let path = root.join(name);
+        fs::copy("tests/images/red.png", &path).unwrap();
+        path
+    };
+    let original = image("z.png");
+    let hidden = image(".cover.png");
+    let deep = image("child/a.png");
+    image("child/.excluded.png");
+    viewer.replace_collection(
+        &ctx,
+        OpenPaths::new(original.clone(), vec![], Depth::Shallow),
+    );
+    settle(&ctx, &mut viewer);
+    viewer.apply_tab_command(&ctx, Command::New);
+    viewer.opening.toggle_live_updates(&ctx);
+    viewer.replace_collection(
+        &ctx,
+        OpenPaths::new(
+            root.clone(),
+            vec![],
+            crate::FolderOptions {
+                depth: Depth::Shallow,
+                include_hidden: true,
+            },
+        )
+        .sorted(Some(Sort::Name)),
+    );
+    settle(&ctx, &mut viewer);
+    viewer.add_to_tab(&ctx, OpenPaths::new(root.clone(), vec![], Depth::Recursive));
+    settle(&ctx, &mut viewer);
+    viewer.add_to_tab(
+        &ctx,
+        OpenPaths::new(deep.clone(), vec![original.clone()], Depth::Shallow),
+    );
+    settle(&ctx, &mut viewer);
+    let session = viewer.session.as_mut().unwrap().as_mut().unwrap();
+    session.select(1);
+    assert_eq!(session.current(), deep);
+    viewer.gallery.visible = false;
+    let saved = serde_json::to_vec(&viewer.describe_tabs().unwrap()).unwrap();
+    assert!(viewer.save_recovery());
+    drop(viewer);
+
+    let later = image("child/b.png");
+    for recover in [true, false] {
+        let mut reopened = config.viewer(&ctx, egui::ViewportId::ROOT);
+        if recover {
+            reopened.restore_previous_tabs(&ctx);
+        } else {
+            reopened.add_saved(&ctx, serde_json::from_slice(&saved).unwrap());
+        }
+        settle(&ctx, &mut reopened);
+        assert!(reopened.opening.updates_paused);
+        assert!(!reopened.gallery.visible);
+        let session = reopened.session.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!(session.sort(), Sort::Name);
+        assert_eq!(session.current(), deep);
+        assert_eq!(
+            (0..session.len())
+                .map(|i| session.image(i))
+                .collect::<Vec<_>>(),
+            [&hidden, &deep, &later, &original]
+        );
+    }
+}
+
+#[test]
 fn preview_counts_all_reusable_tabs_and_dismissal_preserves_the_gallery() {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::new(dir.path().join("preferences.toml"));

@@ -268,6 +268,8 @@ impl Pending {
 pub struct WatchWorkers {
     pool: Arc<pool::Pool>,
     pub budget: recursive::Budget,
+    #[cfg(target_os = "macos")]
+    streams: Arc<AtomicUsize>,
     paused: bool,
 }
 
@@ -467,6 +469,13 @@ impl Watch {
 }
 
 impl WatchWorkers {
+    // Keep the worker pool and directory budget across tabs. All groups
+    // within this collection share a single recursive stream allowance.
+    #[cfg(target_os = "macos")]
+    pub fn new_collection(&mut self) {
+        self.streams = Arc::default();
+    }
+
     // Register before listing, but let the receiving tab activate its
     // file checks. Discovery can finish after a switch or replacement.
     pub fn for_discovery(&self) -> Self {
