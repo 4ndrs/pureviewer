@@ -3325,6 +3325,73 @@ mod sort_tests {
     }
 
     #[test]
+    fn bulk_refresh_keeps_the_selected_repeat_and_search_across_orders() {
+        let root = Path::new("album");
+        let roots = Arc::new([(0, root.into()), (1, root.into()), (2, root.into())].into());
+        let anchor = root.join("keep.png");
+        let mut session = Session::from_empty(anchor.clone(), Sort::Original, roots).unwrap();
+        let initial: Vec<_> = (0..3).map(|i| session.occurrence(i)).collect();
+        session.select(1);
+        session.set_filter(Filter {
+            text: "keep".into(),
+            ..Default::default()
+        });
+        session.advance_search();
+        for i in 0..1024 {
+            session.arrive_all(&root.join(format!("{i}.png")));
+        }
+        let retired = session.occurrence(1);
+        for i in (0..1024).rev() {
+            for _ in 0..3 {
+                session.remove(&root.join(format!("{i}.png"))).unwrap();
+            }
+            if i % 128 == 0 {
+                session.arrive_all(&root.join(format!("keep{i}.png")));
+            }
+        }
+        session.arrive_all(&root.join("other.png"));
+        for sort in [Sort::Original, Sort::Shuffle, Sort::Name, Sort::Original] {
+            if sort != session.sort() {
+                settle(&mut session, sort);
+            }
+            while session.searching() {
+                session.advance_search();
+            }
+            assert_eq!(session.len(), 30);
+            assert_eq!(session.current_occurrence(), initial[1]);
+            assert_eq!(session.position_of(retired), None);
+            assert_eq!(session.matches().len(), 27);
+            for i in 0..27 {
+                let index = session.matches().session_index(i);
+                assert_ne!(session.image(index), root.join("other.png"));
+                assert_eq!(
+                    session.match_position_of(session.occurrence(index)),
+                    Some(i)
+                );
+            }
+            if sort == Sort::Original {
+                for (j, &id) in initial.iter().enumerate() {
+                    assert_eq!(session.occurrence(10 * j), id);
+                    assert_eq!(session.image(10 * j + 1), root.join("keep896.png"));
+                    assert_eq!(session.image(10 * j + 8), root.join("keep0.png"));
+                }
+            }
+            let rank = session.match_position_of(initial[1]).unwrap();
+            let next = session.occurrence(session.matches().session_index((rank + 1) % 27));
+            assert!(super::search_tests::navigate(
+                &mut session,
+                Some(Key::ArrowRight)
+            ));
+            assert_eq!(session.current_occurrence(), next);
+            assert!(super::search_tests::navigate(
+                &mut session,
+                Some(Key::ArrowLeft)
+            ));
+            assert_eq!(session.current_occurrence(), initial[1]);
+        }
+    }
+
+    #[test]
     fn max_depth_restarts_for_hidden_repeated_overlapping_and_aliased_roots() {
         use std::fs;
         let dir = tempfile::tempdir().unwrap();
@@ -3639,7 +3706,7 @@ mod search_tests {
     use super::*;
     use crate::test_ui::TestContext;
 
-    fn navigate(session: &mut Session, key: Option<Key>) -> bool {
+    pub(super) fn navigate(session: &mut Session, key: Option<Key>) -> bool {
         let input = egui::RawInput {
             events: key
                 .map(|key| egui::Event::Key {

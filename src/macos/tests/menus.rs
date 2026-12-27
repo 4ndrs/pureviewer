@@ -41,9 +41,12 @@ fn file_menu_opens_folder_options_without_claiming_the_direct_shortcut() {
     frame(&mut windows);
     frame(&mut windows);
     let output = frame(&mut windows);
-    assert!(output.shapes.iter().any(
-        |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "This folder only")
-    ));
+    assert!(
+        output
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Max depth"))
+    );
     assert!(!windows.root.as_ref().unwrap().picker.is_open());
 }
 

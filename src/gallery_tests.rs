@@ -337,7 +337,59 @@ fn choose_gallery_order(ctx: &egui::Context, v: &mut Viewer, action: menu::Actio
 }
 
 #[test]
-fn cancelling_custom_depth_preserves_the_gallery_highlight() {
+fn image_view_folder_dialog_handles_keyboard_input_without_changing_images() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = OpenPaths::new(
+        "tests/images/red.png".into(),
+        vec!["tests/images/red.jpg".into()],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
+    refresh::wait_for_image(&ctx, &mut v);
+    v.menu.add_folder_options(&ctx);
+    draw(&ctx, &mut v, &[]);
+    draw(&ctx, &mut v, &[]);
+    let tab = draw_at(&ctx, &mut v, &[Key::Tab], egui::vec2(512., 256.));
+    let plus = tab
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "+" => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        tab.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.rect.contains(plus) && r.stroke.width >= 2.))
+    );
+    let frame = draw_at(&ctx, &mut v, &[Key::Enter], egui::vec2(512., 256.));
+    assert!(
+        frame
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Add Folders"))
+    );
+    assert!(v.menu.is_open());
+    let next = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert!(
+        next.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "2"))
+    );
+    draw(&ctx, &mut v, &[Key::Escape]);
+    assert!(!v.menu.is_open());
+    assert!(!v.picker.is_open());
+    assert_eq!(v.session.unwrap().unwrap().index(), 0);
+}
+
+#[test]
+fn cancelling_folder_dialog_preserves_the_gallery_highlight() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
     let before = draw_at(&ctx, &mut v, &[Key::G, Key::End], egui::vec2(512., 256.));
@@ -353,13 +405,7 @@ fn cancelling_custom_depth_preserves_the_gallery_highlight() {
         },
         |ui| v.draw(ui, None),
     );
-    for key in [
-        Key::ArrowRight,
-        Key::ArrowUp,
-        Key::Enter,
-        Key::ArrowUp,
-        Key::Enter,
-    ] {
+    for key in [Key::ArrowRight, Key::ArrowUp, Key::Enter] {
         draw(&ctx, &mut v, &[key]);
     }
     draw(&ctx, &mut v, &[]);
@@ -2810,7 +2856,7 @@ fn video_frames_change_and_sound_belongs_to_the_active_tab() {
                 && frame
                     .shapes
                     .iter()
-                    .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="0:01"))
+                    .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().starts_with("0:01 / ")))
             {
                 break;
             }

@@ -22,10 +22,10 @@ struct Bar {
     tracks: Option<Rect>,
     seek: Rect,
     volume: Rect,
-    time: Option<Pos2>,
+    time: Option<Rect>,
 }
 impl Bar {
-    fn new(bounds: Rect, choices: bool) -> Self {
+    fn new(bounds: Rect, choices: bool, duration: Option<f64>) -> Self {
         let w = (bounds.width() - 16.).min(480.);
         let y = bounds.bottom() - 32.;
         let panel = Rect::from_center_size(pos2(bounds.center().x, y), vec2(w, 40.));
@@ -42,11 +42,21 @@ impl Bar {
             (mute, track(mute.right(), right))
         };
         let play = button(panel.left() + 20.);
-        let time = (available >= 240.).then(|| pos2(play.right() + 6., y));
-        let seek = track(
-            play.right() + if time.is_some() { 72. } else { 2. },
-            mute.left(),
-        );
+        // Budget eight points per monospace glyph. Size both clocks from
+        // the total so advancing playback never shifts the seek target.
+        let space = mute.left() - play.right();
+        let digits = duration.map_or(8, |end| clock(end).len()) as f32;
+        let both = 10. + (2. * digits + 3.) * 8.;
+        let single = 10. + digits * 8.;
+        let width = if duration.is_some() && space >= both + 64. {
+            both
+        } else if space >= single + 32. {
+            single
+        } else {
+            2.
+        };
+        let seek = track(play.right() + width, mute.left());
+        let time = (width > 2.).then(|| track(play.right() + 6., seek.left() - 4.));
         Self {
             panel,
             play,
@@ -77,6 +87,15 @@ impl Bar {
         self.panel.contains(p).then_some(Target::Padding)
     }
 }
+fn clock(seconds: f64) -> String {
+    let s = seconds as u64;
+    if s >= 3600 {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    } else {
+        format!("{}:{:02}", s / 60, s % 60)
+    }
+}
+
 fn fraction(rect: Rect, p: Pos2) -> f64 {
     egui::remap_clamp(p.x, rect.left() + 5.0..=rect.right() - 5., 0.0..=1.0) as f64
 }
@@ -179,14 +198,14 @@ impl Clip {
             self.drag = None;
         }
         let shortcuts = crate::menu::shortcuts_allowed(ctx);
-        let bar = Bar::new(bounds, self.tracks.available());
+        let duration = self.timeline.lock().unwrap().duration();
+        let bar = Bar::new(bounds, self.tracks.available(), duration);
         if (!self.has_audio && matches!(self.drag, Some(Target::Mute | Target::Volume)))
             || (self.drag == Some(Target::Volume) && !bar.volume.is_positive())
         {
             self.drag = None;
         }
         let hit = pos.and_then(|p| bar.hit(p, self.has_audio));
-        let duration = self.timeline.lock().unwrap().duration();
         let mut captured = self.drag.is_some() || self.track_menu.is_some();
         // Other layers remove their button events before we run. Use only
         // remaining events, including each press/release pair in a busy frame.
@@ -341,13 +360,19 @@ impl Clip {
             }
         }
         if let Some(time) = bar.time {
-            let s = elapsed as u64;
-            let text = if s >= 3600 {
-                format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
-            } else {
-                format!("{}:{:02}", s / 60, s % 60)
-            };
-            p.text(time, Align2::LEFT_CENTER, text, FontId::monospace(12.), ink);
+            let layout = |text| p.layout_no_wrap(text, FontId::monospace(12.), ink);
+            let elapsed = clock(elapsed);
+            let label = duration
+                .map(|end| layout(format!("{elapsed} / {}", clock(end))))
+                .filter(|label| label.size().x <= time.width())
+                .unwrap_or_else(|| layout(elapsed));
+            if label.size().x <= time.width() {
+                p.galley(
+                    time.left_center() - vec2(0., label.size().y / 2.),
+                    label,
+                    ink,
+                );
+            }
         }
         track(
             &p,
@@ -415,7 +440,7 @@ fn video_drag_keeps_position_while_waiting_for_the_decoder() {
     let mut clip = Clip::new("clip.webm".into(), "webm", true, 65);
     clip.timeline.lock().unwrap().timing = [Some(0.), Some(10.)];
     let button = |pressed| egui::Event::PointerButton {
-        pos: Bar::new(bounds, false).seek.center(),
+        pos: Bar::new(bounds, false, Some(10.)).seek.center(),
         button: egui::PointerButton::Primary,
         pressed,
         modifiers: Default::default(),
@@ -445,7 +470,7 @@ fn video_drag_keeps_position_while_waiting_for_the_decoder() {
         assert!(
             out.shapes
                 .iter()
-                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="0:05"))
+                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="0:05 / 0:10"))
         );
     }
 }
@@ -459,7 +484,7 @@ fn video_seeks_accumulate_in_input_order_before_the_worker_polls() {
     let mut clip = Clip::new("clip.webm".into(), "webm", true, 65);
     clip.timeline.lock().unwrap().timing = [Some(0.), Some(60.)];
     let button = |pressed| Event::PointerButton {
-        pos: Bar::new(bounds, false).seek.center(),
+        pos: Bar::new(bounds, false, Some(60.)).seek.center(),
         button: egui::PointerButton::Primary,
         pressed,
         modifiers: Default::default(),
@@ -509,7 +534,7 @@ fn video_paused_seek_track_shows_played_buffered_and_remaining_sections() {
         ctx.set_theme(theme);
         for width in [210., 512.] {
             let bounds = Rect::from_min_size(Pos2::ZERO, vec2(width, 128.));
-            let seek = Bar::new(bounds, false).seek;
+            let seek = Bar::new(bounds, false, Some(40.)).seek;
             let mut clip = Clip::new("clip.webm".into(), "webm", false, 65);
             clip.paused.store(true, Ordering::Release);
             {
@@ -682,4 +707,70 @@ fn video_track_button_preserves_seek_direction_at_minimum_width() {
             previous = now;
         }
     }
+}
+
+#[test]
+fn video_clock_leaves_seek_space_with_tracks() {
+    use crate::test_ui::TestContext;
+    let ctx = Context::default();
+    let mut clip = Clip::new("clip.webm".into(), "webm", true, 65);
+    clip.has_audio = true;
+    clip.tracks = mpv::Tracks {
+        audio: vec![],
+        subtitles: vec![mpv::Track {
+            id: 1,
+            title: None,
+            language: None,
+            selected: false,
+        }],
+    }
+    .into();
+    let mut frame = |width, elapsed, duration, paused, expected: Option<&str>| {
+        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(width, 128.));
+        clip.paused.store(paused, Ordering::Release);
+        clip.timeline.lock().unwrap().timing = [Some(elapsed), duration];
+        let out = ctx.test_ui(
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                events: vec![egui::Event::PointerMoved(bounds.center())],
+                ..Default::default()
+            },
+            |_| {
+                clip.overlay(&ctx, bounds, &mut true, &mut 65, &Default::default());
+            },
+        );
+        let seek = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                Shape::Rect(r) if r.rect.height() <= 5. && r.rect.width() > 10. => Some(r.rect),
+                _ => None,
+            })
+            .unwrap();
+        let label = out.shapes.iter().find_map(|s| match &s.shape {
+            Shape::Text(t) => {
+                assert!(t.visual_bounding_rect().right() < seek.left());
+                Some(t.galley.text())
+            }
+            _ => None,
+        });
+        assert_eq!(label, expected);
+        seek
+    };
+    let short = frame(512., 38., Some(168.), false, Some("0:38 / 2:48"));
+    assert!(short.width() >= 170.);
+    let end = Some(3723.);
+    let seek = frame(512., 59., end, false, Some("0:59 / 1:02:03"));
+    assert_eq!(frame(512., 60., end, false, Some("1:00 / 1:02:03")), seek);
+    assert_eq!(
+        frame(512., 3599., end, false, Some("59:59 / 1:02:03")),
+        seek
+    );
+    assert_eq!(
+        frame(512., 3600., end, true, Some("1:00:00 / 1:02:03")),
+        seek
+    );
+    frame(512., 38., None, false, Some("0:38"));
+    frame(340., 3600., end, true, Some("1:00:00"));
+    frame(210., 3600., end, true, None);
 }
