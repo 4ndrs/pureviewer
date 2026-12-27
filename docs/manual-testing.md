@@ -1433,11 +1433,15 @@ closes both menus.
    backgrounds. Verify that only margins and transparent areas change
    and that the image stays in place. Check what shows through in
    **Transparent** mode and record any compositor rules in effect.
-2. Open **Custom Color…** in a short window. Scroll to reach the controls,
-   use the picker, and apply a valid hex value. Check that an invalid value
-   prevents applying and that Escape cancels the edit. Launch a second
-   viewer, change the background in the first, then focus the second to
-   confirm it picks up the saved choice.
+2. In light and dark themes, open **Custom Color…** near a corner of a
+   short window. Check that it stays near the pointer and scrolls to the
+   picker. Tab through **Hex** and **Apply** and check for visible focus.
+   Enter an invalid value and check that the format hint is readable and
+   neither Enter nor **Apply** commits it. Try the picker and a valid hex
+   value. Cancel separate edits with Escape, an outside click and a switch
+   to another window. Check that each leaves the background unchanged.
+   Apply a valid color to the saved background and focus a second viewer
+   to confirm it picks up the saved choice.
 3. In **Transparent** mode, check secondary click and dragging over
    margins, edge and corner resizing, shadows, and fullscreen entry
    and exit. Confirm that the window restores its bounds and clipping.
