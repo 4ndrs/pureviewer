@@ -2154,6 +2154,10 @@ impl Tiles {
                             "Could not decode thumbnail",
                         ))
                     });
+            #[cfg(test)]
+            if tile.is_ok() {
+                crate::gallery_tests::performance::TILE.get_or_init(std::time::Instant::now);
+            }
             let _ = send.send(Delivery::Decoded(tile));
             wake.request();
         });

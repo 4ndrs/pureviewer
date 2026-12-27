@@ -678,6 +678,17 @@ fn hard_refresh_shows_replaced_image_pixels_with_an_unchanged_file_version() {
 
 #[test]
 fn recursive_snapshot_keeps_position_and_refresh_in_place_during_f5() {
+    fn labels(frame: &crate::test_ui::TestOutput) -> Vec<(&str, egui::Pos2)> {
+        frame
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((t.galley.text(), t.pos)),
+                _ => None,
+            })
+            .collect()
+    }
+
     let dir = tempfile::tempdir().unwrap();
     image::RgbImage::new(37, 37)
         .save(dir.path().join("photo.png"))
@@ -696,20 +707,34 @@ fn recursive_snapshot_keeps_position_and_refresh_in_place_during_f5() {
     ));
     wait_for_gallery_texture(&ctx, &mut v, 37);
     let size = egui::vec2(320., 200.);
-    let before = draw_at(&ctx, &mut v, &[], size);
-    let after = draw_at(&ctx, &mut v, &[Key::F5], size);
-    let location = |frame: &crate::test_ui::TestOutput, label: &str| {
-        frame
-            .shapes
+    // The thumbnail can arrive while discovery still shows “Loading… 1 image”.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let before = loop {
+        let frame = draw_at(&ctx, &mut v, &[], size);
+        if ["1 of 1", "Snapshot", "Refresh"]
             .iter()
-            .find_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("missing {label}"))
+            .all(|label| shows(&frame, label))
+        {
+            break frame;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "gallery did not settle before F5: {:?}",
+            labels(&frame)
+        );
+        std::thread::yield_now();
+    };
+    let after = draw_at(&ctx, &mut v, &[Key::F5], size);
+    let before = labels(&before);
+    let after = labels(&after);
+    let location = |labels: &[(&str, egui::Pos2)], label: &str| {
+        labels
+            .iter()
+            .find_map(|&(text, pos)| (text == label).then_some(pos))
+            .unwrap_or_else(|| panic!("missing {label}; before F5: {before:?}, F5: {after:?}"))
     };
     for label in ["1 of 1", "Snapshot"] {
-        assert_eq!(location(&before, label), location(&after, label));
+        assert_eq!(location(&before, label), location(&after, label), "{label}");
     }
     assert_eq!(location(&before, "Refresh"), location(&after, "Checking…"));
 }

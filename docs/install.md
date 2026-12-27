@@ -163,6 +163,39 @@ xdg-mime default pureviewer.desktop image/png
 On macOS, the source build runs from the command line and uses the
 PureViewer name in the app menu. The Dock shows Suzume’s portrait while it runs.
 
+## Review dependency updates
+
+[Dependabot](../.github/dependabot.yml) checks Cargo and GitHub Actions
+weekly. After enabling it on `main`, open **Insights → Dependency graph →
+Dependabot → Recent update jobs** for each ecosystem. Record the first
+successful scheduled runs, even if neither opens a PR.
+
+- Review Cargo patches and Actions minor and patch updates in their
+  respective groups. Review larger upgrades separately. Treat Rust 0.x
+  minor changes as potentially breaking. Keep `eframe`, `egui` and
+  `egui_system_font_provider` on compatible versions in one change.
+- Read upstream release notes and check the minimum Rust version, enabled
+  features, native libraries and packaging notices. Review advisories for
+  the excluded `mozjpeg-sys` pin manually. Changing it needs a separate
+  review of the vendored build and oversized JPEG fallback. Preserve full
+  commit pins for Actions and verify each new SHA against its upstream release.
+- To defer an upgrade, record why and when to revisit it in an issue and
+  close the proposal. Track any required migration there.
+
+Bot PRs are proposals only. Rust CI skips them. The owner should reproduce
+reviewed changes on a fresh branch from `main` in this repository. For
+Cargo, update `Cargo.toml` when requirements change, regenerate `Cargo.lock`
+with a targeted `cargo update -p <crate> --precise <version>` and inspect
+the full diff. A compatible update may change only the lockfile.
+
+Run `cargo fmt --check`, `cargo clippy --locked --all-targets -- -D warnings`
+and `cargo test --locked`. Open a signed, owner-authored PR and follow the
+[manual testing process](manual-testing.md) for affected desktop behavior.
+Require successful Linux and macOS checks and both DMG builds for Cargo
+or workflow changes on the current head. Skipped checks never count as a
+pass. Require the owner's recorded `tested` verdict on that SHA and
+explicit merge approval. Never auto-merge, tag or publish dependency updates.
+
 ## Release assets
 
 Owner manual runs and matching version tag pushes also keep a combined

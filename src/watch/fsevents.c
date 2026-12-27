@@ -14,19 +14,19 @@ extern const void *pv_events_retain(const void *);
 extern void pv_events_release(const void *);
 extern void pv_event(void *, const char *, int);
 
-static void receive(ConstFSEventStreamRef stream, void *context, size_t count,
-                    void *paths, const FSEventStreamEventFlags flags[],
-                    const FSEventStreamEventId ids[]) {
+void pv_receive(ConstFSEventStreamRef stream, void *context, size_t count,
+                void *paths, const FSEventStreamEventFlags flags[],
+                const FSEventStreamEventId ids[]) {
     (void)stream;
     (void)ids;
     for (size_t i = 0; i < count; ++i) {
         const char *path = ((const char **)paths)[i];
         FSEventStreamEventFlags f = flags[i];
         if (f & kFSEventStreamEventFlagHistoryDone) continue;
-        if (f & (kFSEventStreamEventFlagMustScanSubDirs |
-                 kFSEventStreamEventFlagEventIdsWrapped |
+        if (f & (kFSEventStreamEventFlagEventIdsWrapped |
                  kFSEventStreamEventFlagKernelDropped |
                  kFSEventStreamEventFlagUserDropped)) pv_event(context, path, 0);
+        else if (f & kFSEventStreamEventFlagMustScanSubDirs) pv_event(context, path, 8);
         if (f & (kFSEventStreamEventFlagMount |
                  kFSEventStreamEventFlagUnmount)) pv_event(context, path, 1);
         if (f & kFSEventStreamEventFlagRootChanged) pv_event(context, path, 7);
@@ -37,7 +37,8 @@ static void receive(ConstFSEventStreamRef stream, void *context, size_t count,
                  kFSEventStreamEventFlagItemFinderInfoMod |
                  kFSEventStreamEventFlagItemChangeOwner |
                  kFSEventStreamEventFlagItemXattrMod)) pv_event(context, path, 5);
-        if (f & kFSEventStreamEventFlagItemModified) pv_event(context, path, 6);
+        if (f & kFSEventStreamEventFlagItemModified)
+            pv_event(context, path, (f & kFSEventStreamEventFlagItemIsDir) ? 9 : 6);
     }
 }
 
@@ -58,7 +59,7 @@ FSEventStreamRef pv_watch(const char *const paths[], size_t count, void *context
     }
     FSEventStreamContext info = {0, context, pv_events_retain, pv_events_release, NULL};
     FSEventStreamRef stream = FSEventStreamCreate(
-        NULL, receive, &info, roots, kFSEventStreamEventIdSinceNow, 0,
+        NULL, pv_receive, &info, roots, kFSEventStreamEventIdSinceNow, 0,
         kFSEventStreamCreateFlagFileEvents | kFSEventStreamCreateFlagNoDefer |
         kFSEventStreamCreateFlagWatchRoot);
     CFRelease(roots);

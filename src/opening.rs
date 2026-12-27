@@ -269,6 +269,22 @@ pub struct Opening {
 }
 
 impl Opening {
+    #[cfg(target_os = "macos")]
+    pub fn set_skip_folder_rescans(&self, enabled: bool) {
+        self.watch_workers.set_skip_folder_rescans(enabled);
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    pub fn folder_hint_requests_rescan(&self) -> bool {
+        let temp = tempfile::tempdir().unwrap();
+        !matches!(
+            self.watch_workers
+                .watch_with_folder_hint(temp.path())
+                .take_loss(),
+            Loss::None
+        )
+    }
+
     #[cfg(test)]
     pub fn set_watch_budget(&mut self, limit: usize) {
         self.watch_workers.budget = crate::watch::recursive::Budget::new(limit);
@@ -2462,6 +2478,28 @@ mod tests {
         assert!(opening.arrivals[0].refresh_requested.is_some());
         finish_refresh(&ctx, &mut opening, &mut session);
         assert_eq!(session.unwrap().unwrap().current(), silent);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn refresh_recovers_an_unnamed_save_after_a_skipped_folder_hint() {
+        let ctx = egui::Context::default();
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().to_owned();
+        let image = root.join("silent.png");
+        std::fs::copy("tests/images/red.png", &image).unwrap();
+        let window = Opening::default();
+        window.set_skip_folder_rescans(true);
+        let mut tab = window.new_tab();
+        tab.silent_folders(Arc::new([(0, root.clone())].into()), Some(Sort::Original));
+        tab.arrivals[0].watch = tab.watch_workers.watch_with_folder_hint(&root);
+        let mut session = Ok(None);
+        tab.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+        assert!(!tab.refreshing());
+        assert!(session.as_ref().unwrap().is_none());
+        tab.request_refresh(&ctx);
+        finish_refresh(&ctx, &mut tab, &mut session);
+        assert_eq!(session.unwrap().unwrap().current(), image);
     }
 
     #[test]

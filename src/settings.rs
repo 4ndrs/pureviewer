@@ -259,7 +259,6 @@ impl Dialog {
             }
             if let Some(draft) = &mut self.draft {
                 draft.page(ui, self.category);
-                style::reveal_focus(ui);
             } else {
                 ui.colored_label(
                     ui.visuals().error_fg_color,
@@ -358,6 +357,8 @@ struct Draft {
     fit_window_to_image: bool,
     gallery_frame: bool,
     video_playback: bool,
+    #[cfg(target_os = "macos")]
+    skip_folder_rescans: bool,
     gif_thumbnails: GifThumbnails,
     gif_preview_limit: GifPreviewLimit,
     tab_dots: TabDots,
@@ -382,6 +383,8 @@ impl Draft {
             fit_window_to_image: original.fit_window_to_image,
             gallery_frame: original.gallery_frame,
             video_playback: original.video_playback,
+            #[cfg(target_os = "macos")]
+            skip_folder_rescans: original.skip_folder_rescans,
             gif_thumbnails: original.gif_thumbnails,
             gif_preview_limit: original.gif_preview_limit,
             tab_dots: original.tab_dots,
@@ -406,6 +409,10 @@ impl Draft {
             saved.fit_window_to_image != edits.fit_window_to_image,
             saved.gallery_frame != edits.gallery_frame,
             saved.video_playback != edits.video_playback,
+            #[cfg(target_os = "macos")]
+            {
+                saved.skip_folder_rescans != edits.skip_folder_rescans
+            },
             saved.gif_thumbnails != edits.gif_thumbnails,
             saved.gif_preview_limit != edits.gif_preview_limit,
             saved.tab_dots != edits.tab_dots,
@@ -436,6 +443,8 @@ impl Draft {
             fit_window_to_image: self.fit_window_to_image,
             gallery_frame: self.gallery_frame,
             video_playback: self.video_playback,
+            #[cfg(target_os = "macos")]
+            skip_folder_rescans: self.skip_folder_rescans,
             gif_thumbnails: self.gif_thumbnails,
             gif_preview_limit: self.gif_preview_limit,
             tab_dots: self.tab_dots,
@@ -453,18 +462,35 @@ impl Draft {
             Category::Shortcuts => self.shortcuts.rows(ui),
             Category::Experimental => {
                 ui.add_space(14.);
-                if !VIDEO_SUPPORTED {
+                if VIDEO_SUPPORTED {
+                    style::switch(ui, &mut self.video_playback, "Video playback");
+                    ui.add_space(9.);
+                    video_notice(ui);
+                    ui.add_space(4.);
+                    note(ui, "Requires mpv to be installed.");
+                } else {
                     note(
                         ui,
                         "Video playback is unavailable in this build. Build with the video feature to enable it.",
                     );
-                    return;
                 }
-                style::switch(ui, &mut self.video_playback, "Video playback");
-                ui.add_space(9.);
-                video_notice(ui);
-                ui.add_space(4.);
-                note(ui, "Requires mpv to be installed.");
+                #[cfg(target_os = "macos")]
+                {
+                    ui.separator();
+                    ui.add_space(8.);
+                    let switch = style::switch(
+                        ui,
+                        &mut self.skip_folder_rescans,
+                        "Skip automatic folder rescans",
+                    );
+                    ui.add_space(5.);
+                    let warning = ui.label(RichText::new("Network folders can request a full rescan on every save. Files macOS reports by name still update. If it reports only the folder, you may miss changes until Refresh (F5).").size(13.));
+                    ui.add_space(8.);
+                    if switch.gained_focus() {
+                        ui.scroll_to_rect(switch.rect.union(warning.rect), None);
+                        return;
+                    }
+                }
             }
             Category::Appearance => {
                 group(ui, "Interface", None);
@@ -712,6 +738,7 @@ impl Draft {
                 }
             }
         }
+        style::reveal_focus(ui);
     }
 
     fn loading(&mut self, ui: &mut Ui) {
