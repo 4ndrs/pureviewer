@@ -414,6 +414,19 @@ Wayland, including a narrow window and light and dark appearance.
    the list to see the rename. Cancel and then confirm a deletion.
    Relaunch without paths with recovery off and check the remaining
    entries are available to open from the empty view.
+5. Compare Quick search, Save, Rename, Update and Delete with Settings
+   in both themes. Check the margins, text and focus ring. Try a long
+   name and a search with no matches. In a narrow, short window, scroll
+   the results and tab through the forms. Check that the focused control
+   stays visible. Hover a different command and check that only the
+   keyboard selection stays blue and Enter runs it.
+6. In both themes, check that **Add to this window**, **Save** and
+   **Update** are blue with white text. Hover **Rename…**, **Update from
+   this window…** and **Cancel** and check they stay gray. **Delete…**
+   starts as red text and fills red with white text on hover. On the
+   confirmation prompt, **Delete** is solid red and darkens on hover.
+   Press Tab once and hover **Cancel**. Check its focus outline stays
+   visible and Enter dismisses the prompt without deleting the gallery.
 
 ### Update a saved gallery from this window
 

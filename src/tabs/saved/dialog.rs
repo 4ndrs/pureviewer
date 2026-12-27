@@ -1,9 +1,10 @@
 use super::{Change, Library, PreviousTabs};
 use crate::{
     Viewer,
+    dialog::{self, Action as Role},
     tabs::{Command, editor},
 };
-use eframe::egui::{self, Context, Key, Modifiers, Ui, vec2};
+use eframe::egui::{self, Context, Key, Modifiers, Ui, class::HasClasses as _, vec2};
 
 enum Page {
     Search,
@@ -144,41 +145,55 @@ impl Dialog {
                 )
             })
         });
-        let size = (ctx.content_rect().size() - vec2(40., 40.)).max(vec2(1., 1.));
+        let viewport = ctx.content_rect().size();
+        let short = viewport.y < 200. || viewport.x < 236.;
+        let space = dialog::available(viewport, short);
+        let width = space.x.min(446.);
+        let compact = space.x <= 583. || space.y < 334.;
+        let (padding, _) = dialog::spacing(width, short, compact);
+        let height = (space.y - 2. * padding).max(1.);
         let mut action = None;
         let cancel = ctx.input(|i| i.key_pressed(Key::Escape));
-        let modal = egui::Modal::new(id)
+        let modal = dialog::modal(ctx, id)
             .area(egui::Modal::default_area(id).fade_in(false))
-            .frame(crate::appearance::dialog(ctx).inner_margin(12))
             .show(ctx, |ui| {
                 if ui.is_sizing_pass() {
                     ctx.request_discard("measure saved galleries");
                 }
-                ui.set_width(size.x.min(414.));
-                ui.set_max_height(size.y);
-                ui.spacing_mut().item_spacing = vec2(6., 7.);
-                ui.spacing_mut().interact_size.y = 26.;
-                egui::ScrollArea::vertical()
-                    .max_height(size.y)
-                    .min_scrolled_height(1.)
+                dialog::apply(ui);
+                ui.set_width(width);
+                ui.set_max_height(space.y);
+                egui::Frame::new()
+                    .inner_margin(padding as i8)
                     .show(ui, |ui| {
-                        action = match &self.library {
-                            Err(message) => {
-                                ui.colored_label(ui.visuals().error_fg_color, message);
-                                ui.button("Close").clicked().then_some(Action::Cancel)
-                            }
-                            Ok(_) if matches!(self.page, Page::Search) => self.search(ui, size.y),
-                            Ok(_) => self.form(ui),
-                        };
-                        if let Some(message) = &self.error {
-                            let error = ui.colored_label(ui.visuals().error_fg_color, message);
-                            if !ui.is_sizing_pass() && std::mem::take(&mut self.start) {
-                                error.scroll_to_me_animation(
-                                    None,
-                                    egui::style::ScrollAnimation::none(),
-                                );
-                            }
-                        }
+                        egui::ScrollArea::vertical()
+                            .max_height(height)
+                            .min_scrolled_height(1.)
+                            .show(ui, |ui| {
+                                action = match &self.library {
+                                    Err(message) => {
+                                        ui.colored_label(ui.visuals().error_fg_color, message);
+                                        ui.add(Role::Secondary.button(egui::Button::new("Close")))
+                                            .clicked()
+                                            .then_some(Action::Cancel)
+                                    }
+                                    Ok(_) if matches!(self.page, Page::Search) => {
+                                        self.search(ui, height)
+                                    }
+                                    Ok(_) => self.form(ui, compact),
+                                };
+                                if let Some(message) = &self.error {
+                                    let error =
+                                        ui.colored_label(ui.visuals().error_fg_color, message);
+                                    if !ui.is_sizing_pass() && std::mem::take(&mut self.start) {
+                                        error.scroll_to_me_animation(
+                                            None,
+                                            egui::style::ScrollAnimation::none(),
+                                        );
+                                    }
+                                }
+                                dialog::reveal_focus(ui);
+                            });
                     });
             });
         consume(ctx);
@@ -282,7 +297,12 @@ impl Dialog {
             if !ui.is_sizing_pass() && std::mem::take(&mut self.start) {
                 response.request_focus();
             }
-            if ui.button("×").on_hover_text("Dismiss").clicked() {
+            dialog::field_edge(ui, &response);
+            if ui
+                .add(Role::Secondary.button(egui::Button::new("×")))
+                .on_hover_text("Dismiss")
+                .clicked()
+            {
                 action = Some(Action::Cancel);
             }
         });
@@ -306,19 +326,31 @@ impl Dialog {
         if reset {
             scroll = scroll.vertical_scroll_offset(0.);
         }
-        let pitch = 28. + ui.spacing().item_spacing.y;
-        scroll.show_rows(ui, 28., self.results.rows.len(), |ui, range| {
+        let row_height = ui.spacing().interact_size.y;
+        let pitch = row_height + ui.spacing().item_spacing.y;
+        scroll.show_viewport(ui, |ui, viewport| {
+            dialog::choices(ui);
+            let rows = &self.results.rows;
+            ui.set_height(pitch * rows.len() as f32 - ui.spacing().item_spacing.y);
+            // Keep a tab stop on both sides, even across a caption and disabled Save.
+            let start = ((viewport.top() / pitch).floor() as usize)
+                .saturating_sub(3)
+                .min(rows.len());
+            let end = ((viewport.bottom() / pitch).ceil() as usize + 3).min(rows.len());
             if (up || down)
                 && let Some((target, _)) = choice
             {
-                let top = ui.cursor().min + vec2(0., pitch * (target as f32 - range.start as f32));
-                ui.scroll_to_rect(egui::Rect::from_min_size(top, vec2(1., 28.)), None);
+                let top = ui.cursor().min + vec2(0., pitch * target as f32);
+                ui.scroll_to_rect(egui::Rect::from_min_size(top, vec2(1., row_height)), None);
             }
-            for row in &self.results.rows[range] {
+            ui.add_space(pitch * start as f32);
+            ui.skip_ahead_auto_ids(start);
+            for row in &rows[start..end] {
                 if let Some(clicked) = row.show(ui, library, selected, self.tab_count) {
                     action = Some(clicked);
                 }
             }
+            dialog::reveal_focus(ui);
         });
         if enter && selected.is_some() {
             action = selected;
@@ -328,7 +360,7 @@ impl Dialog {
         action
     }
 
-    fn form(&mut self, ui: &mut Ui) -> Option<Action> {
+    fn form(&mut self, ui: &mut Ui, compact: bool) -> Option<Action> {
         let items = &self.library.as_ref().unwrap().items;
         let mut action = None;
         let title = match self.page {
@@ -339,7 +371,7 @@ impl Dialog {
             Page::Delete(_) => "Delete saved gallery?",
             Page::Search => unreachable!(),
         };
-        ui.strong(title);
+        dialog::heading(ui, title, compact);
         if matches!(self.page, Page::Save(_) | Page::Rename(_)) {
             let field = egui::Id::unique("saved name").with(ui.ctx().viewport_id());
             if ui.memory(|m| m.has_focus(field)) && ui.input(|i| i.key_pressed(Key::Enter)) {
@@ -360,6 +392,7 @@ impl Dialog {
                 state.store(ui.ctx(), field);
                 response.request_focus();
             }
+            dialog::field_edge(ui, &response);
         }
         match &self.page {
             Page::Delete(i) => {
@@ -387,13 +420,19 @@ impl Dialog {
                         tab_count(group.skipped)
                     ));
                 }
-                ui.checkbox(&mut self.remember, "Remember current image");
+                ui.checkbox(
+                    &mut self.remember,
+                    egui::RichText::new("Remember current image").color(ui.visuals().text_color()),
+                );
                 ui.small("Saves local paths, tab names, colors, search and sort. Folders reopen with their current contents.");
             }
             Page::Manage(i) => {
                 details(ui, &items[*i].group);
                 if ui
-                    .add_enabled(self.can_save, egui::Button::new("Update from this window…"))
+                    .add_enabled(
+                        self.can_save,
+                        Role::Secondary.button(egui::Button::new("Update from this window…")),
+                    )
                     .clicked()
                 {
                     action = Some(Action::Update(*i));
@@ -405,10 +444,14 @@ impl Dialog {
                     ));
                 }
                 ui.horizontal_wrapped(|ui| {
-                    if ui.button("Rename…").clicked() {
+                    if ui
+                        .add(Role::Secondary.button(egui::Button::new("Rename…")))
+                        .clicked()
+                    {
                         action = Some(Action::Rename(*i));
                     }
-                    if ui.button("Delete…").clicked() {
+                    let delete = ui.add(Role::Risk.button(egui::Button::new("Delete…")));
+                    if delete.clicked() {
                         action = Some(Action::Delete(*i));
                     }
                 });
@@ -419,17 +462,41 @@ impl Dialog {
             _ => {}
         }
         ui.separator();
+        // Keep Cancel first in the tab order, especially on the delete page.
         ui.horizontal_wrapped(|ui| {
-            if ui.button("Cancel").clicked() {
+            let narrow = ui.available_width() < 236.;
+            let width = if narrow {
+                ui.spacing_mut().button_padding.x = 4.;
+                ui.spacing_mut().item_spacing.x = 4.;
+                52.
+            } else {
+                65.
+            };
+            let (label, choice, role) = match self.page {
+                Page::Manage(i) => ("Add to this window", Action::Open(i), Role::Primary),
+                Page::Update(..) => ("Update", Action::Submit, Role::Primary),
+                Page::Delete(_) => ("Delete", Action::Submit, Role::ConfirmDelete),
+                _ => ("Save", Action::Submit, Role::Primary),
+            };
+            let text = ui.painter().layout_no_wrap(
+                label.into(),
+                egui::TextStyle::Button.resolve(ui.style()),
+                egui::Color32::WHITE,
+            );
+            let confirm_width = (text.size().x + 2. * ui.spacing().button_padding.x)
+                .ceil()
+                .max(width);
+            let gap = ui.available_width() - width - confirm_width - ui.spacing().item_spacing.x;
+            ui.add_space(gap.max(0.));
+            if ui
+                .add(Role::Secondary.button(egui::Button::new("Cancel").min_size(vec2(width, 0.))))
+                .clicked()
+            {
                 action = Some(Action::Cancel);
             }
-            let (label, choice) = match self.page {
-                Page::Manage(i) => ("Add to this window", Action::Open(i)),
-                Page::Update(..) => ("Update", Action::Submit),
-                Page::Delete(_) => ("Delete", Action::Submit),
-                _ => ("Save", Action::Submit),
-            };
-            if ui.add(egui::Button::new(label).selected(true)).clicked() {
+            let confirm =
+                ui.add(role.button(egui::Button::new(label).min_size(vec2(confirm_width, 0.))));
+            if confirm.clicked() {
                 action = Some(choice);
             }
         });
@@ -547,10 +614,11 @@ impl Row {
         window_tabs: usize,
     ) -> Option<Action> {
         let width = ui.available_width();
+        let height = ui.spacing().interact_size.y;
         match *self {
             Row::Caption(text) => {
                 ui.allocate_ui_with_layout(
-                    vec2(width, 28.),
+                    vec2(width, height),
                     egui::Layout::left_to_right(egui::Align::Center),
                     |ui| {
                         ui.add(egui::Label::new(egui::RichText::new(text).small()).truncate());
@@ -582,30 +650,40 @@ impl Row {
                         4.,
                         egui::TextFormat::simple(
                             egui::TextStyle::Button.resolve(ui.style()),
-                            ui.visuals().text_color(),
+                            egui::Color32::PLACEHOLDER,
                         ),
                     );
                     let count = tab_count(item.group.tabs.len());
                     let button = egui::Button::new(label)
-                        .shortcut_text(count)
+                        .right_text(count)
                         .truncate()
-                        .selected(selected)
+                        .with_class_if(egui::Button::CLASS_SELECTED, selected)
                         .frame_when_inactive(selected);
 
-                    if ui
-                        .add_sized([(width - 36.).max(1.), 28.], button)
-                        .on_hover_text(&item.name)
-                        .clicked()
-                    {
+                    let open = ui
+                        .add_sized(
+                            [(width - 30. - ui.spacing().item_spacing.x).max(1.), height],
+                            button,
+                        )
+                        .on_hover_text(&item.name);
+                    if selected {
+                        dialog::blue_edge(ui, &open);
+                    }
+                    if open.clicked() {
                         return Some(Action::Open(i));
                     }
-                    ui.add_sized(
-                        [30., 28.],
-                        egui::Button::new("…").selected(current == Some(Action::Manage(i))),
-                    )
-                    .on_hover_text("Manage saved gallery")
-                    .clicked()
-                    .then_some(Action::Manage(i))
+                    let selected = current == Some(Action::Manage(i));
+                    let manage = ui
+                        .add_sized(
+                            [30., height],
+                            egui::Button::new("…")
+                                .with_class_if(egui::Button::CLASS_SELECTED, selected),
+                        )
+                        .on_hover_text("Manage saved gallery");
+                    if selected {
+                        dialog::blue_edge(ui, &manage);
+                    }
+                    manage.clicked().then_some(Action::Manage(i))
                 })
                 .inner
             }
@@ -614,17 +692,20 @@ impl Row {
                 let button = egui::Button::new(label)
                     .right_text("")
                     .truncate()
-                    .min_size(vec2(width, 28.))
-                    .selected(selected)
+                    .min_size(vec2(width, height))
+                    .with_class_if(egui::Button::CLASS_SELECTED, selected)
                     .frame_when_inactive(selected);
-                ui.add_enabled(enabled, button)
-                    .on_disabled_hover_text(if choice == Action::SaveAll && window_tabs > 1 {
+                let command = ui.add_enabled(enabled, button).on_disabled_hover_text(
+                    if choice == Action::SaveAll && window_tabs > 1 {
                         format!("None of the {window_tabs} tabs can be saved.")
                     } else {
                         "This tab has no reusable inputs.".to_owned()
-                    })
-                    .clicked()
-                    .then_some(choice)
+                    },
+                );
+                if selected {
+                    dialog::blue_edge(ui, &command);
+                }
+                command.clicked().then_some(choice)
             }
         }
     }

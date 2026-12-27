@@ -53,6 +53,7 @@ pub(super) enum Action {
     Primary,
     Secondary,
     Risk,
+    ConfirmDelete,
 }
 
 impl Action {
@@ -77,7 +78,12 @@ impl Action {
             let warning = rgb([255, 157, 152], [172, 39, 36]);
             let (mut fill, ink, edge) = match (&self, over) {
                 (Self::Risk, false) => (Color32::TRANSPARENT, warning, warning),
-                (Self::Risk, true) => (
+                (Self::ConfirmDelete, true) => (
+                    Color32::from_rgb(169, 34, 38),
+                    Color32::WHITE,
+                    Color32::WHITE,
+                ),
+                (Self::Risk, true) | (Self::ConfirmDelete, false) => (
                     rgb([191, 52, 53], [189, 48, 45]),
                     Color32::WHITE,
                     Color32::WHITE,
