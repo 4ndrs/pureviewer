@@ -1,3 +1,4 @@
+use crate::menu::classic;
 use eframe::egui::{self, emath::GuiRounding};
 use pureviewer::preferences::{PickerKind, Store};
 use std::time::{Duration, Instant};
@@ -259,6 +260,129 @@ impl Picker {
     }
 }
 
+pub(crate) enum Icon {
+    File,
+    Folder,
+    Saved,
+    Restore,
+}
+
+impl Icon {
+    fn paint(self, painter: &egui::Painter, center: egui::Pos2, color: egui::Color32) {
+        use egui::{Shape, vec2};
+        let stroke = (1.35, color);
+        let point = |x, y| center + vec2(x, y);
+        match self {
+            Self::File => {
+                painter.add(Shape::closed_line(
+                    vec![
+                        point(-5., -7.),
+                        point(1., -7.),
+                        point(5., -3.),
+                        point(5., 7.),
+                        point(-5., 7.),
+                    ],
+                    stroke,
+                ));
+                painter.add(Shape::line(
+                    vec![point(1., -7.), point(1., -3.), point(5., -3.)],
+                    stroke,
+                ));
+            }
+            Self::Folder => {
+                painter.add(Shape::closed_line(
+                    vec![
+                        point(-7., -5.),
+                        point(-2., -5.),
+                        point(0., -3.),
+                        point(7., -3.),
+                        point(7., 5.),
+                        point(-7., 5.),
+                    ],
+                    stroke,
+                ));
+                painter.line_segment([point(-7., -1.), point(7., -1.)], stroke);
+            }
+            Self::Saved => {
+                for x in [-3.5, 3.5] {
+                    for y in [-3.5, 3.5] {
+                        painter.rect_stroke(
+                            egui::Rect::from_center_size(point(x, y), vec2(5., 5.)),
+                            1.,
+                            stroke,
+                            egui::StrokeKind::Middle,
+                        );
+                    }
+                }
+            }
+            Self::Restore => {
+                painter.circle_stroke(center, 6.5, stroke);
+                painter.add(Shape::line(
+                    vec![point(0., -4.), center, point(3., 1.)],
+                    stroke,
+                ));
+            }
+        }
+    }
+}
+
+fn action_button(ui: &egui::Ui, rect: egui::Rect, label: &str, icon: Icon) -> egui::Response {
+    use egui::Color32;
+    let response = ui
+        .interact(rect, ui.make_persistent_id(label), egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    let colors = classic::Colors::new(ui.visuals().dark_mode);
+    // A parked pointer must not look like a second Enter target.
+    let active = response.has_focus()
+        || response.is_pointer_button_down_on()
+        || (response.hovered() && ui.memory(|m| m.focused().is_none()));
+    let (fill, text) = if active {
+        (colors.blue, Color32::WHITE)
+    } else {
+        (colors.surface, colors.text)
+    };
+    let border = if response.hovered() && !active {
+        (1.5, colors.blue)
+    } else {
+        (1., colors.line)
+    };
+    let painter = ui.painter();
+    painter.rect(rect, 6., fill, border, egui::StrokeKind::Inside);
+
+    // Keep the normal type size as long as possible. Let the icons go first.
+    let mut font = classic::font();
+    let mut title = painter.layout_no_wrap(label.into(), font.clone(), text);
+    let available = (rect.width() - 6.).max(1.);
+    if title.size().x > available || title.size().y > rect.height() {
+        font.size *= (available / title.size().x).min(rect.height() / title.size().y);
+        title = painter.layout_no_wrap(label.into(), font, text);
+    }
+    let mut pos = rect.center() - title.size() * 0.5;
+    if rect.width() >= title.size().x + 36. && rect.height() >= 22. {
+        pos.x += 11.;
+        icon.paint(painter, egui::pos2(pos.x - 15., rect.center().y), text);
+    }
+    painter.galley(pos, title, text);
+    response
+}
+
+pub(crate) fn reopen_button(
+    ui: &mut egui::Ui,
+    blocked: bool,
+    label: &str,
+    icon: Icon,
+) -> egui::Response {
+    if blocked {
+        ui.disable();
+    }
+    let area = ui.available_rect_before_wrap();
+    let size = egui::vec2((area.width() - 8.).clamp(1., 200.), 24.);
+    let rect = egui::Rect::from_center_size(area.center(), size)
+        .round_to_pixels(ui.ctx().pixels_per_point());
+    action_button(ui, rect, label, icon)
+}
+
 fn prompt(
     ui: &mut egui::Ui,
     menu: &mut crate::menu::Menu,
@@ -274,9 +398,12 @@ fn prompt(
             if !bounds.is_positive() {
                 return;
             }
-            let scale = (bounds.width() / 236.).min(bounds.height() / 112.).min(1.);
+            // Preserve room beside the prompt for the active tab marker when
+            // Recent images leaves only a shallow strip for the whole prompt.
+            let width = bounds.width().min(236.).min(2.7 * bounds.height());
+            let scale = (width / 236.).min(bounds.height() / 112.);
             let center = bounds.center();
-            let prompt = egui::Rect::from_center_size(center, egui::vec2(236., 112.) * scale);
+            let prompt = egui::Rect::from_center_size(center, egui::vec2(width, 112. * scale));
             let hint = prompt.with_max_y(center.y + 20. * scale);
             let response = ui
                 .interact(hint, ui.make_persistent_id("open"), egui::Sense::click())
@@ -289,7 +416,7 @@ fn prompt(
                 crate::placeholder::drag_window(ui.ctx(), tiled);
             }
             let painter = ui.painter();
-            let muted = if response.hovered() {
+            let muted = if response.hovered() || response.has_focus() {
                 ui.visuals().strong_text_color()
             } else {
                 ui.visuals().weak_text_color()
@@ -313,7 +440,12 @@ fn prompt(
                 center + egui::vec2(0., 4.) * scale,
                 egui::Align2::CENTER_CENTER,
                 "Drop images or folders",
-                egui::FontId::proportional(18. * scale),
+                egui::FontId::proportional(
+                    (18. * scale)
+                        .max(13.)
+                        .min(width / 11.)
+                        .min(bounds.height() / 5.),
+                ),
                 ui.visuals().strong_text_color(),
             );
             let density = ui.ctx().pixels_per_point();
@@ -323,39 +455,15 @@ fn prompt(
             )
             .round_to_pixels(density);
             let file = row
-                .with_max_x(row.left() + 91. * scale)
+                .with_max_x(row.left() + 105. * width / 236.)
                 .round_to_pixels(density);
             let folder = row
                 .with_min_x(file.right() + 8. * scale)
                 .round_to_pixels(density);
-            let round = egui::CornerRadius::same((6. * scale).round() as u8);
-            let button = |label: &str, rect| {
-                let response =
-                    ui.interact(rect, ui.make_persistent_id(label), egui::Sense::click());
-                response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::accesskit::Role::Button, true, label)
-                });
-                let visuals = ui.style().interact(&response);
-                painter.rect(
-                    rect,
-                    round,
-                    visuals.weak_bg_fill,
-                    visuals.bg_stroke,
-                    egui::StrokeKind::Inside,
-                );
-                painter.text(
-                    rect.center(),
-                    egui::Align2::CENTER_CENTER,
-                    label,
-                    egui::FontId::proportional(15. * scale),
-                    visuals.text_color(),
-                );
-                response.clicked() && !menu_active
-            };
-            if button("Open File", file) {
+            if action_button(ui, file, "Open File", Icon::File).clicked() && !menu_active {
                 open = Some(Action::File);
             }
-            if button("Open Folder", folder) {
+            if action_button(ui, folder, "Open Folder", Icon::Folder).clicked() && !menu_active {
                 menu.folder_options(ui.ctx());
             }
             *layout = Some(PromptBounds {
@@ -373,6 +481,74 @@ mod tests {
     use crate::test_ui::TestContext;
     use egui::{Event, Key, Modifiers, PointerButton, RawInput, Rect, pos2, vec2};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn open_buttons_use_the_classic_highlight_on_hover_and_tab() {
+        for (theme, blue) in [
+            (egui::Theme::Light, egui::Color32::from_rgb(8, 103, 220)),
+            (egui::Theme::Dark, egui::Color32::from_rgb(18, 101, 206)),
+        ] {
+            let ctx = egui::Context::default();
+            ctx.set_theme(theme);
+            let draw = |events| {
+                ctx.test_ui(
+                    RawInput {
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| {
+                        Picker::default().show(ui, &mut Default::default(), false, false, |_| {
+                            std::future::ready(None)
+                        });
+                    },
+                )
+            };
+            let idle = draw(vec![]);
+            let center = |label| {
+                idle.shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Text(t) if t.galley.text() == label => {
+                            Some(t.visual_bounding_rect().center())
+                        }
+                        _ => None,
+                    })
+                    .unwrap()
+            };
+            let highlighted = |frame: &crate::test_ui::TestOutput, label| {
+                frame.shapes.iter().any(|s| {
+                    matches!(&s.shape, egui::Shape::Rect(r)
+                    if r.rect.contains(center(label)) && r.fill == blue)
+                })
+            };
+            for label in ["Open File", "Open Folder"] {
+                assert!(!highlighted(&idle, label));
+                assert!(highlighted(
+                    &draw(vec![Event::PointerMoved(center(label))]),
+                    label
+                ));
+            }
+            // Leave the pointer parked on Open Folder as the keyboard takes over.
+            let tab = || {
+                draw(
+                    [true, false]
+                        .map(|pressed| Event::Key {
+                            key: Key::Tab,
+                            pressed,
+                            repeat: false,
+                            modifiers: Modifiers::NONE,
+                            physical_key: None,
+                        })
+                        .into(),
+                )
+            };
+            tab(); // Drop hint
+            let file = tab();
+            assert!(highlighted(&file, "Open File"));
+            assert!(!highlighted(&file, "Open Folder"));
+            assert!(highlighted(&tab(), "Open Folder"));
+        }
+    }
 
     #[test]
     fn open_buttons_keep_a_single_row_at_retina_and_narrow_sizes() {
@@ -416,6 +592,8 @@ mod tests {
                             _ => None,
                         })
                         .unwrap();
+                    let font = &text.galley.job.sections[0].format.font_id;
+                    assert!(font.size >= 12., "{label} too small at {size:?}: {font:?}");
                     assert_eq!(text.galley.rows.len(), 1, "{label} at {density}x {size:?}");
                     assert!(ctx.fonts_mut(|f| {
                         f.has_glyphs(&text.galley.job.sections[0].format.font_id, label)
@@ -432,8 +610,8 @@ mod tests {
                 }
                 assert_eq!(folder.corner_radius, file.corner_radius);
                 if size.x == 512. {
-                    assert_eq!(file.rect.size(), vec2(91., 32.));
-                    assert_eq!(folder.rect.size(), vec2(137., 32.));
+                    assert_eq!(file.rect.size(), vec2(105., 32.));
+                    assert_eq!(folder.rect.size(), vec2(123., 32.));
                     assert_eq!(folder.rect.left() - file.rect.right(), 8.);
                 }
             }

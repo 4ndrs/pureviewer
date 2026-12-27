@@ -417,6 +417,37 @@ mod recovery_tests {
         }
     }
 
+    fn assert_reopening_buttons_match(out: &crate::test_ui::TestOutput) {
+        let button_for = |name| {
+            let center = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == name => {
+                        Some(t.visual_bounding_rect().center())
+                    }
+                    _ => None,
+                })
+                .unwrap();
+            out.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.rect.contains(center) => Some(r),
+                    _ => None,
+                })
+                .min_by(|a, b| a.rect.area().total_cmp(&b.rect.area()))
+                .unwrap()
+        };
+        let saved = button_for("Saved galleries…");
+        let restore = button_for("Restore previous tabs");
+        let open = button_for("Open File");
+        assert_eq!(saved.rect.x_range(), restore.rect.x_range());
+        for button in [saved, restore] {
+            assert_eq!(button.fill, open.fill);
+            assert_eq!(button.corner_radius, open.corner_radius);
+        }
+    }
+
     #[test]
     fn compact_empty_view_keeps_both_reopening_actions_and_the_open_prompt_visible() {
         let dir = tempfile::tempdir().unwrap();
@@ -474,6 +505,9 @@ mod recovery_tests {
                     _ => None,
                 });
                 if !with_recent || heading.is_some() {
+                    if with_recent && size.y >= 300. {
+                        assert_reopening_buttons_match(&frame);
+                    }
                     break (frame, heading);
                 }
                 assert!(

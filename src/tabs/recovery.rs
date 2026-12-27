@@ -203,14 +203,18 @@ impl Viewer {
             return false;
         }
         egui::Panel::bottom("restore tabs")
+            .show_separator_line(false)
+            .resizable(false)
             .exact_size(32.)
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    ui.add_enabled(!blocked, egui::Button::new("Restore previous tabs"))
-                        .clicked()
-                })
-                .inner
+                crate::empty::reopen_button(
+                    ui,
+                    blocked,
+                    "Restore previous tabs",
+                    crate::empty::Icon::Restore,
+                )
+                .clicked()
             })
             .inner
     }

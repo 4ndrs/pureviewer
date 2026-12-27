@@ -58,22 +58,26 @@ impl Viewer {
 
     pub(crate) fn saved_button(&mut self, ui: &mut Ui, blocked: bool) {
         egui::Panel::bottom("saved galleries")
+            .show_separator_line(false)
+            .resizable(false)
             .exact_size(30.)
-            .frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(0, 4)))
+            .frame(egui::Frame::NONE)
             .show(ui, |ui| {
-                ui.vertical_centered(|ui| {
-                    if ui
-                        .add_enabled(!blocked, egui::Button::new("Saved galleries…"))
-                        .on_hover_text(if cfg!(target_os = "macos") {
-                            "Command+K"
-                        } else {
-                            "Ctrl+K"
-                        })
-                        .clicked()
-                    {
-                        self.open_saved(ui.ctx(), Command::Saved);
-                    }
-                });
+                if crate::empty::reopen_button(
+                    ui,
+                    blocked,
+                    "Saved galleries…",
+                    crate::empty::Icon::Saved,
+                )
+                .on_hover_text(if cfg!(target_os = "macos") {
+                    "Command+K"
+                } else {
+                    "Ctrl+K"
+                })
+                .clicked()
+                {
+                    self.open_saved(ui.ctx(), Command::Saved);
+                }
             });
     }
 

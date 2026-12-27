@@ -44,13 +44,18 @@ empty window for each selection.
    preference. Repeat with empty and unreadable folders where permitted.
 5. At normal and Retina scale, resize to a narrow or short window. Check
    that both labels stay on one line and the two buttons have matching
-   heights. Tab to **Open Folder** and press Enter. Use the arrow keys
-   to reach each depth choice, scrolling if needed.
+   heights. In Auto, Light and Dark, hover and Tab through the opening
+   buttons, including **Saved galleries…** and **Restore previous tabs**
+   when present. Check for white text on blue and legible labels at rest.
+   Tab to **Open Folder** and press Enter. Move the pointer away and use
+   the arrow keys. Check that the blue row and check mark follow the
+   highlighted depth. Repeat with **Open → Add Folders…** in a loaded tab.
    Try a tree with one image at each of five levels. Expect one, two and
    three images for **This folder only**, **One level down** and **Two
    levels down**. In **Custom depth…**, try typing 4 and adjusting it
-   with the step buttons. A depth of 4 should show four images. Check
-   that a blank value or 1 disables **Choose Folder…**.
+   with the step buttons. Check that both steps and the number remain
+   together and keyboard focus is visible. A depth of 4 should show four
+   images. Check that a blank value or 1 disables **Choose Folder…**.
 6. Try a slow mounted folder. Check that the viewer stays responsive.
    Where the desktop permits a file drop during selection, confirm a late
    picker result cannot replace the dropped image. Check that dropping a

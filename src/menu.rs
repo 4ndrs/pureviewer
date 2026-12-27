@@ -1,5 +1,6 @@
 use crate::animation::{Command, Direction};
 mod about;
+pub(crate) mod classic;
 mod folder;
 use pureviewer::{discovery::Sort, preferences::Background};
 
@@ -689,7 +690,7 @@ impl Menu {
             .fade_in(false)
             .fixed_pos(pos)
             .show(ctx, |ui| {
-                surface(ui, false).show(ui, |ui| {
+                surface(ui.visuals().dark_mode, false).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.;
                     let menu_width = if local && image { 247. } else { 203. };
                     ui.set_width(size.x.min(menu_width));
@@ -771,7 +772,7 @@ impl Menu {
                 .fade_in(false)
                 .fixed_pos(egui::pos2(popup_left, anchor.top() - 5.))
                 .show(ctx, |ui| {
-                    surface(ui, overlaps_parent).show(ui, |ui| {
+                    surface(ui.visuals().dark_mode, overlaps_parent).show(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.;
                         ui.set_width(width);
                         ui.set_max_height(size.y);
@@ -839,16 +840,15 @@ impl Menu {
     }
 }
 
-fn surface(ui: &egui::Ui, overlaps_parent: bool) -> egui::Frame {
-    let alpha = if overlaps_parent { 255 } else { 241 };
-    let dark = ui.visuals().dark_mode;
+fn surface(dark: bool, opaque: bool) -> egui::Frame {
+    let color = classic::Colors::new(dark).surface;
     egui::Frame::new()
         .inner_margin(4)
         .corner_radius(12)
-        .fill(if dark {
-            egui::Color32::from_rgba_unmultiplied(41, 41, 44, alpha)
+        .fill(if opaque {
+            color
         } else {
-            egui::Color32::from_rgba_unmultiplied(248, 248, 249, alpha)
+            color.gamma_multiply(241. / 255.)
         })
         .stroke((
             1.,
@@ -864,11 +864,7 @@ fn surface(ui: &egui::Ui, overlaps_parent: bool) -> egui::Frame {
 
 fn separator(ui: &mut egui::Ui) {
     let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 9.));
-    let color = if ui.visuals().dark_mode {
-        egui::Color32::from_white_alpha(48)
-    } else {
-        egui::Color32::from_black_alpha(40)
-    };
+    let color = classic::Colors::new(ui.visuals().dark_mode).line;
     ui.painter()
         .hline(rect.shrink(8.).x_range(), rect.center().y, (1., color));
 }
@@ -892,7 +888,7 @@ struct Row<'a> {
 
 impl Row<'_> {
     fn show(self, ui: &mut egui::Ui, selected: bool, highlight: Highlight) -> egui::Response {
-        use egui::{Color32, FontId, Role, Shape, WidgetInfo, vec2};
+        use egui::{Color32, FontId, Role, WidgetInfo, vec2};
         let dark = ui.visuals().dark_mode;
         let width = ui.available_width();
         let chevron = matches!(self.entry, Entry::Open(_));
@@ -913,7 +909,7 @@ impl Row<'_> {
         let stack = !self.hint.is_empty() && available - right < 85.;
         let label = ui.painter().layout(
             self.label.into(),
-            FontId::proportional(14.),
+            classic::font(),
             Color32::PLACEHOLDER,
             if stack {
                 available
@@ -943,33 +939,23 @@ impl Row<'_> {
                 Highlight::Keyboard => selected,
             };
         let painter = ui.painter();
+        let colors = classic::Colors::new(dark);
         if active {
-            painter.rect_filled(
-                rect,
-                6.,
-                if dark {
-                    Color32::from_rgb(18, 101, 206)
-                } else {
-                    Color32::from_rgb(8, 103, 220)
-                },
-            );
+            painter.rect_filled(rect, 6., colors.blue);
         }
-        let soft = Color32::from_gray(if dark { 196 } else { 92 });
+        let soft = colors.soft;
         let text = if !enabled {
             Color32::from_gray(if dark { 151 } else { 128 })
-        } else if active || dark {
+        } else if active {
             Color32::WHITE
         } else {
-            Color32::from_rgb(32, 32, 35)
+            colors.text
         };
         let top = rect.center().y - height / 2.;
         let end = rect.right_center() - vec2(11., 0.);
         painter.galley(egui::pos2(rect.left() + 20., top), label, text);
         if chevron {
-            painter.add(Shape::line(
-                vec![end - vec2(4., 4.), end, end + vec2(-4., 4.)],
-                (1.5, text),
-            ));
+            classic::chevron(painter, end, text);
         } else if let Some([r, g, b]) = self.swatch {
             let swatch = egui::Rect::from_center_size(end - vec2(7., 0.), egui::Vec2::splat(14.));
             painter.rect_filled(swatch, 2., Color32::from_rgb(r, g, b));
@@ -988,10 +974,7 @@ impl Row<'_> {
         }
         if self.checked == Some(true) {
             let start = rect.left_center() + vec2(5., 0.);
-            painter.add(Shape::line(
-                vec![start, start + vec2(3., 3.), start + vec2(9., -4.)],
-                (1.7, text),
-            ));
+            classic::check(painter, start, text);
         }
         response
     }
@@ -1839,6 +1822,77 @@ mod tests {
         );
     }
 
+    fn compact_folder_frame(
+        ctx: &Context,
+        menu: &mut Menu,
+        size: egui::Vec2,
+        events: Vec<Event>,
+    ) -> crate::test_ui::TestOutput {
+        let mut input = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events,
+            ..Default::default()
+        };
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .native_pixels_per_point = Some(2.);
+        ctx.test_pass(input, |ctx| {
+            assert!(menu.show(ctx, false).is_none());
+        })
+    }
+
+    #[test]
+    fn folder_choices_keep_a_classic_highlight_without_a_pointer() {
+        for (theme, blue) in [
+            (egui::Theme::Light, egui::Color32::from_rgb(8, 103, 220)),
+            (egui::Theme::Dark, egui::Color32::from_rgb(18, 101, 206)),
+        ] {
+            let ctx = Context::default();
+            ctx.set_theme(theme);
+            ctx.enable_accesskit();
+            for add in [false, true] {
+                let mut menu = Menu::default();
+                if add {
+                    menu.add_folder_options(&ctx);
+                } else {
+                    menu.folder_options(&ctx);
+                }
+                let mut draw =
+                    |events| compact_folder_frame(&ctx, &mut menu, egui::vec2(180., 240.), events);
+                draw(vec![]);
+                for (events, current) in [
+                    (vec![], "This folder only"),
+                    (vec![press(Key::ArrowDown)], "One level down"),
+                ] {
+                    let out = draw(events);
+                    let pos = center(&out, current).unwrap();
+                    assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                        if r.rect.contains(pos) && r.fill == blue && s.clip_rect.contains_rect(r.rect))), "{theme:?} {current}");
+                    out.assert_contrast(egui::Theme::Dark, &[current]);
+                    out.assert_contrast(
+                        theme,
+                        &["Include hidden files and folders", "Custom depth…"],
+                    );
+                    assert!(
+                        out.platform_output
+                            .accesskit_update
+                            .as_ref()
+                            .unwrap()
+                            .nodes
+                            .iter()
+                            .any(|(_, node)| {
+                                node.label() == Some("Include hidden files and folders")
+                                    && node.role() == egui::Role::CheckBox
+                            })
+                    );
+                }
+                draw(vec![press(Key::Escape)]);
+            }
+        }
+    }
+
     #[test]
     fn folder_menu_waits_for_a_depth_before_requesting_a_picker() {
         let ctx = Context::default();
@@ -2025,6 +2079,108 @@ mod tests {
             draw(None);
         }
         draw(Some(press(Key::Enter)))
+    }
+
+    #[test]
+    fn tab_keeps_folder_controls_visible_in_a_short_window() {
+        let ctx = Context::default();
+        ctx.global_style_mut(|s| s.scroll_animation = egui::style::ScrollAnimation::none());
+        let mut menu = Menu::default();
+        menu.folder_options(&ctx);
+        let mut draw =
+            |events| compact_folder_frame(&ctx, &mut menu, egui::vec2(180., 150.), events);
+        draw(vec![]);
+        draw(vec![]);
+        let tab = |back: bool| {
+            [true, false]
+                .map(|pressed| Event::Key {
+                    key: Key::Tab,
+                    pressed,
+                    repeat: false,
+                    physical_key: None,
+                    modifiers: if back {
+                        Modifiers::SHIFT
+                    } else {
+                        Modifiers::NONE
+                    },
+                })
+                .into()
+        };
+        let visible = |out: &crate::test_ui::TestOutput, label| {
+            assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                if t.galley.text() == label && s.clip_rect.contains_rect(t.visual_bounding_rect()))), "clipped {label}");
+        };
+        for _ in 0..6 {
+            draw(tab(false));
+        }
+        for _ in 0..5 {
+            draw(tab(true));
+            draw(vec![]);
+        }
+        // Shift+Tab settles one pass later, then the scroll offset takes effect.
+        draw(vec![]);
+        visible(&draw(vec![]), "Include hidden files and folders");
+        draw(vec![press(Key::ArrowUp)]);
+        draw(vec![press(Key::Enter)]);
+        draw(vec![release_enter()]);
+        draw(vec![]);
+        for (back, label) in [
+            (false, "+"),
+            (false, "Choose Folder…"),
+            (false, "Cancel"),
+            (true, "Choose Folder…"),
+            (true, "+"),
+            (true, "4"),
+            (true, "−"),
+            (true, "Max depth"),
+            (true, "All subfolders"),
+        ] {
+            draw(tab(back));
+            if back {
+                draw(vec![]);
+            }
+            draw(vec![]);
+            visible(&draw(vec![]), label);
+        }
+    }
+
+    #[test]
+    fn custom_depth_keeps_the_stepper_together_and_marks_a_valid_choice() {
+        for (theme, blue) in [
+            (egui::Theme::Light, egui::Color32::from_rgb(8, 103, 220)),
+            (egui::Theme::Dark, egui::Color32::from_rgb(18, 101, 206)),
+        ] {
+            let ctx = Context::default();
+            ctx.set_theme(theme);
+            let mut menu = Menu::default();
+            menu.add_folder_options(&ctx);
+            frame(&ctx, &mut menu, press(Key::ArrowUp));
+            frame(&ctx, &mut menu, press(Key::Enter));
+            let mut draw =
+                |events| compact_folder_frame(&ctx, &mut menu, egui::vec2(150., 300.), events);
+            draw(vec![release_enter()]);
+            draw(vec![]);
+            let out = draw(vec![]);
+            let minus = center(&out, "−").unwrap();
+            let plus = center(&out, "+").unwrap();
+            assert!(
+                minus.x < plus.x && (minus.y - plus.y).abs() < 3.,
+                "{minus:?} {plus:?}"
+            );
+            let enabled = |out: &crate::test_ui::TestOutput| {
+                let pos = center(out, "Choose Folder…").unwrap();
+                out.shapes.iter().any(|s| {
+                    matches!(&s.shape, egui::Shape::Rect(r)
+                    if r.rect.contains(pos) && r.fill == blue && s.clip_rect.contains_rect(r.rect))
+                })
+            };
+            assert!(enabled(&out));
+            out.assert_contrast(egui::Theme::Dark, &["Choose Folder…"]);
+            out.assert_contrast(theme, &["Max depth", "All subfolders", "Cancel", "−", "+"]);
+            let invalid = draw(vec![Event::Text("1".into())]);
+            assert!(!enabled(&invalid));
+            assert!(center(&invalid, "Enter a whole number from 2 to 4294967295.").is_some());
+        }
     }
 
     #[test]
