@@ -139,6 +139,7 @@ impl Default for Position {
 
 pub struct Gallery {
     pub snapshot: bool,
+    pub checking_listing: bool,
     progress_label: Option<String>,
     progress_slot: Option<(Vec2, Vec2)>,
     panel_bounds: Rect,
@@ -180,6 +181,7 @@ impl Gallery {
         let size = prefs.map_or(256, |p| p.thumbnail_size);
         Self {
             snapshot: false,
+            checking_listing: false,
             progress_label: None,
             progress_slot: None,
             panel_bounds: Rect::NOTHING,
@@ -1328,10 +1330,16 @@ impl Gallery {
     pub fn show_progress(&mut self, ctx: &egui::Context, session: &Session, receiving: bool) {
         let now = ctx.input(|i| i.time);
         if receiving {
-            let cue = session
-                .pending_since()
-                .and_then(|started| crate::placeholder::sorting_label(ctx, started, session.sort()))
-                .unwrap_or("Loading…");
+            let cue = if self.checking_listing {
+                "Checking saved listing…"
+            } else {
+                session
+                    .pending_since()
+                    .and_then(|started| {
+                        crate::placeholder::sorting_label(ctx, started, session.sort())
+                    })
+                    .unwrap_or("Loading…")
+            };
             self.progress(ctx, session.discovered_len(), cue);
         } else if let Some(at) = self.arrival_progress_at
             && now < at
@@ -1357,6 +1365,9 @@ impl Gallery {
     ) -> Option<String> {
         if !self.snapshot && opening.refresh_failed() {
             return Some("Folder unavailable. Refresh to retry.".into());
+        }
+        if show_info && opening.checking_listing() {
+            return Some("Checking saved listing…".into());
         }
         if !show_info || !crate::placeholder::progress_due(ctx, opening.refreshing_since()?) {
             return None;

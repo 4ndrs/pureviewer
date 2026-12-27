@@ -2160,3 +2160,51 @@ fn experimental_video_has_one_bordered_notice_below_the_checkbox() {
         out.assert_contrast(theme, &["Video playback", "Applies after restart", message]);
     }
 }
+
+#[test]
+fn gallery_directory_cache_requires_save_and_clear_respects_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::copy("tests/images/red.png", folder.path().join("photo.png")).unwrap();
+    let ctx = egui::Context::default();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let mut v = viewer(&ctx, Some(store.clone()));
+    v.replace_collection(
+        &ctx,
+        OpenPaths::new(folder.path().to_owned(), vec![], Depth::Shallow),
+    );
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    while v.opening.started_at().is_some() {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+    }
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    let read = || store.directory_listing(folder.path(), Default::default(), Sort::Original);
+    for (action, apply) in [
+        ("Cache this folder", false),
+        ("Cache this folder", true),
+        ("Clear listings", false),
+        ("Clear listings", true),
+    ] {
+        draw(shortcut());
+        draw(vec![]);
+        let page = draw(vec![]);
+        draw(click(label(&page, "Gallery").center()));
+        draw(vec![]);
+        let page = draw(vec![]);
+        draw(click(label(&page, action).center()));
+        let page = draw(vec![]);
+        draw(click(
+            label(&page, if apply { "Save" } else { "Cancel" }).center(),
+        ));
+        draw(vec![]);
+        if action == "Cache this folder" && apply {
+            while read().and_then(|r| r.read()).is_none() {
+                draw(vec![]);
+                assert!(Instant::now() < deadline);
+            }
+        }
+        let cached = read().and_then(|r| r.read()).is_some();
+        assert_eq!(cached, (action == "Cache this folder") == apply);
+    }
+}

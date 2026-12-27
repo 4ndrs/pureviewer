@@ -1985,3 +1985,470 @@ fn one_date_counter_follows_file_info_between_image_and_gallery() {
     ));
     release.send(()).unwrap();
 }
+
+#[test]
+fn remembered_gallery_checks_files_before_navigation_and_reconciles_while_paused() {
+    use pureviewer::preferences::{FolderId, Store};
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path();
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::new(profile.path().join("preferences.toml"));
+    for name in ["a.png", "b.png", "new.png"] {
+        std::fs::copy("tests/images/red.png", folder.join(name)).unwrap();
+    }
+    let original = store.read().unwrap().settings();
+    let mut draft = original;
+    draft
+        .directory_cache
+        .allow(FolderId::identify(folder).unwrap(), true);
+    store.save_settings(original, draft).unwrap();
+    let record = store
+        .directory_listing(folder, Default::default(), Sort::Original)
+        .unwrap();
+    record
+        .replace(b"gone.png\0b.png\0b.png\0a.png\0", &Default::default())
+        .unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store));
+    v.opening.updates_paused = true;
+    v.show_file_info = true;
+    v.session = Ok(None);
+    v.startup = Some(OpenPaths::new(folder.to_owned(), vec![], Depth::Shallow));
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    let mut early = false;
+    loop {
+        let frame = draw_at(&ctx, &mut v, &[], egui::vec2(880., 460.));
+        let checking=frame.shapes.iter().any(|s| {
+            matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains("Checking saved listing"))
+        });
+        if checking && v.opening.started_at().is_none() {
+            assert_eq!(gallery_session(&v).current(), folder.join("b.png"));
+            assert_eq!(gallery_session(&v).len(), 2);
+            early = true;
+            draw(&ctx, &mut v, &[Key::ArrowRight]);
+            break;
+        }
+        if v.opening.started_at().is_none() && !v.opening.refreshing() {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+    }
+    assert!(early);
+    loop {
+        draw(&ctx, &mut v, &[]);
+        if v.opening.started_at().is_none()
+            && !v.opening.refreshing()
+            && record
+                .read()
+                .is_some_and(|p| p.len() == 3 && p.contains(&"new.png".into()))
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+    }
+    let s = gallery_session(&v);
+    assert_eq!(s.current(), folder.join("a.png"));
+    assert_eq!(s.len(), 3);
+    assert!(v.opening.updates_paused);
+}
+
+// Run explicitly on a disposable directory. A supplied parent may be on
+// another filesystem. Preferences and saved listings always stay local.
+#[test]
+#[ignore = "synthetic repeat gallery open benchmark"]
+fn measure_directory_listing() {
+    use pureviewer::preferences::{FolderId, Store};
+    use std::{fs, time::Duration};
+    let parent = std::env::var_os("PUREVIEWER_DIRECTORY_BENCH_PARENT")
+        .map(PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    let temp = tempfile::Builder::new()
+        .prefix("pv-listing-bench-")
+        .tempdir_in(parent)
+        .unwrap();
+    struct Fixtures(PathBuf, usize);
+    impl Drop for Fixtures {
+        fn drop(&mut self) {
+            for index in 0..self.1 {
+                let _ = fs::remove_file(self.0.join(format!("frame-{index}.png")));
+                if self.1 > 96 {
+                    let _ = fs::remove_file(self.0.join(format!("probe-{index}")));
+                    let _ = fs::remove_file(self.0.join(format!("candidate-{index}")));
+                }
+            }
+            let _ = fs::remove_dir(&self.0);
+        }
+    }
+    let large = std::env::var_os("PUREVIEWER_BENCH_LARGE").is_some();
+    let count = if large { 4096 } else { 96 };
+    let fixtures = Fixtures(temp.keep(), count);
+    let folder = fixtures.0.as_path();
+    let profile = tempfile::tempdir().unwrap();
+    let store = Store::new(profile.path().join("preferences.toml"));
+    let bytes = fs::read("tests/images/red.png").unwrap();
+    if large {
+        // Include unrecognized files before the first image using the
+        // actual traversal order. Populate by overwriting without renaming.
+        for index in 0..count {
+            fs::write(folder.join(format!("probe-{index}")), b"plain text").unwrap();
+            fs::write(folder.join(format!("candidate-{index}")), b"plain text").unwrap();
+        }
+        let paths: Vec<_> = fs::read_dir(folder)
+            .unwrap()
+            .map(|f| f.unwrap().path())
+            .collect();
+        for path in paths.into_iter().skip(count) {
+            fs::write(path, &bytes).unwrap();
+        }
+    } else {
+        for index in (0..count).rev() {
+            fs::write(folder.join(format!("frame-{index}.png")), &bytes).unwrap();
+        }
+    }
+    let before = store.read().unwrap().settings();
+    let mut draft = before;
+    draft
+        .directory_cache
+        .allow(FolderId::identify(folder).unwrap(), true);
+    for mode in ["ordinary", "populate", "repeat"] {
+        if mode == "populate" {
+            store.save_settings(before, draft).unwrap();
+        }
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(store.clone()));
+        v.opening.updates_paused = true;
+        v.session = Ok(None);
+        v.startup = Some(
+            OpenPaths::new(folder.to_owned(), vec![], Depth::Shallow).sorted(Some(Sort::Name)),
+        );
+        let mut first = None;
+        let mut screen = None;
+        let mut complete = None;
+        let mut frames = vec![];
+        let mut textures = std::collections::HashSet::new();
+        let mut hit = false;
+        let start = Instant::now();
+        loop {
+            let frame_start = Instant::now();
+            let out = draw_at(&ctx, &mut v, &[], egui::vec2(768., 500.));
+            frames.push(frame_start.elapsed());
+            hit |= v.opening.checking_listing();
+            textures.extend(
+                out.uploads()
+                    .filter(|(_, d)| d.image.resolution() == [4, 4])
+                    .map(|(id, _)| id),
+            );
+            let visible=out.shapes.iter().filter(|s|{
+                matches!(&s.shape,egui::Shape::Mesh(mesh) if textures.contains(&mesh.texture_id))
+            }).count();
+            if visible >= 1 {
+                first.get_or_insert(start.elapsed());
+            }
+            if visible >= 6 {
+                screen.get_or_insert(start.elapsed());
+            }
+            if v.opening.started_at().is_none()
+                && !v.opening.refreshing()
+                && matches!(&v.session,Ok(Some(s)) if s.len()==count && s.all_entries_published() && s.pending_since().is_none())
+            {
+                complete.get_or_insert(start.elapsed());
+            }
+            if complete.is_some() && screen.is_some() {
+                break;
+            }
+            assert!(
+                start.elapsed() < Duration::from_secs(30),
+                "visible {visible} textures {} complete {complete:?}",
+                textures.len()
+            );
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(hit, mode == "repeat");
+        if mode == "populate" {
+            while store
+                .directory_listing(folder, Default::default(), Sort::Name)
+                .and_then(|r| r.read())
+                .is_none()
+            {
+                draw(&ctx, &mut v, &[]);
+                assert!(start.elapsed() < Duration::from_secs(30));
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
+        let disk = fs::read_dir(profile.path().join("directory-cache-v1"))
+            .into_iter()
+            .flatten()
+            .map(|e| e.unwrap().metadata().unwrap().len())
+            .sum::<u64>();
+        frames.sort();
+        let mut usage = std::mem::MaybeUninit::uninit();
+        // SAFETY: getrusage writes a complete structure on success.
+        let rss = unsafe {
+            assert_eq!(libc::getrusage(libc::RUSAGE_SELF, usage.as_mut_ptr()), 0);
+            usage.assume_init().ru_maxrss
+        };
+        eprintln!(
+            "{mode} first {:?} six {:?} reconciliation {:?} max frame {:?} process peak ru_maxrss {rss} bytes on disk {disk}",
+            first.unwrap(),
+            screen.unwrap(),
+            complete.unwrap(),
+            frames.last().unwrap()
+        );
+    }
+    let cleanup = folder.to_owned();
+    drop(fixtures);
+    assert!(!cleanup.try_exists().unwrap());
+}
+
+#[test]
+fn remembered_name_sort_retains_original_source_sequence_in_recursive_gallery() {
+    use pureviewer::preferences::{FolderId, Store};
+    let folder = tempfile::tempdir().unwrap();
+    let nested = folder.path().join("child");
+    std::fs::create_dir(&nested).unwrap();
+    std::fs::copy("tests/images/red.png", nested.join("z.png")).unwrap();
+    std::fs::copy("tests/images/red.png", folder.path().join("a.png")).unwrap();
+    let paths = OpenPaths::new(folder.path().to_owned(), vec![], Depth::Recursive);
+    let initial = paths.clone().open(&Default::default()).unwrap();
+    let sort = if initial.image(0).ends_with("z.png") {
+        Sort::Name
+    } else {
+        Sort::Oldest
+    };
+    if sort == Sort::Oldest {
+        std::fs::File::open(nested.join("z.png"))
+            .unwrap()
+            .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(5))
+            .unwrap();
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let before = store.read().unwrap().settings();
+    let mut draft = before;
+    draft
+        .directory_cache
+        .allow(FolderId::identify(folder.path()).unwrap(), true);
+    store.save_settings(before, draft).unwrap();
+    let ctx = egui::Context::default();
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    for repeat in [false, true] {
+        let mut v = viewer(&ctx, Some(store.clone()));
+        v.opening.updates_paused = true;
+        v.replace_collection(&ctx, paths.clone().sorted(Some(sort)));
+        let mut hit = false;
+        loop {
+            draw(&ctx, &mut v, &[]);
+            hit |= v.opening.checking_listing();
+            if v.opening.started_at().is_none()
+                && !v.opening.refreshing()
+                && gallery_session(&v).pending_since().is_none()
+                && store
+                    .directory_listing(folder.path(), Depth::Recursive.into(), sort)
+                    .and_then(|r| r.read())
+                    .is_some()
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+        }
+        assert_eq!(hit, repeat);
+        assert_eq!(gallery_session(&v).image(0), initial.image(1));
+        gallery_sort(&ctx, &mut v, Sort::Original);
+        assert_eq!(gallery_session(&v).image(0), initial.image(0));
+    }
+}
+
+fn remembered_fixture(
+    root: &std::path::Path,
+    store: &pureviewer::preferences::Store,
+    sort: Sort,
+    depth: Depth,
+    bytes: &[u8],
+) {
+    let before = store.read().unwrap().settings();
+    let mut draft = before;
+    draft.directory_cache.allow(
+        pureviewer::preferences::FolderId::identify(root).unwrap(),
+        true,
+    );
+    store.save_settings(before, draft).unwrap();
+    store
+        .directory_listing(root, depth.into(), sort)
+        .unwrap()
+        .replace(bytes, &Default::default())
+        .unwrap();
+}
+
+#[test]
+fn remembered_preview_does_not_expose_files_inside_a_search_only_directory() {
+    use std::os::unix::fs::PermissionsExt;
+    let profile = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let child = root.path().join("child");
+    std::fs::create_dir(&child).unwrap();
+    std::fs::copy("tests/images/red.png", child.join("secret.png")).unwrap();
+    let store = pureviewer::preferences::Store::new(profile.path().join("preferences.toml"));
+    remembered_fixture(
+        root.path(),
+        &store,
+        Sort::Original,
+        Depth::Recursive,
+        b"child/secret.png\0",
+    );
+    std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o111)).unwrap();
+    if std::fs::read_dir(&child).is_ok() {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store));
+    v.opening.updates_paused = true;
+    v.replace_collection(
+        &ctx,
+        OpenPaths::new(root.path().to_owned(), vec![], Depth::Recursive),
+    );
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    while v.opening.started_at().is_some() {
+        draw(&ctx, &mut v, &[]);
+        assert!(!matches!(v.session, Ok(Some(_))));
+        assert!(Instant::now() < deadline);
+    }
+    std::fs::set_permissions(&child, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+#[test]
+fn remembered_large_name_sort_restores_full_original_order_and_late_saved_selection() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(profile.path().join("preferences.toml"));
+    let mut names = vec![];
+    for i in 0..400 {
+        let name = format!("page-{i}.png");
+        std::fs::write(root.path().join(&name), b"").unwrap();
+        names.extend(name.bytes());
+        names.push(0);
+    }
+    remembered_fixture(root.path(), &store, Sort::Name, Depth::Shallow, &names);
+    let paths = OpenPaths::new(root.path().to_owned(), vec![], Depth::Shallow);
+    let actual = paths.clone().open(&Default::default()).unwrap();
+    let target = root.path().join("page-300.png");
+    for restore in [true, false] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(store.clone()));
+        v.opening.updates_paused = true;
+        let paths = paths.clone().sorted(Some(Sort::Name)).for_gallery(true);
+        if restore {
+            v.session = Ok(None);
+            v.gallery.visible = true;
+            v.opening.reopen(paths, 4, Some((300, target.clone())));
+        } else {
+            v.replace_collection(&ctx, paths);
+        }
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        let mut hit = false;
+        loop {
+            draw(&ctx, &mut v, &[]);
+            hit |= v.opening.checking_listing();
+            if v.opening.started_at().is_none()
+                && !v.opening.refreshing()
+                && matches!(&v.session,Ok(Some(s)) if s.len()==400 && s.pending_since().is_none())
+            {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+        }
+        if restore {
+            assert_eq!(gallery_session(&v).current(), target);
+        } else {
+            assert!(hit);
+            gallery_sort(&ctx, &mut v, Sort::Original);
+            for i in 0..400 {
+                assert_eq!(gallery_session(&v).image(i), actual.image(i));
+            }
+        }
+    }
+}
+
+#[test]
+fn remembered_preview_holds_file_actions_while_a_removed_row_is_waiting_for_refresh() {
+    let profile = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let store = pureviewer::preferences::Store::new(profile.path().join("preferences.toml"));
+    let mut names = vec![];
+    for i in 0..64 {
+        let name = format!("page-{i}.png");
+        std::fs::copy("tests/images/red.png", root.path().join(&name)).unwrap();
+        names.extend(name.bytes());
+        names.push(0);
+    }
+    remembered_fixture(root.path(), &store, Sort::Original, Depth::Shallow, &names);
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store));
+    v.opening.updates_paused = true;
+    let _hold = v.opening.pause_after_prefix();
+    v.replace_collection(
+        &ctx,
+        OpenPaths::new(root.path().to_owned(), vec![], Depth::Shallow),
+    );
+    let deadline = Instant::now() + std::time::Duration::from_secs(4);
+    while !matches!(v.session, Ok(Some(_))) {
+        draw(&ctx, &mut v, &[]);
+        assert!(Instant::now() < deadline);
+    }
+    std::fs::remove_file(root.path().join("page-0.png")).unwrap();
+    draw(&ctx, &mut v, &[]);
+    assert!(!v.gallery.can_activate(gallery_session(&v)));
+}
+
+#[test]
+fn remembered_partial_reconciliation_retries_once_and_releases_accessible_files() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let profile = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let child = root.path().join("child");
+    fs::create_dir(&child).unwrap();
+    fs::copy("tests/images/red.png", root.path().join("good.png")).unwrap();
+    fs::copy("tests/images/red.png", child.join("secret.png")).unwrap();
+    let store = pureviewer::preferences::Store::new(profile.path().join("preferences.toml"));
+    remembered_fixture(
+        root.path(),
+        &store,
+        Sort::Original,
+        Depth::Recursive,
+        b"good.png\0child/secret.png\0",
+    );
+    fs::set_permissions(&child, fs::Permissions::from_mode(0o111)).unwrap();
+    if fs::read_dir(&child).is_ok() {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    v.opening.updates_paused = true;
+    v.replace_collection(
+        &ctx,
+        OpenPaths::new(root.path().to_owned(), vec![], Depth::Recursive),
+    );
+    let deadline = Instant::now() + std::time::Duration::from_secs(5);
+    let mut preview = false;
+    loop {
+        draw(&ctx, &mut v, &[]);
+        preview |= v.opening.checking_listing();
+        if v.opening.started_at().is_none() && !v.opening.refreshing() {
+            break;
+        }
+        assert!(Instant::now() < deadline);
+    }
+    fs::set_permissions(&child, fs::Permissions::from_mode(0o700)).unwrap();
+    assert!(preview);
+    assert_eq!(gallery_session(&v).len(), 1);
+    assert!(v.gallery.can_activate(gallery_session(&v)));
+    assert!(v.opening.updates_paused);
+    assert_eq!(
+        store
+            .directory_listing(root.path(), Depth::Recursive.into(), Sort::Original)
+            .unwrap()
+            .read()
+            .unwrap()
+            .len(),
+        2
+    );
+}

@@ -2,12 +2,12 @@ use crate::loading::LoadError;
 use crate::rotation::{Rotation, Turn};
 use eframe::egui::{self, Key};
 use pureviewer::discovery::{Depth, FolderOptions, Sort};
-use pureviewer::preferences::Store;
+use pureviewer::preferences::{DirectoryCache, FolderId, Store};
 use std::sync::{Arc, Mutex};
 mod order;
 mod search;
 use order::Order;
-pub use order::{SortProgress, SortUpdate, SortWorkers};
+pub use order::{SortProgress, SortUpdate, SortWorkers, Traversal};
 pub use search::{FileType, Filter};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
@@ -308,6 +308,7 @@ impl Batches {
                 None,
                 add,
             )
+            .map(|_| ())
         } else {
             add((path, None));
             Ok(())
@@ -323,14 +324,22 @@ impl SelectionEntries {
         cancelled: &AtomicBool,
         client: Option<&crate::watch::recursive::Client>,
         mut visit: impl FnMut((PathBuf, Option<LoadError>)),
-    ) -> Result<(), LoadError> {
+    ) -> Result<bool, LoadError> {
         let mut found = false;
+        let unreadable = std::cell::Cell::new(false);
         let mut pass = client.map(|c| c.begin(&path, cancelled));
         let discovery = pureviewer::discovery::visit_listings(
             &path,
             options,
             cancelled,
-            |file| Ok(crate::loading::is_candidate(file, cancelled)),
+            |file| {
+                Ok(
+                    crate::loading::check_candidate(file, cancelled).unwrap_or_else(|_| {
+                        unreadable.set(true);
+                        false
+                    }),
+                )
+            },
             |image| {
                 found = true;
                 visit((image, None));
@@ -353,7 +362,7 @@ impl SelectionEntries {
             }
             visit((path, Some(error)));
         }
-        Ok(())
+        Ok(!unreadable.get() && discovery.is_ok_and(|incomplete| incomplete.is_empty()))
     }
 
     pub fn len(&self) -> usize {
@@ -436,6 +445,9 @@ struct Addition {
 
 #[derive(Debug, PartialEq)]
 pub enum DiscoveryProgress {
+    CheckingListing(bool),
+    Validated(Vec<(u8, crate::loading::SourceVersion)>),
+    Listing(FolderId, Box<DirectoryCache>, Option<u64>),
     Folder,
     Watch(Roots),
     EmptyFolder(Sort),
@@ -460,6 +472,34 @@ pub fn dropped(path: PathBuf) -> egui::DroppedFileHandle {
     }
 
     Arc::new(NativeFile(path))
+}
+
+// Do not admit saved names as session entries. Walk the relative path
+// without following a replaced directory or opening a pipe or device.
+fn readable_entry(
+    root: &Path,
+    path: &Path,
+    cancelled: &AtomicBool,
+) -> Option<crate::loading::SourceVersion> {
+    use std::os::unix::fs::OpenOptionsExt;
+    let relative = path.strip_prefix(root).ok()?.parent()?;
+    let mut ancestor = root.to_owned();
+    for component in relative {
+        ancestor.push(component);
+        if !ancestor.symlink_metadata().ok()?.is_dir() || std::fs::read_dir(&ancestor).is_err() {
+            return None;
+        }
+    }
+    if !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let file = std::fs::File::options()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+        .open(path)
+        .ok()?;
+    let version = crate::loading::SourceVersion::from_metadata(&file.metadata().ok()?)?;
+    crate::loading::is_candidate(path, cancelled).then_some(version)
 }
 
 impl OpenPaths {
@@ -602,7 +642,7 @@ impl OpenPaths {
         publish: Option<&mut dyn FnMut(SelectionBatch)>,
         mut progress: impl FnMut(DiscoveryProgress),
     ) -> Result<Option<Session>, LoadError> {
-        self.discover_watched(cancelled, store, publish, |p| {
+        self.discover_watched(cancelled, store, true, publish, |p| {
             progress(p);
             None
         })
@@ -612,10 +652,11 @@ impl OpenPaths {
         self,
         cancelled: &AtomicBool,
         store: Option<&Store>,
+        allow_listing: bool,
         publish: Option<&mut dyn FnMut(SelectionBatch)>,
         progress: impl FnMut(DiscoveryProgress) -> Option<crate::watch::recursive::Client>,
     ) -> Result<Option<Session>, LoadError> {
-        self.discover_group(0, cancelled, store, publish, progress)
+        self.discover_group(0, cancelled, store, allow_listing, publish, progress)
     }
 
     pub fn discover_addition(
@@ -626,7 +667,7 @@ impl OpenPaths {
         progress: impl FnMut(DiscoveryProgress) -> Option<crate::watch::recursive::Client>,
     ) -> Result<(), LoadError> {
         self.sorted(None)
-            .discover_group(offset, cancelled, None, Some(publish), progress)
+            .discover_group(offset, cancelled, None, false, Some(publish), progress)
             .map(|_| ())
     }
 
@@ -635,6 +676,7 @@ impl OpenPaths {
         offset: usize,
         cancelled: &AtomicBool,
         store: Option<&Store>,
+        allow_listing: bool,
         mut publish: Option<&mut dyn FnMut(SelectionBatch)>,
         mut progress: impl FnMut(DiscoveryProgress) -> Option<crate::watch::recursive::Client>,
     ) -> Result<Option<Session>, LoadError> {
@@ -657,13 +699,13 @@ impl OpenPaths {
             let directory = roots
                 .as_ref()
                 .map_or(identity.is_some(), |r| r.folders.contains_key(&index));
+            let mut cache = None;
             if directory && !selection {
                 progress(DiscoveryProgress::Folder);
                 entries.directory = true;
-                if self.sort.is_none()
-                    && let Some(prefs) = store.and_then(|store| store.read().ok())
-                {
-                    sort = prefs.directory_sort;
+                if let Some(prefs) = store.and_then(|store| store.read().ok()) {
+                    sort = self.sort.unwrap_or(prefs.directory_sort);
+                    cache = Some(prefs.directory_cache);
                 }
             }
             if directory && self.options.depth.lists_directory(0) && roots.is_none() {
@@ -692,6 +734,65 @@ impl OpenPaths {
                 client = progress(DiscoveryProgress::Watch(folders.clone()));
                 roots = Some(folders);
             }
+            let eligible = if allow_listing
+                && directory
+                && !selection
+                && publish.is_some()
+                && self.options.depth.lists_directory(0)
+                && let Some(store) = store
+                && let Some(config) = cache
+                && let Some(id) = identity.and_then(|known| FolderId::classified(path, known))
+            {
+                let record = store.classified_listing(path, id, self.options, sort, config);
+                let revision = record.as_ref().and_then(|r| r.revision);
+                if let Some(record) = record
+                    && let Some((names, ranks)) = record.preview()
+                    && std::fs::File::open(path).is_ok()
+                {
+                    let mut seen = HashSet::new();
+                    batches.sort = sort;
+                    let began = std::time::Instant::now();
+                    let mut source = vec![];
+                    for (name, rank) in names.into_iter().zip(ranks) {
+                        // An individual read can stall. Yield to full discovery promptly
+                        // on slow filesystems, even if the previous page was huge.
+                        if began.elapsed() >= std::time::Duration::from_millis(40)
+                            && seen.len() >= 8
+                        {
+                            break;
+                        }
+                        check_discovery(path, cancelled)?;
+                        let candidate = path.join(&name);
+                        if !seen.insert(name) {
+                            continue;
+                        }
+                        let Some(version) = readable_entry(path, &candidate, cancelled) else {
+                            continue;
+                        };
+                        if batches.pending.is_none() {
+                            if crate::watch::directory_identity(path) != identity {
+                                break;
+                            }
+                            progress(DiscoveryProgress::CheckingListing(sort != Sort::Original));
+                        }
+                        source.push((rank, version));
+                        batches.push(
+                            (candidate, None),
+                            true,
+                            None,
+                            publish.as_deref_mut().unwrap(),
+                        );
+                    }
+                    if batches.pending.is_some() {
+                        progress(DiscoveryProgress::Validated(source));
+                        progress(DiscoveryProgress::Listing(id, Box::new(config), revision));
+                        return Ok(None);
+                    }
+                }
+                Some((id, config, revision))
+            } else {
+                None
+            };
             let segment = (offset > 0 || selection && roots.is_some()).then_some(index);
             let mut add = |entry| {
                 if (sort == Sort::Original
@@ -738,7 +839,7 @@ impl OpenPaths {
                     *replay = Some(names);
                 }
             } else if directory {
-                SelectionEntries::visit_directory(
+                let complete = SelectionEntries::visit_directory(
                     path.clone(),
                     self.options,
                     selection,
@@ -753,6 +854,9 @@ impl OpenPaths {
                         progress(DiscoveryProgress::EmptyFolder(sort));
                     }
                 })?;
+                if complete && let Some((id, config, revision)) = eligible {
+                    progress(DiscoveryProgress::Listing(id, Box::new(config), revision));
+                }
             } else {
                 add((path.clone(), None));
             }
@@ -1197,6 +1301,30 @@ impl Session {
     fn track_leading_files(&mut self, count: usize) {
         self.segments
             .extend((0..count).map(|source| self.original.insert(0, source)));
+    }
+
+    pub fn source_sequence(&self, index: usize) -> usize {
+        let source = self.source(index);
+        self.segments.get(source).map_or(source, |key| key.1)
+    }
+
+    // Prefix rows arrived in the previous display order. Preserve their
+    // original relative positions for returning to Original and for ties.
+    pub fn restore_source_sequence(&mut self, ranks: Vec<u8>) {
+        if ranks.len() != self.images.len() || !self.segments.is_empty() || ranks.is_sorted() {
+            return;
+        }
+        let current = self.current_occurrence();
+        let mut order: Vec<_> = (0..ranks.len()).collect();
+        order.sort_by_key(|i| ranks[*i]);
+        self.segments.resize(order.len(), (0, 0));
+        for source in order {
+            self.segments[source] = self.original.insert(0, source);
+        }
+        if let Some(position) = self.position_of(current) {
+            self.index = position;
+        }
+        self.reorder_matches();
     }
 
     pub fn begin_addition(&mut self, offset: usize) {

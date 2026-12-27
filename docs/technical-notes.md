@@ -758,6 +758,41 @@ The walk reflects the filesystem as it reads it, so filtering and opening
 can see different states during concurrent changes. Native Wayland drops
 use local file URIs and keep the 64 KiB transfer limit.
 
+### Directory cache
+
+[Directory cache settings](usage.md#directory-cache) apply to a single
+explicit folder in gallery view, including recursive browsing. Single files,
+multiple inputs, added groups, saved selections, pipes, Shuffle and sessions without a
+preferences store skip the cache. A folder whose tree contains the profile
+also skips it. A changed depth, hidden-file policy, requested order, device,
+directory identity or mount makes the previous record ineligible.
+Uncertain identity, lost access and unreadable records fall back to discovery.
+
+Consent uses fingerprints of the absolute input path and filesystem identity.
+Each folder has one complete listing under `directory-cache-v1` beside the
+preferences file, on a recognized local filesystem. The directory uses
+mode 0700 and the records use 0600. The contents are unencrypted relative
+names in display order, a small source-order index and validation fields.
+No image bytes or thumbnail pixels are stored. Changed preferences invalidate
+pending writes across windows. Replacements use a temporary file and atomic
+rename. An incomplete listing, failed refresh or insufficient space leaves
+the previous complete record in place. The total byte limit includes
+replacements. A single record is limited to 64 MiB or half the configured
+budget, whichever is smaller, to bound memory and leave room for replacement.
+Expiry is checked on access.
+
+The discovery worker checks the first 256 saved candidates at most. It
+yields to a full refresh after about 40 ms and at least eight candidates,
+subject to blocking filesystem calls. It skips missing files, symlinks,
+inaccessible files and unsupported media. Ordinary discovery can still admit
+a supported file symlink. Each accepted path enters the normal gallery and
+thumbnail pipeline immediately. For sorted galleries the refresh worker reconstructs traversal order for
+switching back to Original, including rows beyond the saved preview. Original keeps admitted occurrences
+in place and appends newly discovered names in traversal order, like a refresh.
+Name and date sorts place additions in the requested order. Normal watch
+recovery and selection tracking apply. A failed or incomplete initial refresh triggers a single uncached scan.
+The viewer tries to restore the highlighted path, but scroll position may reset.
+
 ### Gallery search
 
 [Gallery search](usage.md#search-the-gallery) compares the stored filename

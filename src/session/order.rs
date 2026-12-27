@@ -1372,3 +1372,50 @@ impl Session {
         true
     }
 }
+
+// Reconstruct source order on the refresh worker. Previously admitted
+// rows retain their slots, new rows append in traversal order.
+pub struct Traversal {
+    original: Original,
+    segments: Vec<(usize, usize)>,
+}
+
+impl Traversal {
+    pub fn new(seed: usize) -> Self {
+        Self {
+            original: Original::default(),
+            segments: vec![(0, usize::MAX); seed],
+        }
+    }
+    pub fn visit(&mut self, source: Option<usize>) {
+        let index = source.unwrap_or(self.segments.len());
+        let key = self.original.insert(0, index);
+        if index == self.segments.len() {
+            self.segments.push(key)
+        } else {
+            self.segments[index] = key
+        }
+    }
+    pub fn apply(mut self, session: &mut Session) {
+        if !session.directory || self.segments.len() != session.images.len() {
+            return;
+        }
+        for &source in &session.removed.0 {
+            if self.segments[source].1 == usize::MAX {
+                self.visit(Some(source));
+            }
+            self.original.hidden.insert(self.segments[source].1);
+        }
+        if self.original.next != self.segments.len() {
+            return;
+        }
+        let current = session.current_occurrence();
+        session.segments = self.segments;
+        session.original = self.original;
+        if session.order.sort == Sort::Original {
+            session.index = session.position_of(current).unwrap_or_default();
+            session.order_id = NEXT_ORDER.fetch_add(1, Ordering::Relaxed);
+            session.reorder_matches();
+        }
+    }
+}

@@ -1,3 +1,4 @@
+use pureviewer::preferences::{DirectoryCache, FolderId};
 mod shortcuts;
 use crate::dialog::{
     self as style,
@@ -45,7 +46,7 @@ pub struct Pending {
 pub enum Outcome {
     Open,
     Cancelled,
-    Saved(Settings, pureviewer::shortcuts::Bindings),
+    Saved(Box<Settings>, pureviewer::shortcuts::Bindings),
 }
 
 pub struct Dialog {
@@ -56,6 +57,14 @@ pub struct Dialog {
 }
 
 impl Dialog {
+    pub fn listing_folder(&mut self, folder: Option<FolderId>) -> DirectoryCache {
+        if let Some(draft) = &mut self.draft {
+            draft.folder = folder;
+            draft.original.directory_cache
+        } else {
+            DirectoryCache::default()
+        }
+    }
     pub fn open(ctx: &Context, store: Option<&Store>) -> Self {
         ctx.request_repaint();
         let draft = store
@@ -298,7 +307,9 @@ impl Dialog {
                 )
             };
             match result {
-                Ok(prefs) => saved = Some(Outcome::Saved(prefs.settings(), prefs.shortcuts)),
+                Ok(prefs) => {
+                    saved = Some(Outcome::Saved(Box::new(prefs.settings()), prefs.shortcuts))
+                }
                 Err(error) => {
                     // Reveal the wrapped message even when Save was pressed at the bottom.
                     egui::containers::scroll_area::State::default().store(ui.ctx(), scroll.id);
@@ -336,6 +347,8 @@ fn region(ui: &mut Ui, rect: Rect, layout: Layout) -> Ui {
 }
 
 struct Draft {
+    folder: Option<FolderId>,
+    directory_cache: DirectoryCache,
     shortcuts: shortcuts::Editor,
     original: Settings,
     appearance: Appearance,
@@ -359,6 +372,8 @@ struct Draft {
 impl Draft {
     fn new(original: Settings, bindings: pureviewer::shortcuts::Bindings) -> Self {
         Self {
+            folder: None,
+            directory_cache: original.directory_cache,
             shortcuts: shortcuts::Editor::new(bindings),
             appearance: original.appearance,
             remember_picker_locations: original.remember_picker_locations,
@@ -383,6 +398,7 @@ impl Draft {
     fn edit_count(&self, edits: Settings) -> usize {
         let saved = self.original;
         [
+            saved.directory_cache != edits.directory_cache,
             saved.appearance != edits.appearance,
             saved.restore_previous_tabs != edits.restore_previous_tabs,
             saved.remember_picker_locations != edits.remember_picker_locations,
@@ -408,6 +424,7 @@ impl Draft {
     fn edits(&self) -> Result<Settings, &'static str> {
         let budget_mib = budget(&self.budget)?;
         Ok(Settings {
+            directory_cache: self.directory_cache,
             appearance: self.appearance,
             restore_previous_tabs: self.restore_previous_tabs,
             remember_picker_locations: self.remember_picker_locations,
@@ -586,6 +603,82 @@ impl Draft {
                     ui,
                     "Applies to this gallery on Save. Other windows update when focused.",
                 );
+                group(ui, "Directory cache", None);
+                let cache = &mut self.directory_cache;
+                if let Some(id) = self.folder {
+                    let mut enabled = cache.enabled(id);
+                    if ui
+                        .add_enabled(
+                            enabled || !cache.full(),
+                            egui::Checkbox::new(&mut enabled, "Cache this folder"),
+                        )
+                        .changed()
+                    {
+                        cache.allow(id, enabled);
+                    }
+                    if cache.full() && !enabled {
+                        note(ui, "Eight folders enabled. Forget a folder to add another.")
+                    }
+                } else {
+                    note(ui, "Open a single folder to enable its cache.")
+                }
+                ui.horizontal_wrapped(|ui| {
+                    let can_clear = self.original.directory_cache.any()
+                        && !cache.clearing(self.original.directory_cache);
+                    let role = if can_clear { Risk } else { Secondary };
+                    if ui
+                        .add_enabled(can_clear, role.button(egui::Button::new("Clear listings")))
+                        .clicked()
+                    {
+                        cache.clear();
+                    }
+                    let role = if cache.any() { Risk } else { Secondary };
+                    if ui
+                        .add_enabled(
+                            cache.any(),
+                            role.button(egui::Button::new("Forget all folders")),
+                        )
+                        .clicked()
+                    {
+                        cache.forget_all();
+                    }
+                });
+                if cache.clearing(self.original.directory_cache) {
+                    note(
+                        ui,
+                        if cache.any() {
+                            "Save to clear all listings and keep your folder choices."
+                        } else {
+                            "Save to clear listings and forget all folders."
+                        },
+                    );
+                } else {
+                    note(
+                        ui,
+                        "Keep file names and order on this device. No image content is saved.",
+                    );
+                }
+                choice(
+                    ui,
+                    "Disk limit",
+                    &mut cache.mib,
+                    [64, 128, 256, 512, 1024, 2048, 4096],
+                    |n| format!("{n} MiB"),
+                );
+                choice(
+                    ui,
+                    "Expire after",
+                    &mut cache.days,
+                    [1, 7, 14, 30, 60, 90, 365],
+                    |n| {
+                        if n == 1 {
+                            "1 day".into()
+                        } else {
+                            format!("{n} days")
+                        }
+                    },
+                );
+                note(ui, "Changing limits clears saved listings on Save.");
             }
             Category::Folders => {
                 group(ui, "Sorting", None);

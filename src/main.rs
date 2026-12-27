@@ -952,13 +952,16 @@ impl Viewer {
                 .suspend_pan(ctx.input(|i| i.pointer.latest_pos()));
         }
         if let Some(dialog) = &mut self.settings {
+            let original = dialog.listing_folder(self.opening.listing_folder());
             let outcome = dialog.show(ctx, self.store.as_ref(), pending);
             if !matches!(outcome, settings::Outcome::Open) {
                 self.restore_focus = dialog.previous_focus;
                 self.settings = None;
                 if let settings::Outcome::Saved(prefs, shortcuts) = outcome {
+                    self.opening
+                        .saved_listing_settings(original, prefs.directory_cache);
                     self.shortcuts = shortcuts;
-                    self.apply_settings(ctx, prefs, pending);
+                    self.apply_settings(ctx, *prefs, pending);
                 }
             }
             ctx.input_mut(|input| {
@@ -992,7 +995,11 @@ impl Viewer {
             && let Some(pos) = menu::secondary_press(ctx)
         {
             let index = if self.gallery.visible {
-                self.gallery.copy_index(ctx, session, pos)
+                if self.opening.unresolved_listing() {
+                    None
+                } else {
+                    self.gallery.copy_index(ctx, session, pos)
+                }
             } else {
                 self.loader
                     .file_info()
@@ -1303,6 +1310,7 @@ impl Viewer {
             }
         }
         let update = self.opening.update(ctx, &mut self.session);
+        self.gallery.checking_listing = self.show_file_info && self.opening.checking_listing();
         if cancel_restore && matches!(self.session, Ok(Some(_))) {
             self.opening.selection = None;
         }
@@ -1401,11 +1409,24 @@ impl Viewer {
         appended |= arrived;
         // A full deferred queue may hide a change to the pressed file.
         // Discard pending file actions until we can check their targets.
-        if self.opening.changes_full() {
+        if self.opening.changes_full() || self.opening.unresolved_listing() {
             self.copy.cancel();
             self.gallery.hold_all_cells();
         }
 
+        if !hold
+            && self
+                .opening
+                .retry_listing(ctx, self.session.as_ref().ok().and_then(Option::as_ref))
+        {
+            self.gallery.forget_tab(ctx, &self.session);
+            self.gallery.clear_preview(ctx);
+            self.gallery.close(ctx);
+            self.gallery.visible = true;
+            self.gallery.reveal();
+            self.session = Ok(None);
+            return;
+        }
         let has_folder_status = self.opening.folder_status().is_some();
         let toggle_gallery_info = |visible: &mut bool, gallery: &mut gallery::Gallery| {
             if !was_discovering
@@ -1538,6 +1559,7 @@ impl Viewer {
             }
             appended = true;
         }
+        self.opening.record_listing(ctx, session);
         appended |= self.gallery.update_search(ctx, session, hold);
         if self.gallery.visible && self.opening.restore_gallery_selection(session) {
             self.gallery.preserve_selection();

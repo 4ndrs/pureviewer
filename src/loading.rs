@@ -229,7 +229,7 @@ fn jpeg_input_charge(len: u64) -> Option<u64> {
         .and_then(|bytes| bytes.checked_add(INPUT_BUFFER as u64))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SourceVersion {
     device: u64,
     inode: u64,

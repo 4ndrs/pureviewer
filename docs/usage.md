@@ -802,6 +802,38 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   Changing spacing keeps the column count and the current scroll anchor.
   PureViewer saves the gap in logical points as `thumbnail_spacing`.
 
+### Directory cache
+
+Open one folder and wait for discovery to finish. In **Settings → Gallery →
+Directory cache**, check **Cache this folder** and choose **Save**.
+Each folder needs separate consent, including folders in Recent Images.
+The default is off. Up to eight folders can be enabled.
+
+On the next matching gallery open, PureViewer can show the first part of the
+last saved order while it checks the folder. You can move the highlight and
+scroll while checking. Opening, copying and dragging become available when
+the check finishes. If any part of the folder cannot be checked, PureViewer
+discards the preview and scans normally once. You can then use the files
+that ordinary discovery finds.
+**Checking saved listing…** appears with [File Info](#file-information) on.
+The initial check runs even
+with **Live Updates** off. Later changes follow the usual Live Updates setting.
+
+Listings contain relative file names and order. The viewer reads thumbnails
+from the original files on every launch. This can help when finding the first
+images takes a long time. Access checks can make a fast folder or a network
+share slower. The [technical notes](technical-notes.md#directory-cache)
+describe which opens qualify and how much of the previous order appears.
+
+- **Disk limit** starts at 512 MiB and **Expire after** at 30 days.
+  Changing either clears the listings on Save.
+- **Clear listings** removes saved names and keeps the folder choices.
+  Clearing recent images leaves folder choices and listings alone.
+- Uncheck **Cache this folder** to remove its listing and consent.
+  **Forget all folders** removes all listings and consent.
+- Choose **Save** to apply these actions or **Cancel** to discard them.
+  Clearing leaves open galleries and their in-memory thumbnails alone.
+
 ### Search the gallery
 
 Press `/`, Command+F on macOS or Ctrl+F on Linux to focus the search
@@ -1073,7 +1105,7 @@ or press Escape to cancel.
 - **Loading → Image memory (MiB)** sets the budget for the next process
   launch. Windows in the same process share it. Separate launches have
   independent budgets. Quit and reopen PureViewer to apply a change.
-- **Gallery** sets the preferred [thumbnail size, spacing and GIF previews](#thumbnail-gallery).
+- **Gallery** sets the preferred [thumbnail size, spacing and GIF previews](#thumbnail-gallery) and controls the optional [directory cache](#directory-cache).
 - **Folders** sets the [sort order](#sort-a-collection) for the next single
   folder. Your current collection keeps its order. An explicit `--sort`
   still takes priority.

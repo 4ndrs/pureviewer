@@ -103,7 +103,11 @@ impl Appearance {
     }
 }
 
+mod directory;
+pub use directory::{DirectoryCache, DirectoryListing, FolderId, PREVIEW_ROWS};
+
 pub struct Preferences {
+    pub directory_cache: DirectoryCache,
     pub shortcuts: Bindings,
     pub remember_picker_locations: bool,
     pub picker_generation: i64,
@@ -132,6 +136,7 @@ pub struct Preferences {
 /// The subset edited together in Settings.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Settings {
+    pub directory_cache: DirectoryCache,
     pub forward: usize,
     pub backward: usize,
     pub budget_mib: u64,
@@ -154,6 +159,7 @@ pub struct Settings {
 impl Preferences {
     pub fn settings(&self) -> Settings {
         Settings {
+            directory_cache: self.directory_cache,
             forward: self.prefetch_forward,
             backward: self.prefetch_backward,
             budget_mib: self.memory_budget_mib,
@@ -313,6 +319,7 @@ impl Store {
                 .ok_or_else(|| io::Error::other("expected boolean remember_picker_locations"))?,
         };
         Ok(Preferences {
+            directory_cache: DirectoryCache::parse(doc)?,
             shortcuts: Bindings::read(doc),
             remember_picker_locations,
             picker_generation: doc
@@ -384,7 +391,11 @@ impl Store {
         fn conflicts<T: Eq>(before: T, now: T, edit: T) -> bool {
             before != edit && before != now && now != edit
         }
-        if conflicts(previous, &saved.shortcuts, shortcuts)
+        if conflicts(
+            original.directory_cache,
+            current.directory_cache,
+            draft.directory_cache,
+        ) || conflicts(previous, &saved.shortcuts, shortcuts)
             || conflicts(original.appearance, current.appearance, draft.appearance)
             || conflicts(
                 original.gif_thumbnails,
@@ -421,7 +432,8 @@ impl Store {
             ));
         }
         let clearing = original.restore_previous_tabs && !draft.restore_previous_tabs;
-        let rollback = clearing.then(|| doc.clone());
+        let cache_changed = draft.directory_cache != original.directory_cache;
+        let rollback = (clearing || cache_changed).then(|| doc.clone());
         let mut replace = |key: &str, value: toml_edit::Value| {
             Self::replace_value(&mut doc, key, value);
         };
@@ -487,6 +499,12 @@ impl Store {
             doc.remove("file_picker_directory");
             doc.remove("folder_picker_directory");
         }
+        if cache_changed {
+            let mut next = draft.directory_cache;
+            // Unique per save, even after opt-out followed by re-enabling.
+            next.clear();
+            next.write(&mut doc)?;
+        }
         if shortcuts != previous {
             shortcuts.write(previous, &mut doc)?;
         }
@@ -499,7 +517,14 @@ impl Store {
         self.write_document(&doc)?;
         // Commit preferences before deleting the last good record. If
         // deletion fails, roll the edit back while still holding the lock.
-        if let Some(previous) = rollback
+        if cache_changed
+            && let Err(error) = self.prune_listings(current.directory_cache, draft.directory_cache)
+        {
+            self.write_document(rollback.as_ref().unwrap())?;
+            return Err(error);
+        }
+        if clearing
+            && let Some(previous) = rollback
             && let Err(error) = std::fs::remove_file(self.0.with_file_name("previous-tabs.json"))
             && error.kind() != io::ErrorKind::NotFound
         {
@@ -1118,4 +1143,185 @@ fn shortcut_symbol_suffixes_must_be_valid_and_leave_legacy_colon_keys_intact() {
         );
         assert_eq!(keys.hint(Action::RotateLeft, false), ":");
     }
+}
+
+#[test]
+fn directory_cache_needs_consent_and_clear_rejects_late_replacements() {
+    use crate::discovery::{FolderOptions, Sort};
+    let temp = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path().join("preferences.toml"));
+    let options = FolderOptions::default();
+    let before = store.read().unwrap().settings();
+    assert_eq!(before.directory_cache.mib, 512);
+    assert_eq!(before.directory_cache.days, 30);
+    let begin = || store.directory_listing(root.path(), options, Sort::Name);
+    assert!(begin().is_none());
+    let mut draft = before;
+    draft
+        .directory_cache
+        .allow(FolderId::identify(root.path()).unwrap(), true);
+    let on = store.save_settings(before, draft).unwrap();
+    let record = begin().unwrap();
+    record
+        .replace(b"a.png\0b.png\0", &Default::default())
+        .unwrap();
+    assert_eq!(
+        record.read().unwrap(),
+        vec![PathBuf::from("a.png"), PathBuf::from("b.png")]
+    );
+    // A previous process may have crashed between staging and renaming.
+    let staging = std::fs::read_dir(temp.path().join("directory-cache-v1"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path()
+        .with_extension("pending");
+    std::fs::write(&staging, b"interrupted").unwrap();
+    let mut clear = on;
+    clear.directory_cache.clear();
+    store.save_settings(on, clear).unwrap();
+    assert!(record.replace(b"late.png\0", &Default::default()).is_err());
+    assert!(begin().unwrap().read().is_none());
+    assert!(!staging.exists());
+}
+
+#[test]
+fn directory_cache_is_independent_of_recents_and_rejects_revoked_writers() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let id = FolderId::identify(folder.path()).unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let initial = store.read().unwrap().settings();
+    let mut draft = initial;
+    draft.directory_cache.allow(id, true);
+    let enabled = store.save_settings(initial, draft).unwrap();
+    let open = || {
+        store
+            .directory_listing(folder.path(), Default::default(), Sort::Original)
+            .unwrap()
+    };
+    let old = open();
+    old.replace(b"image.png\0", &Default::default()).unwrap();
+    store.clear_history().unwrap();
+    store.set_history_generation(false).unwrap();
+    store.set_history_generation(true).unwrap();
+    assert_eq!(open().read().unwrap(), [PathBuf::from("image.png")]);
+    let current = store.read().unwrap().settings();
+    assert!(current.directory_cache.enabled(id));
+    let item = open();
+    let disabled = store.save_settings(current, initial).unwrap();
+    store.save_settings(disabled, enabled).unwrap();
+    assert!(item.replace(b"later.png\0", &Default::default()).is_err());
+}
+
+#[test]
+fn directory_cache_ignores_invalid_options_corruption_expiry_and_incomplete_writes() {
+    use crate::discovery::{Depth, FolderOptions};
+    use std::{fs, os::unix::fs::MetadataExt, sync::atomic::AtomicBool};
+    let temp = tempfile::tempdir().unwrap();
+    let root = tempfile::tempdir().unwrap();
+    let store = Store::new(temp.path().join("preferences.toml"));
+    let initial = store.read().unwrap().settings();
+    let mut draft = initial;
+    draft
+        .directory_cache
+        .allow(FolderId::identify(root.path()).unwrap(), true);
+    draft.directory_cache.mib = 1;
+    store.save_settings(initial, draft).unwrap();
+    let open = |options, sort| store.directory_listing(root.path(), options, sort);
+    let options = FolderOptions::default();
+    let record = open(options, Sort::Name).unwrap();
+    let cancel = AtomicBool::new(true);
+    record.replace(b"page.png\0", &Default::default()).unwrap();
+    assert!(record.replace(b"interrupted.png\0", &cancel).is_err());
+    assert!(
+        record
+            .replace(&vec![1; 1 << 20], &Default::default())
+            .is_err()
+    );
+    assert_eq!(record.read().unwrap(), [PathBuf::from("page.png")]);
+    assert!(open(options, Sort::Original).unwrap().read().is_none());
+    assert!(
+        open(Depth::Recursive.into(), Sort::Name)
+            .unwrap()
+            .read()
+            .is_none()
+    );
+    assert!(
+        open(
+            FolderOptions {
+                include_hidden: true,
+                ..options
+            },
+            Sort::Name
+        )
+        .unwrap()
+        .read()
+        .is_none()
+    );
+    assert!(open(options, Sort::Shuffle).is_none());
+    let dir = temp.path().join("directory-cache-v1");
+    assert_eq!(dir.metadata().unwrap().mode() & 0o777, 0o700);
+    let file = fs::read_dir(dir).unwrap().next().unwrap().unwrap().path();
+    assert_eq!(file.metadata().unwrap().mode() & 0o777, 0o600);
+    fs::write(&file, b"broken").unwrap();
+    assert!(record.read().is_none());
+    for name in [
+        b"../outside.png\0" as &[u8],
+        b".hidden.png\0",
+        b"child/image.png\0",
+        b"/absolute.png\0",
+    ] {
+        record.replace(name, &Default::default()).unwrap();
+        assert!(record.read().is_none());
+    }
+    record.replace(b"old.png\0", &Default::default()).unwrap();
+    fs::File::open(&file)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(5))
+        .unwrap();
+    assert!(record.read().is_none());
+    assert!(!file.exists());
+    record
+        .replace(b"private.png\0", &Default::default())
+        .unwrap();
+    let moved = root.path().with_extension("moved-pv432");
+    assert!(!moved.exists());
+    fs::rename(root.path(), &moved).unwrap();
+    fs::create_dir(root.path()).unwrap();
+    let discarded = record.read().is_none() && !file.exists();
+    fs::remove_dir(root.path()).unwrap();
+    fs::rename(moved, root.path()).unwrap();
+    assert!(discarded, "mismatched identity should retire private names");
+}
+
+#[test]
+fn older_directory_listing_cannot_replace_a_newer_publication() {
+    let profile = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let store = Store::new(profile.path().join("preferences.toml"));
+    let before = store.read().unwrap().settings();
+    let mut draft = before;
+    draft
+        .directory_cache
+        .allow(FolderId::identify(folder.path()).unwrap(), true);
+    store.save_settings(before, draft).unwrap();
+    let begin = || {
+        store
+            .directory_listing(folder.path(), Default::default(), Sort::Original)
+            .unwrap()
+    };
+    let older = begin();
+    let newer = begin();
+    newer
+        .replace_ranked(b"new.png\0", &[], &Default::default())
+        .unwrap();
+    assert!(
+        older
+            .replace_ranked(b"old.png\0", &[], &Default::default())
+            .is_err()
+    );
+    assert_eq!(begin().read().unwrap(), [PathBuf::from("new.png")]);
 }

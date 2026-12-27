@@ -990,6 +990,37 @@ no extension. See [search controls](usage.md#search-the-gallery).
    With reduced motion enabled, both bar and panel should appear and
    disappear without sliding or fading.
 
+### Directory cache
+
+1. Open a disposable folder with several screens of images and nested
+   folders. Follow the [directory cache instructions](usage.md#directory-cache).
+   Check Cancel first, then Save. Close and reopen with the same depth and
+   order in a fresh process. With File Info on, look for **Checking saved
+   listing…** during a slow open. Check that the first screen is navigable.
+2. Before another open, replace one image, remove another and add one.
+   Check the pixels and names after discovery. Scroll and highlight a surviving
+   image with the keyboard during the check. It should stay highlighted.
+   Check that opening, copying and dragging wait for a successful scan.
+   A missing file must never be offered from a saved name.
+3. Repeat with Live Updates off. The opening check should finish and later
+   changes should wait for Refresh. Repeat with Live Updates on and save a
+   file during the check. Verify one updated occurrence. Try a disconnected
+   or replaced mount using synthetic data only. Old names must stay hidden.
+4. Save **Clear listings** in another window during a slow open. Check that
+   the pending write cannot recreate the old record. Cancel a limit change,
+   then save **Forget all folders** and confirm the next launch discovers
+   normally.
+
+For an offscreen comparison, run
+`cargo test --bin pureviewer measure_directory_listing -- --ignored --nocapture`.
+Set `PUREVIEWER_BENCH_LARGE=1` to place 4,096 non-images ahead of 4,096
+extensionless PNGs in the observed traversal. The default uses 96 small
+PNGs. This measures the first painted texture and six visible cells,
+session completion, maximum frame time, process-wide peak RSS and listing
+bytes in the same process. Treat filesystem caches and cumulative memory
+as limitations. Native display, input and real mount behavior need separate
+checks.
+
 ### Live changes in one folder
 
 1. On macOS and native Wayland, open an empty scratch folder with

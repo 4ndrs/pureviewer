@@ -1,6 +1,6 @@
 use super::*;
 use crate::loading::SourceVersion;
-use crate::session::{KnownDate, KnownImage};
+use crate::session::{KnownDate, KnownImage, Traversal};
 use crate::watch::directory_identity;
 use std::{
     collections::{HashMap, HashSet, VecDeque},
@@ -17,6 +17,7 @@ pub(super) const MAX_TOUCHED: usize = 16_384;
 
 #[derive(Default)]
 pub(super) struct Cached {
+    pub restore_original: bool,
     roots: Roots,
     versions: HashMap<PathBuf, Option<SourceVersion>>,
 }
@@ -33,7 +34,11 @@ impl Cached {
                 *cached = None;
             }
         }
-        Self { roots, versions }
+        Self {
+            roots,
+            versions,
+            restore_original: false,
+        }
     }
 
     fn changed(&self, path: &Path, force: bool) -> bool {
@@ -56,6 +61,7 @@ enum ListingChange {
 enum Output {
     Changes(Vec<(PathBuf, ListingChange)>),
     Done {
+        traversal: Option<Traversal>,
         uncovered: bool,
         partial: bool,
         coverage: Coverage,
@@ -175,6 +181,7 @@ impl Job {
 type TouchedPaths = HashMap<PathBuf, Option<Arc<crate::watch::recursive::Scope>>>;
 
 pub(super) struct Run {
+    pub traversal: Option<Traversal>,
     registration: Registration,
     pub cached: Arc<Cached>,
     pub started: Instant,
@@ -239,6 +246,7 @@ impl Run {
             }
         }
         Self {
+            traversal: None,
             registration: Registration {
                 roots: roots.clone(),
                 previous: arrivals.watch.registration(),
@@ -402,10 +410,11 @@ impl Run {
                     .map_or(Coverage::Snapshot("Notifications unavailable"), |pass| {
                         pass.finish(scan.as_ref().map(|scan| scan.incomplete.is_empty()))
                     });
-                let Some(scan) = scan else {
+                let Some(mut scan) = scan else {
                     return;
                 };
                 let partial = !scan.incomplete.is_empty();
+                let traversal = scan.traversal.take();
                 let mut changes = scan.changes(&root, &cancelled);
                 loop {
                     let page: Vec<_> = changes.by_ref().take(CHANGE_LIMIT).collect();
@@ -418,6 +427,7 @@ impl Run {
                     slot.repaint.request();
                 }
                 let _ = output.send(Output::Done {
+                    traversal,
                     uncovered,
                     partial,
                     coverage,
@@ -458,10 +468,14 @@ impl Run {
                     true
                 }
                 Ok(Output::Done {
+                    traversal,
                     uncovered,
                     partial,
                     coverage,
                 }) => {
+                    if !partial && self.traversal.is_none() {
+                        self.traversal = traversal;
+                    }
                     status.scanned(
                         &self.registration.roots,
                         &job.root,
@@ -571,6 +585,7 @@ impl Run {
 }
 
 struct Scan {
+    traversal: Option<Traversal>,
     removals: Vec<(usize, OsString)>,
     upserts: Vec<(PathBuf, ListingChange)>,
     incomplete: HashSet<PathBuf>,
@@ -643,6 +658,15 @@ fn reconcile(
             }
         }
     }
+    let mut traversal = (cached.restore_original && !force).then(|| {
+        Traversal::new(
+            previous
+                .values()
+                .map(|(i, _)| i + 1)
+                .max()
+                .unwrap_or_default(),
+        )
+    });
     let mut upserts = Vec::new();
     let incomplete = pureviewer::discovery::visit_listings(
         root,
@@ -655,6 +679,9 @@ fn reconcile(
         },
         |path| {
             let old = previous.remove(path.strip_prefix(root).unwrap().as_os_str());
+            if let Some(order) = &mut traversal {
+                order.visit(old.as_ref().map(|(i, _)| *i));
+            }
             if cached.changed(&path, force)
                 || old.as_ref().is_some_and(|(_, time)| match time {
                     KnownDate::Unread => false,
@@ -692,6 +719,7 @@ fn reconcile(
     }
     removals.sort_unstable_by_key(|(source, _)| *source);
     Some(Scan {
+        traversal,
         removals,
         upserts,
         incomplete,

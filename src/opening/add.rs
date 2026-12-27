@@ -60,6 +60,7 @@ pub(super) fn discover(
     mut paths: OpenPaths,
     cancelled: &AtomicBool,
     store: Option<&pureviewer::preferences::Store>,
+    allow_listing: bool,
     mut publish: Option<&mut dyn FnMut(SelectionBatch)>,
     mut progress: impl FnMut(DiscoveryProgress) -> Option<crate::watch::recursive::Client>,
     mut adding: impl FnMut(usize),
@@ -75,6 +76,7 @@ pub(super) fn discover(
     let mut opened = paths.discover_watched(
         cancelled,
         store,
+        allow_listing && additions.is_empty(),
         publish.as_mut().map(|f| &mut **f as &mut dyn FnMut(_)),
         |event| match event {
             DiscoveryProgress::Watch(roots) => {
