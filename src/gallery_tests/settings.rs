@@ -857,6 +857,189 @@ fn portal_appearance_only_wakes_auto_for_a_visible_change() {
     }
 }
 
+fn right_click() -> Vec<Event> {
+    [true, false]
+        .map(|pressed| Event::PointerButton {
+            pos: egui::pos2(150., 90.),
+            pressed,
+            button: egui::PointerButton::Secondary,
+            modifiers: Modifiers::NONE,
+        })
+        .to_vec()
+}
+
+fn open_options(ctx: &egui::Context, v: &mut Viewer) -> TestOutput {
+    let mut draw = |events| frame(ctx, v, LARGE, events);
+    draw(right_click());
+    draw(vec![]);
+    let menu = draw(vec![]);
+    draw(click(label(&menu, "Options").center()));
+    draw(vec![]);
+    draw(vec![])
+}
+
+fn assert_appearance_checked(options: &TestOutput, expected: &str) {
+    for name in ["Auto", "Dark", "Light"] {
+        let row = label(options, name);
+        let checked = options.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Path(path)
+            if path.points.iter().all(|p| row.y_range().contains(p.y)
+                && (row.left() - 20. ..row.left()).contains(&p.x)))
+        });
+        assert_eq!(checked, name == expected, "{name} when {expected} saved");
+    }
+}
+
+#[test]
+fn appearance_options_apply_and_save_in_empty_gallery_and_image_views() {
+    use pureviewer::preferences::Appearance;
+    for view in ["empty", "gallery", "image"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.toml");
+        std::fs::write(&path, "show_file_info = true\nbackground = 'white'").unwrap();
+        let store = Store::new(path);
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(store.clone()));
+        // Avoid competing for the settings lock with recent image recording.
+        v.recent = recent::Recent::new(&ctx, egui::ViewportId::ROOT, memory::Budget::new(0), None);
+        if view == "empty" {
+            v.session = Ok(None);
+        } else {
+            v.session = Ok(Some(session::Session::single_file(
+                "tests/images/red.png".into(),
+            )));
+            refresh::wait_for_image(&ctx, &mut v);
+            if view == "gallery" {
+                frame(&ctx, &mut v, LARGE, key(Key::G, Modifiers::NONE));
+                assert!(v.gallery.visible);
+            }
+        }
+        let options = open_options(&ctx, &mut v);
+        let rows = [
+            "Live Updates",
+            "Appearance",
+            "Auto",
+            "Dark",
+            "Light",
+            "Remember Recent Images",
+            "Clear Recent Images",
+        ]
+        .map(|name| label(&options, name));
+        assert!(rows.windows(2).all(|pair| pair[0].bottom() < pair[1].top()));
+        assert_appearance_checked(&options, "Auto");
+        options.assert_contrast(egui::Theme::Dark, &["Appearance", "Auto", "Dark", "Light"]);
+        frame(
+            &ctx,
+            &mut v,
+            LARGE,
+            click(label(&options, "Appearance").center()),
+        );
+        assert!(v.menu.is_open());
+        let changed = frame(
+            &ctx,
+            &mut v,
+            LARGE,
+            click(label(&options, "Light").center()),
+        );
+        assert_eq!(ctx.theme(), egui::Theme::Light);
+        if view == "empty" {
+            changed.assert_contrast(egui::Theme::Light, &["Drop images or folders"]);
+        }
+        assert_eq!(store.read().unwrap().appearance, Appearance::Light);
+
+        let mut draw = |events| frame(&ctx, &mut v, vec2(580., 162.), events);
+        draw(right_click());
+        draw(vec![]);
+        // Wrap up from Open to Options, then from the first option past Recent Images.
+        for _ in 0..4 {
+            draw(key(Key::ArrowUp, Modifiers::NONE));
+        }
+        draw(key(Key::ArrowRight, Modifiers::NONE));
+        for _ in 0..4 {
+            draw(key(Key::ArrowUp, Modifiers::NONE));
+        }
+        for _ in 0..30 {
+            draw(vec![]);
+        }
+        label(&draw(vec![]), "Dark");
+        draw(key(Key::Enter, Modifiers::NONE));
+        assert_eq!(ctx.theme(), egui::Theme::Dark);
+        let saved = store.read().unwrap();
+        assert_eq!(saved.appearance, Appearance::Dark);
+        assert!(saved.show_file_info);
+        assert_eq!(saved.background, Background::White);
+        assert_appearance_checked(&open_options(&ctx, &mut v), "Dark");
+    }
+}
+
+#[test]
+fn appearance_options_respect_concurrent_edits_and_preserve_comments() {
+    use pureviewer::preferences::Appearance;
+    for concurrent in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.toml");
+        std::fs::write(&path, "appearance = 'auto' # desktop preference\n").unwrap();
+        let store = Store::new(path.clone());
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(store.clone()));
+        v.session = Ok(None);
+        let options = open_options(&ctx, &mut v);
+        assert_appearance_checked(&options, "Auto");
+        if concurrent {
+            let original = store.read().unwrap().settings();
+            let mut edits = original;
+            edits.appearance = Appearance::Dark;
+            store.save_settings(original, edits).unwrap();
+        }
+        frame(
+            &ctx,
+            &mut v,
+            LARGE,
+            click(label(&options, "Light").center()),
+        );
+        if concurrent {
+            assert_eq!(store.read().unwrap().appearance, Appearance::Dark);
+            assert_eq!(ctx.theme(), egui::Theme::Dark);
+            label(
+                &frame(&ctx, &mut v, LARGE, vec![]),
+                "Preferences changed elsewhere. Using saved defaults.",
+            );
+            assert_appearance_checked(&open_options(&ctx, &mut v), "Dark");
+        } else {
+            assert_eq!(store.read().unwrap().appearance, Appearance::Light);
+        }
+        assert!(
+            std::fs::read_to_string(path)
+                .unwrap()
+                .contains("# desktop preference")
+        );
+    }
+}
+
+#[test]
+fn appearance_options_report_failed_saves_without_switching_the_theme() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "appearance = 'dark'").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(path.clone())));
+    v.session = Ok(None);
+    let options = open_options(&ctx, &mut v);
+    std::fs::write(&path, "invalid = [").unwrap();
+    frame(
+        &ctx,
+        &mut v,
+        LARGE,
+        click(label(&options, "Light").center()),
+    );
+    label(
+        &frame(&ctx, &mut v, LARGE, vec![]),
+        "Cannot save appearance.",
+    );
+    assert_eq!(ctx.theme(), egui::Theme::Dark);
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "invalid = [");
+}
+
 #[test]
 fn appearance_changes_on_save_and_follows_system_only_in_auto() {
     use egui::Theme::{Dark, Light};
@@ -915,9 +1098,42 @@ fn appearance_changes_on_save_and_follows_system_only_in_auto() {
     assert_eq!(other.theme(), Light);
     focused.assert_contrast(Light, &["Drop images or folders", "Open File"]);
     let restart = egui::Context::default();
-    let mut reopened = viewer(&restart, Some(store));
+    let mut reopened = viewer(&restart, Some(store.clone()));
     frame(&restart, &mut reopened, LARGE, vec![]);
     assert_eq!(restart.theme(), Light);
+
+    let options = open_options(&other, &mut sibling);
+    assert_appearance_checked(&options, "Light");
+    options.assert_contrast(Light, &["Appearance", "Auto", "Dark", "Light"]);
+    frame(
+        &other,
+        &mut sibling,
+        LARGE,
+        click(label(&options, "Auto").center()),
+    );
+    assert_eq!(other.theme(), Dark);
+    draw(Some(Light), vec![Event::WindowFocused(true)]);
+    assert_eq!(ctx.theme(), Light);
+    assert_appearance_checked(&open_options(&ctx, &mut v), "Auto");
+
+    let restart = egui::Context::default();
+    let mut reopened = viewer(&restart, Some(store));
+    reopened.session = Ok(None);
+    let mut dialog = |events| frame(&restart, &mut reopened, LARGE, events);
+    dialog(shortcut());
+    dialog(vec![]);
+    let settings = dialog(vec![]);
+    assert_eq!(restart.theme(), Dark);
+    dialog(click(label(&settings, "Appearance").center()));
+    let settings = dialog(vec![]);
+    let auto = label(&settings, "Auto");
+    // A selected radio button has both an outline and an inner dot.
+    let circles = settings.shapes.iter().filter(|s| {
+        matches!(&s.shape, egui::Shape::Circle(c)
+            if auto.y_range().contains(c.center.y)
+                && (auto.left() - 20. ..auto.left()).contains(&c.center.x))
+    });
+    assert_eq!(circles.count(), 2);
 }
 
 #[test]
@@ -936,22 +1152,8 @@ fn live_updates_pause_only_the_current_gallery_and_resume_with_catch_up() {
         wait_until(&ctx, v, |v| v.opening.started_at().is_none());
     };
     let toggle = |v: &mut Viewer| {
+        let options = open_options(&ctx, v);
         let mut draw = |events| frame(&ctx, v, LARGE, events);
-        draw(
-            [true, false]
-                .map(|pressed| Event::PointerButton {
-                    pos: egui::pos2(150., 180.),
-                    pressed,
-                    button: egui::PointerButton::Secondary,
-                    modifiers: Modifiers::NONE,
-                })
-                .to_vec(),
-        );
-        draw(vec![]);
-        let menu = draw(vec![]);
-        draw(click(label(&menu, "Options").center()));
-        draw(vec![]);
-        let options = draw(vec![]);
         draw(click(label(&options, "Live Updates").center()));
         draw(vec![]);
         draw(vec![])

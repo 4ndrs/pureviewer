@@ -2,7 +2,10 @@ use crate::animation::{Command, Direction};
 mod about;
 pub(crate) mod classic;
 mod folder;
-use pureviewer::{discovery::Sort, preferences::Background};
+use pureviewer::{
+    discovery::Sort,
+    preferences::{Appearance, Background},
+};
 
 pub const SORTS: [Sort; 6] = [
     Sort::Original,
@@ -98,6 +101,10 @@ pub enum Action {
     CustomColor,
     ToggleFileInfo,
     ToggleLiveUpdates,
+    SetAppearance {
+        expected: Appearance,
+        requested: Appearance,
+    },
     ToggleHistory,
     ClearHistory,
     CopyImage,
@@ -495,24 +502,21 @@ impl Menu {
             (Entry::Run(Action::About), "About PureViewer", "", true),
             (Entry::Run(Action::Close), "Close", "Q", false),
         ]);
-        let mut options = [
-            (
+        let mut options = Vec::with_capacity(8);
+        if loaded {
+            options.push((
                 Action::ToggleFileInfo,
                 "Show File Info",
                 Some(show_file_info),
-            ),
-            (
-                Action::ToggleLiveUpdates,
-                "Live Updates",
-                Some(!self.updates_paused),
-            ),
-            (
-                Action::ToggleHistory,
-                "Remember Recent Images",
-                Some(history_enabled),
-            ),
-            (Action::ClearHistory, "Clear Recent Images", None),
-            (
+            ));
+        }
+        options.push((
+            Action::ToggleLiveUpdates,
+            "Live Updates",
+            Some(!self.updates_paused),
+        ));
+        if self.pin_row {
+            options.push((
                 Action::TogglePin,
                 if cfg!(target_os = "macos") {
                     "Always on Top"
@@ -520,12 +524,27 @@ impl Menu {
                     "Pin Across Workspaces"
                 },
                 self.pin.map(|pin| pin.checked),
-            ),
-        ];
-        if self.pin_row {
-            options[2..].rotate_right(1);
+            ));
         }
-        let options = &options[usize::from(!loaded)..4 + usize::from(self.pin_row)];
+        let expected = crate::appearance::current(ctx);
+        options.extend(crate::appearance::CHOICES.map(|(mode, label)| {
+            (
+                Action::SetAppearance {
+                    expected,
+                    requested: mode,
+                },
+                label,
+                Some(expected == mode),
+            )
+        }));
+        options.extend([
+            (
+                Action::ToggleHistory,
+                "Remember Recent Images",
+                Some(history_enabled),
+            ),
+            (Action::ClearHistory, "Clear Recent Images", None),
+        ]);
         let backgrounds = [
             (
                 Action::SetBackground(Background::Black),
@@ -584,7 +603,7 @@ impl Menu {
             Submenu::Open => open.as_slice(),
             Submenu::Sort => orders,
             Submenu::Background => &backgrounds[..],
-            Submenu::Options => options,
+            Submenu::Options => options.as_slice(),
         };
         self.selected = self.selected.min(items.len() - 1);
 
@@ -782,6 +801,18 @@ impl Menu {
                                 for (index, (choice, label, check)) in
                                     options.iter().copied().enumerate()
                                 {
+                                    if matches!(
+                                        choice,
+                                        Action::SetAppearance {
+                                            requested: Appearance::Auto,
+                                            ..
+                                        }
+                                    ) {
+                                        separator(ui);
+                                        appearance_heading(ui);
+                                    } else if choice == Action::ToggleHistory {
+                                        separator(ui);
+                                    }
                                     let selected = self.option_selected == index;
                                     let enabled = choice != Action::TogglePin || self.pin.is_some();
                                     let response = Row {
@@ -860,6 +891,17 @@ fn surface(dark: bool, opaque: bool) -> egui::Frame {
             spread: 2,
             color: egui::Color32::from_black_alpha(65),
         })
+}
+
+fn appearance_heading(ui: &mut egui::Ui) {
+    let (_, rect) = ui.allocate_space(egui::vec2(ui.available_width(), 20.));
+    ui.painter().text(
+        rect.left_center() + egui::vec2(20., 0.),
+        egui::Align2::LEFT_CENTER,
+        "Appearance",
+        egui::FontId::proportional(12.),
+        ui.visuals().weak_text_color(),
+    );
 }
 
 fn separator(ui: &mut egui::Ui) {
@@ -1101,7 +1143,10 @@ mod tests {
         }
         assert_eq!(
             frame(&ctx, &mut menu, press(Key::Enter)),
-            Some(Action::ToggleHistory)
+            Some(Action::SetAppearance {
+                expected: Appearance::Auto,
+                requested: Appearance::Auto
+            })
         );
     }
 
@@ -2662,6 +2707,9 @@ mod tests {
                             | "Add Folders…"
                             | "Show File Info"
                             | "Live Updates"
+                            | "Auto"
+                            | "Dark"
+                            | "Light"
                             | "Remember Recent Images"
                             | "Clear Recent Images"
                             | "Black"
@@ -2687,10 +2735,10 @@ mod tests {
                 5
             } else if parent == "Open" && empty {
                 2
-            } else if matches!(parent, "Options" | "Open") && !empty {
+            } else if parent == "Open" {
                 4
             } else {
-                3
+                6 + usize::from(!empty)
             }
         );
         assert!(

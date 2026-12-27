@@ -1544,6 +1544,14 @@ Use a disposable profile and a folder with enough images to scroll.
    leaves image and thumbnail colors, zoom and transparency unchanged.
    Check transparent previews in recent images and both tab layouts.
    Repeat with a window opened with `--background '#2659BE'`.
+5. Right-click an empty tab, the gallery and an image. In **Options**,
+   check that **Appearance** comes after the existing toggles and before
+   the Recent Images controls. Use the pointer and then arrows and Enter
+   in a short window. The heading should never highlight. Each choice
+   should scroll into view, apply immediately and match **Settings**.
+   Focus a second window and restart to check the saved choice. Save
+   **Auto** in Settings and verify that **Auto** stays checked in Options
+   as the desktop switches between light and dark.
 
 ## Directory prefetch
 

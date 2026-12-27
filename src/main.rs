@@ -48,6 +48,7 @@ use session::OpenPaths;
 use std::{path::PathBuf, time::Instant};
 use window::Layout;
 
+const PREFERENCE_CONFLICT: &str = "Preferences changed elsewhere. Using saved defaults.";
 const PRODUCT_NAME: &str = "PureViewer";
 const LOADING_SIZE: [f32; 2] = [480., 280.];
 
@@ -520,7 +521,7 @@ impl ViewerConfig {
             .as_ref()
             .and_then(|store| store.read().ok())
             .map(|p| {
-                appearance::apply(ctx, p.appearance);
+                appearance::set_preference(ctx, p.appearance);
                 recovery_generation = p.restore_previous_tabs.then_some(p.recovery_generation);
                 prefetch = [p.prefetch_backward, p.prefetch_forward];
                 (
@@ -554,7 +555,7 @@ impl ViewerConfig {
             menu: Default::default(),
             settings: None,
             restore_focus: None,
-            preference_notice_until: 0.,
+            preference_notice: None,
             copy: clipboard::CopyImage::new(self.budget.clone()),
             recovery_generation,
             tabs: Default::default(),
@@ -614,7 +615,7 @@ struct Viewer {
     menu: menu::Menu,
     settings: Option<settings::Dialog>,
     restore_focus: Option<egui::Id>,
-    preference_notice_until: f64,
+    preference_notice: Option<(f64, &'static str)>,
     session: Result<Option<session::Session>, loading::LoadError>,
     opening: opening::Opening,
     stdin: Option<path_stream::PathStream>,
@@ -715,12 +716,7 @@ impl Viewer {
             .restore_previous_tabs
             .then_some(prefs.recovery_generation);
         self.tabs.recovery_available = None;
-        let previous_theme = ctx.theme();
-        appearance::apply(ctx, prefs.appearance);
-        if ctx.theme() != previous_theme {
-            // The root Ui and any controls already painted still use the old style.
-            ctx.request_discard("appearance changed");
-        }
+        appearance::apply_during_frame(ctx, prefs.appearance);
         if self.tab_dots != prefs.tab_dots {
             self.tab_dots = prefs.tab_dots;
             ctx.request_repaint();
@@ -747,13 +743,13 @@ impl Viewer {
         };
         let now = ctx.input(|i| i.time);
         if conflict {
-            self.preference_notice_until = now + 3.;
+            self.preference_notice = Some((now + 3., PREFERENCE_CONFLICT));
         }
-        if self.preference_notice_until > now {
-            placeholder::status(ctx, "Preferences changed elsewhere. Using saved defaults.");
-            ctx.request_repaint_after(std::time::Duration::from_secs_f64(
-                self.preference_notice_until - now,
-            ));
+        if let Some((until, message)) = self.preference_notice
+            && until > now
+        {
+            placeholder::status(ctx, message);
+            ctx.request_repaint_after(std::time::Duration::from_secs_f64(until - now));
         }
         if pending.sort || pending.thumbnail {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
@@ -1056,6 +1052,22 @@ impl Viewer {
                 }
             }
             match action {
+                Some(menu::Action::SetAppearance {
+                    expected,
+                    requested,
+                }) => {
+                    let until = ctx.input(|i| i.time) + 3.;
+                    if let Some(store) = &self.store
+                        && let Ok(saved) = store.try_set_appearance(expected, requested)
+                    {
+                        appearance::apply_during_frame(ctx, saved);
+                        self.preference_notice =
+                            (saved != requested).then_some((until, PREFERENCE_CONFLICT));
+                    } else {
+                        self.preference_notice = Some((until, "Cannot save appearance."));
+                    }
+                    ctx.request_repaint();
+                }
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
                 Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
                 Some(menu::Action::ToggleFileInfo) => {

@@ -399,7 +399,21 @@ impl Store {
         )
     }
 
-    /// Check only the queued field, under the same lock as Settings. Return the winning value.
+    pub fn try_set_appearance(
+        &self,
+        expected: Appearance,
+        requested: Appearance,
+    ) -> io::Result<Appearance> {
+        self.try_set_if_unchanged(
+            expected,
+            requested,
+            |p| p.appearance,
+            "appearance",
+            requested.name().into(),
+        )
+    }
+
+    /// Check only the edited field, under the same lock as Settings. Return the winning value.
     fn try_set_if_unchanged<T: Eq>(
         &self,
         expected: T,

@@ -974,6 +974,11 @@ for Settings, enlarge it to continue editing or press Escape to cancel.
   Choose **Dark** or **Light** to keep one appearance. Images, thumbnails
   and the [image background](#change-the-background) stay unchanged.
   Native file dialogs follow the platform.
+
+  To switch immediately, right-click an empty tab, the gallery or an image.
+  Open **Options** and choose **Auto**, **Dark** or **Light** under
+  **Appearance**. The checkmark shows the saved choice, even when **Auto**
+  follows a light or dark desktop. This updates the same preference as Settings.
 - **Loading → Load nearby images** can speed up navigation by reading images
   ahead of time. This uses memory and can increase traffic on network drives.
   Set **Forward** to 2 and **Backward** to 1 to request the next two images

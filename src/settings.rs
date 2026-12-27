@@ -342,11 +342,7 @@ impl Draft {
             Category::Appearance => {
                 ui.strong("Interface");
                 ui.horizontal_wrapped(|ui| {
-                    for (mode, title) in [
-                        (Appearance::Auto, "Auto"),
-                        (Appearance::Dark, "Dark"),
-                        (Appearance::Light, "Light"),
-                    ] {
+                    for (mode, title) in crate::appearance::CHOICES {
                         ui.radio_value(&mut self.appearance, mode, title);
                     }
                 });
