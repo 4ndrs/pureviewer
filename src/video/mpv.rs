@@ -22,6 +22,7 @@ mod disabled {
     type Result<T> = std::result::Result<T, &'static str>;
     const DISABLED: &str = "Built without video support";
     pub struct Player {
+        pub dimensions: [usize; 2],
         pub timing: [Option<f64>; 2],
     }
     impl Player {

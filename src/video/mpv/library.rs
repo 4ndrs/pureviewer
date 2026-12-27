@@ -144,7 +144,7 @@ pub struct Player {
     handle: Handle,
     render: Handle,
     _file: File,
-    dimensions: [usize; 2],
+    pub dimensions: [usize; 2],
     redraw: bool,
     paused: bool,
     pub timing: [Option<f64>; 2],

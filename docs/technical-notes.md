@@ -65,7 +65,9 @@ can load the library. It remains loaded until process exit.
 
 Each gallery starts at most two video previews at a time for visible
 cells. Each window plays one clip at a time in the active tab. PureViewer
-uses libmpv’s software renderer. It opens regular files, rejects symbolic
+uses libmpv’s software renderer and limits the longer side of playback
+frames to 1,280 pixels. File Info also shows the original display dimensions
+when a frame is reduced. PureViewer opens regular files, rejects symbolic
 links to clips and disables mpv configuration, scripts, external track
 discovery and input bindings. These restrictions do not sandbox media decoders.
 The image memory budget cannot account for codec buffers and other

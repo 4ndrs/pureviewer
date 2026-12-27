@@ -7,20 +7,21 @@ pub struct IdlePointer {
     deadline: Option<f64>,
 }
 
+fn pointer_activity(input: &egui::InputState) -> bool {
+    input.raw.events.iter().any(|e| {
+        matches!(
+            e,
+            Event::PointerMoved(_)
+                | Event::PointerButton { .. }
+                | Event::MouseWheel { .. }
+                | Event::Zoom(_)
+        )
+    })
+}
+
 impl IdlePointer {
     pub fn controls_alpha(&self, ctx: &Context) -> f32 {
-        if ctx.input(|i| {
-            i.pointer.any_down()
-                || i.raw.events.iter().any(|e| {
-                    matches!(
-                        e,
-                        Event::PointerMoved(_)
-                            | Event::PointerButton { .. }
-                            | Event::MouseWheel { .. }
-                            | Event::Zoom(_)
-                    )
-                })
-        }) {
+        if ctx.input(|i| i.pointer.any_down() || pointer_activity(i)) {
             return 1.;
         }
         let Some(deadline) = self.deadline else {
@@ -54,20 +55,7 @@ impl IdlePointer {
             self.deadline = None;
             return;
         }
-        let (now, active) = ctx.input(|i| {
-            (
-                i.time,
-                i.raw.events.iter().any(|e| {
-                    matches!(
-                        e,
-                        Event::PointerMoved(_)
-                            | Event::PointerButton { .. }
-                            | Event::MouseWheel { .. }
-                            | Event::Zoom(_)
-                    )
-                }),
-            )
-        });
+        let (now, active) = ctx.input(|i| (i.time, pointer_activity(i)));
         if active {
             self.deadline = None;
         }

@@ -110,6 +110,15 @@ fn speaker(p: &Painter, c: Pos2, on: bool, ink: Color32) {
     }
 }
 impl Clip {
+    pub(super) fn toggle_sound(&self, sound: &mut bool, volume: &mut u8) {
+        *sound = !*sound;
+        if *sound && *volume == 0 {
+            *volume = 65;
+            self.volume.store(*volume, Ordering::Release);
+        }
+        self.sound.store(*sound, Ordering::Release);
+    }
+
     pub fn overlay(
         &mut self,
         ctx: &Context,
@@ -118,16 +127,13 @@ impl Clip {
         volume: &mut u8,
         idle: &crate::idle_pointer::IdlePointer,
     ) -> bool {
-        let (focused, pos, pressed, down, released, origin) = ctx.input(|i| {
+        let (focused, pos, down) = ctx.input(|i| {
             (
                 i.focused
                     && i.viewport().focused != Some(false)
                     && !i.events.contains(&egui::Event::WindowFocused(false)),
                 i.pointer.interact_pos(),
-                i.pointer.primary_pressed(),
                 i.pointer.primary_down(),
-                i.pointer.primary_released(),
-                i.pointer.press_origin(),
             )
         });
         if !focused
@@ -146,14 +152,67 @@ impl Clip {
         }
         let bar = Bar::new(bounds);
         let hit = pos.and_then(|p| bar.hit(p));
-        if pressed {
-            self.drag = origin.or(pos).and_then(|p| bar.hit(p));
-        }
-        let drag = self.drag;
-        if !down || released {
-            self.drag = None;
-        }
-        let captured = drag.is_some() || (hit.is_some() && !down);
+        let [position, duration] = self.timeline.lock().unwrap().timing;
+        let duration = duration.filter(|v| *v > 0.);
+        let mut elapsed = position.unwrap_or_default();
+        let mut captured = self.drag.is_some();
+        // Other layers remove their button events before we run. Use only
+        // remaining events, including each press/release pair in a busy frame.
+        ctx.input(|input| {
+            for event in &input.events {
+                let (point, released) = match *event {
+                    egui::Event::PointerButton {
+                        pos,
+                        button: egui::PointerButton::Primary,
+                        pressed,
+                        ..
+                    } => {
+                        if pressed {
+                            self.drag = bar.hit(pos);
+                        }
+                        (pos, !pressed)
+                    }
+                    // A release supplies the final position. Ignore trailing motion
+                    // if the release was taken by an overlapping control.
+                    egui::Event::PointerMoved(pos) if down => (pos, false),
+                    _ => continue,
+                };
+                let Some(target) = self.drag else {
+                    continue;
+                };
+                captured = true;
+                if released {
+                    self.drag = None;
+                }
+                match target {
+                    Target::Seek => {
+                        if let Some(end) = duration {
+                            elapsed = (end * fraction(bar.seek, point)).min((end - 0.04).max(0.));
+                            self.timeline.lock().unwrap().seek = Some(elapsed);
+                        }
+                    }
+                    Target::Volume => {
+                        *volume = (100. * fraction(bar.volume, point)).round() as u8;
+                        *sound = *volume > 0;
+                        self.volume.store(*volume, Ordering::Release);
+                        self.sound.store(*sound, Ordering::Release);
+                    }
+                    _ if released && bar.hit(point) == Some(target) => match target {
+                        Target::Play => {
+                            self.paused.fetch_xor(true, Ordering::Release);
+                        }
+                        Target::Mute => self.toggle_sound(sound, volume),
+                        _ => {}
+                    },
+                    _ => {}
+                }
+            }
+            // A release consumed by another layer ends the gesture silently.
+            if !down {
+                self.drag = None;
+                captured |= hit.is_some() && !input.pointer.primary_released();
+            }
+        });
         if captured {
             ctx.set_cursor_icon(if matches!(hit, Some(Target::Padding)) {
                 egui::CursorIcon::Default
@@ -162,42 +221,9 @@ impl Clip {
             });
         }
         let alpha = if captured { 1. } else { alpha };
-        if alpha <= 0. || (pos.is_none() && drag.is_none()) {
+        if alpha <= 0. || (pos.is_none() && self.drag.is_none()) {
             return captured;
         }
-        let [position, duration] = self.timeline.lock().unwrap().timing;
-        let duration = duration.filter(|v| *v > 0.);
-        let mut elapsed = position.unwrap_or_default();
-        if let Some(target) = drag
-            && let Some(pos) = pos
-        {
-            match target {
-                Target::Seek if duration.is_some() => {
-                    let end = duration.unwrap_or_default();
-                    elapsed = (end * fraction(bar.seek, pos)).min((end - 0.04).max(0.));
-                    if pressed || released || ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
-                        self.timeline.lock().unwrap().seek = Some(elapsed);
-                    }
-                }
-                Target::Volume => {
-                    *volume = (100. * fraction(bar.volume, pos)).round() as u8;
-                    *sound = *volume > 0;
-                }
-                _ if released && hit == drag => match target {
-                    Target::Play => {
-                        self.paused.fetch_xor(true, Ordering::Release);
-                    }
-                    Target::Mute => *sound = !*sound,
-                    _ => {}
-                },
-                _ => {}
-            }
-        }
-        if *sound && *volume == 0 {
-            *volume = 65;
-        }
-        self.volume.store(*volume, Ordering::Release);
-        self.sound.store(*sound, Ordering::Release);
         let mut p = ctx.layer_painter(egui::LayerId::background());
         p.set_opacity(alpha);
         let v = &ctx.global_style().visuals;
@@ -216,7 +242,7 @@ impl Clip {
             v.window_stroke,
             StrokeKind::Inside,
         );
-        let hot = drag.or(hit);
+        let hot = self.drag.or(hit);
         let c = bar.play.center();
         p.circle_filled(c, if hot == Some(Target::Play) { 16. } else { 14. }, accent);
         if self.paused.load(Ordering::Acquire) {

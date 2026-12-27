@@ -2909,3 +2909,75 @@ fn assigned_navigation_keys_take_priority_over_video_controls() {
         assert!(!v.loader.sound);
     }
 }
+
+#[test]
+fn video_controls_require_an_unclaimed_press_and_release_on_mute() {
+    let ctx = egui::Context::default();
+    let bounds = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(512., 128.));
+    let (mut sound, mut volume) = (false, 0);
+    let mut clip = video::Clip::new("clip.webm".into(), "webm", sound, volume);
+    let mut frame = |events, claimed: bool| {
+        let _ = ctx.test_ui(
+            egui::RawInput {
+                screen_rect: Some(bounds),
+                events,
+                ..Default::default()
+            },
+            |_| {
+                // A higher layer, such as the tab panel, takes its pointer events first.
+                if claimed {
+                    ctx.input_mut(|i| {
+                        i.events
+                            .retain(|e| !matches!(e, Event::PointerButton { .. }))
+                    });
+                }
+                clip.overlay(&ctx, bounds, &mut sound, &mut volume, &Default::default());
+            },
+        );
+        (sound, volume)
+    };
+    let button = |x, pressed| Event::PointerButton {
+        pos: egui::pos2(x, 96.),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let mute = 383.;
+    assert_eq!(
+        frame(vec![button(4., true), button(mute, false)], false),
+        (false, 0)
+    );
+    assert_eq!(
+        frame(vec![button(445., true), button(445., false)], true),
+        (false, 0)
+    );
+    frame(vec![button(402., true)], false);
+    assert_eq!(
+        frame(
+            vec![
+                button(402., false),
+                Event::PointerMoved(egui::pos2(480., 96.))
+            ],
+            true
+        ),
+        (false, 0)
+    );
+    frame(vec![button(mute, true)], false);
+    assert_eq!(frame(vec![button(mute, false)], true), (false, 0));
+    assert_eq!(
+        frame(vec![button(mute, true), button(mute, false)], false),
+        (true, 65)
+    );
+    assert_eq!(
+        frame(
+            vec![
+                button(mute, true),
+                button(mute, false),
+                button(mute, true),
+                button(mute, false)
+            ],
+            false
+        ),
+        (true, 65)
+    );
+}
