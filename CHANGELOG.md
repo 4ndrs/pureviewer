@@ -4,6 +4,23 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.23.0]
+
+- In **Settings → Shortcuts**, search by action, key or view. To add N
+  for **Next Image**, select **+** beside the action, press N and choose
+  **Add**. Right and Enter still advance. You can also replace or remove
+  shortcuts. PureViewer checks for conflicts in each view and protects
+  reserved keys. Choose **Save** to apply your changes across launches.
+- Settings now has a category sidebar, a category list in narrow windows,
+  and aligned controls. Edits stay in place as you switch categories.
+- **Edit tab**, **Saved galleries** and **About PureViewer** share the
+  updated dialog styling. Empty tabs and the **Open Folder** and
+  **Add Folders…** panels use the same button styles. The folder panel
+  keeps the same width when you open **Custom depth…**.
+- Drag the **Custom Color** title to move the panel. Clicking outside or
+  switching windows keeps your draft open. Choose **Cancel** or press
+  Escape to discard it.
+
 ## [0.22.0]
 
 - **Open Folder…** now lets you choose how deep to search and whether
