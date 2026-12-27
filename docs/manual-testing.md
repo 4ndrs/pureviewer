@@ -420,9 +420,9 @@ Wayland, including a narrow window and light and dark appearance.
    the results and tab through the forms. Check that the focused control
    stays visible. Hover a different command and check that only the
    keyboard selection stays blue and Enter runs it. With an image open,
-   search for `tab` and press Tab three times. **Save all tabs…** should
-   lose its blue fill and **New tab** should have a focus ring. Press
-   Enter and check that a new tab opens.
+   search for `tab` and press Tab until **New tab** receives focus.
+   Check that its focus ring is visible and no other result has a blue
+   fill. Press Enter and check that a new tab opens.
 6. In both themes, check that **Add to this window**, **Save** and
    **Update** are blue with white text. Hover **Rename…**, **Update from
    this window…** and **Cancel** and check they stay gray. **Delete…**
