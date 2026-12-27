@@ -4,6 +4,12 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.23.1]
+
+- The expanded tab list now uses the gallery’s compact layout in every view.
+  It stays steady when you switch between the gallery and image view while
+  the list is opening. **Tab dots** still controls where the dots are visible.
+
 ## [0.23.0]
 
 - In **Settings → Shortcuts**, search by action, key or view. To add N
