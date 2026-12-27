@@ -2505,6 +2505,8 @@ mod tabs;
 
 #[cfg(target_os = "macos")]
 mod downscaling;
+#[cfg(target_os = "macos")]
+mod rotation_probe;
 
 #[cfg(target_os = "macos")]
 #[test]

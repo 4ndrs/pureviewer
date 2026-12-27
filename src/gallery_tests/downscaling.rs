@@ -1,4 +1,5 @@
 // Exercise the complete image-view paint path without a window or display.
+use super::rotation_probe::phase;
 use super::*;
 use eframe::{
     egui_glow::Painter,
@@ -9,6 +10,7 @@ use std::{ptr::null_mut, sync::Arc};
 fn offscreen(test: impl FnOnce(&mut Painter)) {
     // SAFETY: this test owns a CGL context and its framebuffer on this thread.
     unsafe {
+        phase("choose pixel format");
         let attributes = [cgl::kCGLPFAOpenGLProfile, 0x3200, 0]; // 3.2 core
         let mut format = null_mut();
         let mut count = 0;
@@ -16,14 +18,18 @@ fn offscreen(test: impl FnOnce(&mut Painter)) {
             cgl::CGLChoosePixelFormat(attributes.as_ptr(), &mut format, &mut count),
             0
         );
+        phase("create context");
         let mut context = null_mut();
         assert_eq!(cgl::CGLCreateContext(format, null_mut(), &mut context), 0);
         cgl::CGLReleasePixelFormat(format);
         let previous = cgl::CGLGetCurrentContext();
+        phase("bind context");
         assert_eq!(cgl::CGLSetCurrentContext(context), 0);
+        phase("load GL");
         let gl = Arc::new(glow::Context::from_loader_function_cstr(|name| {
             libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()).cast_const()
         }));
+        phase("framebuffer");
         let buffer = gl.create_renderbuffer().unwrap();
         gl.bind_renderbuffer(glow::RENDERBUFFER, Some(buffer));
         gl.renderbuffer_storage(glow::RENDERBUFFER, glow::RGBA8, 512, 512);
@@ -39,12 +45,18 @@ fn offscreen(test: impl FnOnce(&mut Painter)) {
             gl.check_framebuffer_status(glow::FRAMEBUFFER),
             glow::FRAMEBUFFER_COMPLETE
         );
+        phase("create painter");
         let mut painter = Painter::new(gl.clone(), "", None, true).unwrap();
+        phase("fixture");
         test(&mut painter);
+        phase("destroy painter");
         painter.destroy();
+        phase("delete buffers");
         gl.delete_framebuffer(framebuffer);
         gl.delete_renderbuffer(buffer);
+        phase("restore context");
         assert_eq!(cgl::CGLSetCurrentContext(previous), 0);
+        phase("destroy context");
         assert_eq!(cgl::CGLDestroyContext(context), 0);
     }
 }
@@ -89,9 +101,12 @@ fn paint_key(
         .get_mut(&egui::ViewportId::ROOT)
         .unwrap()
         .native_pixels_per_point = Some(2.);
+    phase("draw");
     let mut output = ctx.run_ui(input, |ui| viewer.draw(ui, None));
     assert_eq!(output.pixels_per_point, 2.);
+    phase("tessellate");
     let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
+    phase("paint");
     painter.clear([side; 2], [0.; 4]);
     painter.paint_and_update_textures(
         [side; 2],
@@ -99,7 +114,10 @@ fn paint_key(
         &primitives,
         &mut output.textures_delta,
     );
-    painter.read_screen_rgba([side; 2])
+    phase("readback");
+    let frame = painter.read_screen_rgba([side; 2]);
+    phase("frame ready");
+    frame
 }
 
 #[test]
@@ -230,6 +248,7 @@ fn rapid_navigation_shows_only_the_current_still_without_more_decodes() {
 
 #[test]
 fn rotated_translucent_still_keeps_its_colors_and_fitted_bounds() {
+    let _watch = rotation_probe::watch_rotation();
     offscreen(|painter| {
         let ctx = egui::Context::default();
         let mut v = viewer(&ctx, None);
@@ -249,16 +268,20 @@ fn rotated_translucent_still_keeps_its_colors_and_fitted_bounds() {
             budget.reserve(256 * 128 * 16).unwrap(),
             Default::default(),
         )));
+        phase("landscape");
         let landscape = paint(&ctx, &mut v, painter, 64);
         assert_eq!(landscape[(32, 8)], Color32::TRANSPARENT);
         assert_eq!(landscape[(32, 24)], red);
+        phase("portrait");
         let portrait = paint_key(&ctx, &mut v, painter, 64, Some(Key::R));
         assert_eq!(portrait[(8, 32)], Color32::TRANSPARENT);
         assert_eq!(portrait[(24, 32)], Color32::BLUE);
         assert_eq!(portrait[(40, 32)], red);
         assert_eq!(portrait[(56, 32)], Color32::TRANSPARENT);
+        phase("exit viewer");
         eframe::App::on_exit(&mut v, Some(painter.gl()));
     });
+    phase("rotation done");
 }
 
 #[test]
