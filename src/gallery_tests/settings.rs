@@ -329,6 +329,39 @@ fn settings_use_the_empty_window_palette_for_buttons_and_selection() {
 }
 
 #[test]
+fn switches_in_different_windows_keep_independent_thumb_positions() {
+    let ctx = egui::Context::default();
+    let other = egui::ViewportId::from_hash_of("finder");
+    let thumb = |viewport_id, mut value| {
+        let mut input = egui::RawInput {
+            viewport_id,
+            ..Default::default()
+        };
+        input.viewports.entry(other).or_default();
+        let mut draw = || {
+            ctx.test_pass(input.clone(), |ctx| {
+                crate::dialog::modal(ctx, egui::Id::unique("Settings")).show(ctx, |ui| {
+                    ui.set_width(260.);
+                    crate::dialog::switch(ui, &mut value, "Remember picker locations");
+                });
+            })
+        };
+        draw();
+        let out = draw();
+        out.shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Circle(c) => Some(c.center.x),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let off = thumb(egui::ViewportId::ROOT, false);
+    assert_eq!(thumb(other, true), off + 13.);
+    assert_eq!(thumb(egui::ViewportId::ROOT, false), off);
+}
+
+#[test]
 fn compact_switch_wraps_and_reports_keyboard_changes_and_disabled_state() {
     use egui::accesskit::Toggled;
     let ctx = egui::Context::default();

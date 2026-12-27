@@ -2106,6 +2106,47 @@ mod tests {
     }
 
     #[test]
+    fn opening_folder_options_in_another_window_preserves_the_depth_cursor() {
+        let ctx = Context::default();
+        let other = egui::ViewportId::from_hash_of("finder");
+        let mut root = Menu::default();
+        let mut child = Menu::default();
+        root.folder_options(&ctx);
+        child.add_folder_options(&ctx);
+        let draw = |menu: &mut Menu, viewport_id, events| {
+            let mut input = RawInput {
+                viewport_id,
+                events,
+                ..Default::default()
+            };
+            input.viewports.entry(other).or_default();
+            ctx.test_pass(input, |ctx| assert_eq!(menu.show(ctx, false), None))
+        };
+        for _ in 0..2 {
+            draw(&mut root, egui::ViewportId::ROOT, vec![]);
+        }
+        draw(
+            &mut root,
+            egui::ViewportId::ROOT,
+            vec![Event::Text("2".into())],
+        );
+        for _ in 0..2 {
+            draw(&mut child, other, vec![]);
+        }
+        draw(
+            &mut root,
+            egui::ViewportId::ROOT,
+            vec![Event::Text("3".into())],
+        );
+        assert_eq!(
+            frame(&ctx, &mut root, press(Key::Enter)),
+            Some(Action::Pick(crate::empty::Action::Folder(
+                crate::Depth::Limited(23).into()
+            )))
+        );
+    }
+
+    #[test]
     fn first_enter_accepts_shallow_folder_options() {
         let ctx = Context::default();
         let mut menu = Menu::default();

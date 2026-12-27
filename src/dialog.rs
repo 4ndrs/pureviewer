@@ -69,6 +69,7 @@ pub(super) fn animate(ctx: &egui::Context, id: egui::Id, on: bool) -> f32 {
 }
 
 pub(super) fn paint_switch(ui: &Ui, id: egui::Id, center: egui::Pos2, value: bool) {
+    let id = id.with(ui.ctx().viewport_id());
     let p = ui.painter();
     let track = if value {
         switch_accent(ui)

@@ -340,11 +340,34 @@ fn choose_gallery_order(ctx: &egui::Context, v: &mut Viewer, action: menu::Actio
 fn image_view_folder_dialog_handles_keyboard_input_without_changing_images() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
-    draw(&ctx, &mut v, &[]);
+    v.session = OpenPaths::new(
+        "tests/images/red.png".into(),
+        vec!["tests/images/red.jpg".into()],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
+    refresh::wait_for_image(&ctx, &mut v);
     v.menu.add_folder_options(&ctx);
     draw(&ctx, &mut v, &[]);
     draw(&ctx, &mut v, &[]);
-    draw(&ctx, &mut v, &[Key::Tab]);
+    let tab = draw_at(&ctx, &mut v, &[Key::Tab], egui::vec2(512., 256.));
+    let plus = tab
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "+" => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        tab.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.rect.contains(plus) && r.stroke.width >= 2.))
+    );
     let frame = draw_at(&ctx, &mut v, &[Key::Enter], egui::vec2(512., 256.));
     assert!(
         frame

@@ -75,7 +75,7 @@ impl Options {
         let margin = (spare / 2.).clamp(7., 14.) as i8;
         let inset = frame_space + 2. * f32::from(margin);
         let size = (window - egui::Vec2::splat(inset)).max(egui::Vec2::splat(1.));
-        let id = egui::Id::unique("folder depth");
+        let id = egui::Id::unique("folder depth").with(ctx.viewport_id());
         // Holding Enter while opening the dialog must not confirm it.
         ctx.input_mut(|input| {
             input.events.retain(|event| {
