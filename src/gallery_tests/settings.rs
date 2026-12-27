@@ -847,6 +847,17 @@ fn settings_keeps_draft_on_save_error_until_cancel_or_close() {
 
 #[test]
 fn settings_stops_a_pan_but_keeps_the_latest_wheel_anchor() {
+    check_modal_pan(|ctx, v| {
+        frame(ctx, v, LARGE, shortcut());
+    });
+}
+
+#[test]
+fn custom_color_stops_a_pan_but_keeps_the_latest_wheel_anchor() {
+    check_modal_pan(|ctx, v| v.background.open(ctx));
+}
+
+fn check_modal_pan(open: impl FnOnce(&egui::Context, &mut Viewer)) {
     let dir = tempfile::tempdir().unwrap();
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
@@ -871,7 +882,8 @@ fn settings_stops_a_pan_but_keeps_the_latest_wheel_anchor() {
     let mut press = click(egui::pos2(300., 250.));
     press.pop();
     draw(press);
-    draw(shortcut());
+    open(&ctx, &mut v);
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
     draw(vec![]);
     let mut release = click(egui::pos2(600., 420.));
     release.remove(1);
