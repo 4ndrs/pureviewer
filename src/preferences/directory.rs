@@ -35,7 +35,7 @@ impl FolderId {
         Self::classified(root, (metadata.dev(), metadata.ino()))
     }
     // Classification already obtained this pair even when the cache is off.
-    pub fn classified(root: &Path, (device, inode): (u64, u64)) -> Option<Self> {
+    fn classified(root: &Path, (device, inode): (u64, u64)) -> Option<Self> {
         if device == 0 || inode == 0 {
             return None;
         }
@@ -260,6 +260,20 @@ impl Store {
             self.prune_listings(config, next)?;
         }
         Ok(())
+    }
+
+    // Skip an obvious profile subtree before offering consent. Avoid probing
+    // remote folders while caching is off. Actual reads and writes still
+    // check canonical paths, including symlinks, in classified_listing.
+    pub fn listing_folder(&self, root: &Path, identity: (u64, u64)) -> Option<FolderId> {
+        let root = std::path::absolute(root).ok()?;
+        if std::path::absolute(self.0.parent()?)
+            .ok()?
+            .starts_with(&root)
+        {
+            return None;
+        }
+        FolderId::classified(&root, identity)
     }
 
     pub fn directory_listing(

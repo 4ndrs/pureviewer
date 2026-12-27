@@ -800,10 +800,19 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
 
 ### Directory cache
 
-Open one folder and wait for discovery to finish. In **Settings → Gallery →
-Directory cache**, check **Cache this folder** and choose **Save**.
-Each folder needs separate consent, including folders in Recent Images.
-The default is off. Up to eight folders can be enabled.
+Open one folder and wait for discovery to finish. Right-click in the gallery
+or on an image from that folder and choose **Options → Add Folder to Cache**.
+Choose **Remove Folder from Cache** to delete its saved listing and revoke
+consent. Both commands take effect immediately. With recursive browsing,
+they apply to the folder you opened, including its eligible descendants.
+
+Caching is off by default. Each folder needs separate consent, including
+folders in Recent Images. If you see **Cache Full (8 Folders)**, remove a
+folder before adding another. The commands are unavailable for individual
+files, multiple inputs and Shuffle.
+
+You can also open **Settings → Gallery → Directory cache**, check
+**Cache this folder** and choose **Save**.
 
 On the next matching gallery open, PureViewer can show the first part of the
 last saved order while it checks the folder. You can move the highlight and
@@ -829,7 +838,7 @@ describe which opens qualify and how much of the previous order appears.
   Clearing recent images leaves folder choices and listings alone.
 - Uncheck **Cache this folder** to remove its listing and consent.
   **Forget all folders** removes all listings and consent.
-- Choose **Save** to apply these actions or **Cancel** to discard them.
+- In Settings, choose **Save** to apply changes or **Cancel** to discard them.
   Clearing leaves open galleries and their in-memory thumbnails alone.
 
 ### Search the gallery

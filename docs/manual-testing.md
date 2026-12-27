@@ -995,8 +995,8 @@ no extension. See [search controls](usage.md#search-the-gallery).
 ### Directory cache
 
 1. Open a disposable folder with several screens of images and nested
-   folders. Follow the [directory cache instructions](usage.md#directory-cache).
-   Check Cancel first, then Save. Close and reopen with the same depth and
+   folders. Follow the [directory cache instructions](usage.md#directory-cache)
+   in Settings. Check Cancel first, then Save. Close and reopen with the same depth and
    order in a fresh process. Leave File Info off. During a slow open, look
    for **Checking saved listing…** after 150 ms. Check that the first screen
    is navigable, the notice clears when actions unlock and quick checks
@@ -1014,6 +1014,15 @@ no extension. See [search controls](usage.md#search-the-gallery).
    the pending write cannot recreate the old record. Cancel a limit change,
    then save **Forget all folders** and confirm the next launch discovers
    normally.
+5. Right-click the gallery and choose **Options → Add Folder to Cache**.
+   Reopen Options while viewing an image from the folder. Check that
+   **Remove Folder from Cache** fits in a narrow window and works with
+   the arrow keys and Enter. Verify both changes in Settings and in a
+   second window after refocusing it. Re-add the folder and reopen it
+   to check that a new listing was saved.
+6. Enable eight disposable folders. In a ninth, check that **Cache Full
+   (8 Folders)** is disabled. Remove one of the eight and try again.
+   Check that a single file, a selection and Shuffle have no cache command.
 
 For an offscreen comparison, run
 `cargo test --bin pureviewer measure_directory_listing -- --ignored --nocapture`.

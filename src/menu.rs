@@ -5,7 +5,7 @@ pub(crate) mod classic;
 mod folder;
 use pureviewer::{
     discovery::Sort,
-    preferences::{Appearance, Background},
+    preferences::{Appearance, Background, DirectoryCache, FolderId},
 };
 
 pub const SORTS: [Sort; 6] = [
@@ -73,6 +73,7 @@ pub struct Menu {
     pin: Option<Pin>,
     pin_row: bool,
     pub updates_paused: bool,
+    pub cache_folder: Option<(FolderId, DirectoryCache)>,
     pub can_add: bool,
     position: Option<egui::Pos2>,
     pub previous_focus: Option<egui::Id>,
@@ -104,6 +105,7 @@ pub enum Action {
     CustomColor,
     ToggleFileInfo,
     ToggleLiveUpdates,
+    ToggleDirectoryCache,
     SetAppearance {
         expected: Appearance,
         requested: Appearance,
@@ -529,6 +531,18 @@ impl Menu {
             "Live Updates",
             Some(!self.updates_paused),
         ));
+        let mut cache_full = false;
+        if let Some((id, cache)) = self.cache_folder {
+            let label = if cache.enabled(id) {
+                "Remove Folder from Cache"
+            } else if cache.full() {
+                cache_full = true;
+                "Cache Full (8 Folders)"
+            } else {
+                "Add Folder to Cache"
+            };
+            options.push((Action::ToggleDirectoryCache, label, None));
+        }
         if self.pin_row {
             options.push((
                 Action::TogglePin,
@@ -621,6 +635,12 @@ impl Menu {
         };
         self.selected = self.selected.min(items.len() - 1);
 
+        let pin_enabled = self.pin.is_some();
+        let option_enabled = |action| match action {
+            Action::TogglePin => pin_enabled,
+            Action::ToggleDirectoryCache => !cache_full,
+            _ => true,
+        };
         let mut action = None;
         let mut moved = false;
         let previous_submenu = self.submenu;
@@ -652,7 +672,7 @@ impl Menu {
                             Key::ArrowUp | Key::ArrowDown => {
                                 self.option_selected =
                                     next_enabled(self.option_selected, *key, options.len(), |i| {
-                                        options[i].0 != Action::TogglePin || self.pin.is_some()
+                                        option_enabled(options[i].0)
                                     });
                             }
                             Key::Enter => action = Some(options[self.option_selected].0),
@@ -800,67 +820,67 @@ impl Menu {
             } else {
                 parent.left() - width - 7.
             };
-            let submenu = egui::Area::new(egui::Id::unique(("viewer submenu", viewport, kind)))
-                .order(egui::Order::Foreground)
-                .fade_in(false)
-                .fixed_pos(egui::pos2(popup_left, anchor.top() - 5.))
-                .show(ctx, |ui| {
-                    surface(ui.visuals().dark_mode, overlaps_parent).show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 0.;
-                        ui.set_width(width);
-                        ui.set_max_height(size.y);
-                        egui::ScrollArea::vertical()
-                            .min_scrolled_height(1.)
-                            .show(ui, |ui| {
-                                for (index, (choice, label, check)) in
-                                    options.iter().copied().enumerate()
-                                {
-                                    if matches!(
-                                        choice,
-                                        Action::SetAppearance {
-                                            requested: Appearance::Auto,
-                                            ..
+            let submenu_id = egui::Id::unique(("viewer submenu", viewport, kind));
+            let submenu =
+                egui::Area::new(submenu_id)
+                    .order(egui::Order::Foreground)
+                    .fade_in(false)
+                    .fixed_pos(egui::pos2(popup_left, anchor.top() - 5.))
+                    .show(ctx, |ui| {
+                        surface(ui.visuals().dark_mode, overlaps_parent).show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.;
+                            ui.set_width(width);
+                            ui.set_max_height(size.y);
+                            egui::ScrollArea::vertical()
+                                .min_scrolled_height(1.)
+                                .show(ui, |ui| {
+                                    for (index, (choice, label, check)) in
+                                        options.iter().copied().enumerate()
+                                    {
+                                        if matches!(
+                                            choice,
+                                            Action::SetAppearance {
+                                                requested: Appearance::Auto,
+                                                ..
+                                            }
+                                        ) {
+                                            separator(ui);
+                                            appearance_heading(ui);
+                                        } else if choice == Action::ToggleHistory {
+                                            separator(ui);
                                         }
-                                    ) {
-                                        separator(ui);
-                                        appearance_heading(ui);
-                                    } else if choice == Action::ToggleHistory {
-                                        separator(ui);
+                                        let selected = self.option_selected == index;
+                                        let enabled = option_enabled(choice);
+                                        let response = Row {
+                                            label,
+                                            hint: &shortcut_hint(&self.shortcuts, choice),
+                                            entry: if enabled {
+                                                Entry::Run(choice)
+                                            } else {
+                                                Entry::Disabled
+                                            },
+                                            checked: check,
+                                            swatch: (choice == Action::CustomColor)
+                                                .then_some(custom),
+                                        }
+                                        .show(ui, self.child_active && selected, highlight);
+                                        if track_hover && response.hovered() && enabled {
+                                            self.highlight =
+                                                Highlight::Pointer(response.interact_rect);
+                                            self.selected = parent_index;
+                                            self.option_selected = index;
+                                            self.child_active = true;
+                                        }
+                                        if moved && selected {
+                                            response.scroll_to_me(None);
+                                        }
+                                        if response.clicked() {
+                                            action = Some(choice);
+                                        }
                                     }
-                                    let selected = self.option_selected == index;
-                                    let enabled = choice != Action::TogglePin || self.pin.is_some();
-                                    let response = Row {
-                                        label,
-                                        hint: &shortcut_hint(&self.shortcuts, choice),
-                                        entry: if enabled {
-                                            Entry::Run(choice)
-                                        } else {
-                                            Entry::Disabled
-                                        },
-                                        checked: check,
-                                        swatch: (choice == Action::CustomColor).then_some(custom),
-                                    }
-                                    .show(
-                                        ui,
-                                        self.child_active && selected,
-                                        highlight,
-                                    );
-                                    if track_hover && response.hovered() && enabled {
-                                        self.highlight = Highlight::Pointer(response.interact_rect);
-                                        self.selected = parent_index;
-                                        self.option_selected = index;
-                                        self.child_active = true;
-                                    }
-                                    if moved && selected {
-                                        response.scroll_to_me(None);
-                                    }
-                                    if response.clicked() {
-                                        action = Some(choice);
-                                    }
-                                }
-                            });
+                                });
+                        });
                     });
-                });
             submenu_rect = Some(submenu.response.rect);
         }
         if previous_submenu != self.submenu {
@@ -873,7 +893,7 @@ impl Menu {
                         && submenu_rect.is_none_or(|rect| !rect.contains(p))
                 })
         });
-        if dismiss || (action == Some(Action::TogglePin) && self.pin.is_none()) {
+        if dismiss || action.is_some_and(|choice| !option_enabled(choice)) {
             action = None;
         }
         if dismiss || action.is_some() {

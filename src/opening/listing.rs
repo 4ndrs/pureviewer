@@ -47,6 +47,11 @@ impl Opening {
         {
             self.listing.capture = None;
             self.listing.pending = (!old.enabled(id) && new.enabled(id)).then_some(new);
+            if self.listing.pending.is_some() {
+                // Revoking consent removed any record observed at open. Only
+                // publish if no other window has replaced it since then.
+                self.listing.revision = None;
+            }
         }
     }
     // A partial scan can't certify every preview. Reopen through ordinary

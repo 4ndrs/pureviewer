@@ -741,7 +741,7 @@ impl OpenPaths {
                 && self.options.depth.lists_directory(0)
                 && let Some(store) = store
                 && let Some(config) = cache
-                && let Some(id) = identity.and_then(|known| FolderId::classified(path, known))
+                && let Some(id) = identity.and_then(|known| store.listing_folder(path, known))
             {
                 let mut record = store.classified_listing(path, id, self.options, sort, config);
                 if let Some(record) = &mut record

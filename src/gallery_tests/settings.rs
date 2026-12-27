@@ -1434,7 +1434,11 @@ fn right_click() -> Vec<Event> {
 }
 
 fn open_options(ctx: &egui::Context, v: &mut Viewer) -> TestOutput {
-    let mut draw = |events| frame(ctx, v, LARGE, events);
+    open_options_at(ctx, v, LARGE)
+}
+
+fn open_options_at(ctx: &egui::Context, v: &mut Viewer, size: Vec2) -> TestOutput {
+    let mut draw = |events| frame(ctx, v, size, events);
     draw(right_click());
     draw(vec![]);
     let menu = draw(vec![]);
@@ -2283,6 +2287,209 @@ fn experimental_video_has_one_bordered_notice_below_the_switch() {
         });
         assert_eq!(notices.count(), 1);
         out.assert_contrast(theme, &["Video playback", "Applies after restart", message]);
+    }
+}
+
+#[test]
+fn directory_cache_options_add_from_gallery_and_remove_from_image_immediately() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::copy("tests/images/red.png", folder.path().join("photo.png")).unwrap();
+    let ctx = egui::Context::default();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let mut v = viewer(&ctx, Some(store.clone()));
+    v.replace_collection(
+        &ctx,
+        OpenPaths::new(folder.path().to_owned(), vec![], Depth::Shallow),
+    );
+    tabs::wait_until(&ctx, &mut v, |v| v.opening.started_at().is_none());
+    let options = open_options(&ctx, &mut v);
+    let add = label(&options, "Add Folder to Cache");
+    assert!(label(&options, "Live Updates").bottom() < add.top());
+    frame(&ctx, &mut v, LARGE, click(add.center()));
+    let listing = store
+        .directory_listing(folder.path(), Default::default(), Sort::Original)
+        .unwrap();
+    tabs::wait_until(&ctx, &mut v, |_| listing.read().is_some());
+
+    // Reopen so the tab has a real saved listing before consent is revoked.
+    v.replace_collection(
+        &ctx,
+        OpenPaths::new(folder.path().into(), vec![], Depth::Shallow),
+    );
+    tabs::wait_until(&ctx, &mut v, |v| {
+        v.opening.started_at().is_none() && !v.opening.unresolved_listing()
+    });
+    frame(&ctx, &mut v, LARGE, key(Key::Enter, Modifiers::NONE));
+    refresh::wait_for_image(&ctx, &mut v);
+    assert!(!v.gallery.visible);
+    let options = open_options(&ctx, &mut v);
+    let remove = label(&options, "Remove Folder from Cache");
+    assert!(remove.height() < 24. && add.height() < 24.);
+    for k in [Key::ArrowDown, Key::ArrowDown, Key::Enter] {
+        frame(&ctx, &mut v, LARGE, key(k, Modifiers::NONE));
+    }
+    assert!(
+        store
+            .directory_listing(folder.path(), Default::default(), Sort::Original)
+            .is_none()
+    );
+    assert!(listing.read().is_none());
+    assert!(
+        std::fs::read_dir(dir.path().join("directory-cache-v1"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+    assert!(listing.replace(b"late.png\0", &Default::default()).is_err());
+    let narrow = vec2(340., 480.);
+    let add = label(
+        &open_options_at(&ctx, &mut v, narrow),
+        "Add Folder to Cache",
+    );
+    frame(&ctx, &mut v, narrow, click(add.center()));
+    let renewed = store
+        .directory_listing(folder.path(), Default::default(), Sort::Original)
+        .unwrap();
+    tabs::wait_until(&ctx, &mut v, |_| renewed.read().is_some());
+    label(
+        &open_options_at(&ctx, &mut v, narrow),
+        "Remove Folder from Cache",
+    );
+}
+
+#[test]
+fn directory_cache_options_reject_stale_consent_and_preserve_other_preferences() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::copy("tests/images/red.png", folder.path().join("photo.png")).unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let other_ctx = egui::Context::default();
+    let open = |ctx: &egui::Context| {
+        let mut v = viewer(ctx, Some(store.clone()));
+        v.replace_collection(
+            ctx,
+            OpenPaths::new(folder.path().into(), vec![], Depth::Shallow),
+        );
+        tabs::wait_until(ctx, &mut v, |v| v.opening.started_at().is_none());
+        v
+    };
+    let mut v = open(&ctx);
+    let mut other = open(&other_ctx);
+    let stale = label(&open_options(&ctx, &mut v), "Add Folder to Cache");
+    let mut choose = |name| {
+        let action = label(&open_options(&other_ctx, &mut other), name);
+        frame(&other_ctx, &mut other, LARGE, click(action.center()));
+    };
+    choose("Add Folder to Cache");
+    choose("Remove Folder from Cache");
+    frame(&ctx, &mut v, LARGE, click(stale.center()));
+    assert!(!store.read().unwrap().directory_cache.any());
+    let add = label(&open_options(&ctx, &mut v), "Add Folder to Cache");
+    let before = store.read().unwrap().settings();
+    let mut draft = before;
+    draft.thumbnail_spacing = 16;
+    store.save_settings(before, draft).unwrap();
+    frame(&ctx, &mut v, LARGE, click(add.center()));
+    let saved = store.read().unwrap();
+    assert!(saved.directory_cache.any());
+    assert_eq!(saved.thumbnail_spacing, 16);
+    frame(
+        &other_ctx,
+        &mut other,
+        LARGE,
+        vec![Event::WindowFocused(true)],
+    );
+    let remove = label(
+        &open_options(&other_ctx, &mut other),
+        "Remove Folder from Cache",
+    );
+    // The menu can open before the window receives focus. A save in
+    // between must neither remove the folder nor silently discard the click.
+    let another = tempfile::tempdir().unwrap();
+    let mut changed = saved.settings();
+    changed
+        .directory_cache
+        .allow(FolderId::identify(another.path()).unwrap(), true);
+    let latest = store.save_settings(saved.settings(), changed).unwrap();
+    frame(
+        &other_ctx,
+        &mut other,
+        LARGE,
+        vec![Event::WindowFocused(true)],
+    );
+    frame(&other_ctx, &mut other, LARGE, click(remove.center()));
+    let out = frame(&other_ctx, &mut other, LARGE, vec![]);
+    label(
+        &out,
+        "Directory cache changed. Reopen Options to try again.",
+    );
+    assert_eq!(
+        store.read().unwrap().directory_cache,
+        latest.directory_cache
+    );
+}
+
+#[test]
+fn directory_cache_options_explain_the_limit_without_disabling_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let folders: Vec<_> = (0..9).map(|_| tempfile::tempdir().unwrap()).collect();
+    let original = store.read().unwrap().settings();
+    let mut draft = original;
+    for folder in &folders[..8] {
+        draft
+            .directory_cache
+            .allow(FolderId::identify(folder.path()).unwrap(), true);
+    }
+    let full = store.save_settings(original, draft).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let open = |v: &mut Viewer, folder: &std::path::Path| {
+        std::fs::copy("tests/images/red.png", folder.join("photo.png")).unwrap();
+        v.replace_collection(&ctx, OpenPaths::new(folder.into(), vec![], Depth::Shallow));
+        tabs::wait_until(&ctx, v, |v| v.opening.started_at().is_none());
+        open_options(&ctx, v)
+    };
+    let ninth = open(&mut v, folders[8].path());
+    let limit = label(&ninth, "Cache Full (8 Folders)");
+    frame(&ctx, &mut v, LARGE, click(limit.center()));
+    assert!(v.menu.is_open());
+    assert_eq!(store.read().unwrap().directory_cache, full.directory_cache);
+    let first = open(&mut v, folders[0].path());
+    label(&first, "Remove Folder from Cache");
+}
+
+#[test]
+fn directory_cache_options_skip_files_selections_shuffle_and_the_profile_tree() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let image = folder.path().join("photo.png");
+    std::fs::copy("tests/images/red.png", &image).unwrap();
+    std::fs::copy(&image, dir.path().join("photo.png")).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
+    for paths in [
+        OpenPaths::new(image.clone(), vec![], Depth::Shallow),
+        OpenPaths::new(folder.path().into(), vec![image], Depth::Shallow),
+        OpenPaths::new(folder.path().into(), vec![], Depth::Shallow).sorted(Some(Sort::Shuffle)),
+        OpenPaths::new(dir.path().into(), vec![], Depth::Shallow),
+    ] {
+        v.replace_collection(&ctx, paths);
+        tabs::wait_until(&ctx, &mut v, |v| v.opening.started_at().is_none());
+        if !v.gallery.visible {
+            refresh::wait_for_image(&ctx, &mut v);
+        }
+        let menu = open_options(&ctx, &mut v);
+        label(&menu, "Live Updates");
+        assert!(
+            !menu
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text().contains("Cache")))
+        );
     }
 }
 

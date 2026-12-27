@@ -46,7 +46,7 @@ mod window;
 use eframe::egui::{self, Color32, ViewportCommand};
 use loader::{Content, Loader};
 use pureviewer::discovery::{Depth, FolderOptions, Sort};
-use pureviewer::preferences::Background;
+use pureviewer::preferences::{Background, FolderId};
 use session::OpenPaths;
 use std::{path::PathBuf, time::Instant};
 use window::Layout;
@@ -519,6 +519,7 @@ impl ViewerConfig {
     fn viewer(&self, ctx: &egui::Context, viewport: egui::ViewportId) -> Viewer {
         ctx.plugin_or_default::<fonts::Fallback>();
         appearance::configure(ctx);
+        let mut cache_baseline = None;
         let mut shortcuts = Default::default();
         let mut prefetch = self.prefetch;
         let mut recovery_generation = None;
@@ -528,6 +529,7 @@ impl ViewerConfig {
             .as_ref()
             .and_then(|store| store.read().ok())
             .map(|p| {
+                cache_baseline = Some(p.settings());
                 appearance::set_preference(ctx, p.appearance);
                 recovery_generation = p.restore_previous_tabs.then_some(p.recovery_generation);
                 prefetch = [p.prefetch_backward, p.prefetch_forward];
@@ -564,6 +566,7 @@ impl ViewerConfig {
             fullscreen_key: Default::default(),
             menu: Default::default(),
             settings: None,
+            cache_baseline,
             restore_focus: None,
             preference_notice: None,
             copy: clipboard::CopyImage::new(self.budget.clone()),
@@ -625,6 +628,7 @@ struct Viewer {
     fullscreen_key: window::FullscreenKey,
     menu: menu::Menu,
     settings: Option<settings::Dialog>,
+    cache_baseline: Option<pureviewer::preferences::Settings>,
     restore_focus: Option<egui::Id>,
     preference_notice: Option<(f64, &'static str)>,
     session: Result<Option<session::Session>, loading::LoadError>,
@@ -718,12 +722,61 @@ impl Viewer {
             && self.stdin.is_none()
     }
 
+    fn cacheable_folder(&self) -> Option<FolderId> {
+        let folder = self.opening.listing_folder()?;
+        let session = self.session.as_ref().ok()?.as_ref()?;
+        (self.opening.started_at().is_none()
+            && !self.opening.unresolved_listing()
+            && !self.opening.refresh_failed()
+            && session.len() > 0
+            && !session.has_directory_errors()
+            && session.sort() != Sort::Shuffle)
+            .then_some(folder)
+    }
+
+    fn toggle_directory_cache(&mut self, ctx: &egui::Context) {
+        const RETRY: &str = "Directory cache changed. Reopen Options to try again.";
+        let until = ctx.input(|i| i.time) + 3.;
+        // A menu can outlive the session or a focus-driven preferences reload.
+        let (Some(store), Some(before), Some((id, expected))) =
+            (&self.store, self.cache_baseline, self.menu.cache_folder)
+        else {
+            self.preference_notice = Some((until, RETRY));
+            return;
+        };
+        if self.cacheable_folder() != Some(id) || before.directory_cache != expected {
+            self.preference_notice = Some((until, RETRY));
+            return;
+        }
+        let mut draft = before;
+        draft.directory_cache.allow(id, !expected.enabled(id));
+        match store.save_settings(before, draft) {
+            Ok(saved) => {
+                self.opening
+                    .saved_listing_settings(expected, saved.directory_cache);
+                self.cache_baseline = Some(saved);
+            }
+            Err(_) => {
+                let message = if let Ok(current) = store.read()
+                    && current.directory_cache != expected
+                {
+                    self.cache_baseline = Some(current.settings());
+                    RETRY
+                } else {
+                    "Cannot save directory cache settings."
+                };
+                self.preference_notice = Some((until, message));
+            }
+        }
+    }
+
     fn apply_settings(
         &mut self,
         ctx: &egui::Context,
         prefs: pureviewer::preferences::Settings,
         pending: settings::Pending,
     ) {
+        self.cache_baseline = Some(prefs);
         self.recovery_generation = prefs
             .restore_previous_tabs
             .then_some(prefs.recovery_generation);
@@ -975,9 +1028,10 @@ impl Viewer {
                 input.smooth_scroll_delta = egui::Vec2::ZERO;
             });
         }
-        let toggle_file_info = |visible: &mut bool| {
+        let toggle_file_info = |store: Option<&pureviewer::preferences::Store>,
+                                visible: &mut bool| {
             *visible = !*visible;
-            if let Some(store) = &self.store
+            if let Some(store) = store
                 && let Err(error) = store.set_show_file_info(*visible)
             {
                 eprintln!("Cannot save PureViewer file path preference: {error}");
@@ -1030,6 +1084,12 @@ impl Viewer {
         #[cfg(target_os = "linux")]
         let pin = self.tiling.pin().filter(|_| !fullscreen);
         self.menu.set_pin(ctx, pin);
+        // Freeze both the target and the displayed choice for this gesture.
+        if menu::secondary_press(ctx).is_some() {
+            self.menu.cache_folder = self
+                .cacheable_folder()
+                .zip(self.cache_baseline.map(|s| s.directory_cache));
+        }
         let mut change_pin = false;
         let mut chosen_sort = None;
         let mut open_settings = false;
@@ -1136,7 +1196,7 @@ impl Viewer {
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
                 Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
                 Some(menu::Action::ToggleFileInfo) => {
-                    toggle_file_info(&mut self.show_file_info);
+                    toggle_file_info(self.store.as_ref(), &mut self.show_file_info);
                 }
                 Some(menu::Action::SetBackground(choice)) => self.background.apply(ctx, choice),
                 Some(menu::Action::CustomColor) => self.background.open(ctx),
@@ -1165,6 +1225,7 @@ impl Viewer {
                     self.drops.as_ref(),
                 ),
                 Some(menu::Action::ToggleLiveUpdates) => self.opening.toggle_live_updates(ctx),
+                Some(menu::Action::ToggleDirectoryCache) => self.toggle_directory_cache(ctx),
                 Some(menu::Action::TogglePin) => change_pin = true,
                 Some(menu::Action::Refresh) => self.opening.request_refresh(ctx),
                 Some(menu::Action::Settings) => open_settings = true,
@@ -1440,7 +1501,7 @@ impl Viewer {
                 && !self.menu.is_open()
                 && menu::shortcut(ctx, egui::Key::I)
             {
-                toggle_file_info(visible);
+                toggle_file_info(self.store.as_ref(), visible);
                 gallery.snapshot = *visible && has_folder_status;
             }
         };
@@ -1655,7 +1716,7 @@ impl Viewer {
             && !self.menu.is_open()
             && menu::shortcut(ctx, egui::Key::I)
         {
-            toggle_file_info(&mut self.show_file_info);
+            toggle_file_info(self.store.as_ref(), &mut self.show_file_info);
             self.gallery.snapshot = self.show_file_info && self.opening.folder_status().is_some();
         }
         // Keep the position above the image, including while its texture loads.
