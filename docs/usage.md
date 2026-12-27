@@ -1032,6 +1032,13 @@ by action, key or context (**Image view**, **Gallery** or **Both views**).
   **Restore defaults** (**Reset** in narrow windows) resets all shortcut
   rows, including those hidden by a filter.
 
+If a punctuation key shows the wrong symbol, select it, press the same
+combination on your current keyboard and choose **Replace**, then **Save**.
+For a punctuation key pressed alone or with Shift, PureViewer remembers
+a different symbol only when the keyboard layout reports a single ASCII
+punctuation character during capture. Older shortcuts keep their original
+labels until you record them again.
+
 A key can open the highlighted thumbnail in the gallery and advance in
 image view. Actions in **Both views** need a free key in each view.
 Remove a conflicting assignment before reusing its key. Window, tab,

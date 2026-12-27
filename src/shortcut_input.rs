@@ -79,8 +79,7 @@ impl Viewer {
                     return [Action::Settings, Action::Search]
                         .into_iter()
                         .all(|action| {
-                            !action.defaults().contains(&chord)
-                                || self.shortcuts.keys(action).contains(&chord)
+                            !action.defaults().contains(&chord) || binding == Some(action)
                         });
                 }
                 let Some(action) = binding else {

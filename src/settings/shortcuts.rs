@@ -172,8 +172,17 @@ impl Editor {
         // Take input before rendering buttons. Return and Space record a
         // binding until Tab puts focus on a dialog action.
         ctx.input_mut(|input| {
+            // egui-winit emits the printable symbol immediately after its key
+            // press. Never carry a pending key across events or frames.
+            let mut pending: Option<Chord> = None;
             input.events.retain(|event| {
+                let previous = pending.take();
                 match event {
+                    Event::Text(text) => {
+                        if let Some(chord) = previous {
+                            capture.key = Some(chord.with_punctuation(text));
+                        }
+                    }
                     Event::Key { key: Key::Tab, .. } => return true,
                     Event::Key {
                         key: Key::Escape,
@@ -195,12 +204,13 @@ impl Editor {
                         let key = Chord::new(*key, *modifiers);
                         if !key.modifier_only() {
                             capture.key = Some(key);
+                            pending = Some(key);
                         }
                     }
                     Event::Copy | Event::Cut | Event::Paste(_) => {
                         capture.key = Some(Chord::new(Key::Copy, egui::Modifiers::NONE));
                     }
-                    Event::Key { .. } | Event::Text(_) => {}
+                    Event::Key { .. } => {}
                     _ => return true,
                 }
                 false
@@ -272,13 +282,15 @@ impl Editor {
                             });
                         ui.add_space(8.);
                         let valid = if let Some(key) = capture.key {
-                            match self.draft.check(action, key) {
+                            match self.draft.check(action, slot, key) {
                                 Err(message) => {
                                     ui.colored_label(danger(ui), message);
                                     false
                                 }
                                 Ok(()) => {
-                                    if let Some(other) = self.draft.resolve(Scope::Both, key) {
+                                    if let Some(other) = self.draft.resolve(Scope::Both, key)
+                                        && other != action
+                                    {
                                         ui.label(format!(
                                             "Available here. In {}, {} still runs {}.",
                                             other.scope().name().to_lowercase(),

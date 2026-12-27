@@ -284,3 +284,117 @@ fn shortcut_controls_keep_contrast_on_hover_focus_and_disabled_states() {
         focused.assert_contrast(egui::Theme::Dark, &["Restore defaults"]);
     }
 }
+
+fn punctuation(key_code: Key, mods: Modifiers, symbol: &str) -> Vec<Event> {
+    let mut keys = key(key_code, mods);
+    keys.insert(1, Event::Text(symbol.into()));
+    keys
+}
+
+#[test]
+fn layout_punctuation_survives_capture_search_restart_and_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let mut page = open(&ctx, &mut v);
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    for (row, old, mods, symbol) in [
+        ("Next Image", "Right", Modifiers::NONE, "<"),
+        ("Previous Image", "Left", Modifiers::SHIFT, ">"),
+    ] {
+        draw(click(button_in_row(&page, row, old)));
+        draw(vec![]);
+        draw(punctuation(Key::Backtick, mods, symbol));
+        let out = draw(vec![]);
+        label(&out, symbol);
+        draw(click(label(&out, "Replace").center()));
+        page = draw(vec![]);
+        button_in_row(&page, row, symbol);
+    }
+    draw(click(label(&page, "Save").center()));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store));
+    frame(&ctx, &mut v, LARGE, key(Key::Backtick, Modifiers::NONE));
+    assert_eq!(gallery_session(&v).index(), 1);
+    frame(&ctx, &mut v, LARGE, key(Key::Backtick, Modifiers::SHIFT));
+    assert_eq!(gallery_session(&v).index(), 0);
+    use pureviewer::shortcuts::Action;
+    for native in [true, false] {
+        assert_eq!(v.shortcuts.hint(Action::NextImage, native), "<");
+        assert_eq!(v.shortcuts.hint(Action::PreviousImage, native), ">");
+    }
+    let page = open(&ctx, &mut v);
+    button_in_row(&page, "Next Image", "<");
+    button_in_row(&page, "Previous Image", ">");
+    frame(
+        &ctx,
+        &mut v,
+        LARGE,
+        click(label(&page, "Find action or key").center()),
+    );
+    frame(&ctx, &mut v, LARGE, vec![Event::Text(">".into())]);
+    let page = frame(&ctx, &mut v, LARGE, vec![]);
+    button_in_row(&page, "Previous Image", ">");
+    assert!(
+        !page
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Next Image"))
+    );
+}
+
+#[test]
+fn layout_punctuation_can_relabel_a_legacy_binding_without_allowing_duplicates() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "[shortcuts]\nnext_image = ['Backtick']").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(path)));
+    let page = open(&ctx, &mut v);
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    draw(click(label(&page, "`").center()));
+    draw(vec![]);
+    for text in ["`", "two", "z"] {
+        draw(punctuation(Key::Backtick, Modifiers::NONE, text));
+        let out = draw(vec![]);
+        label(&out, "Change `");
+        label(&out, "` is already assigned to Next Image in image view.");
+    }
+    draw(vec![
+        Event::Text("<".into()),
+        Event::Ime(egui::ImeEvent::Commit(">".into())),
+    ]);
+    label(
+        &draw(vec![]),
+        "` is already assigned to Next Image in image view.",
+    );
+    draw(punctuation(Key::Backtick, Modifiers::NONE, "<"));
+    let capture = draw(vec![]);
+    draw(click(label(&capture, "Replace").center()));
+    let page = draw(vec![]);
+    button_in_row(&page, "Next Image", "<");
+    draw(click(button_in_row(&page, "Next Image", "+")));
+    draw(vec![]);
+    draw(punctuation(Key::Backtick, Modifiers::NONE, "`"));
+    label(
+        &draw(vec![]),
+        "` is already assigned to Next Image in image view.",
+    );
+    draw(punctuation(Key::Slash, Modifiers::COMMAND, ">"));
+    label(
+        &draw(vec![]),
+        if cfg!(target_os = "macos") {
+            "⌘/"
+        } else {
+            "Ctrl+/"
+        },
+    );
+    draw(punctuation(Key::IntlBackslash, Modifiers::SHIFT, ">"));
+    label(&draw(vec![]), ">");
+    draw(punctuation(Key::R, Modifiers::SHIFT, "R"));
+    label(
+        &draw(vec![]),
+        "Shift+R is already assigned to Rotate Left in image view.",
+    );
+}

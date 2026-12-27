@@ -5,6 +5,8 @@ use std::{collections::BTreeMap, sync::Arc};
 pub struct Chord {
     pub key: Key,
     pub modifiers: Modifiers,
+    // Presentation only. Dispatch and conflicts use the original key and modifiers.
+    symbol: Option<char>,
 }
 
 impl Chord {
@@ -23,10 +25,38 @@ impl Chord {
         if !cfg!(target_os = "macos") {
             modifiers.ctrl = false;
         }
-        Self { key, modifiers }
+        Self {
+            key,
+            modifiers,
+            symbol: None,
+        }
+    }
+
+    fn same_input(self, other: Self) -> bool {
+        self.key == other.key && self.modifiers == other.modifiers
+    }
+
+    pub fn with_punctuation(mut self, text: &str) -> Self {
+        let fallback = self.key.symbol_or_name();
+        if (self.modifiers.is_none() || self.modifiers == Modifiers::SHIFT)
+            && (matches!(self.key, Key::IntlBackslash | Key::Minus | Key::Quote)
+                || (fallback.len() == 1 && fallback.as_bytes()[0].is_ascii_punctuation()))
+            && let [symbol] = text.as_bytes()
+            && symbol.is_ascii_punctuation()
+            && text != fallback
+            && !(self.key == Key::Minus && text == "-")
+        {
+            self.symbol = Some(char::from(*symbol));
+        }
+        self
     }
 
     fn parse(value: &str) -> Option<Self> {
+        // A literal colon can itself be the key in older preferences.
+        let (value, symbol) = value
+            .split_once(':')
+            .filter(|(key, _)| !key.is_empty() && !key.ends_with('+'))
+            .map_or((value, None), |(key, symbol)| (key, Some(symbol)));
         let mut modifiers = Modifiers::NONE;
         let mut parts = value.split('+');
         let key = Key::from_name(parts.next_back()?)?;
@@ -39,7 +69,12 @@ impl Chord {
                 _ => return None,
             };
         }
-        Some(Self::new(key, modifiers))
+        let chord = Self::new(key, modifiers);
+        let Some(symbol) = symbol else {
+            return Some(chord);
+        };
+        let labeled = chord.with_punctuation(symbol);
+        labeled.symbol.is_some().then_some(labeled)
     }
 }
 
@@ -68,12 +103,14 @@ const fn plain(key: Key) -> Chord {
     Chord {
         key,
         modifiers: Modifiers::NONE,
+        symbol: None,
     }
 }
 const fn primary(key: Key) -> Chord {
     Chord {
         key,
         modifiers: Modifiers::COMMAND,
+        symbol: None,
     }
 }
 
@@ -104,7 +141,7 @@ actions! {
     NextImage, Image, "next_image", "Next Image", [plain(Key::ArrowRight), plain(Key::Enter)];
     PreviousImage, Image, "previous_image", "Previous Image", [plain(Key::ArrowLeft)];
     RotateRight, Image, "rotate_right", "Rotate Right", [plain(Key::R)];
-    RotateLeft, Image, "rotate_left", "Rotate Left", [Chord { key: Key::R, modifiers: Modifiers::SHIFT }];
+    RotateLeft, Image, "rotate_left", "Rotate Left", [Chord { modifiers: Modifiers::SHIFT, ..plain(Key::R) }];
     Fit, Image, "fit", "Fit to Window", [plain(Key::Num0)];
     Actual, Image, "actual", "Actual Size", [plain(Key::Num1)];
     ZoomIn, Image, "zoom_in", "Zoom In", [plain(Key::ArrowUp), plain(Key::Plus)];
@@ -118,7 +155,7 @@ actions! {
     FileInfo, Both, "file_info", "Show File Info", [plain(Key::I)];
     Gallery, Both, "toggle_gallery", "Toggle Gallery", [plain(Key::G)];
     OpenFile, Both, "open_file", "Open File", [primary(Key::O)];
-    OpenFolder, Both, "open_folder", "Open Folder", [Chord { key: Key::O, modifiers: Modifiers::COMMAND.plus(Modifiers::SHIFT) }];
+    OpenFolder, Both, "open_folder", "Open Folder", [Chord { modifiers: Modifiers::COMMAND.plus(Modifiers::SHIFT), ..plain(Key::O) }];
     Settings, Both, "settings", "Settings…", [primary(Key::Comma)];
     Refresh, Both, "refresh", "Refresh", [plain(Key::F5)];
 }
@@ -152,7 +189,7 @@ impl Bindings {
             let keys = result.keys(action);
             for (index, &key) in keys.iter().enumerate() {
                 if key.reserved(action.scope()).is_some()
-                    || keys[..index].contains(&key)
+                    || keys[..index].iter().any(|other| other.same_input(key))
                     || result.resolve(action.scope(), key) != Some(action)
                 {
                     return Self::default();
@@ -171,15 +208,18 @@ impl Bindings {
     }
 
     pub fn resolve(&self, scope: Scope, chord: Chord) -> Option<Action> {
-        Action::ALL
-            .iter()
-            .copied()
-            .find(|&action| scope.overlaps(action.scope()) && self.keys(action).contains(&chord))
+        Action::ALL.iter().copied().find(|&action| {
+            scope.overlaps(action.scope())
+                && self.keys(action).iter().any(|key| key.same_input(chord))
+        })
     }
 }
 
 impl Chord {
     pub fn label(self, native: bool) -> String {
+        if let Some(symbol) = self.symbol {
+            return symbol.to_string();
+        }
         let mac = cfg!(target_os = "macos");
         let mut label = String::new();
         if self.modifiers.ctrl {
@@ -288,12 +328,23 @@ impl Chord {
             }
         }
         text.push_str(self.key.name());
+        if let Some(symbol) = self.symbol {
+            text.push(':');
+            text.push(symbol);
+        }
         text
     }
 }
 
 impl Bindings {
-    pub fn check(&self, action: Action, key: Chord) -> Result<(), String> {
+    pub fn check(&self, action: Action, slot: Option<usize>, key: Chord) -> Result<(), String> {
+        // Re-recording an existing shortcut can update its layout symbol.
+        if let Some(old) = slot.and_then(|index| self.keys(action).get(index))
+            && old.same_input(key)
+            && *old != key
+        {
+            return Ok(());
+        }
         if let Some(reason) = key.reserved(action.scope()) {
             return Err(format!("{} is reserved for {reason}.", key.label(false)));
         }
@@ -315,7 +366,7 @@ impl Bindings {
         key: Option<Chord>,
     ) -> Result<(), String> {
         if let Some(key) = key {
-            self.check(action, key)?;
+            self.check(action, slot, key)?;
         }
         let mut keys = self.keys(action).to_vec();
         if let Some(index) = slot {

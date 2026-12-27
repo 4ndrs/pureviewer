@@ -167,6 +167,11 @@ adds N. An empty array unassigns an action. `Mod` means Command on macOS and
 Ctrl on Linux. An unsupported key name or malformed array leaves that action
 at its defaults. Unknown action names are ignored.
 
+When a punctuation key produces a different symbol on the current layout,
+capture can store that single ASCII symbol after a colon, for example
+`"Shift+Backtick:>"`. The suffix affects display and search only. Matching
+and conflict checks use the key and modifiers before it.
+
 PureViewer checks the resulting assignments together. Duplicate bindings
 in overlapping views and reserved keys disable the entire shortcut override
 set without disabling unrelated preferences or history recording. These

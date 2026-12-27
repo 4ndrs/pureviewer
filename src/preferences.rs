@@ -987,3 +987,24 @@ fn restoring_shortcuts_preserves_an_explicit_default_row() {
     assert!(text.contains(explicit));
     assert!(!text.contains("previous_image"));
 }
+
+#[test]
+fn shortcut_symbol_suffixes_must_be_valid_and_leave_legacy_colon_keys_intact() {
+    use crate::shortcuts::Action;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    for invalid in ["N:typo", "Backtick:two", "Backtick:", "N:<", "Mod+Slash:>"] {
+        std::fs::write(&path, format!("[shortcuts]\nnext_image = ['{invalid}']\nprevious_image = [':', 'Shift+:']\nrotate_left = ['Shift+Backtick::']")).unwrap();
+        let keys = store.read().unwrap().shortcuts;
+        assert_eq!(keys.hint(Action::NextImage, false), "Right", "{invalid}");
+        assert_eq!(
+            keys.keys(Action::PreviousImage)
+                .iter()
+                .map(|k| k.label(false))
+                .collect::<Vec<_>>(),
+            [":", "Shift+:"]
+        );
+        assert_eq!(keys.hint(Action::RotateLeft, false), ":");
+    }
+}
