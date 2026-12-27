@@ -3,6 +3,7 @@ mod controls;
 mod mpv;
 
 use crate::{
+    animation::Direction,
     loader::Content,
     loading::{ImageMetadata, LoadError, SourceVersion},
     window::Repaint,
@@ -26,6 +27,9 @@ struct Timeline {
     show_buffer: bool,
     seek: Option<f64>,
     in_flight: Option<f64>,
+    steps: std::collections::VecDeque<Direction>,
+    held: Option<Direction>,
+    repeat: Option<Direction>,
 }
 
 impl Timeline {
@@ -60,7 +64,14 @@ impl Timeline {
             .unwrap_or_default()
     }
 
+    fn end_hold(&mut self) {
+        self.held = None;
+        self.repeat = None;
+    }
+
     fn seek_to(&mut self, target: f64) {
+        self.steps.clear();
+        self.end_hold();
         if self
             .buffer_expires
             .take()
@@ -221,24 +232,48 @@ impl Clip {
     pub fn worker(&self) -> Weak<AtomicBool> {
         Arc::downgrade(&self.cancel)
     }
-    pub fn controls(&mut self, ctx: &egui::Context, sound: &mut bool, volume: &mut u8) {
+    pub fn end_hold(&self) {
+        self.timeline.lock().unwrap().end_hold();
+    }
+
+    pub fn controls(
+        &mut self,
+        ctx: &egui::Context,
+        loading: bool,
+        sound: &mut bool,
+        volume: &mut u8,
+    ) {
         if ctx.input(|i| {
             !i.focused
                 || i.viewport().focused == Some(false)
                 || i.events.contains(&egui::Event::WindowFocused(false))
         }) || ctx.text_edit_focused()
+            || self.track_menu.is_some()
+            || !crate::menu::shortcuts_allowed(ctx)
         {
+            self.end_hold();
             return;
         }
-        if crate::menu::shortcut(ctx, egui::Key::Space) {
-            self.paused.fetch_xor(true, Ordering::Release);
+        // The overlay only runs once a picture is visible. Consume early
+        // controls in order in case polling supplies that picture this frame.
+        if loading {
+            ctx.input_mut(|input| {
+                input.events.retain(|event| {
+                    let Some(command) = crate::menu::animation_command(event) else {
+                        return true;
+                    };
+                    if command == crate::animation::Command::Restart {
+                        return true;
+                    }
+                    self.playback_command(command);
+                    false
+                })
+            });
         }
         if self.has_audio && crate::menu::shortcut(ctx, egui::Key::M) {
             self.toggle_sound(sound, volume);
         }
-        if crate::menu::shortcuts_allowed(ctx)
-            && let Some(sender) = &self.select
-        {
+        if let Some(sender) = &self.select {
             // Multiple taps may arrive together after a delayed frame.
             let presses = ctx.input(|i| {
                 i.events
@@ -253,6 +288,30 @@ impl Clip {
             if !presses.is_multiple_of(2) && self.tracks.has_subtitles() {
                 let _ = sender.send(mpv::Selection::ToggleSubtitles);
             }
+        }
+    }
+
+    fn playback_command(&self, command: crate::animation::Command) {
+        use crate::animation::Command;
+        let mut state = self.timeline.lock().unwrap();
+        match command {
+            Command::Toggle => {
+                state.end_hold();
+                self.paused.fetch_xor(true, Ordering::Release);
+            }
+            Command::Step(direction) => {
+                self.paused.store(true, Ordering::Release);
+                state.held = Some(direction);
+                state.repeat = None;
+                state.steps.push_back(direction);
+            }
+            Command::Repeat(direction) if state.held == Some(direction) => {
+                state.repeat = Some(direction);
+            }
+            Command::Release(direction) if state.held == Some(direction) => {
+                state.end_hold();
+            }
+            _ => {}
         }
     }
 
@@ -297,8 +356,11 @@ impl Clip {
                 let mut buffered_until = None;
                 let mut last_seek = None;
                 while !cancel.load(Ordering::Acquire) {
-                    let pause = paused.load(Ordering::Acquire);
-                    if !first && pause != stopped {
+                    // A quick tap followed by Space must still show that frame.
+                    // can_seek stays false until a dispatched step finishes.
+                    let pause = paused.load(Ordering::Acquire)
+                        || !timeline.lock().unwrap().steps.is_empty();
+                    if !first && pause != stopped && player.can_seek() {
                         player.pause(pause)?;
                         stopped = pause;
                     }
@@ -321,6 +383,22 @@ impl Clip {
                                 wake.request();
                                 eprintln!("video seek unavailable")
                             }
+                        }
+                    }
+                    // Backward steps can decode an entire group of pictures.
+                    // Wait for the previous seek and pause reply, off the UI thread.
+                    if stopped && last_seek.is_none() && player.ready_to_step() {
+                        let direction = {
+                            let mut state = timeline.lock().unwrap();
+                            if state.seek.is_none() {
+                                state.steps.pop_front().or_else(|| state.repeat.take())
+                            } else {
+                                None
+                            }
+                        };
+                        if let Some(direction) = direction {
+                            player.step_frame(direction)?;
+                            last_seek = Some(Instant::now());
                         }
                     }
                     let requested = has_audio && sound.load(Ordering::Acquire);
@@ -679,7 +757,7 @@ fn video_holding_seek_keys_repeats_without_toggling_pause_or_sound() {
                     ..Default::default()
                 },
                 |_| {
-                    clip.controls(&ctx, &mut sound, &mut volume);
+                    clip.controls(&ctx, false, &mut sound, &mut volume);
                     clip.overlay(
                         &ctx,
                         ctx.content_rect(),
@@ -692,5 +770,295 @@ fn video_holding_seek_keys_repeats_without_toggling_pause_or_sound() {
             assert!(sound && clip.paused.load(Ordering::Acquire));
             assert_eq!(clip.timeline.lock().unwrap().seek, Some(target));
         }
+    }
+}
+
+#[test]
+fn video_frame_keys_pause_on_press_and_repeat_until_space() {
+    use crate::test_ui::TestContext;
+    use egui::{Event, Key, Modifiers, RawInput};
+    for key in [Key::Comma, Key::Period] {
+        let ctx = egui::Context::default();
+        let mut clip = Clip::new("clip.webm".into(), "webm", true, 65);
+        for (key, modifiers, pressed, paused) in [
+            (key, Modifiers::COMMAND, true, false),
+            (key, Modifiers::NONE, false, false),
+            (key, Modifiers::NONE, true, true),
+            (key, Modifiers::NONE, true, true),
+            (key, Modifiers::NONE, false, true),
+            (Key::Space, Modifiers::NONE, true, false),
+        ] {
+            let _ = ctx.test_ui(
+                RawInput {
+                    events: vec![Event::Key {
+                        key,
+                        physical_key: None,
+                        pressed,
+                        repeat: false,
+                        modifiers,
+                    }],
+                    ..Default::default()
+                },
+                |_| {
+                    clip.controls(&ctx, false, &mut true, &mut 65);
+                    clip.overlay(
+                        &ctx,
+                        ctx.content_rect(),
+                        &mut true,
+                        &mut 65,
+                        &Default::default(),
+                    );
+                },
+            );
+            assert_eq!(clip.paused.load(Ordering::Acquire), paused, "{key:?}");
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", feature = "video"))]
+#[test]
+#[ignore = "requires libmpv and the frame-step fixtures in docs/manual-testing.md"]
+fn video_steps_follow_frame_boundaries() {
+    if !test_process(true) {
+        return;
+    }
+    use crate::test_ui::TestContext;
+    use egui::{Event, Key, RawInput};
+    let dir = PathBuf::from(std::env::var_os("PUREVIEWER_TEST_CLIPS").unwrap());
+    let ctx = egui::Context::default();
+    let input = |clip: &mut Clip, key: Key, presses: &[bool]| {
+        let events = presses.iter().map(|&pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: Default::default(),
+        });
+        let _ = ctx.test_ui(
+            RawInput {
+                events: events.collect(),
+                ..Default::default()
+            },
+            |_| {
+                clip.controls(&ctx, false, &mut true, &mut 65);
+                clip.overlay(
+                    &ctx,
+                    ctx.content_rect(),
+                    &mut true,
+                    &mut 65,
+                    &Default::default(),
+                );
+            },
+        );
+    };
+    let press = |clip: &mut Clip, key| input(clip, key, &[true, false]);
+    let wait = |clip: &Clip, expected: f64, gray: Option<u8>| {
+        let start = Instant::now();
+        loop {
+            let time = clip.timeline.lock().unwrap().timing[0];
+            let mut updates = clip.updates.lock().unwrap();
+            assert_eq!(updates.error, None);
+            if time.is_some_and(|t| (t - expected).abs() < 0.001)
+                && let Some((frame, _)) = updates.frame.take()
+                && gray.is_none_or(|value| frame.pixels()[0].r().abs_diff(value) <= 5)
+            {
+                return;
+            }
+            drop(updates);
+            assert!(
+                start.elapsed() < Duration::from_secs(3),
+                "{}: expected {expected}, got {time:?}",
+                clip.format
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let start_paused = |clip: &mut Clip| {
+        press(clip, Key::Space);
+        let _ = ctx.test_ui(Default::default(), |_| clip.start(&ctx));
+        let start = Instant::now();
+        while clip.updates.lock().unwrap().frame.is_none() {
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    for format in ["mp4", "webm", "mkv", "mov"] {
+        let mut clip = Clip::new(dir.join(format!("steps.{format}")), format, false, 65);
+        start_paused(&mut clip);
+        clip.timeline.lock().unwrap().seek_to(0.);
+        wait(&clip, 0., Some(0));
+        press(&mut clip, Key::Comma);
+        for (key, time, gray) in [
+            (Key::Period, 0.08, 37),
+            (Key::Period, 0.28, 130),
+            (Key::Period, 0.32, 149),
+            (Key::Period, 0.48, 224),
+            (Key::Comma, 0.32, 149),
+            (Key::Comma, 0.28, 130),
+            (Key::Comma, 0.08, 37),
+        ] {
+            press(&mut clip, key);
+            wait(&clip, time, Some(gray));
+            if time == 0.48 {
+                press(&mut clip, Key::Period);
+                wait(&clip, 0., Some(0));
+                std::thread::sleep(Duration::from_millis(350));
+                assert_eq!(
+                    clip.timeline.lock().unwrap().timing[0],
+                    Some(0.),
+                    "{format}"
+                );
+                clip.timeline.lock().unwrap().seek_to(0.48);
+                wait(&clip, 0.48, Some(224));
+            }
+        }
+        press(&mut clip, Key::Space);
+        wait(&clip, 0.32, Some(149));
+    }
+    let mut clip = Clip::new(dir.join("long.mp4"), "mp4", false, 65);
+    start_paused(&mut clip);
+    clip.timeline.lock().unwrap().seek_to(9.);
+    // A held key can flood the UI before the first slow seek completes.
+    input(&mut clip, Key::Comma, &[true; 20]);
+    wait(&clip, 8.96, None);
+    wait(&clip, 8.92, None);
+    input(&mut clip, Key::Comma, &[false]);
+    for time in [8.88, 8.84, 8.80] {
+        let start = Instant::now();
+        press(&mut clip, Key::Comma);
+        wait(&clip, time, None);
+        eprintln!("backward step to {time}: {:?}", start.elapsed());
+    }
+    // Resume before the decoder can finish stepping back. The previous
+    // picture must appear before playback moves forward again.
+    press(&mut clip, Key::Comma);
+    press(&mut clip, Key::Space);
+    wait(&clip, 8.76, None);
+    let resumed = Instant::now();
+    while !clip.timeline.lock().unwrap().timing[0].is_some_and(|t| t > 8.8) {
+        assert!(resumed.elapsed() < Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    press(&mut clip, Key::Comma);
+    // Allow the worker to start the backward seek, then leave the clip.
+    std::thread::sleep(Duration::from_millis(60));
+    let worker = clip.worker();
+    drop(clip);
+    let start = Instant::now();
+    while worker.upgrade().is_some() {
+        assert!(start.elapsed() < Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn video_frame_step_and_space_follow_input_order() {
+    use crate::test_ui::TestContext;
+    use egui::{Event, Key, RawInput};
+    for (keys, paused) in [
+        ([Key::Period, Key::Space], false),
+        ([Key::Space, Key::Period], true),
+    ] {
+        let ctx = egui::Context::default();
+        let mut clip = Clip::new("clip.webm".into(), "webm", true, 65);
+        let events = keys.map(|key| Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        });
+        let _ = ctx.test_ui(
+            RawInput {
+                events: events.into(),
+                ..Default::default()
+            },
+            |_| {
+                clip.controls(&ctx, false, &mut true, &mut 65);
+                clip.overlay(
+                    &ctx,
+                    ctx.content_rect(),
+                    &mut true,
+                    &mut 65,
+                    &Default::default(),
+                );
+            },
+        );
+        assert_eq!(clip.paused.load(Ordering::Acquire), paused, "{keys:?}");
+        assert_eq!(
+            clip.timeline.lock().unwrap().steps,
+            [Direction::Forward],
+            "{keys:?}"
+        );
+    }
+}
+
+#[test]
+fn video_space_pauses_before_the_first_picture_without_toggling_twice() {
+    use crate::test_ui::TestContext;
+    let ctx = egui::Context::default();
+    let mut clip = Clip::new("clip.webm".into(), "webm", true, 65);
+    let input = egui::RawInput {
+        events: vec![egui::Event::Key {
+            key: egui::Key::Space,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: Default::default(),
+        }],
+        ..Default::default()
+    };
+    let _ = ctx.test_ui(input, |_| {
+        clip.controls(&ctx, true, &mut true, &mut 65);
+        assert!(clip.paused.load(Ordering::Acquire), "loading");
+        clip.overlay(
+            &ctx,
+            ctx.content_rect(),
+            &mut true,
+            &mut 65,
+            &Default::default(),
+        );
+        assert!(clip.paused.load(Ordering::Acquire), "first picture");
+    });
+}
+
+#[test]
+fn video_focus_loss_cancels_repeats_but_keeps_discrete_steps() {
+    use crate::test_ui::TestContext;
+    let ctx = egui::Context::default();
+    let mut clip = Clip::new("clip.webm".into(), "webm", true, 65);
+    let press = egui::Event::Key {
+        key: egui::Key::Comma,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    for focused in [true, false] {
+        let _ = ctx.test_ui(
+            egui::RawInput {
+                focused,
+                events: if focused {
+                    vec![press.clone(); 8]
+                } else {
+                    vec![]
+                },
+                ..Default::default()
+            },
+            |_| {
+                clip.controls(&ctx, false, &mut true, &mut 65);
+                clip.overlay(
+                    &ctx,
+                    ctx.content_rect(),
+                    &mut true,
+                    &mut 65,
+                    &Default::default(),
+                );
+            },
+        );
+        let state = clip.timeline.lock().unwrap();
+        assert_eq!(state.steps, [Direction::Back]);
+        assert_eq!(state.repeat, focused.then_some(Direction::Back));
+        assert_eq!(state.held, focused.then_some(Direction::Back));
     }
 }

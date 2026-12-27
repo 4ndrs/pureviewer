@@ -136,38 +136,36 @@ pub fn animation_shortcuts(ctx: &Context, blocked: bool, mut apply: impl FnMut(C
         return;
     }
     ctx.input(|i| {
-        for event in &i.events {
-            let egui::Event::Key {
-                key,
-                pressed,
-                repeat,
-                modifiers,
-                ..
-            } = event
-            else {
-                continue;
-            };
-            let direction = match key {
-                Key::Comma => Direction::Back,
-                Key::Period => Direction::Forward,
-                Key::Space if *pressed && !repeat && modifiers.is_none() => {
-                    apply(Command::Toggle);
-                    continue;
-                }
-                Key::Home if *pressed && !repeat && modifiers.is_none() => {
-                    apply(Command::Restart);
-                    continue;
-                }
-                _ => continue,
-            };
-            apply(if !pressed || !modifiers.is_none() {
-                Command::Release(direction)
-            } else if *repeat {
-                Command::Repeat(direction)
-            } else {
-                Command::Step(direction)
-            });
+        for command in i.events.iter().filter_map(animation_command) {
+            apply(command);
         }
+    })
+}
+
+pub(crate) fn animation_command(event: &egui::Event) -> Option<Command> {
+    let egui::Event::Key {
+        key,
+        pressed,
+        repeat,
+        modifiers,
+        ..
+    } = *event
+    else {
+        return None;
+    };
+    let direction = match key {
+        Key::Comma => Direction::Back,
+        Key::Period => Direction::Forward,
+        Key::Space if pressed && !repeat && modifiers.is_none() => return Some(Command::Toggle),
+        Key::Home if pressed && !repeat && modifiers.is_none() => return Some(Command::Restart),
+        _ => return None,
+    };
+    Some(if !pressed || !modifiers.is_none() {
+        Command::Release(direction)
+    } else if repeat {
+        Command::Repeat(direction)
+    } else {
+        Command::Step(direction)
     })
 }
 

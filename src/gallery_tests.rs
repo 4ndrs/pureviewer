@@ -2803,6 +2803,11 @@ fn video_frames_change_and_sound_belongs_to_the_active_tab() {
     let idle = pointer(&mut v, 12., vec![]);
     assert_eq!(idle.platform_output.cursor_icon, egui::CursorIcon::None);
     assert!(!clock(&idle));
+    for key in [Key::Period, Key::Comma] {
+        let step = draw_at(&ctx, &mut v, &[key], egui::vec2(512., 256.));
+        assert_eq!(step.platform_output.cursor_icon, egui::CursorIcon::None);
+        assert!(!clock(&step));
+    }
     let hidden = draw_at(&ctx, &mut v, &[Key::M], egui::vec2(512., 256.));
     assert_eq!(hidden.platform_output.cursor_icon, egui::CursorIcon::None);
     assert!(!clock(&hidden));
