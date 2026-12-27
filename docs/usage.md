@@ -508,10 +508,17 @@ pointer off the bar and let it hide to see the picture.
 | Key | Action |
 | --- | --- |
 | Space | Pause or resume |
+| Comma / Period | Pause and step back or forward one frame. Hold to repeat. Release to stay paused, then press Space to resume. |
 | J / L | Seek back or forward five seconds. Hold to repeat. |
 | M | Toggle mute |
 | V | Turn subtitles off or restore the last selected track for this playback. If none has been selected, turn on the first embedded subtitle track. |
 | Left / Right | Browse the collection as usual |
+
+Comma stays on the first frame. At the last frame, period can loop
+to the first frame and pause there. Stepping backward may be slow when
+the decoder needs to read many frames from an earlier keyframe.
+While you hold a key, the viewer drops excess repeats so they don’t
+pile up after release.
 
 For full player controls, right-click the clip and choose **Open Externally**.
 PureViewer asks the system to open the original file in its default app.

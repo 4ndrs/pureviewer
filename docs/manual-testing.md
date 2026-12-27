@@ -1905,6 +1905,48 @@ one with a later subtitle track marked as default.
    Disable video, save and restart. Confirm image-only browsing returns
    and those four choices disappear.
 
+### Frame stepping
+
+Use clips with visible frame numbers in each supported container, including
+a variable-frame-rate clip and one with widely spaced keyframes.
+
+1. With the pointer hidden during playback, press period. Check that the
+   picture pauses, then tap comma and period to move one frame at a time.
+   The pointer and bar should stay hidden. Hold each key, release and
+   check that playback stays paused. Press Space to resume from that frame.
+2. Pause again, seek with J, L and the timeline, then step in both
+   directions. Check that comma stays on the first frame and that
+   stepping past the last frame leaves playback paused, even if the
+   clip loops back to the start. Navigate away while stepping
+   backward near the end of the long clip. Check that browsing responds
+   immediately and the next clip starts normally.
+3. Type `,.` into gallery search and check that both characters appear.
+   Try the keys with Settings open and check that the clip does not step.
+   Recheck frame stepping and wrapping on an animated GIF.
+
+Generate the synthetic decoder fixtures with FFmpeg. The short clips
+have frames at 0, 80, 280, 320 and 480 ms. The longer clip has one keyframe.
+
+```bash
+fixture_dir=$(mktemp -d)
+for ext in mp4 webm mkv mov; do
+  codec=libx264
+  if [ "$ext" = webm ]; then codec=libvpx-vp9; fi
+  ffmpeg -v error -f lavfi -i testsrc2=s=320x180:r=25:d=0.52 \
+    -vf "geq=lum='16+N*16':cb=128:cr=128,select='eq(n,0)+eq(n,2)+eq(n,7)+eq(n,8)+eq(n,12)'" \
+    -fps_mode vfr -c:v "$codec" -g 250 "$fixture_dir/steps.$ext"
+done
+ffmpeg -v error -f lavfi -i testsrc2=s=1280x720:r=25:d=10 \
+  -c:v libx264 -preset veryfast -g 250 -sc_threshold 0 "$fixture_dir/long.mp4"
+ffmpeg -v error -f lavfi -i testsrc2=s=160x90:r=25:d=2 \
+  -f lavfi -i sine=frequency=440:duration=2 \
+  -c:v libx264 -c:a aac "$fixture_dir/tone.mkv"
+PUREVIEWER_TEST_CLIPS="$fixture_dir" \
+  cargo test --features video video_steps_follow_frame_boundaries -- --ignored
+PUREVIEWER_TEST_CLIPS="$fixture_dir" \
+  cargo test --features video video_interrupted_frame_step -- --ignored
+```
+
 ### Opt-in embedded track decoder test
 
 With ffmpeg and libmpv installed, generate a synthetic fixture from

@@ -207,6 +207,12 @@ impl Clip {
                         self.timeline.lock().unwrap().step(key == egui::Key::L);
                         continue;
                     }
+                    egui::Event::Key { .. } if shortcuts => {
+                        if let Some(command) = crate::menu::animation_command(event) {
+                            self.playback_command(command);
+                        }
+                        continue;
+                    }
                     _ if !visible => continue,
                     egui::Event::PointerButton {
                         pos,
@@ -249,7 +255,7 @@ impl Clip {
                     _ if released && bar.hit(point, self.has_audio) == Some(target) => match target
                     {
                         Target::Play => {
-                            self.paused.fetch_xor(true, Ordering::Release);
+                            self.playback_command(crate::animation::Command::Toggle);
                         }
                         Target::Mute => self.toggle_sound(sound, volume),
                         Target::Tracks => self.track_menu = Some(Default::default()),
@@ -490,7 +496,7 @@ fn video_seeks_accumulate_in_input_order_before_the_worker_polls() {
                 ..Default::default()
             },
             |_| {
-                clip.controls(&ctx, &mut true, &mut 65);
+                clip.controls(&ctx, false, &mut true, &mut 65);
                 clip.overlay(&ctx, bounds, &mut true, &mut 65, &Default::default());
             },
         );

@@ -3,6 +3,7 @@ mod probe;
 mod tracks;
 
 use super::{Selection, Tracks};
+use crate::animation::Direction;
 use audio::{Change, Changes};
 
 use libloading::os::unix::{Library, RTLD_LOCAL, RTLD_NOW};
@@ -62,6 +63,7 @@ struct Param(c_int, Handle);
 // (mpv_render_param_type). Use integers since future ABI additions may yield
 // event IDs and property formats unknown to this client.
 const STRING: c_int = 1;
+const FLAG: c_int = 3;
 const INT64: c_int = 4;
 const DOUBLE: c_int = 5;
 const NONE: c_int = 0;
@@ -180,6 +182,7 @@ pub struct Player {
     paused: bool,
     seek_token: u64,
     seek: Seek,
+    step: Option<Direction>,
     pub timing: [Option<f64>; 2],
     cache_end: Option<f64>,
     pub buffered_until: Option<f64>,
@@ -188,6 +191,7 @@ pub struct Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
+        self.finish_step();
         // SAFETY: sole owner. The VO must be released before its core and file.
         unsafe {
             if !self.render.is_null() {
@@ -224,6 +228,7 @@ impl Player {
                 paused: false,
                 seek_token: FIRST_SEEK,
                 seek: Seek::Idle,
+                step: None,
                 timing: [None; 2],
                 cache_end: None,
                 buffered_until: None,
@@ -473,12 +478,39 @@ impl Player {
         Ok(())
     }
 
+    pub fn ready_to_step(&self) -> bool {
+        self.changes.paused() && !self.seeking()
+    }
+
+    pub fn step_frame(&mut self, direction: Direction) -> Result<()> {
+        self.invalidate_seek();
+        let name = match direction {
+            Direction::Back => c"frame-back-step",
+            Direction::Forward => c"frame-step",
+        };
+        let command = [name.as_ptr(), ptr::null()];
+        // SAFETY: libmpv copies the null-terminated command before returning.
+        check(unsafe { (self.api.command_async)(self.handle, self.seek_token, command.as_ptr()) })?;
+        self.step = Some(direction);
+        self.seek = Seek::Submitted;
+        Ok(())
+    }
+
     pub fn can_seek(&self) -> bool {
         // libmpv need not execute asynchronous commands in submission order.
-        self.seek != Seek::Submitted
+        self.step.is_none() && self.seek != Seek::Submitted
+    }
+
+    fn finish_step(&mut self) {
+        if self.step.take() == Some(Direction::Forward) {
+            // SAFETY: the handle lives through shutdown. Unobserving an
+            // unused token (rejected command or missed reply) is harmless.
+            unsafe { (self.api.unobserve_property)(self.handle, self.seek_token) };
+        }
     }
 
     fn invalidate_seek(&mut self) {
+        self.finish_step();
         // Late replies cannot reactivate a superseded or expired seek.
         self.seek_token += 1;
         self.seek = Seek::Idle;
@@ -486,7 +518,11 @@ impl Player {
 
     pub fn seek_settled(&mut self, elapsed: std::time::Duration) -> bool {
         if self.seeking() && elapsed >= SEEK_TIMEOUT {
+            // A forward step may have unpaused without reporting completion.
+            self.changes.reassert_pause |= self.step == Some(Direction::Forward);
             self.invalidate_seek();
+        } else if !self.seeking() {
+            self.finish_step();
         }
         !self.seeking()
     }
@@ -525,11 +561,36 @@ impl Player {
                             eprintln!("video seek unavailable");
                             Seek::Idle
                         } else {
+                            // Forward stepping briefly plays one frame. Observe
+                            // after acceptance to catch even a very short pause cycle.
+                            if self.step == Some(Direction::Forward) {
+                                check((self.api.observe_property)(
+                                    self.handle,
+                                    self.seek_token,
+                                    c"pause".as_ptr(),
+                                    FLAG,
+                                ))?;
+                            }
                             Seek::Accepted
                         };
                     }
                 }
-                PLAYBACK_RESTART if self.seek == Seek::Accepted => self.seek = Seek::Restarted,
+                PROPERTY_CHANGE
+                    if event.token == self.seek_token && self.step == Some(Direction::Forward) =>
+                {
+                    let property = event.data.cast::<Property>().as_ref().ok_or(INVALID)?;
+                    if property.format == FLAG
+                        && !property.data.is_null()
+                        && *property.data.cast::<c_int>() != 0
+                    {
+                        self.seek = Seek::Restarted;
+                    }
+                }
+                PLAYBACK_RESTART
+                    if self.seek == Seek::Accepted && self.step != Some(Direction::Forward) =>
+                {
+                    self.seek = Seek::Restarted
+                }
                 // The new time-pos can follow the restart event. Drain pending
                 // property changes before handing the clock back to the UI.
                 NONE if self.seek == Seek::Restarted => {
@@ -635,11 +696,13 @@ impl Player {
             self.send_change()?;
             let frame = (self.api.render_context_update)(self.render) & 1 != 0;
             if !frame && event.id == NONE && (!self.redraw || self.dimensions.contains(&0)) {
-                std::thread::sleep(std::time::Duration::from_millis(if self.paused {
-                    40
-                } else {
-                    6
-                }));
+                std::thread::sleep(std::time::Duration::from_millis(
+                    if self.paused && !self.seeking() {
+                        40
+                    } else {
+                        6
+                    },
+                ));
                 return Ok(None);
             }
             if self.dimensions.contains(&0) {

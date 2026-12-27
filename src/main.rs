@@ -1683,9 +1683,15 @@ impl Viewer {
             );
         }
         let playable = !self.loader.showing_error();
+        let loading = !self.loader.showing_image();
         if let Some(clip) = &mut self.loader.clip {
             if playable && shortcuts && !self.picker.is_open() && !self.background.editing() {
-                clip.controls(ctx, &mut self.loader.sound, &mut self.loader.volume);
+                clip.controls(
+                    ctx,
+                    loading,
+                    &mut self.loader.sound,
+                    &mut self.loader.volume,
+                );
             }
             clip.status(ctx);
         }
