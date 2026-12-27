@@ -112,22 +112,7 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
         true,
         false,
     );
-    file.add(
-        "Open Folder…",
-        "⇧⌘O",
-        Run(Action::Pick(crate::empty::Action::Folder(
-            crate::Depth::Shallow.into(),
-        ))),
-        true,
-        false,
-    );
-    file.add(
-        "Open Folder Options…",
-        "",
-        Run(Action::FolderOptions),
-        true,
-        false,
-    );
+    file.add("Open Folder…", "", Run(Action::FolderOptions), true, false);
     let can_add = viewer.can_add_to_tab();
     file.add(
         "Add Files…",

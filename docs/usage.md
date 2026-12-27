@@ -44,14 +44,18 @@ menu. An empty window also shows **Open File** and **Open Folder** as buttons.
 - **Open File** (Command+O on macOS, Ctrl+O on Linux) opens one or more
   files in image view. Start at the first file and navigate through only
   the chosen files in the order the dialog returns them.
-- **Open Folder** (Command+Shift+O or Ctrl+Shift+O) opens the direct
-  images from one or more folders in a single gallery. One folder uses
-  the saved directory sort order. Multiple folders start in Original
-  order, grouped by folder in the order the dialog returns them.
-- Use the arrow beside **Open Folder** in an empty tab, or **Open →
-  Open Folder Options…** in the gallery or image view, to choose
-  how far to look before selecting folders. Use ↑ and ↓ to highlight
-  a choice, Enter to select it and Escape to cancel.
+- Choose **Open → Open Folder…** in the gallery or image view, **File →
+  Open Folder…** on macOS, or the **Open Folder** button in an empty tab.
+  **This folder only** starts highlighted, with hidden items excluded.
+  Press Enter to continue to the native picker with that depth. Use
+  ↑ and ↓ to highlight a different depth, or Escape to cancel.
+- Press Command+Shift+O on macOS or Ctrl+Shift+O on Linux to open the
+  native folder picker directly with **This folder only** and hidden
+  items excluded.
+
+Select one or more folders to open their images in a single gallery.
+One folder uses the saved directory sort order. Multiple folders start
+in Original order, grouped by folder in the order the picker returns them.
 
 On macOS, press Command+Shift+G in either picker to open **Go to Folder**.
 Use Command+V to paste a path. The **Edit** menu also offers Cut, Copy
@@ -86,8 +90,9 @@ on the command line or drop them together. See
 
 Opening or dropping paths replaces only the [active tab](#collection-tabs).
 Use [Add Files or Add Folders](#add-to-the-current-tab) to extend it.
-Cancel to keep your current image, zoom, gallery position and
-search. Leave the search field before using the shortcuts.
+Cancel the folder options or native picker to keep your current image,
+zoom, gallery position and search. Leave the search field before using
+the shortcuts.
 
 To suggest a starting folder across launches, enable **Settings → Folders →
 Remember picker locations** and choose **Save**. This is off by default.
@@ -357,7 +362,7 @@ choose **Open → Add Files…** or **Open → Add Folders…**. On macOS, use
 these commands.
 
 **Add Folders…** uses the same [depth and hidden-file choices](#open-files-and-directories)
-as **Open Folder Options…**. Each batch of folders shares the choices
+as **Open Folder…**. Each batch of folders shares the choices
 you make for that batch. Earlier folders keep their own settings.
 Adding the same folder with identical options skips it. On macOS,
 adding the same root with different options can use another of the

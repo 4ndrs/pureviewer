@@ -23,6 +23,31 @@ fn empty_window_offers_new_tab_and_distinguishes_last_close() {
 }
 
 #[test]
+fn file_menu_opens_folder_options_without_claiming_the_direct_shortcut() {
+    let ctx = egui::Context::default();
+    let mut windows = app(&ctx, None, None);
+    let frame =
+        |windows: &mut Windows| ctx.test_ui(focused(ViewportId::ROOT), |ui| run(windows, ui));
+    frame(&mut windows);
+    let viewer = windows.root.as_ref().unwrap();
+    let items = menus::items(viewer, &ctx);
+    let folders: Vec<_> = items
+        .iter()
+        .filter(|row| row.menu == "File" && row.title.starts_with("Open Folder"))
+        .map(|row| (row.title.as_ref(), row.hint))
+        .collect();
+    assert_eq!(folders, [("Open Folder…", "")]);
+    click(&ctx, viewer, "Open Folder…");
+    frame(&mut windows);
+    frame(&mut windows);
+    let output = frame(&mut windows);
+    assert!(output.shapes.iter().any(
+        |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "This folder only")
+    ));
+    assert!(!windows.root.as_ref().unwrap().picker.is_open());
+}
+
+#[test]
 fn file_menu_enables_add_only_for_reusable_inputs() {
     let ctx = egui::Context::default();
     let path = std::fs::canonicalize("tests/images/red.png").unwrap();
@@ -280,7 +305,7 @@ fn closing_the_active_tab_discards_its_queued_menu_action_even_at_the_same_index
     let viewer = windows.root.as_ref().unwrap();
     assert_eq!(viewer.active_tab(), 0);
     assert_eq!(viewer.tab_count(), 2);
-    click(&ctx, viewer, "Open Folder Options…");
+    click(&ctx, viewer, "Open Folder…");
     frame(&mut windows, Some(egui::Key::W));
     let viewer = windows.root.as_ref().unwrap();
     assert_eq!(viewer.active_tab(), 0);
