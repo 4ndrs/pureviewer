@@ -779,8 +779,8 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   offers one file for copying and leaves the grid and selection in place.
   The destination decides whether it can read or upload the file.
   On macOS and native Wayland, a preview of the pressed thumbnail
-  follows the pointer when the thumbnail is ready. On Wayland, the preview
-  keeps the thumbnail’s size and square crop, with the point you grabbed
+  follows the pointer when the thumbnail is ready. The preview keeps
+  the thumbnail’s size and square crop, with the point you grabbed
   under the pointer. Dropping back into the same viewer leaves the grid
   open. You can cancel with Escape where supported.
 - Left-drag gaps or other empty space to move a floating gallery window.

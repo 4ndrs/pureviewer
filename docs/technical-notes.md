@@ -423,9 +423,11 @@ a file URL receiver might resolve them differently across a symlink.
 
 On macOS, AppKit uses the originating window’s mouse event and a file URL
 with copying allowed outside PureViewer. The drag image uses the cached
-thumbnail pixels shared with the texture upload. AppKit gets a separate
-bitmap up to 192 pixels per side, or a generic icon if no matching
-thumbnail is available. The file URL is the only item offered. During
+thumbnail pixels shared with the texture upload. PureViewer draws the
+gallery crop into a separate bitmap at two pixels per point, up to
+1,536 × 1,536 pixels. The frame keeps the tile size and offset from the
+original press in view points. AppKit gets a generic icon if no matching
+preview is available. The file URL is the only item offered. During
 the drag, PureViewer suspends winit’s filename registration on its open
 viewer windows, including windows opened from Finder. It restores that
 registration on completion, cancellation or a failed start.
