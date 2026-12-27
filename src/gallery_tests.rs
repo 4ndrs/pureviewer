@@ -2808,7 +2808,7 @@ fn video_frames_change_and_sound_belongs_to_the_active_tab() {
                 && frame
                     .shapes
                     .iter()
-                    .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="0:01"))
+                    .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().starts_with("0:01 / ")))
             {
                 break;
             }
