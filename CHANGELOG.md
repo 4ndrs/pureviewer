@@ -4,6 +4,23 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.22.0]
+
+- **Open Folder…** now lets you choose how deep to search and whether
+  to include hidden files and folders. To skip these options, press
+  Command+Shift+O on macOS or Ctrl+Shift+O on Linux. The shortcut opens
+  the picker with **This folder only** and excludes hidden items.
+- Empty tabs now share the gallery’s rounded frame, drag handle and close
+  button. The opening buttons have matching heights and clearer keyboard
+  focus. To hide the frame and controls, turn off **Style gallery and
+  empty windows** in **Settings → Window**.
+- **Custom depth…** is easier to use by keyboard and in narrow windows.
+  Type the maximum depth or adjust it with − and +. The value is kept
+  when you switch between **Max depth** and **All subfolders**.
+- Right-click an empty tab, the gallery or an image and choose **Auto**,
+  **Dark** or **Light** under **Options → Appearance**. The choice
+  applies immediately and is saved to the same preference as Settings.
+
 ## [0.21.0]
 
 - Choose **Open → Add Files…** or **Open → Add Folders…** to add images
