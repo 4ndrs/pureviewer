@@ -1853,7 +1853,15 @@ one with a later subtitle track marked as default.
    Space pauses and resumes, J and L seek five seconds in each direction
    and M toggles sound without waking the pointer. In gallery search,
    type `j l m` and confirm all characters reach the search field.
-   Close search and open a longer clip, ideally with a visible clock.
+   Close search. Try a short clip and one over an hour long. Check that
+   elapsed time advances during playback, stops on pause and follows the
+   target while dragging. The total should stay visible and unchanged.
+   Cross a minute and an hour and check that the seek track stays put.
+   A clip with unknown duration should show elapsed time alone. With
+   **Tracks** visible, narrow the window and check that the total hides
+   first, then the elapsed time. Try seeking, mute, volume and **Tracks**
+   at each width where they appear.
+   Open a longer clip, ideally with a visible clock.
    Pause near the beginning and look for the subtle timeline segment ahead
    of the playhead when read-ahead is available. Drag beyond that segment
    and hold. Check that the thumb follows the pointer and the segment stays

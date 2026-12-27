@@ -482,8 +482,11 @@ Leaving the clip stops
 playback. Returning starts it from the beginning.
 
 Move the pointer to show the playback bar. Use the left button to
-pause or resume. Narrow windows hide the elapsed time to leave room
-for the controls. Click or drag the timeline to seek, even while paused.
+pause or resume. The bar shows elapsed time and the total duration when
+known, for example `0:38 / 2:48`. Click or drag the timeline to seek, even
+while paused. As you drag, the time on the left shows your target.
+Narrow windows hide the total first, then the elapsed time to leave room
+for the controls.
 When available, a subtle segment ahead of the playhead shows roughly how
 far the player has read ahead. Seeking within that segment can still take
 time. While you seek, the thumb follows your target and the segment stays
