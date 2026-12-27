@@ -44,13 +44,25 @@ empty window for each selection.
    preference. Repeat with empty and unreadable folders where permitted.
 5. At normal and Retina scale, resize to a narrow or short window. Check
    that both labels stay on one line and the two buttons have matching
-   heights. Tab to **Open Folder** and press Enter. Use the arrow keys
-   to reach each depth choice, scrolling if needed.
+   heights. In Auto, Light and Dark, hover and Tab through the opening
+   buttons, including **Saved galleries…** and **Restore previous tabs**
+   when present. Check for white text on blue and legible labels at rest.
+   All four buttons should match in height, with similar padding around
+   their icons and labels. With and without **Recent images**, check that
+   there is space below **Saved galleries…** after scrolling to the bottom.
+   Tab to **Open Folder** and press Enter. Move the pointer away and use
+   the arrow keys. Check that the blue row and check mark follow the
+   highlighted depth. Repeat with **Open → Add Folders…** in a loaded tab.
    Try a tree with one image at each of five levels. Expect one, two and
    three images for **This folder only**, **One level down** and **Two
-   levels down**. In **Custom depth…**, try typing 4 and adjusting it
-   with the step buttons. A depth of 4 should show four images. Check
-   that a blank value or 1 disables **Choose Folder…**.
+   levels down**. In **Custom depth…**, check for a white selected
+   number on blue. Type 4, try − and +, then switch to **All subfolders**
+   and back to **Max depth**. The number should stay centered between
+   the two buttons and keep its value. A depth of 4 should show four
+   images. Check that a blank value or 1 disables **Choose Folder…**.
+   Tab and Shift+Tab through the controls. Keep the focused control in
+   view, including when the choices and action buttons stack in a narrow
+   window. Check **Cancel** and Escape both close the panel.
 6. Try a slow mounted folder. Check that the viewer stays responsive.
    Where the desktop permits a file drop during selection, confirm a late
    picker result cannot replace the dropped image. Check that dropping a

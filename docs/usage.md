@@ -39,14 +39,16 @@ and exit. Invalid arguments print the same usage
 to standard error and exit with a nonzero status.
 
 Right-click in the window and choose **Open** at the top of the context
-menu. An empty window also shows **Open File** and **Open Folder** as buttons.
+menu. In an empty window, click **Open File** or **Open Folder**, or
+press Tab until the button turns blue and press Enter.
 
 - **Open File** (Command+O on macOS, Ctrl+O on Linux) opens one or more
   files in image view. Start at the first file and navigate through only
   the chosen files in the order the dialog returns them.
 - Choose **Open → Open Folder…** in the gallery or image view, **File →
   Open Folder…** on macOS, or the **Open Folder** button in an empty tab.
-  **This folder only** starts highlighted, with hidden items excluded.
+  **This folder only** starts highlighted in blue with a check mark.
+  Hidden items start excluded.
   Press Enter to continue to the native picker with that depth. Use
   ↑ and ↓ to highlight a different depth, or Escape to cancel.
 - Press Command+Shift+O on macOS or Ctrl+Shift+O on Linux to open the

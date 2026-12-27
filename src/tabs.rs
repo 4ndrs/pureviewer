@@ -5,8 +5,8 @@ mod saved;
 use crate::{Viewer, gallery, loading::LoadError, session::Session};
 use eframe::egui::{self, Event, Key, Modifiers};
 
-pub(crate) const SAVED_HEIGHT: f32 = 30.;
-pub(crate) const RESTORE_HEIGHT: f32 = 32.;
+pub(crate) const SAVED_HEIGHT: f32 = crate::empty::BUTTON_HEIGHT + 16.;
+pub(crate) const RESTORE_HEIGHT: f32 = crate::empty::BUTTON_HEIGHT + 8.;
 
 #[derive(Debug, PartialEq)]
 pub enum Command {
@@ -420,6 +420,51 @@ mod recovery_tests {
         }
     }
 
+    fn opening_button<'a>(
+        out: &'a crate::test_ui::TestOutput,
+        name: &str,
+    ) -> (&'a egui::epaint::RectShape, f32) {
+        let text = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == name => Some(t),
+                _ => None,
+            })
+            .unwrap();
+        let button = out
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect.contains(text.visual_bounding_rect().center()) => {
+                    Some(r)
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.rect.area().total_cmp(&b.rect.area()))
+            .unwrap();
+        (button, button.rect.width() - text.galley.size().x)
+    }
+
+    fn assert_reopening_buttons_match(out: &crate::test_ui::TestOutput) {
+        let (open, padding) = opening_button(out, "Open File");
+        let (saved, _) = opening_button(out, "Saved galleries…");
+        let (restore, _) = opening_button(out, "Restore previous tabs");
+        assert_eq!(open.rect.height(), 32.);
+        for name in ["Open Folder", "Saved galleries…", "Restore previous tabs"] {
+            let (button, inset) = opening_button(out, name);
+            assert_eq!(button.rect.height(), open.rect.height(), "{name}");
+            assert!(
+                (inset - padding).abs() <= 2.,
+                "{name} padding {inset} vs {padding}"
+            );
+            assert_eq!(button.fill, open.fill);
+            assert_eq!(button.corner_radius, open.corner_radius);
+        }
+        assert!(saved.rect.top() - restore.rect.bottom() >= 8.);
+        assert!((saved.rect.center().x - restore.rect.center().x).abs() <= 1.);
+    }
+
     #[test]
     fn compact_empty_view_keeps_both_reopening_actions_and_the_open_prompt_visible() {
         let dir = tempfile::tempdir().unwrap();
@@ -441,9 +486,12 @@ mod recovery_tests {
         assert!(v.save_recovery());
         drop(v);
         for (size, with_recent) in [
+            (egui::vec2(480., 420.), false),
+            (egui::vec2(480., 420.), true),
             (egui::vec2(320., 160.), false),
             (egui::vec2(240., 140.), false),
             (egui::vec2(480., 320.), true),
+            (egui::vec2(180., 220.), true),
             (egui::vec2(240., 220.), true),
             (egui::vec2(320., 240.), true),
         ] {
@@ -479,6 +527,9 @@ mod recovery_tests {
                     _ => None,
                 });
                 if !with_recent || heading.is_some() {
+                    if size.y >= 400. {
+                        assert_reopening_buttons_match(&frame);
+                    }
                     break (frame, heading);
                 }
                 assert!(
@@ -526,16 +577,20 @@ mod recovery_tests {
                         _ => None,
                     })
                     .unwrap_or_else(|| panic!("missing {label}"));
+                if label != "Drop images or folders" {
+                    let button = opening_button(out, label).0.rect;
+                    let open = opening_button(&initial, "Open File").0.rect;
+                    assert!(
+                        clip.contains_rect(button),
+                        "{label} {button:?} clipped by {clip:?}"
+                    );
+                    assert!(
+                        (button.height() - open.height()).abs() <= 1.,
+                        "{label} {button:?} vs {open:?} at {size:?}"
+                    );
+                }
                 if label == "Saved galleries…" {
-                    let button = out
-                        .shapes
-                        .iter()
-                        .filter_map(|s| match &s.shape {
-                            egui::Shape::Rect(r) if r.rect.contains(text.center()) => Some(r.rect),
-                            _ => None,
-                        })
-                        .min_by(|a, b| a.area().total_cmp(&b.area()))
-                        .expect("saved galleries button");
+                    let button = opening_button(out, label).0.rect;
                     // The button's strip sits above any recent thumbnails.
                     if let Some(heading) = recent {
                         assert!(bounds.contains_rect(heading) && clip.bottom() <= heading.top());
@@ -545,7 +600,7 @@ mod recovery_tests {
                     let above = button.top() - clip.top();
                     let below = clip.bottom() - button.bottom();
                     assert!(
-                        above > 0. && (above - below).abs() <= 1.,
+                        above >= 7. && (above - below).abs() <= 1.,
                         "button {button:?}, above={above}, below={below}"
                     );
                 }
