@@ -43,7 +43,8 @@ keeps its own selection, order, gallery search, scroll position and
 image view. Only the active tab is visible. Tabs last until closed.
 
 **Gallery**:
-A grid of still thumbnails for the images already in a viewing session.
+A grid of thumbnails for the images already in a viewing session.
+Thumbnails are still by default. GIF previews can animate in the grid.
 Each occurrence has its own cell. Opening the highlighted cell shows the
 **current image** in image view.
 

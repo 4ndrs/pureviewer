@@ -2630,4 +2630,5 @@ fn mac_window_drag_waits_for_movement_of_the_held_press() {
     assert!(!ctx.input_for(id, |i| i.pointer.primary_down()));
     assert!(ctx.input_for(ViewportId::ROOT, |i| i.pointer.primary_down()));
 }
+mod gif_thumbnails;
 mod idle_pointer;

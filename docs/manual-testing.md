@@ -1825,6 +1825,28 @@ rotated. Open a second PureViewer window through Finder.
    separately launched terminal viewer stays open and Finder defaults
    are unchanged.
 
+## GIF thumbnail previews
+
+Use a gallery with at least six small looping GIFs on screen, a GIF over
+the [preview limits](technical-notes.md#gif-thumbnail-previews), a still,
+an animated WebP and an APNG. Repeat on macOS and Gentoo with Hyprland.
+
+1. Check **Still** by default. In **Settings → Gallery**, choose **Visible**
+   and **All**, then Cancel. Expect still thumbnails with markers on the
+   animations. Reopen Settings and confirm **Visible** starts at **4**.
+2. Save **Visible**. Try **2**, **8**, **16** and **All** with enough
+   image memory. Check the count, the skipped large GIF and the markers.
+   Only eligible GIFs should animate. Check the limit in a narrow window
+   and after switching modes, focusing another window and restarting.
+3. Save **Hover** and move between GIFs, gaps and controls. Save **Selected**
+   and move the outline with the keyboard. In both modes the limit control
+   should disappear and only the targeted GIF should play.
+4. Scroll quickly, change tabs, minimize and refocus. Expect stills while
+   inactive and fresh previews after settling. Replace a GIF and check
+   that old frames disappear. Open one and check normal playback controls.
+5. Check responsiveness on a network drive, GPU memory and fallback with
+   a small image budget. Restore the budget and **Still**.
+
 ## Animation controls
 
 Repeat on macOS and Gentoo with Hyprland. For GIF, WebP and APNG, use a still file, a finite
@@ -1836,7 +1858,7 @@ animation frame appears in thumbnails and on opening the image.
 
 1. Open the gallery and check recent images after viewing the files.
    Only animations should have a white play triangle at the top left.
-   Thumbnails should stay still.
+   With **GIF thumbnails** set to **Still**, all thumbnails should stay still.
 2. Open each valid animation. Check timing, disposal, transparency and
    the final frame after the encoded number of plays. Compare GIFs with
    missing, zero, 10 ms and 20 ms delays against the

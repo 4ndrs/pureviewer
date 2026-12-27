@@ -202,7 +202,7 @@ mod tests;
 
 #[derive(Clone, Copy)]
 pub struct Animation {
-    format: Format,
+    pub format: Format,
     delay: Duration,
     repeat: Repeat,
 }
@@ -687,3 +687,5 @@ pub fn mark(painter: &egui::Painter, rect: egui::Rect) {
 
 #[cfg(test)]
 mod apng_tests;
+
+pub(crate) mod thumbnail;

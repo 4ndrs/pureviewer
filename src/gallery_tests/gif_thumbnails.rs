@@ -1,0 +1,221 @@
+use super::*;
+use pureviewer::preferences::Store;
+use std::{collections::HashSet, path::Path, time::Duration};
+
+fn write_gif(path: &Path, frames: usize) {
+    let file = std::fs::File::create(path).unwrap();
+    let mut gif = gif::Encoder::new(file, 4, 2, &[255, 0, 0, 0, 255, 0]).unwrap();
+    gif.set_repeat(gif::Repeat::Infinite).unwrap();
+    for index in 0..frames {
+        gif.write_frame(&gif::Frame {
+            width: 4,
+            height: 2,
+            delay: 10,
+            buffer: vec![(index % 2) as u8; 8].into(),
+            ..Default::default()
+        })
+        .unwrap();
+    }
+}
+
+fn grid(ctx: &egui::Context, dir: &Path, prefs: &str) -> Viewer {
+    let path = dir.join("loop.gif");
+    let long = dir.join("long.gif");
+    write_gif(&path, 2);
+    write_gif(&long, 65);
+    let store = dir.join("prefs.toml");
+    std::fs::write(&store, prefs).unwrap();
+    let mut v = viewer(ctx, Some(Store::new(store)));
+    v.session = OpenPaths::new(long, vec![path; 11], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    v.gallery.visible = true;
+    v
+}
+
+const SIZE: egui::Vec2 = egui::vec2(512., 768.);
+
+fn wait_for_previews(
+    ctx: &egui::Context,
+    v: &mut Viewer,
+    count: usize,
+) -> HashSet<egui::TextureId> {
+    let mut previews = HashSet::new();
+    let start = Instant::now();
+    loop {
+        let out = draw_at(ctx, v, &[], SIZE);
+        previews.extend(
+            out.uploads()
+                .filter(|(_, d)| d.image.resolution() == [2, 2])
+                .map(|(id, _)| id),
+        );
+        if previews.len() >= count {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(3), "got {previews:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let out = draw_at(ctx, v, &[], SIZE);
+    let on_screen = out.shapes.iter().filter(
+        |s| matches!(&s.shape, egui::Shape::Mesh(mesh) if previews.contains(&mesh.texture_id)),
+    );
+    assert_eq!(on_screen.count(), count);
+    previews
+}
+
+#[test]
+fn gif_thumbnails_skip_long_clips_and_respect_visible_limits_and_scroll() {
+    for (limit, count) in [
+        ("", 4),
+        ("gif_preview_limit = 2", 2),
+        ("gif_preview_limit = 'all'", 5),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut v = grid(
+            &ctx,
+            dir.path(),
+            &format!("gif_thumbnails = 'visible'\n{limit}"),
+        );
+        let ids = wait_for_previews(&ctx, &mut v, count);
+        let start = Instant::now();
+        loop {
+            let out = draw_at(&ctx, &mut v, &[], SIZE);
+            let mut changed = false;
+            for (id, delta) in out.uploads() {
+                if delta.image.resolution() == [2, 2] {
+                    assert!(ids.contains(&id), "extra preview");
+                    changed = true;
+                }
+            }
+            if changed {
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let moved = draw_at(&ctx, &mut v, &[Key::End], SIZE);
+        assert!(ids.iter().all(|id| moved.textures_delta.free.contains(id)));
+    }
+}
+
+#[test]
+fn gif_thumbnails_follow_pointer_and_focused_window_changes_then_release_on_open() {
+    use pureviewer::preferences::GifThumbnails;
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = grid(&ctx, dir.path(), "gif_thumbnails='hover'");
+    let event = |v: &mut Viewer, event: Event, focused: bool| {
+        ctx.test_ui(
+            egui::RawInput {
+                events: vec![event],
+                focused,
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+                ..Default::default()
+            },
+            |ui| v.draw(ui, None),
+        )
+    };
+    let hover = egui::pos2(360., 144.);
+    event(&mut v, Event::PointerMoved(hover), true);
+    let id = *wait_for_previews(&ctx, &mut v, 1).iter().next().unwrap();
+    let frame = draw_at(&ctx, &mut v, &[], SIZE);
+    assert!(!outline(&frame).contains(hover));
+    assert!(frame.shapes.iter().any(|s| {
+        matches!(&s.shape, egui::Shape::Mesh(m) if m.texture_id == id && m.calc_bounds().contains(hover))
+    }));
+    let control = event(&mut v, Event::PointerMoved(egui::pos2(487., 25.)), true);
+    assert!(control.textures_delta.free.contains(&id));
+
+    let store = Store::new(dir.path().join("prefs.toml"));
+    let old = store.read().unwrap().settings();
+    let mut edit = old;
+    edit.gif_thumbnails = GifThumbnails::Selected;
+    store.save_settings(old, edit).unwrap();
+    event(&mut v, Event::WindowFocused(true), true);
+    draw_at(&ctx, &mut v, &[Key::ArrowRight], SIZE);
+    let id = *wait_for_previews(&ctx, &mut v, 1).iter().next().unwrap();
+    let moved = draw_at(&ctx, &mut v, &[Key::ArrowDown], SIZE);
+    assert!(moved.textures_delta.free.contains(&id));
+    let id = *wait_for_previews(&ctx, &mut v, 1).iter().next().unwrap();
+    let unfocused = event(&mut v, Event::WindowFocused(false), false);
+    assert!(unfocused.textures_delta.free.contains(&id));
+    event(&mut v, Event::WindowFocused(true), true);
+    let id = *wait_for_previews(&ctx, &mut v, 1).iter().next().unwrap();
+    let opened = draw_at(&ctx, &mut v, &[Key::Enter], SIZE);
+    assert!(opened.textures_delta.free.contains(&id));
+    assert!(!v.gallery.visible);
+}
+
+#[test]
+fn gif_thumbnails_retire_when_occluded_and_when_switching_tabs() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = grid(&ctx, dir.path(), "gif_thumbnails='visible'");
+    let ids = wait_for_previews(&ctx, &mut v, 4);
+    let mut input = egui::RawInput::default();
+    input
+        .viewports
+        .get_mut(&egui::ViewportId::ROOT)
+        .unwrap()
+        .occluded = Some(true);
+    let hidden = ctx.test_ui(input, |ui| v.draw(ui, None));
+    assert!(ids.iter().all(|id| hidden.textures_delta.free.contains(id)));
+    let ids = wait_for_previews(&ctx, &mut v, 4);
+    let blank = tabs::shortcut(&ctx, &mut v, tabs::command(), Key::T);
+    assert!(ids.iter().all(|id| blank.textures_delta.free.contains(id)));
+    tabs::shortcut(&ctx, &mut v, egui::Modifiers::CTRL, Key::Tab);
+    wait_for_previews(&ctx, &mut v, 4);
+}
+
+#[test]
+fn gif_thumbnail_cancellation_allows_a_full_budget_ordinary_thumbnail_to_retry() {
+    let dir = tempfile::tempdir().unwrap();
+    let first = dir.path().join("large.gif");
+    let next = dir.path().join("next.bmp");
+    {
+        let mut gif = gif::Encoder::new(
+            std::fs::File::create(&first).unwrap(),
+            672,
+            672,
+            &[255, 0, 0, 0, 255, 0],
+        )
+        .unwrap();
+        for index in 0..2 {
+            gif.write_frame(&gif::Frame {
+                width: 672,
+                height: 672,
+                delay: 10,
+                buffer: vec![index; 672 * 672].into(),
+                ..Default::default()
+            })
+            .unwrap();
+        }
+    }
+    image::RgbaImage::new(1024, 1024).save(&next).unwrap();
+    let path = dir.path().join("prefs.toml");
+    std::fs::write(&path, "gif_thumbnails='visible'").unwrap();
+    let ctx = egui::Context::default();
+    let config = ViewerConfig {
+        store: Some(Store::new(path)),
+        budget: memory::Budget::new(16 << 20),
+        prefetch: [0; 2],
+        alpha: false,
+    };
+    let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+    v.session = OpenPaths::new(first, vec![next], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    v.gallery.visible = true;
+    let still = wait_for_gallery_texture(&ctx, &mut v, 256);
+    // The preview workspace exceeds 7 MiB while compositing the next frame.
+    // Scroll as soon as the worker has reserved it, before polling the result.
+    let start = Instant::now();
+    while matches!(config.budget.try_reserve(config.budget.limit()), Err(bytes) if bytes < 7 << 20)
+        && start.elapsed() < Duration::from_millis(250)
+    {
+        std::thread::yield_now();
+    }
+    gallery_page(&ctx, &mut v, -1.);
+    assert_ne!(wait_for_gallery_texture(&ctx, &mut v, 256), still);
+}

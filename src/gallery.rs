@@ -16,7 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pureviewer::preferences::{Store, THUMBNAIL_SIZES};
+use pureviewer::preferences::{GifPreviewLimit, GifThumbnails, Store, THUMBNAIL_SIZES};
 
 pub fn switch_requested(ctx: &egui::Context, visible: bool) -> bool {
     if ctx.egui_wants_keyboard_input()
@@ -57,6 +57,7 @@ pub fn grouped_count(count: usize) -> String {
     digits
 }
 
+mod gif_previews;
 mod search;
 mod status;
 pub use status::status_focused;
@@ -144,6 +145,8 @@ pub struct Gallery {
     preview: Option<(Occurrence, Preview)>,
     writer: PreferenceWriter<u32>,
     size: u32,
+    pub gif_thumbnails: GifThumbnails,
+    pub gif_preview_limit: GifPreviewLimit,
     pub spacing: u32,
     pub frame_enabled: bool,
     wheel: f32,
@@ -160,12 +163,11 @@ pub struct Gallery {
 
 impl Gallery {
     pub fn new(store: Option<Store>, budget: Budget) -> Self {
-        let (size, spacing, frame_enabled) = store
+        let prefs = store
             .as_ref()
             .and_then(|s| s.read().ok())
-            .map_or((256, 4, true), |p| {
-                (p.thumbnail_size, p.thumbnail_spacing, p.gallery_frame)
-            });
+            .map(|p| p.settings());
+        let size = prefs.map_or(256, |p| p.thumbnail_size);
         Self {
             snapshot: false,
             progress_label: None,
@@ -182,6 +184,7 @@ impl Gallery {
             arrival_progress_at: None,
             preview: None,
             tiles: Tiles {
+                gifs: Default::default(),
                 filmstrips: budget.filmstrips().register(),
                 budget,
                 edge: 0,
@@ -196,8 +199,10 @@ impl Gallery {
             },
             writer: PreferenceWriter::new(store, size, Store::try_set_thumbnail_size),
             size,
-            spacing,
-            frame_enabled,
+            spacing: prefs.map_or(4, |p| p.thumbnail_spacing),
+            gif_thumbnails: prefs.map(|p| p.gif_thumbnails).unwrap_or_default(),
+            gif_preview_limit: prefs.map(|p| p.gif_preview_limit).unwrap_or_default(),
+            frame_enabled: prefs.is_none_or(|p| p.gallery_frame),
             wheel: 0.,
             offset: 0.,
             follow_top: true,
@@ -320,12 +325,13 @@ impl Gallery {
         // The last cell can be removed with reads still in flight.
         // An empty watched folder draws a placeholder instead of the grid.
         if !self.visible || self.tiles.visible.is_empty() {
+            self.tiles.stop_gifs(ctx);
             self.tiles.poll(ctx, None);
         }
     }
 
     pub fn draining(&self) -> bool {
-        !self.tiles.active.is_empty() || self.tiles.retiring() > 0
+        !self.tiles.active.is_empty() || self.tiles.retiring() > 0 || self.tiles.gifs.busy()
     }
 
     fn activate_thumbnail(&mut self, ctx: &egui::Context, session: &mut Session) {
@@ -375,6 +381,7 @@ impl Gallery {
     }
 
     pub fn cancel_pending(&mut self, ctx: &egui::Context) {
+        self.tiles.stop_gifs(ctx);
         self.clear_preview(ctx);
         for job in &self.tiles.active {
             job.cancelled.store(true, Ordering::Relaxed);
@@ -1095,7 +1102,7 @@ impl Gallery {
         index: usize,
     ) -> Option<(usize, crate::loading::SourceVersion)> {
         match self.tiles.loaded.get(&session.occurrence(index))? {
-            Tile::Image(preview) if !preview.animated => Some((index, preview.version?)),
+            Tile::Image(preview) if preview.animation.is_none() => Some((index, preview.version?)),
             _ => None,
         }
     }
@@ -1274,6 +1281,7 @@ impl Gallery {
         let scrubbing = self.scrollbar.scrubbing(ctx, moved, now);
         self.tiles
             .update(ctx, session, visible.clone(), pixels, draining, scrubbing);
+        self.update_gifs(ctx, session, &grid, &bar, menu_active || scrubbing);
         let painter = ctx
             .layer_painter(egui::LayerId::background())
             .with_clip_rect(window);
@@ -1644,9 +1652,15 @@ impl Tiles {
     ) {
         match self.loaded.get(&occurrence) {
             Some(Tile::Image(preview)) => {
-                let texture = &preview.texture;
-                painter.image(texture.id(), rect, preview.crop(), Color32::WHITE);
-                if preview.animated {
+                let (texture, uv) = self
+                    .gifs
+                    .texture(occurrence, preview.texture.id())
+                    .map_or_else(
+                        || (preview.texture.id(), preview.crop()),
+                        |id| (id, Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.))),
+                    );
+                painter.image(texture, rect, uv, Color32::WHITE);
+                if preview.animation.is_some() {
                     crate::animation::mark(painter, rect);
                 }
             }
@@ -1703,7 +1717,7 @@ struct Preview {
     hold: Reservation,
     original: Option<Vec2>,
     version: Option<crate::loading::SourceVersion>,
-    animated: bool,
+    animation: Option<crate::animation::Format>,
 }
 
 impl Preview {
@@ -1717,7 +1731,7 @@ struct Thumbnail {
     hold: Reservation,
     original: Option<Vec2>,
     version: Option<crate::loading::SourceVersion>,
-    animated: bool,
+    animation: Option<crate::animation::Format>,
 }
 
 struct Warm {
@@ -1760,6 +1774,7 @@ impl Drop for Active {
 }
 
 struct Tiles {
+    gifs: gif_previews::Previews,
     filmstrips: filmstrip::Filmstrips,
     budget: Budget,
     edge: u32,
@@ -1846,6 +1861,7 @@ impl Tiles {
                 job.cancelled.store(true, Ordering::Relaxed);
             }
         }
+        self.stop_gifs(ctx);
         self.visible = visible;
         // Never start offscreen work. Keep nearby results from previous pages
         // within one eighth of the shared budget, capped at 64 MiB per window.
@@ -1939,7 +1955,7 @@ impl Tiles {
                             pixels,
                             hold: tile.hold,
                             version: tile.version,
-                            animated: tile.animated,
+                            animation: tile.animation,
                         })
                     }
                     Some(Err(error)) if error.budget_shortfall.is_some() => {
@@ -2044,6 +2060,7 @@ impl Tiles {
                 Some(Tile::Retry(at)) if !started_retry && *at != Some(self.releases) => true,
                 _ => continue,
             };
+            self.stop_gifs(ctx);
             self.start(ctx, session, index, max_side, retry);
             started_retry |= retry;
             if self.active.len() >= MAX_THUMBNAIL_JOBS {
@@ -2051,7 +2068,7 @@ impl Tiles {
             }
         }
         // Permanent budget pressure must stay navigable and idle.
-        if self.active.is_empty() && !draining {
+        if self.active.is_empty() && !draining && !self.gifs.busy() {
             for tile in self.loaded.values_mut() {
                 if matches!(tile, Tile::Retry(Some(at)) if *at == self.releases) {
                     *tile = Tile::Failed;
@@ -2151,7 +2168,7 @@ fn thumbnail(
         hold,
         original,
         version: metadata.version,
-        animated: metadata.animation.is_some(),
+        animation: metadata.animation.map(|animation| animation.format),
     })
 }
 

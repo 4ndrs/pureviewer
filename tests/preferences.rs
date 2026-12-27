@@ -45,6 +45,8 @@ fn invalid_preferences_block_writes_and_history() {
     for text in [
         "[",
         "thumbnail_size = 0",
+        "gif_preview_limit = 3",
+        "gif_thumbnails = 'unknown'",
         "remember_recent_images = 1",
         "memory_budget_mib = 0",
         "memory_budget_mib = 9223372036854775807",
@@ -367,4 +369,31 @@ fn appearance_merges_unrelated_edits_and_rejects_competing_choices() {
     );
     std::fs::write(&path, "appearance = 'dusk'").unwrap();
     assert!(store.read().is_err());
+}
+
+#[test]
+fn gif_thumbnails_default_to_still_and_merge_independent_window_edits() {
+    use pureviewer::preferences::{GifPreviewLimit, GifThumbnails::*};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    assert_eq!(store.read().unwrap().gif_thumbnails, Still);
+    std::fs::write(&path, "thumbnail_size = 192\nother = 1\n").unwrap();
+    let original = store.read().unwrap().settings();
+    assert_eq!(original.gif_thumbnails, Still);
+    assert_eq!(original.gif_preview_limit, GifPreviewLimit::Four);
+    let mut other = original;
+    other.gif_preview_limit = GifPreviewLimit::Eight;
+    store.save_settings(original, other).unwrap();
+    let mut draft = original;
+    draft.gif_thumbnails = Visible;
+    store.set_thumbnail_size(320).unwrap();
+    store.save_settings(original, draft).unwrap();
+    draft.gif_thumbnails = Hover;
+    assert!(store.save_settings(original, draft).is_err());
+    let saved = Store::new(path.clone()).read().unwrap();
+    assert_eq!(saved.gif_thumbnails, Visible);
+    assert_eq!(saved.gif_preview_limit, GifPreviewLimit::Eight);
+    assert_eq!(saved.thumbnail_size, 320);
+    assert!(std::fs::read_to_string(path).unwrap().contains("other = 1"));
 }
