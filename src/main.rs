@@ -546,6 +546,7 @@ impl ViewerConfig {
             tiling: Default::default(),
             gallery: gallery::Gallery::new(self.store.clone(), self.budget.clone()),
             close_pressed: false,
+            prompt_press_blocked: false,
             #[cfg(target_os = "macos")]
             always_on_top: Default::default(),
             #[cfg(target_os = "macos")]
@@ -589,6 +590,7 @@ impl ViewerConfig {
 
 struct Viewer {
     close_pressed: bool,
+    prompt_press_blocked: bool,
     #[cfg(target_os = "macos")]
     last_focus: Option<Instant>,
     #[cfg(any(test, target_os = "linux"))]
@@ -808,7 +810,7 @@ impl Viewer {
         self.file_info_hud.top = None;
         self.picker.prompt_bounds = None;
         self.draw_with_window(ui, frame, layout, live_resize);
-        let gallery_frame = self.gallery.frame(ui.ctx());
+        let gallery_frame = self.gallery.window_frame(ui.ctx(), self.empty_prompt());
         self.close_pressed &= gallery_frame.is_some();
         gallery_frame::paint(ui.ctx(), gallery_frame);
         if self.show_file_info
@@ -954,14 +956,19 @@ impl Viewer {
                 eprintln!("Cannot save PureViewer file path preference: {error}");
             }
         };
-        let mut close = self.gallery.frame(ctx).is_some_and(|frame| {
-            let blocked = menu_was_open
-                || self.background.editing()
-                || self.picker.is_open()
-                || egui::Popup::is_any_open(ctx)
-                || ctx.memory(|m| m.top_modal_layer().is_some());
-            frame.input(ctx, managed, blocked, &mut self.close_pressed)
-        });
+        let frame_input = self
+            .gallery
+            .window_frame(ctx, empty)
+            .map(|frame| {
+                let blocked = menu_was_open
+                    || self.background.editing()
+                    || self.picker.is_open()
+                    || egui::Popup::is_any_open(ctx)
+                    || ctx.memory(|m| m.top_modal_layer().is_some());
+                frame.input(ctx, managed, blocked, &mut self.close_pressed)
+            })
+            .unwrap_or_default();
+        let mut close = frame_input.close;
         let image_menu_active = !self.initial_load && self.loader.showing_image();
         if let Ok(Some(session)) = &self.session
             && let Some(pos) = menu::secondary_press(ctx)
@@ -1346,22 +1353,71 @@ impl Viewer {
             Ok(Some(session)) => session,
             Ok(None) => {
                 self.loader.poll(ctx, Instant::now());
-                let menu_active = menu_was_open || self.menu.is_open();
-                let recent = self.recent.show(ui, menu_active);
-                self.saved_button(ui, menu_active || self.picker.is_open());
-                if self.recovery_button(ui, menu_active || self.picker.is_open()) {
-                    self.restore_previous_tabs(ui.ctx());
-                    return;
+                // Egui can deliver a click beneath a menu or frame control even
+                // when the press and release arrive in the same pass.
+                let blocked = menu_was_open
+                    || self.menu.is_open()
+                    || self.picker.is_open()
+                    || self.background.editing()
+                    || egui::Popup::is_any_open(ui.ctx())
+                    || ui.memory(|m| m.top_modal_layer().is_some())
+                    || frame_input.consumed_press
+                    || self.prompt_press_blocked;
+                self.prompt_press_blocked = blocked && ui.input(|i| i.pointer.any_down());
+                let mut bounds = ui.available_rect_before_wrap();
+                if let Some(frame) = self.gallery.window_frame(ui.ctx(), true) {
+                    bounds = frame.content_area(bounds);
                 }
-                let choice = recent
-                    .map(|path| {
-                        self.picker.supersede(ui.ctx());
-                        OpenPaths::new(path, vec![], Depth::Shallow)
+                let restore = self.recovery_available(ui.ctx());
+                let recent_height = self.recent.panel_height(ui.ctx(), bounds.height());
+                // Keep the prompt legible above Saved, optional Restore and Recent.
+                let min_height = 82.
+                    + tabs::SAVED_HEIGHT
+                    + if restore { tabs::RESTORE_HEIGHT } else { 0. }
+                    + recent_height.unwrap_or(0.);
+                let mut body = ui.new_child(egui::UiBuilder::new().max_rect(bounds));
+                body.shrink_clip_rect(bounds);
+                let scroll = &mut body.spacing_mut().scroll;
+                let original_width = scroll.floating_allocated_width;
+                scroll.floating_allocated_width = scroll.bar_width + scroll.bar_outer_margin;
+                let mut area = egui::ScrollArea::vertical();
+                if blocked {
+                    area = area.scroll_source(egui::scroll_area::ScrollSource::NONE);
+                }
+                let choice = area
+                    .min_scrolled_height(0.)
+                    .show(&mut body, |ui| {
+                        // Only the vertical bar needs a gutter for window dragging.
+                        ui.spacing_mut().scroll.floating_allocated_width = original_width;
+                        ui.set_height(bounds.height().max(min_height));
+                        let recent =
+                            recent_height.and_then(|height| self.recent.show(ui, blocked, height));
+                        self.saved_button(ui, blocked);
+                        if restore && self.recovery_button(ui, blocked) {
+                            self.restore_previous_tabs(ui.ctx());
+                            return None;
+                        }
+                        let choice = recent
+                            .map(|path| {
+                                self.picker.supersede(ui.ctx());
+                                OpenPaths::new(path, vec![], Depth::Shallow)
+                            })
+                            .or_else(|| {
+                                self.picker
+                                    .show(ui, &mut self.menu, blocked, tiled, pick_paths)
+                            });
+                        if !blocked
+                            && let Some(control) = ui
+                                .memory(|m| m.focused())
+                                .and_then(|id| ui.ctx().read_response(id))
+                            && control.gained_focus()
+                            && control.layer_id == ui.layer_id()
+                        {
+                            control.scroll_to_me(None);
+                        }
+                        choice
                     })
-                    .or_else(|| {
-                        self.picker
-                            .show(ui, &mut self.menu, menu_active, tiled, pick_paths)
-                    });
+                    .inner;
                 if let Some(paths) = choice {
                     if !paths.gallery && paths.single_path().is_some() {
                         self.opening.remember_inputs(&paths);

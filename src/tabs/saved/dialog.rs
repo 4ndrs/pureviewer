@@ -60,7 +60,7 @@ impl Viewer {
         egui::Panel::bottom("saved galleries")
             .show_separator_line(false)
             .resizable(false)
-            .exact_size(30.)
+            .exact_size(crate::tabs::SAVED_HEIGHT)
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
                 if crate::empty::reopen_button(

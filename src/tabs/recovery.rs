@@ -180,14 +180,14 @@ impl Viewer {
         true
     }
 
-    pub(crate) fn recovery_button(&mut self, ui: &mut egui::Ui, blocked: bool) -> bool {
-        if ui.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
+    pub(crate) fn recovery_available(&mut self, ctx: &egui::Context) -> bool {
+        if ctx.input(|i| i.events.contains(&egui::Event::WindowFocused(true))) {
             self.tabs.recovery_available = None;
         }
         if self.recovery_generation.is_none() {
             return false;
         }
-        let available = *self.tabs.recovery_available.get_or_insert_with(|| {
+        *self.tabs.recovery_available.get_or_insert_with(|| {
             self.store
                 .as_ref()
                 .and_then(PreviousTabs::load)
@@ -198,14 +198,14 @@ impl Viewer {
                         .iter()
                         .any(|t| t.opening.restored == Some(record.id))
                 })
-        });
-        if !available {
-            return false;
-        }
+        })
+    }
+
+    pub(crate) fn recovery_button(&mut self, ui: &mut egui::Ui, blocked: bool) -> bool {
         egui::Panel::bottom("restore tabs")
             .show_separator_line(false)
             .resizable(false)
-            .exact_size(32.)
+            .exact_size(crate::tabs::RESTORE_HEIGHT)
             .frame(egui::Frame::NONE)
             .show(ui, |ui| {
                 crate::empty::reopen_button(

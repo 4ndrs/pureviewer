@@ -424,7 +424,7 @@ memory but does not guarantee fewer bytes read from a network share.
 
 PureViewer opens borderless windows on both platforms. On macOS, the
 renderer uses the current OpenGL view to request a system shadow only for
-a styled, windowed gallery. This also targets overlapping Finder windows
+a styled gallery or empty prompt outside fullscreen. This targets overlapping Finder windows
 independently. Image view has no gallery clip or shadow. macOS can report
 the unbundled executable as `pureviewer` through NSWorkspace while the
 app menu uses PureViewer. On Wayland, the app requests an undecorated

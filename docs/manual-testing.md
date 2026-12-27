@@ -839,7 +839,7 @@ Wayland, including a narrow window and light and dark appearance.
     **Options → Show File Info**, restart with a folder and verify that
     the position returns after discovery.
 
-### Gallery window frame
+### Gallery and empty window frame
 
 Run on macOS and Wayland with a fresh test profile and enough images to
 scroll. See [gallery controls](usage.md#thumbnail-gallery).
@@ -858,7 +858,7 @@ scroll. See [gallery controls](usage.md#thumbnail-gallery).
    frame and controls disappear in image view and that the window keeps
    its size and position. Enter fullscreen from the gallery and check that
    the frame and controls return only after leaving fullscreen.
-4. Turn off **Settings → Window → Style gallery window** and choose
+4. Turn off **Settings → Window → Style gallery and empty windows** and choose
    **Cancel**. Check that styling remains. Then turn it off and choose
    **Save**. Check for the outside inset without the frame, grip or ×.
    Focus a second window and relaunch to verify the preference. Save it on
@@ -867,6 +867,17 @@ scroll. See [gallery controls](usage.md#thumbnail-gallery).
    a transparent image to check that the gallery shadow clears. On
    Hyprland, switch between floating and tiled layouts. Check that the grip
    leaves a tiled window in place and works again when floating.
+6. Launch without paths, open a new window and add a blank tab. Check
+   the same controls, outline, clipping, fullscreen and shadow behavior
+   in both themes. Toggle the setting again and check both views after a
+   restart. Click × in a blank tab and confirm the whole window closes.
+7. With Recent images and Restore available, shrink the empty window.
+   Scroll and press Tab to reach Open File, Open Folder, Saved galleries,
+   Restore and recent thumbnails. Check that the grip stays clear, the
+   tab strip still opens and dragging the scrollbar leaves the window in
+   place. Dismiss a menu over a button and release × just outside it.
+   Neither should activate the button below. Try the grip and × with
+   Settings, a folder dialog and a native picker open.
 
 ### Gallery search
 

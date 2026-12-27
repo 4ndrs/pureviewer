@@ -5,6 +5,9 @@ mod saved;
 use crate::{Viewer, gallery, loading::LoadError, session::Session};
 use eframe::egui::{self, Event, Key, Modifiers};
 
+pub(crate) const SAVED_HEIGHT: f32 = 30.;
+pub(crate) const RESTORE_HEIGHT: f32 = 32.;
+
 #[derive(Debug, PartialEq)]
 pub enum Command {
     Saved,
@@ -472,6 +475,8 @@ mod recovery_tests {
             (egui::vec2(320., 160.), false),
             (egui::vec2(240., 140.), false),
             (egui::vec2(480., 320.), true),
+            (egui::vec2(240., 220.), true),
+            (egui::vec2(320., 240.), true),
         ] {
             let generation = store.set_history_generation(with_recent).unwrap();
             if with_recent {
@@ -517,11 +522,34 @@ mod recovery_tests {
                 std::thread::sleep(std::time::Duration::from_millis(2));
             };
             assert_eq!(recent.is_some(), with_recent);
+            let initial = out;
+            assert!(
+                initial
+                    .shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                if t.galley.text() == "Open File" && t.visual_bounding_rect().height() >= 9.)),
+                "{size:?} recent={with_recent}"
+            );
+            crate::test_ui::scroll_to_bottom(&ctx, &mut v);
+            let out = draw(&mut v);
+            let recent = out.shapes.iter().find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Recent images" => {
+                    Some(t.visual_bounding_rect())
+                }
+                _ => None,
+            });
+            assert_eq!(recent.is_some(), with_recent);
             for label in [
                 "Saved galleries…",
                 "Restore previous tabs",
                 "Drop images or folders",
             ] {
+                let out = if label == "Drop images or folders" {
+                    &initial
+                } else {
+                    &out
+                };
                 let (clip, text) = out
                     .shapes
                     .iter()

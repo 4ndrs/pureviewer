@@ -779,7 +779,7 @@ fn window_settings_are_staged_until_saved() {
             "Window",
             "Gallery size",
             "Fit window to image",
-            "Style gallery window",
+            "Style gallery and empty windows",
             "Gallery and empty tabs",
             "Always",
         ] {
@@ -802,6 +802,12 @@ fn window_settings_are_staged_until_saved() {
         );
         assert_eq!(store.read().unwrap().fit_window_to_image, action == "Save");
         assert_eq!(store.read().unwrap().gallery_frame, action == "Cancel");
+        let ctx = egui::Context::default();
+        let mut reopened = viewer(&ctx, Some(store.clone()));
+        reopened.session = Ok(None);
+        let empty = frame(&ctx, &mut reopened, LARGE, vec![]);
+        assert_eq!(empty.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c)
+            if c.radius == 15. && c.center == ctx.content_rect().right_top() + egui::vec2(-25.,25.))), action == "Cancel");
         draw(vec![]);
     }
 }
