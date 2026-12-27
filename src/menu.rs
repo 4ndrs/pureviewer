@@ -2924,6 +2924,74 @@ mod tests {
     }
 
     #[test]
+    fn compact_about_keeps_keyboard_close_visible_in_both_themes() {
+        for (theme, gray, focus, hover) in [
+            (egui::Theme::Light, 246, [0, 95, 190], [230, 230, 233]),
+            (egui::Theme::Dark, 32, [130, 195, 255], [64, 64, 68]),
+        ] {
+            let ctx = Context::default();
+            ctx.set_theme(theme);
+            ctx.global_style_mut(|s| s.animation_time = 0.);
+            let mut menu = Menu::default();
+            menu.open_about(&ctx);
+            let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(230., 170.));
+            let mut draw = |events| {
+                ctx.test_pass(
+                    RawInput {
+                        screen_rect: Some(screen),
+                        events,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        menu.show(ctx, false);
+                    },
+                )
+            };
+            draw(vec![]);
+            draw(vec![]);
+            let output = draw(vec![]);
+            assert!(output.shapes.iter().any(|s| {
+                let egui::Shape::Vec(group) = &s.shape else {
+                    return false;
+                };
+                group.iter().any(|shape| {
+                    matches!(shape, egui::Shape::Rect(r)
+                    if r.fill == egui::Color32::from_gray(gray)
+                        && r.rect.contains(screen.center()) && screen.contains_rect(r.rect))
+                })
+            }));
+            for _ in 0..10 {
+                draw(vec![press(Key::Tab)]);
+                // Allow the scroll animation to settle after each focus change.
+                for _ in 0..20 {
+                    draw(vec![]);
+                }
+                let output = draw(vec![]);
+                let Some(control) = ctx
+                    .memory(|m| m.focused())
+                    .and_then(|id| ctx.read_response(id))
+                else {
+                    continue;
+                };
+                if output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
+                    if t.galley.text() == "Close" && control.rect.contains(t.visual_bounding_rect().center())
+                    && s.clip_rect.contains_rect(t.visual_bounding_rect()))) {
+                    assert!(output.shapes.iter().any(|s| matches!(&s.shape,
+                        egui::Shape::Rect(r) if r.rect.contains(control.rect.center())
+                        && r.stroke.color.to_array()[..3] == focus && r.stroke.width >= 2.)));
+                    let hovered = draw(vec![Event::PointerMoved(control.rect.center())]);
+                    assert!(hovered.shapes.iter().any(|s| matches!(&s.shape,
+                        egui::Shape::Rect(r) if r.rect == control.rect
+                        && r.fill.to_array()[..3] == hover)));
+                    draw(vec![press(Key::Enter)]);
+                    break;
+                }
+            }
+            assert!(!menu.is_open(), "Close must be reachable by keyboard");
+        }
+    }
+
+    #[test]
     fn about_shows_credits_copies_contact_and_opens_project_links() {
         let _guard = crate::clipboard::COPY_TEST.lock().unwrap();
         let ctx = Context::default();
