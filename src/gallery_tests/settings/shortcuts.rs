@@ -70,6 +70,7 @@ fn shortcuts_filter_replace_remove_and_restore_work_in_both_themes() {
         draw(click(label(&page, "Find action or key").center()));
         draw(vec![Event::Text("gallery".into())]);
         let page = draw(vec![]);
+        assert_field_focus(&ctx, &page);
         label(&page, "Open Highlighted Thumbnail");
         assert!(
             !page.shapes.iter().any(
@@ -261,12 +262,16 @@ fn shortcut_controls_keep_contrast_on_hover_focus_and_disabled_states() {
         disabled.assert_contrast(theme, &["Replace"]);
         assert_ne!(button_fill(&disabled, "Replace"), blue);
         draw(hover(&capture, "Remove"));
-        draw(vec![]).assert_contrast(egui::Theme::Dark, &["Remove"]);
+        let remove = draw(vec![]);
+        let red = button_fill(&remove, "Remove");
+        assert!(red.r() > red.b() && red.r() > red.g());
+        remove.assert_contrast(egui::Theme::Dark, &["Remove"]);
         draw(key(Key::N, Modifiers::NONE));
         let capture = draw(vec![]);
         draw(hover(&capture, "Replace"));
         let hovered = draw(vec![]);
-        assert_eq!(button_fill(&hovered, "Replace"), blue);
+        assert_eq!(button_fill(&capture, "Replace"), blue);
+        assert_ne!(button_fill(&hovered, "Replace"), blue);
         hovered.assert_contrast(egui::Theme::Dark, &["Replace"]);
         draw(vec![Event::PointerGone]);
         let focused = tab_to(&ctx, &mut draw, Modifiers::NONE, "Replace");
@@ -276,12 +281,12 @@ fn shortcut_controls_keep_contrast_on_hover_focus_and_disabled_states() {
         let page = draw(vec![]);
         draw(hover(&page, "Restore defaults"));
         let out = draw(vec![]);
-        assert_eq!(button_fill(&out, "Restore defaults"), blue);
-        out.assert_contrast(egui::Theme::Dark, &["Restore defaults"]);
+        assert_ne!(button_fill(&out, "Restore defaults"), blue);
+        out.assert_contrast(theme, &["Restore defaults"]);
         draw(click(label(&page, "Find action or key").center()));
         draw(vec![Event::PointerGone]);
         let focused = tab_to(&ctx, &mut draw, Modifiers::SHIFT, "Restore defaults");
-        focused.assert_contrast(egui::Theme::Dark, &["Restore defaults"]);
+        focused.assert_contrast(theme, &["Restore defaults"]);
     }
 }
 

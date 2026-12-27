@@ -4,6 +4,7 @@ mod background;
 mod clipboard;
 #[cfg(any(test, target_os = "linux"))]
 mod desktop;
+mod dialog;
 mod downscale;
 mod empty;
 mod file_drag;

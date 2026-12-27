@@ -1,6 +1,7 @@
 use super::{group, note, style};
 use egui::{Align, Button, Color32, Context, Event, Id, Key, Layout, RichText, Ui, vec2};
 use pureviewer::shortcuts::{Action, Bindings, Chord, Scope};
+use style::Action::{Primary, Risk, Secondary};
 
 pub(super) struct Editor {
     pub original: Bindings,
@@ -40,11 +41,10 @@ impl Editor {
             "Restore defaults"
         })
         .size(13.);
-        ui.visuals_mut().widgets.inactive.fg_stroke.color = ui.visuals().hyperlink_color;
         if ui
             .add_enabled(
                 !self.draft.is_default(),
-                Button::new(title).frame_when_inactive(false),
+                Secondary.button(Button::new(title).frame_when_inactive(false)),
             )
             .clicked()
         {
@@ -55,21 +55,20 @@ impl Editor {
     pub fn tools(&mut self, ui: &mut Ui) -> bool {
         let compact = ui.available_height() < 185.;
         ui.add_space(if compact { 3. } else { 12. });
-        let changed = ui
-            .add_sized(
-                [ui.available_width(), if compact { 24. } else { 30. }],
-                egui::TextEdit::singleline(&mut self.filter)
-                    .desired_width(f32::INFINITY)
-                    .hint_text("Find action or key"),
-            )
-            .changed();
+        let field = ui.add_sized(
+            [ui.available_width(), if compact { 24. } else { 30. }],
+            egui::TextEdit::singleline(&mut self.filter)
+                .desired_width(f32::INFINITY)
+                .hint_text("Find action or key"),
+        );
+        style::field_edge(ui, &field);
         if !compact {
             note(
                 ui,
                 "Select a key to change or remove it. Use + to add another.",
             );
         }
-        changed
+        field.changed()
     }
 
     pub fn rows(&mut self, ui: &mut Ui) {
@@ -310,13 +309,7 @@ impl Editor {
                         note(ui, "Press another key to retry. Esc cancels.");
                         ui.horizontal_wrapped(|ui| {
                             if slot.is_some()
-                                && ui
-                                    .scope(|ui| {
-                                        ui.visuals_mut().widgets.inactive.fg_stroke.color =
-                                            danger(ui);
-                                        ui.button("Remove").clicked()
-                                    })
-                                    .inner
+                                && ui.add(Risk.button(Button::new("Remove"))).clicked()
                             {
                                 close = self.draft.edit(action, slot, None).is_ok();
                             }
@@ -328,21 +321,22 @@ impl Editor {
                                 ui.add_space(gap);
                             }
                             close |= ui
-                                .add(Button::new("Cancel").min_size(vec2(width, 30.)))
+                                .add(
+                                    Secondary
+                                        .button(Button::new("Cancel").min_size(vec2(width, 30.))),
+                                )
                                 .clicked();
                             let label = if slot.is_some() { "Replace" } else { "Add" };
-                            let button = if valid {
-                                style::primary(label)
-                            } else {
-                                Button::new(label)
-                            };
-                            let confirm = ui.add_enabled(valid, button.min_size(vec2(width, 30.)));
-                            style::blue_edge(ui, &confirm);
+                            let role = if valid { Primary } else { Secondary };
+                            let confirm = ui.add_enabled(
+                                valid,
+                                role.button(Button::new(label).min_size(vec2(width, 30.))),
+                            );
                             if confirm.clicked() {
                                 close = self.draft.edit(action, slot, capture.key).is_ok();
                             }
                         });
-                        super::reveal_focus(ui);
+                        style::reveal_focus(ui);
                     });
             });
         if close || response.backdrop_response.clicked() {

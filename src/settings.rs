@@ -1,5 +1,8 @@
 mod shortcuts;
-mod style;
+use crate::dialog::{
+    self as style,
+    Action::{Risk, Secondary},
+};
 
 use eframe::egui::{self, Align, Color32, Context, Key, Layout, Rect, Ui, vec2};
 use egui::{AtomExt as _, RichText};
@@ -69,26 +72,21 @@ impl Dialog {
         let viewport = ctx.content_rect().size();
         let too_small = viewport.x < 236. || viewport.y < 128.;
         let short = viewport.y < 200. || too_small;
-        let small = short || viewport.x < 300.;
-        let inset = if small { 10. } else { 26. };
-        let size = (viewport - egui::Vec2::splat(inset)).clamp(vec2(1., 1.), vec2(723., 576.));
-        let response = egui::Modal::new(egui::Id::unique("Settings"))
-            .frame(style::frame(ctx))
-            .backdrop_color(Color32::from_black_alpha(153))
-            .show(ctx, |ui| {
-                if capturing {
-                    ui.disable();
-                }
-                if too_small {
-                    ui.set_width(size.x.min(230.));
-                    ui.vertical_centered(|ui| {
-                        ui.label("Enlarge window for Settings");
-                        ui.weak("Esc to cancel");
-                    });
-                } else {
-                    saved = self.contents(ui, size, store, short, pending);
-                }
-            });
+        let size = style::available(viewport, short).min(vec2(723., 576.));
+        let response = style::modal(ctx, egui::Id::unique("Settings")).show(ctx, |ui| {
+            if capturing {
+                ui.disable();
+            }
+            if too_small {
+                ui.set_width(size.x.min(230.));
+                ui.vertical_centered(|ui| {
+                    ui.label("Enlarge window for Settings");
+                    ui.weak("Esc to cancel");
+                });
+            } else {
+                saved = self.contents(ui, size, store, short, pending);
+            }
+        });
         if capturing {
             if let Some(draft) = &mut self.draft {
                 draft.shortcuts.dialog(ctx);
@@ -138,20 +136,7 @@ impl Dialog {
             (Category::Shortcuts, "Shortcuts"),
         ];
         let compact = size.x <= 583. || size.y < categories.len() as f32 * 34. + 130.;
-        let padding = if short || size.x < 260. {
-            4.
-        } else if compact {
-            10.
-        } else {
-            16.
-        };
-        let bar = if short {
-            29.
-        } else if compact {
-            47.
-        } else {
-            55.
-        };
+        let (padding, bar) = style::spacing(size.x, short, compact);
         let body = area.shrink2(vec2(0., bar));
         let title =
             Rect::from_min_size(area.min, vec2(area.width(), bar)).shrink2(vec2(padding, 0.));
@@ -165,12 +150,7 @@ impl Dialog {
             .find(|(c, _)| *c == self.category)
             .unwrap()
             .1;
-        header.heading(
-            RichText::new("Settings")
-                .size(if compact { 15. } else { 17. })
-                .strong()
-                .color(ui.visuals().text_color()),
-        );
+        style::heading(&mut header, "Settings", compact);
         if compact {
             header.spacing_mut().button_padding = vec2(4., 2.);
             header.spacing_mut().item_spacing.x = 4.;
@@ -201,9 +181,11 @@ impl Dialog {
         header.with_layout(Layout::right_to_left(Align::Center), |ui| {
             if ui
                 .add(
-                    egui::Button::new(RichText::new("×").size(19.))
-                        .frame_when_inactive(false)
-                        .min_size(vec2(26., ui.spacing().interact_size.y)),
+                    Secondary.button(
+                        egui::Button::new(RichText::new("×").size(19.))
+                            .frame_when_inactive(false)
+                            .min_size(vec2(26., ui.spacing().interact_size.y)),
+                    ),
                 )
                 .on_hover_text("Close without saving")
                 .clicked()
@@ -263,7 +245,7 @@ impl Dialog {
             }
             if let Some(draft) = &mut self.draft {
                 draft.page(ui, self.category);
-                reveal_focus(ui);
+                style::reveal_focus(ui);
             } else {
                 ui.colored_label(
                     ui.visuals().error_fg_color,
@@ -289,21 +271,12 @@ impl Dialog {
             },
             None => (None, None),
         };
-        let button_width = if size.x < 260. {
-            actions.spacing_mut().button_padding.x = 4.;
-            actions.spacing_mut().item_spacing.x = 4.;
-            52.
+        let save = if edits.is_some() {
+            style::Save::Edited
         } else {
-            65.
+            style::Save::Disabled
         };
-        let button = if edits.is_some() {
-            style::primary("Save")
-        } else {
-            egui::Button::new("Save")
-        };
-        let save = actions.add_enabled(edits.is_some(), button.min_size(vec2(button_width, 0.)));
-        style::blue_edge(&actions, &save);
-        if save.clicked()
+        if style::save_cancel(&mut actions, size.x < 260., save)
             && let (Some(store), Some(draft), Some(edits)) = (store, &self.draft, edits)
         {
             let saving_queued_field = pending.thumbnail
@@ -334,12 +307,6 @@ impl Dialog {
                 }
             }
         }
-        if actions
-            .add(egui::Button::new("Cancel").min_size(vec2(button_width, 0.)))
-            .clicked()
-        {
-            ui.close();
-        }
         if self.category == Category::Shortcuts
             && let Some(draft) = &mut self.draft
         {
@@ -355,18 +322,6 @@ impl Dialog {
             });
         }
         saved
-    }
-}
-
-fn reveal_focus(ui: &Ui) {
-    if let Some(control) = ui
-        .memory(|m| m.focused())
-        .and_then(|id| ui.ctx().read_response(id))
-        && control.layer_id == ui.layer_id()
-        && control.gained_focus()
-        && ui.min_rect().contains(control.rect.center())
-    {
-        control.scroll_to_me(None);
     }
 }
 
@@ -587,10 +542,12 @@ impl Draft {
                     ui,
                     "Save the last Open File and Open Folder directories locally across launches. Turning this off clears both on Save.",
                 );
+                let can_clear = self.remember_picker_locations && !self.clear_picker_locations;
+                let role = if can_clear { Risk } else { Secondary };
                 if ui
                     .add_enabled(
-                        self.remember_picker_locations && !self.clear_picker_locations,
-                        egui::Button::new("Clear both locations"),
+                        can_clear,
+                        role.button(egui::Button::new("Clear both locations")),
                     )
                     .clicked()
                 {
@@ -628,11 +585,10 @@ impl Draft {
                     .size(13.)
                     .weak(),
             );
-            ui.visuals_mut().widgets.inactive.fg_stroke.color = ui.visuals().hyperlink_color;
             let reset = RichText::new("Reset to 0").size(13.);
             ui.add_space((ui.available_size_before_wrap().x - 84.).max(0.));
             if ui
-                .add(egui::Button::new(reset).frame_when_inactive(false))
+                .add(Secondary.button(egui::Button::new(reset).frame_when_inactive(false)))
                 .clicked()
             {
                 self.forward = "0".into();
@@ -768,8 +724,10 @@ fn stepper<T>(
     action_row(ui, title, 145., |ui, label| {
         ui.spacing_mut().item_spacing.x = 5.;
         let n = text.parse::<u64>().unwrap_or_default();
-        let button =
-            |symbol| egui::Button::new(RichText::new(symbol).size(18.)).min_size(vec2(32., 30.));
+        let button = |symbol| {
+            Secondary
+                .button(egui::Button::new(RichText::new(symbol).size(18.)).min_size(vec2(32., 30.)))
+        };
         if ui
             .add_enabled(n > min, button("−"))
             .on_hover_text(format!("Decrease {title}"))
@@ -786,15 +744,7 @@ fn stepper<T>(
                     .align(egui::Align2::CENTER_CENTER),
             )
             .labelled_by(label);
-        // TextEdit defaults to the white selection foreground for its focus ring,
-        // which disappears on the light input surface.
-        let stroke = if field.has_focus() {
-            egui::Stroke::new(2., ui.visuals().hyperlink_color)
-        } else {
-            ui.visuals().widgets.noninteractive.bg_stroke
-        };
-        ui.painter()
-            .rect_stroke(field.rect, 5., stroke, egui::StrokeKind::Inside);
+        style::field_edge(ui, &field);
         if parse(text).is_err() {
             ui.painter().rect_stroke(
                 field.rect.shrink(2.),
