@@ -1,7 +1,21 @@
 use eframe::egui::{self, Color32, ThemePreference, Visuals};
 use pureviewer::preferences::Appearance;
 
-pub fn apply(ctx: &egui::Context, appearance: Appearance) {
+pub const CHOICES: [(Appearance, &str); 3] = [
+    (Appearance::Auto, "Auto"),
+    (Appearance::Dark, "Dark"),
+    (Appearance::Light, "Light"),
+];
+
+pub fn current(ctx: &egui::Context) -> Appearance {
+    match ctx.options(|opt| opt.theme_preference) {
+        ThemePreference::System => Appearance::Auto,
+        ThemePreference::Dark => Appearance::Dark,
+        ThemePreference::Light => Appearance::Light,
+    }
+}
+
+pub fn set_preference(ctx: &egui::Context, appearance: Appearance) {
     let preference = match appearance {
         Appearance::Auto => ThemePreference::System,
         Appearance::Dark => ThemePreference::Dark,
@@ -10,6 +24,15 @@ pub fn apply(ctx: &egui::Context, appearance: Appearance) {
     if ctx.options(|opt| opt.theme_preference != preference) {
         ctx.set_theme(preference);
         ctx.request_repaint();
+    }
+}
+
+pub fn apply_during_frame(ctx: &egui::Context, mode: Appearance) {
+    let previous_theme = ctx.theme();
+    set_preference(ctx, mode);
+    if ctx.theme() != previous_theme {
+        // The root Ui and any controls already painted still use the old style.
+        ctx.request_discard("appearance changed");
     }
 }
 
