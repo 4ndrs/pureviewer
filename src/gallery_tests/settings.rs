@@ -1759,6 +1759,7 @@ fn previous_tabs_setting_is_staged_and_recovery_only_uses_an_empty_tab_once() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = egui::Context::default();
     let store = Store::new(dir.path().join("preferences.toml"));
+    store.set_history(false).unwrap();
     let mut v = viewer(&ctx, Some(store.clone()));
     let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
     draw(shortcut());
@@ -1781,29 +1782,66 @@ fn previous_tabs_setting_is_staged_and_recovery_only_uses_an_empty_tab_once() {
             assert!(start.elapsed().as_secs() < 5);
         }
     }
-    v.save_recovery();
-    let mut explicit = viewer(&ctx, Some(store));
-    let mut draw = |events| frame(&ctx, &mut explicit, LARGE, events);
-    draw(new_tab());
-    let out = draw(vec![]);
-    draw(click(label(&out, "Restore previous tabs").center()));
-    draw(vec![]);
-    draw(new_tab());
-    let out = draw(vec![]);
-    assert!(!out.shapes.iter().any(
-        |s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Restore previous tabs")
-    ));
-    draw(key(Key::Tab, Modifiers::CTRL));
-    assert_eq!(
-        explicit
-            .session
-            .as_ref()
-            .unwrap()
-            .as_ref()
-            .unwrap()
-            .current(),
-        std::path::Path::new("one")
-    );
+    assert!(v.save_recovery());
+
+    let images = std::env::current_dir().unwrap().join("tests/images");
+    for history in [false, true] {
+        if history {
+            let generation = store.set_history_generation(true).unwrap();
+            store
+                .record_recent(generation, &images.join("red.png"))
+                .unwrap();
+        }
+        let ctx = egui::Context::default();
+        let mut explicit = viewer(&ctx, Some(store.clone()));
+        let mut draw = |events| frame(&ctx, &mut explicit, LARGE, events);
+        draw(new_tab());
+
+        // The first recent thumbnail moves Restore up. Measure it in the intended layout.
+        let has_text = |out: &TestOutput, text: &str| {
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == text))
+        };
+        let deadline = Instant::now() + std::time::Duration::from_secs(3);
+        let out = loop {
+            let out = draw(vec![]);
+            if !history || has_text(&out, "Recent images") {
+                break out;
+            }
+            assert!(Instant::now() < deadline, "missing Recent images");
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        };
+        assert_eq!(has_text(&out, "Recent images"), history);
+        draw(click(label(&out, "Restore previous tabs").center()));
+        draw(vec![]);
+
+        let previous = || key(Key::Tab, Modifiers::CTRL | Modifiers::SHIFT);
+        tabs::wait_until(&ctx, &mut explicit, |v| v.opening.started_at().is_none());
+        assert_eq!(
+            tabs::current(&explicit).current(),
+            images.join("corners-rotate.png")
+        );
+        frame(&ctx, &mut explicit, LARGE, previous());
+        tabs::wait_until(&ctx, &mut explicit, |v| v.opening.started_at().is_none());
+        assert_eq!(tabs::current(&explicit).current(), images.join("red.png"));
+        frame(&ctx, &mut explicit, LARGE, previous());
+        assert_eq!(
+            tabs::current(&explicit).current(),
+            std::path::Path::new("one")
+        );
+
+        let mut draw = |events| frame(&ctx, &mut explicit, LARGE, events);
+        draw(new_tab());
+        let out = draw(vec![]);
+        label(&out, "Drop images or folders");
+        assert!(!has_text(&out, "Restore previous tabs"));
+        draw(key(Key::Tab, Modifiers::CTRL));
+        assert_eq!(
+            tabs::current(&explicit).current(),
+            std::path::Path::new("one")
+        );
+    }
 }
 
 #[test]
