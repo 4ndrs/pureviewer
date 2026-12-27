@@ -743,53 +743,67 @@ impl OpenPaths {
                 && let Some(config) = cache
                 && let Some(id) = identity.and_then(|known| FolderId::classified(path, known))
             {
-                let record = store.classified_listing(path, id, self.options, sort, config);
-                let revision = record.as_ref().and_then(|r| r.revision);
-                if let Some(record) = record
+                let mut record = store.classified_listing(path, id, self.options, sort, config);
+                if let Some(record) = &mut record
                     && let Some((names, ranks)) = record.preview()
-                    && std::fs::File::open(path).is_ok()
                 {
                     let mut seen = HashSet::new();
-                    batches.sort = sort;
                     let began = std::time::Instant::now();
                     let mut source = vec![];
-                    for (name, rank) in names.into_iter().zip(ranks) {
-                        // An individual read can stall. Yield to full discovery promptly
-                        // on slow filesystems, even if the previous page was huge.
-                        if began.elapsed() >= std::time::Duration::from_millis(40)
-                            && seen.len() >= 8
-                        {
-                            break;
-                        }
-                        check_discovery(path, cancelled)?;
-                        let candidate = path.join(&name);
-                        if !seen.insert(name) {
-                            continue;
-                        }
-                        let Some(version) = readable_entry(path, &candidate, cancelled) else {
-                            continue;
+                    let mut rows = names.into_iter().zip(ranks).peekable();
+                    // A published batch can be consumed at any time. Keep each
+                    // page private until the root is checked again after file I/O.
+                    let expired = || began.elapsed() >= std::time::Duration::from_millis(40);
+                    while rows.peek().is_some()
+                        && (seen.len() < 8 || !expired())
+                        && record.readable_root()
+                    {
+                        let mut page = SelectionEntries {
+                            directory: true,
+                            sort,
+                            ..Default::default()
                         };
-                        if batches.pending.is_none() {
-                            if crate::watch::directory_identity(path) != identity {
+                        let mut versions = vec![];
+                        for (name, rank) in rows.by_ref().take(32) {
+                            if seen.len() >= 8 && expired() {
                                 break;
                             }
+                            check_discovery(path, cancelled)?;
+                            let candidate = path.join(&name);
+                            if seen.insert(name)
+                                && let Some(version) = readable_entry(path, &candidate, cancelled)
+                            {
+                                versions.push((rank, version));
+                                page.items.push((candidate, None));
+                                // Do not wait for a whole page to show the first image.
+                                if source.is_empty() {
+                                    break;
+                                }
+                            }
+                        }
+                        if page.items.is_empty() {
+                            continue;
+                        }
+                        if !record.readable_root() {
+                            break;
+                        }
+                        if source.is_empty() {
                             progress(DiscoveryProgress::CheckingListing(sort != Sort::Original));
                         }
-                        source.push((rank, version));
-                        batches.push(
-                            (candidate, None),
-                            true,
-                            None,
-                            publish.as_deref_mut().unwrap(),
-                        );
+                        source.extend(versions);
+                        publish.as_deref_mut().unwrap()(SelectionBatch(Arc::new(Mutex::new(page))));
                     }
-                    if batches.pending.is_some() {
+                    if !source.is_empty() {
                         progress(DiscoveryProgress::Validated(source));
-                        progress(DiscoveryProgress::Listing(id, Box::new(config), revision));
+                        progress(DiscoveryProgress::Listing(
+                            id,
+                            Box::new(config),
+                            record.revision,
+                        ));
                         return Ok(None);
                     }
                 }
-                Some((id, config, revision))
+                Some((id, config, record.and_then(|r| r.revision)))
             } else {
                 None
             };

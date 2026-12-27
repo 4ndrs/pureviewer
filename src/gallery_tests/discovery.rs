@@ -2394,6 +2394,13 @@ fn remembered_preview_holds_file_actions_while_a_removed_row_is_waiting_for_refr
         draw(&ctx, &mut v, &[]);
         assert!(Instant::now() < deadline);
     }
+    assert!(!v.show_file_info);
+    std::thread::sleep(std::time::Duration::from_millis(160));
+    let frame = gallery_frame(&ctx, &mut v);
+    let notices = frame.shapes.iter().filter(|s| {
+        matches!(&s.shape, egui::Shape::Text(t) if t.galley.text().contains("Checking saved listing…"))
+    });
+    assert_eq!(notices.count(), 1);
     std::fs::remove_file(root.path().join("page-0.png")).unwrap();
     draw(&ctx, &mut v, &[]);
     assert!(!v.gallery.can_activate(gallery_session(&v)));
@@ -2451,4 +2458,117 @@ fn remembered_partial_reconciliation_retries_once_and_releases_accessible_files(
             .len(),
         2
     );
+}
+
+#[test]
+fn remembered_preview_stops_publishing_when_root_access_or_identity_changes() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    for swap in [false, true] {
+        let profile = tempfile::tempdir().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let root = folder.path().join("gallery");
+        let replacement = folder.path().join("replacement");
+        fs::create_dir(&root).unwrap();
+        fs::create_dir(&replacement).unwrap();
+        let store = pureviewer::preferences::Store::new(profile.path().join("preferences.toml"));
+        let mut names = vec![];
+        for i in 0..64 {
+            let name = format!("page-{i}.png");
+            fs::copy("tests/images/red.png", root.join(&name)).unwrap();
+            fs::copy("tests/images/red.png", replacement.join(&name)).unwrap();
+            names.extend(name.bytes());
+            names.push(0);
+        }
+        remembered_fixture(&root, &store, Sort::Original, Depth::Shallow, &names);
+        let ctx = egui::Context::default();
+        let mut opening = crate::opening::Opening::new(Some(store));
+        opening.updates_paused = true;
+        // Pause before the minimum eight candidates so the time budget
+        // alone cannot stop publication after the root changes.
+        let resume = opening.pause_after_batches(1);
+        opening.submit(OpenPaths::new(root.clone(), vec![], Depth::Shallow), &ctx);
+        let mut session = Ok(None);
+        let deadline = Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            opening.update(&ctx, &mut session);
+            if matches!(&session, Ok(Some(s)) if s.len() > 0) {
+                break;
+            }
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(session.as_ref().unwrap().as_ref().unwrap().len(), 1);
+        assert!(opening.checking_listing());
+        if swap {
+            fs::rename(&root, folder.path().join("old")).unwrap();
+            fs::rename(replacement, &root).unwrap();
+        } else {
+            fs::set_permissions(&root, fs::Permissions::from_mode(0o111)).unwrap();
+            if fs::read_dir(&root).is_ok() {
+                fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+                continue;
+            }
+        }
+        resume.send(()).unwrap();
+        while opening.started_at().is_some() {
+            opening.update(&ctx, &mut session);
+            assert!(Instant::now() < deadline);
+        }
+        fs::set_permissions(&root, fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(session.unwrap().unwrap().len(), 1);
+        assert!(opening.refreshing());
+    }
+}
+
+#[test]
+fn remembered_listing_is_rebuilt_by_the_scan_that_expires_it() {
+    use std::{fs, time::Duration};
+    let profile = tempfile::tempdir().unwrap();
+    let folder = tempfile::tempdir().unwrap();
+    let root = folder.path();
+    let store = pureviewer::preferences::Store::new(profile.path().join("preferences.toml"));
+    fs::copy("tests/images/red.png", root.join("current.png")).unwrap();
+    remembered_fixture(
+        root,
+        &store,
+        Sort::Original,
+        Depth::Shallow,
+        b"expired.png\0",
+    );
+    let file = fs::read_dir(profile.path().join("directory-cache-v1"))
+        .unwrap()
+        .next()
+        .unwrap()
+        .unwrap()
+        .path();
+    fs::File::open(&file)
+        .unwrap()
+        .set_modified(std::time::UNIX_EPOCH + Duration::from_secs(5))
+        .unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    v.opening.updates_paused = true;
+    v.replace_collection(
+        &ctx,
+        OpenPaths::new(root.to_owned(), vec![], Depth::Shallow),
+    );
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        draw(&ctx, &mut v, &[]);
+        assert!(!v.opening.checking_listing());
+        if v.opening.started_at().is_none() {
+            let listing = store
+                .directory_listing(root, Default::default(), Sort::Original)
+                .unwrap();
+            if let Some(names) = listing.read() {
+                assert_eq!(names, [std::path::PathBuf::from("current.png")]);
+                break;
+            }
+        }
+        assert!(
+            Instant::now() < deadline,
+            "completed discovery left no replacement listing"
+        );
+        std::thread::sleep(Duration::from_millis(2));
+    }
 }

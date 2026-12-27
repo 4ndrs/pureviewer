@@ -815,7 +815,9 @@ scroll while checking. Opening, copying and dragging become available when
 the check finishes. If any part of the folder cannot be checked, PureViewer
 discards the preview and scans normally once. You can then use the files
 that ordinary discovery finds.
-**Checking saved listing…** appears with [File Info](#file-information) on.
+**Checking saved listing…** appears immediately with [File Info](#file-information)
+on. With File Info off, it appears after 150 ms and disappears when the
+check finishes.
 The initial check runs even
 with **Live Updates** off. Later changes follow the usual Live Updates setting.
 

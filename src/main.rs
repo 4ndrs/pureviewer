@@ -1310,7 +1310,7 @@ impl Viewer {
             }
         }
         let update = self.opening.update(ctx, &mut self.session);
-        self.gallery.checking_listing = self.show_file_info && self.opening.checking_listing();
+        self.gallery.checking_listing = self.opening.listing_notice_due(ctx, self.show_file_info);
         if cancel_restore && matches!(self.session, Ok(Some(_))) {
             self.opening.selection = None;
         }

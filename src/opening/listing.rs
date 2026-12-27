@@ -2,7 +2,7 @@ use super::*;
 
 #[derive(Default)]
 pub(super) struct State {
-    pub checking: bool,
+    pub checking_since: Option<Instant>,
     pub retrying: bool,
     pub sorted: bool,
     pub revision: Option<u64>,
@@ -52,7 +52,7 @@ impl Opening {
     // A partial scan can't certify every preview. Reopen through ordinary
     // discovery once so inaccessible subtrees don't block readable siblings.
     pub fn retry_listing(&mut self, ctx: &egui::Context, current: Option<&Session>) -> bool {
-        if !self.listing.checking || self.refreshing() || !self.refresh_failed() {
+        if self.listing.checking_since.is_none() || self.refreshing() || !self.refresh_failed() {
             return false;
         }
         let Some(mut paths) = self.inputs.clone() else {
@@ -70,10 +70,19 @@ impl Opening {
     }
 
     pub fn unresolved_listing(&self) -> bool {
-        self.listing.checking && (self.refresh_failed() || self.checking_listing())
+        self.listing.checking_since.is_some() && (self.refresh_failed() || self.checking_listing())
     }
     pub fn checking_listing(&self) -> bool {
-        self.listing.checking && (self.started_at.is_some() || self.refreshing())
+        self.listing.checking_since.is_some() && (self.started_at.is_some() || self.refreshing())
+    }
+
+    pub fn listing_notice_due(&self, ctx: &egui::Context, show_info: bool) -> bool {
+        self.checking_listing()
+            && (show_info
+                || self
+                    .listing
+                    .checking_since
+                    .is_some_and(|at| crate::placeholder::progress_due(ctx, at)))
     }
 
     // Only copy published rows, in the order actually rendered. This avoids
@@ -82,10 +91,10 @@ impl Opening {
         if self.started_at.is_some() || self.refreshing() {
             return;
         }
-        if self.listing.checking && self.refresh_failed() {
+        if self.listing.checking_since.is_some() && self.refresh_failed() {
             return;
         }
-        self.listing.checking = false;
+        self.listing.checking_since = None;
         self.listing.versions.clear();
         let (Some(config), Some(id), Some(store)) = (
             self.listing.pending,

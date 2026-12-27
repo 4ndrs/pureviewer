@@ -995,8 +995,10 @@ no extension. See [search controls](usage.md#search-the-gallery).
 1. Open a disposable folder with several screens of images and nested
    folders. Follow the [directory cache instructions](usage.md#directory-cache).
    Check Cancel first, then Save. Close and reopen with the same depth and
-   order in a fresh process. With File Info on, look for **Checking saved
-   listing…** during a slow open. Check that the first screen is navigable.
+   order in a fresh process. Leave File Info off. During a slow open, look
+   for **Checking saved listing…** after 150 ms. Check that the first screen
+   is navigable, the notice clears when actions unlock and quick checks
+   finish without flashing the notice.
 2. Before another open, replace one image, remove another and add one.
    Check the pixels and names after discovery. Scroll and highlight a surviving
    image with the keyboard during the check. It should stay highlighted.

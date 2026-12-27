@@ -779,14 +779,18 @@ rename. An incomplete listing, failed refresh or insufficient space leaves
 the previous complete record in place. The total byte limit includes
 replacements. A single record is limited to 64 MiB or half the configured
 budget, whichever is smaller, to bound memory and leave room for replacement.
-Expiry is checked on access.
+Expiry is checked on access. The same scan can replace the expired record
+if another scan has not already published a newer listing.
 
 The discovery worker checks the first 256 saved candidates at most. It
 yields to a full refresh after about 40 ms and at least eight candidates,
 subject to blocking filesystem calls. It skips missing files, symlinks,
 inaccessible files and unsupported media. Ordinary discovery can still admit
-a supported file symlink. Each accepted path enters the normal gallery and
-thumbnail pipeline immediately. For sorted galleries the refresh worker reconstructs traversal order for
+a supported file symlink. The worker checks root access and folder and mount
+identity before and after each batch. It publishes the first accepted image
+on its own, then up to 32 at a time. If access or identity changes, the
+worker drops the unpublished batch and stops reading saved names.
+For sorted galleries the refresh worker reconstructs traversal order for
 switching back to Original, including rows beyond the saved preview. Original keeps admitted occurrences
 in place and appends newly discovered names in traversal order, like a refresh.
 Name and date sorts place additions in the requested order. Normal watch

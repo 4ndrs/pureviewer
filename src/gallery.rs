@@ -1366,7 +1366,8 @@ impl Gallery {
         if !self.snapshot && opening.refresh_failed() {
             return Some("Folder unavailable. Refresh to retry.".into());
         }
-        if show_info && opening.checking_listing() {
+        // While receiving, the discovery count already carries this cue.
+        if opening.started_at().is_none() && opening.listing_notice_due(ctx, show_info) {
             return Some("Checking saved listing…".into());
         }
         if !show_info || !crate::placeholder::progress_due(ctx, opening.refreshing_since()?) {

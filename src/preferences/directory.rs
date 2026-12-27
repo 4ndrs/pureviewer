@@ -170,6 +170,7 @@ impl DirectoryCache {
     }
 }
 
+#[derive(Clone)]
 pub struct DirectoryListing {
     pub revision: Option<u64>,
     store: Store,
@@ -320,8 +321,11 @@ impl Store {
 }
 
 fn revision(path: &Path) -> Option<u64> {
-    let m = path.symlink_metadata().ok()?;
-    Some(fingerprint((m.dev(), m.ino(), m.ctime(), m.ctime_nsec())))
+    Some(file_revision(&path.symlink_metadata().ok()?))
+}
+
+fn file_revision(m: &fs::Metadata) -> u64 {
+    fingerprint((m.dev(), m.ino(), m.ctime(), m.ctime_nsec()))
 }
 
 impl DirectoryListing {
@@ -330,6 +334,17 @@ impl DirectoryListing {
     }
     fn limit(&self) -> usize {
         self.config.limit()
+    }
+    pub fn readable_root(&self) -> bool {
+        fs::File::options()
+            .read(true)
+            .custom_flags(libc::O_DIRECTORY)
+            .open(&self.root)
+            .is_ok_and(|dir| {
+                dir.metadata().is_ok_and(|m| {
+                    FolderId::classified(&self.root, (m.dev(), m.ino())) == Some(self.id)
+                }) && filesystem(&self.root).is_some_and(|(mount, _)| mount == self.mount)
+            })
     }
     fn current(&self) -> bool {
         if FolderId::identify(&self.root) != Some(self.id)
@@ -343,9 +358,9 @@ impl DirectoryListing {
             .is_ok_and(|prefs| prefs.directory_cache == self.config)
     }
     pub fn read(&self) -> Option<Vec<PathBuf>> {
-        self.preview().map(|(names, _)| names)
+        self.clone().preview().map(|(names, _)| names)
     }
-    pub fn preview(&self) -> Option<(Vec<PathBuf>, [u8; PREVIEW_ROWS])> {
+    pub fn preview(&mut self) -> Option<(Vec<PathBuf>, [u8; PREVIEW_ROWS])> {
         let dir = self.store.listing_dir(false).ok()?;
         let path = path_for(&dir, self.id);
         let mut file = fs::File::options()
@@ -362,8 +377,13 @@ impl DirectoryListing {
         }
         if info.modified().ok()?.elapsed().ok()?.as_secs() >= u64::from(self.config.days) * 86400 {
             let _guard = self.store.lock().ok()?;
-            if path.symlink_metadata().ok()?.ino() == info.ino() {
-                let _ = fs::remove_file(path);
+            let expired = file_revision(&info);
+            if revision(&path) == Some(expired) {
+                fs::remove_file(path).ok()?;
+                // Only this scan's own eviction changes its expected revision.
+                if self.revision == Some(expired) {
+                    self.revision = None;
+                }
             }
             return None;
         }

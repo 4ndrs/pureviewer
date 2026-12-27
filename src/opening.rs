@@ -249,7 +249,7 @@ pub struct Opening {
     #[cfg(test)]
     resume_after_folder: Option<mpsc::Receiver<()>>,
     #[cfg(test)]
-    resume_after_prefix: Option<mpsc::Receiver<()>>,
+    resume_after_prefix: Option<(usize, mpsc::Receiver<()>)>,
     refresh_slots: Arc<AtomicUsize>,
     status: FolderStatus,
     empty: Option<Sort>,
@@ -283,8 +283,13 @@ impl Opening {
 
     #[cfg(test)]
     pub fn pause_after_prefix(&mut self) -> mpsc::Sender<()> {
+        self.pause_after_batches(2)
+    }
+
+    #[cfg(test)]
+    pub fn pause_after_batches(&mut self, count: usize) -> mpsc::Sender<()> {
         let (resume, wait) = mpsc::channel();
-        self.resume_after_prefix = Some(wait);
+        self.resume_after_prefix = Some((count, wait));
         resume
     }
 
@@ -306,14 +311,15 @@ impl Opening {
             self.resume_at = None;
             for arrivals in &mut self.arrivals {
                 arrivals.refresh = None;
-                arrivals.refresh_requested = self.listing.checking.then(Instant::now);
+                arrivals.refresh_requested =
+                    self.listing.checking_since.is_some().then(Instant::now);
                 arrivals.cached = Default::default();
                 arrivals.watch = Watch::inactive();
                 arrivals.waiting.clear();
                 arrivals.interrupted.clear();
                 arrivals.dirty.clear();
                 arrivals.hard_refresh = false;
-                arrivals.all_roots = self.listing.checking;
+                arrivals.all_roots = self.listing.checking_since.is_some();
                 let recovery = &mut arrivals.recovery;
                 recovery.replacement = None;
                 self.status.paused = true;
@@ -462,7 +468,8 @@ impl Opening {
                         .chain(loader.refresh_sources(s.current()))
                         .chain(self.listing.versions.iter().cloned()),
                 );
-                cached.restore_original = self.listing.checking && self.listing.sorted;
+                cached.restore_original =
+                    self.listing.checking_since.is_some() && self.listing.sorted;
                 if let Some(run) = &mut arrivals.refresh {
                     run.cached = Arc::new(cached);
                 } else {
@@ -586,8 +593,8 @@ impl Opening {
                 #[cfg(test)]
                 {
                     batches += 1;
-                    if batches == 2
-                        && let Some(wait) = resume_after_prefix.take()
+                    if let Some((_, wait)) =
+                        resume_after_prefix.take_if(|(count, _)| batches == *count)
                     {
                         let _ = wait.recv();
                     }
@@ -732,7 +739,7 @@ impl Opening {
                     }
                     Ok(Message::CheckingListing(sorted)) => {
                         self.listing.sorted = sorted;
-                        self.listing.checking = true;
+                        self.listing.checking_since = Some(Instant::now());
                         for arrivals in &mut self.arrivals {
                             arrivals.all_roots = true;
                             arrivals.refresh_requested = Some(Instant::now());
@@ -1792,6 +1799,11 @@ mod tests {
         let loader = crate::loader::Loader::new(ctx.clone(), budget);
         opening.prepare_refresh(session.as_ref().unwrap().as_ref(), &gallery, &loader);
         opening.receive_arrivals(&ctx, &mut session, false, |_, _, _| {});
+        std::thread::sleep(Duration::from_millis(160));
+        assert_eq!(
+            gallery.refresh_label(&ctx, &opening, false).as_deref(),
+            Some("Checking saved listing…")
+        );
         image::RgbImage::new(31, 35).save(&path).unwrap();
         resume.send(()).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
@@ -1806,6 +1818,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(1));
         }
         assert_eq!(changed, 1);
+        assert_eq!(gallery.refresh_label(&ctx, &opening, false), None);
         assert_eq!(session.unwrap().unwrap().len(), 1);
     }
 
