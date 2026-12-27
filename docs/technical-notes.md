@@ -902,9 +902,13 @@ The sort worker keeps earlier keys and merges changed entries and new
 paths into the previous order. A later save refreshes just the affected
 modification time. Stale results cannot undo a newer change. Removing a
 file releases its path and leaves an empty slot so other occurrences
-keep their identity. Slot and order storage can grow with the number
-of distinct arrivals during a long session. Reopening the
-collection releases that history.
+keep their identity. Single and overlapping folders keep a flat list of
+hidden positions. With repeated folder arguments, growing lists split
+into blocks of up to 256 positions. Inserting a file into an earlier
+argument can then shift a whole block by changing one offset. The cost
+still grows with the number of later blocks. Slot and order storage can
+grow with the number of distinct arrivals during a long session.
+Reopening the collection releases that history.
 
 A close after writing or a paired move destination can trigger an
 immediate check. Other writes normally wait for 200 ms of quiet per path,

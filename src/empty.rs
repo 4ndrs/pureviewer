@@ -667,7 +667,7 @@ mod tests {
     }
 
     #[test]
-    fn narrow_prompt_folder_button_opens_presets_and_escape_returns_to_prompt() {
+    fn narrow_prompt_folder_button_opens_depth_and_escape_returns_to_prompt() {
         let ctx = egui::Context::default();
         ctx.enable_accesskit();
         let mut viewer = crate::ViewerConfig {
@@ -727,11 +727,9 @@ mod tests {
         let options = draw(vec![]);
         for name in [
             "Include hidden files and folders",
-            "This folder only",
+            "Max depth",
             "All subfolders",
-            "One level down",
-            "Two levels down",
-            "Custom depth…",
+            "1",
         ] {
             assert!(screen.contains_rect(label(&options, name).unwrap()));
         }
@@ -742,7 +740,7 @@ mod tests {
             repeat: false,
             modifiers: Modifiers::NONE,
         }]);
-        assert!(label(&draw(vec![]), "This folder only").is_none());
+        assert!(label(&draw(vec![]), "Max depth").is_none());
         assert!(!viewer.picker.is_open());
     }
 
@@ -760,9 +758,11 @@ mod tests {
             Some(Key::Enter),
             None,
             None,
-            Some(Key::ArrowUp),
-            Some(Key::ArrowUp),
-            Some(Key::ArrowUp),
+            Some(Key::Tab),
+            Some(Key::Space),
+            Some(Key::Space),
+            Some(Key::Tab),
+            Some(Key::Tab),
             Some(Key::Enter),
         ] {
             let events = key

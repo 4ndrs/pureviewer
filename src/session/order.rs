@@ -115,12 +115,12 @@ impl SortWorkers {
             });
         } else {
             let images = images.clone();
-            let removed = removed.0.clone();
+            let removed = removed.clone();
             std::thread::spawn(move || {
                 if let Some(mut order) =
                     Order::build_with(&images, sort, &cancelled, read.as_ref(), Some(&slot))
                 {
-                    order.hide_removed(removed.into_iter());
+                    order.hide_removed(removed.into_vec().into_iter());
                     slot.publish(order);
                 }
             });
@@ -202,39 +202,8 @@ impl Drop for SortSlot {
     }
 }
 
-// A removal must not renumber later occurrences or rebuild a large
-// permutation on the UI thread. Store just the holes in each ordering.
-#[derive(Clone, Default)]
-pub(super) struct Gaps(Vec<usize>);
-
-impl Gaps {
-    pub fn len(&self) -> usize {
-        self.0.len()
-    }
-
-    fn insert(&mut self, raw: usize) {
-        let at = self.0.partition_point(|&gap| gap < raw);
-        self.0.insert(at, raw);
-    }
-
-    fn before(&self, raw: usize) -> usize {
-        self.0.partition_point(|&gap| gap < raw)
-    }
-
-    fn expand(&self, visible: usize) -> usize {
-        // gap - index is the number of visible items before each hole.
-        let (mut lo, mut hi) = (0, self.len());
-        while lo < hi {
-            let mid = lo + (hi - lo) / 2;
-            if self.0[mid] - mid <= visible {
-                lo = mid + 1;
-            } else {
-                hi = mid;
-            }
-        }
-        visible + lo
-    }
-}
+mod gaps;
+pub(super) use gaps::Gaps;
 
 // Initial sources are consecutive within each argument. Track just the
 // boundaries and any later runs, so inserting into an earlier folder
@@ -281,10 +250,7 @@ impl Original {
         for later in &mut self.runs[at..] {
             later.start += 1;
         }
-        let shifted = self.hidden.before(start);
-        for gap in &mut self.hidden.0[shifted..] {
-            *gap += 1;
-        }
+        self.hidden.shift(start, 1);
         if at > 0
             && let Some(last) = self.runs.get_mut(at - 1)
             && last.segment == segment
@@ -324,10 +290,7 @@ impl Original {
         for later in &mut self.runs[at..] {
             later.start -= 1;
         }
-        let shifted = self.hidden.before(raw);
-        for gap in &mut self.hidden.0[shifted..] {
-            *gap -= 1;
-        }
+        self.hidden.shift(raw, -1);
         if left + 1 < run.len {
             self.runs.insert(
                 at,
@@ -617,10 +580,9 @@ impl Order {
     }
 
     fn hide_removed(&mut self, removed: impl Iterator<Item = usize>) {
-        self.hidden
-            .0
-            .extend(removed.map(|source| self.positions[source]));
-        self.hidden.0.sort_unstable();
+        let mut gaps: Vec<_> = removed.map(|source| self.positions[source]).collect();
+        gaps.sort_unstable();
+        self.hidden = Gaps::Flat(gaps);
     }
 }
 
@@ -680,7 +642,7 @@ impl Feed {
             let entry = |i: usize| Entry {
                 path: images[i].clone(),
                 segment: segments.get(i).copied(),
-                deleted: removed.0.binary_search(&i).is_ok(),
+                deleted: removed.contains(i),
                 time: order.known_times.get(i).copied().flatten(),
             };
             Batch {
@@ -1000,10 +962,7 @@ impl Session {
     }
 
     pub fn position_of(&self, (session, source): (u64, usize)) -> Option<usize> {
-        if session != self.session_id
-            || source >= self.raw_len()
-            || self.removed.0.binary_search(&source).is_ok()
-        {
+        if session != self.session_id || source >= self.raw_len() || self.removed.contains(source) {
             return None;
         }
         let raw = if self.segmented_original(self.order.sort) {
@@ -1015,12 +974,18 @@ impl Session {
     }
 
     pub(super) fn hide(&mut self, source: usize) {
-        self.removed.insert(source);
+        let repeated = self
+            .live
+            .as_ref()
+            .is_some_and(|live| live.roots.by_parent.len() < live.roots.folders.len());
+        self.removed.insert(source, repeated);
         if let Some(&segment) = self.segments.get(source) {
-            self.original.hidden.insert(self.original.position(segment));
+            self.original
+                .hidden
+                .insert(self.original.position(segment), repeated);
         }
         if let Some(&raw) = self.order.positions.get(source) {
-            self.order.hidden.insert(raw);
+            self.order.hidden.insert(raw, repeated);
         }
         self.refresh_key(source);
         if self.len() == 0 && self.images.len() > self.removed.len() {
@@ -1400,11 +1365,15 @@ impl Traversal {
         if !session.directory || self.segments.len() != session.images.len() {
             return;
         }
-        for &source in &session.removed.0 {
+        // Saved traversal covers one directory. Only repeated roots use blocks.
+        let Gaps::Flat(removed) = &session.removed else {
+            return;
+        };
+        for &source in removed {
             if self.segments[source].1 == usize::MAX {
                 self.visit(Some(source));
             }
-            self.original.hidden.insert(self.segments[source].1);
+            self.original.hidden.insert(self.segments[source].1, false);
         }
         if self.original.next != self.segments.len() {
             return;
