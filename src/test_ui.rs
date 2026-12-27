@@ -108,3 +108,20 @@ impl TestContext for Context {
         TestOutput(self.run_pass(input, draw))
     }
 }
+
+pub fn scroll_to_bottom(ctx: &Context, v: &mut crate::Viewer) {
+    let scroll = egui::RawInput {
+        events: vec![
+            egui::Event::PointerMoved(ctx.content_rect().center_bottom() - egui::vec2(0., 8.)),
+            egui::Event::MouseWheel {
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0., -500.),
+                modifiers: Default::default(),
+            },
+        ],
+        ..Default::default()
+    };
+    ctx.test_ui(scroll, |ui| v.draw(ui, None));
+}

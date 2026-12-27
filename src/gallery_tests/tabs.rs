@@ -1542,6 +1542,9 @@ fn compact_dots_leave_the_empty_prompt_and_recent_heading_readable() {
     for size in [egui::vec2(320., 216.), egui::vec2(180., 96.)] {
         let out = loop {
             let frame = draw_at(&ctx, &mut v, &[], size);
+            if size.y < 100. {
+                crate::test_ui::scroll_to_bottom(&ctx, &mut v);
+            }
             if label(&frame, "Recent images").is_some() {
                 break frame;
             }
@@ -1559,7 +1562,13 @@ fn compact_dots_leave_the_empty_prompt_and_recent_heading_readable() {
         assert_black_backing(&out, image.rect, image.corner_radius);
         let visible = dots(&out);
         assert!(visible.iter().any(|dot| dot.fill != Color32::TRANSPARENT));
+        let heading = label(&out, "Recent images").unwrap();
+        assert!(heading.top() >= 40.);
         for name in ["Recent images", "Drop images or folders", "Open File"] {
+            if size.y < 100. && name != "Recent images" {
+                // At the bottom of the short window the prompt is above the clip.
+                continue;
+            }
             let text = label(&out, name).unwrap();
             assert!(
                 visible

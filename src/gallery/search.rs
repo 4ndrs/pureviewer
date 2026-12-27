@@ -193,7 +193,7 @@ impl Bar {
         }
         let slide = egui::emath::easing::quadratic_out(progress as f32);
         let window = ctx.content_rect();
-        let window = frame.as_ref().map_or(window, |f| f.search_area(window));
+        let window = frame.as_ref().map_or(window, |f| f.content_area(window));
         let margin = if window.width() < 112. { 3 } else { 7 };
         let width = (window.width() - 18. - 2. * f32::from(margin)).clamp(1., 600.);
         let travel = if frame.is_some() { 8. } else { 46. };
