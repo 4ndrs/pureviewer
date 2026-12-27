@@ -2847,3 +2847,27 @@ fn a_displaced_dot_keeps_clicks_and_drags_during_expansion() {
         );
     }
 }
+
+#[test]
+fn customized_shortcuts_reload_on_focus_during_tab_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(
+        &ctx,
+        Some(pureviewer::preferences::Store::new(path.clone())),
+    );
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::F6, Key::F2]);
+    let edit = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert!(label(&edit, "Edit tab").is_some());
+    std::fs::write(&path, "[shortcuts]\ntoggle_gallery = ['B']").unwrap();
+    panel_frame(&ctx, &mut v, 2., vec![Event::WindowFocused(true)]);
+    draw(&ctx, &mut v, &[Key::Escape]);
+    draw(&ctx, &mut v, &[Key::Escape]);
+    draw(&ctx, &mut v, &[]);
+    assert!(v.gallery.visible);
+    draw(&ctx, &mut v, &[Key::B]);
+    assert!(!v.gallery.visible);
+}

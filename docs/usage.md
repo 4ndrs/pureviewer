@@ -962,7 +962,7 @@ text share the same [font fallback](technical-notes.md#text-rendering).
 ## Preferences
 
 Right-click in the gallery, image view or empty window and choose
-**Settings…**. The shortcut is Command+, on macOS and Ctrl+, on Linux.
+**Settings…**. The default shortcut is Command+, on macOS and Ctrl+, on Linux.
 Choose a category in the sidebar or, in compact windows, from the list
 beside **Settings**. Use Tab and Shift+Tab to move between controls.
 Changes stay in the dialog while you switch categories. When the sidebar
@@ -971,6 +971,7 @@ Loading** appears, correct the values in **Loading** before saving.
 If the window is too small for Settings, enlarge it to continue editing
 or press Escape to cancel.
 
+- **Shortcuts** lets you [customize keyboard shortcuts](#customize-keyboard-shortcuts).
 - **Appearance → Theme** controls menus,
   dialogs, tabs and overlays. The default, **Auto**, follows the system
   at launch and as it changes. On Wayland, this uses the
@@ -1013,10 +1014,44 @@ or press Escape to cancel.
 **Fit window to image** waits up to 150 ms for the image dimensions. If the file is slow to open or the dimensions are unavailable, PureViewer opens at gallery size instead. The window keeps that size when the image appears. This applies only to this window. Your saved preference stays unchanged.
 
 Choose **Save** to apply appearance, nearby counts, thumbnail size and spacing,
-gallery styling and tab dots to this window. Other windows pick them up on focus.
+gallery styling, shortcuts and tab dots to this window. Other windows pick them up on focus.
 **Cancel**, × or Escape discards unsaved edits. Escape closes an open choice list first. Clicking
 outside leaves unsaved edits open. If saving fails, the dialog keeps your
 edits so you can retry.
+
+### Customize keyboard shortcuts
+
+The keys in this guide are the defaults. In **Settings → Shortcuts**, search
+by action, key or context (**Image view**, **Gallery** or **Both views**).
+
+- Select **+** beside **Next Image**, press N and choose **Add**. Right and
+  Enter still advance, and Left still goes back.
+- Select an existing key and press another combination to **Replace** it.
+  Choose **Remove** to drop it. An action can have no keys.
+- Press Escape to cancel capture. Use Tab to move to the dialog buttons.
+  **Restore defaults** (**Reset** in narrow windows) resets all shortcut
+  rows, including those hidden by a filter.
+
+If a punctuation key shows the wrong symbol, select it, press the same
+combination on your current keyboard and choose **Replace**, then **Save**.
+For a punctuation key pressed alone or with Shift, PureViewer remembers
+a different symbol only when the keyboard layout reports a single ASCII
+punctuation character during capture. Older shortcuts keep their original
+labels until you record them again.
+
+A key can open the highlighted thumbnail in the gallery and advance in
+image view. Actions in **Both views** need a free key in each view.
+Remove a conflicting assignment before reusing its key. Window, tab,
+playback, thumbnail and text editing commands keep their reserved keys.
+Some combinations go directly to the desktop and never reach the viewer.
+**Open Folder** is the quick shortcut for opening a folder at the default
+depth. The menu still offers folder options.
+
+Choose **Save** to apply your changes. Menu hints show one active binding.
+Other windows update on focus, and your choices persist across launches.
+If another window saved different shortcut edits first, reopen Settings
+and review the latest assignments. You can always open Settings from the
+context menu, even if you remove its shortcut.
 
 ### Preferences file
 
@@ -1046,7 +1081,12 @@ navigation order, including wraparound. PureViewer may keep fewer than
 requested under memory pressure. Single-image mode always loads on demand.
 
 PureViewer reads the file at launch. Invalid preferences cause a terminal
-error and restore the defaults for that launch. See [image memory and texture
+error and restore the defaults for that launch. Shortcut entries in otherwise
+valid TOML are an exception. A malformed entry uses that action’s default
+keys. A reserved key or conflicting assignment restores all default
+shortcuts for that launch. Other preferences still apply. Correct the
+[shortcut entries](technical-notes.md#shortcut-preferences) before retrying
+a blocked save. See [image memory and texture
 limits](technical-notes.md#image-memory-and-texture-limits) for what the
 budget covers.
 

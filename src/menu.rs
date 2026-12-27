@@ -1,4 +1,5 @@
 use crate::animation::{Command, Direction};
+use pureviewer::shortcuts::{Action as Shortcut, Bindings};
 mod about;
 pub(crate) mod classic;
 mod folder;
@@ -67,6 +68,7 @@ enum Highlight {
 
 #[derive(Default)]
 pub struct Menu {
+    pub shortcuts: Bindings,
     pin: Option<Pin>,
     pin_row: bool,
     pub updates_paused: bool,
@@ -452,22 +454,32 @@ impl Menu {
                 ),
             ]);
         }
+        let hint = |action| self.shortcuts.hint(action, false);
+        let [left, right, fit, actual, refresh, settings] = [
+            Shortcut::RotateLeft,
+            Shortcut::RotateRight,
+            Shortcut::Fit,
+            Shortcut::Actual,
+            Shortcut::Refresh,
+            Shortcut::Settings,
+        ]
+        .map(hint);
         if image {
             items.extend([
                 (
                     Entry::Run(Action::Rotate(Turn::Left)),
                     "Rotate Left",
-                    "Shift+R",
+                    left.as_str(),
                     true,
                 ),
                 (
                     Entry::Run(Action::Rotate(Turn::Right)),
                     "Rotate Right",
-                    "R",
+                    &right,
                     false,
                 ),
-                (Entry::Run(Action::Fit), "Fit to Window", "0", true),
-                (Entry::Run(Action::Actual), "Actual Size", "1", false),
+                (Entry::Run(Action::Fit), "Fit to Window", &fit, true),
+                (Entry::Run(Action::Actual), "Actual Size", &actual, false),
                 (Entry::Run(Action::Fullscreen), "Fullscreen", "F", false),
                 (
                     Entry::Open(Submenu::Background),
@@ -485,20 +497,11 @@ impl Menu {
             items.push((Entry::Open(Submenu::Sort), "Sort by", "", !image));
         }
         if can_refresh {
-            items.push((Entry::Run(Action::Refresh), "Refresh", "F5", !loaded));
+            items.push((Entry::Run(Action::Refresh), "Refresh", &refresh, !loaded));
         }
         items.extend([
             (Entry::Open(Submenu::Options), "Options", "", true),
-            (
-                Entry::Run(Action::Settings),
-                "Settings…",
-                if cfg!(target_os = "macos") {
-                    "⌘,"
-                } else {
-                    "Ctrl+,"
-                },
-                false,
-            ),
+            (Entry::Run(Action::Settings), "Settings…", &settings, false),
             (Entry::Run(Action::About), "About PureViewer", "", true),
             (Entry::Run(Action::Close), "Close", "Q", false),
         ]);
@@ -817,7 +820,7 @@ impl Menu {
                                     let enabled = choice != Action::TogglePin || self.pin.is_some();
                                     let response = Row {
                                         label,
-                                        hint: shortcut_hint(choice),
+                                        hint: &shortcut_hint(&self.shortcuts, choice),
                                         entry: if enabled {
                                             Entry::Run(choice)
                                         } else {
@@ -911,12 +914,12 @@ fn separator(ui: &mut egui::Ui) {
         .hline(rect.shrink(8.).x_range(), rect.center().y, (1., color));
 }
 
-fn shortcut_hint(choice: Action) -> &'static str {
-    match (choice, cfg!(target_os = "macos")) {
-        (Action::Pick(crate::empty::Action::File), true) => "⌘O",
-        (Action::Pick(crate::empty::Action::File), false) => "Ctrl+O",
-        (Action::TogglePin, _) => "Shift+T",
-        _ => "",
+fn shortcut_hint(bindings: &Bindings, choice: Action) -> String {
+    match choice {
+        Action::Pick(crate::empty::Action::File) => bindings.hint(Shortcut::OpenFile, false),
+        Action::ToggleFileInfo => bindings.hint(Shortcut::FileInfo, false),
+        Action::TogglePin => "Shift+T".into(),
+        _ => String::new(),
     }
 }
 

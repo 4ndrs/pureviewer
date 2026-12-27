@@ -1484,6 +1484,28 @@ receiving app versions.
    the turn is remembered. Drop the same directory into the viewer,
    open that image from the gallery and check for its EXIF orientation.
 
+## Keyboard shortcuts
+
+Use two windows with the same disposable profile and a folder with at least
+four images. Repeat in both themes on macOS and Linux.
+
+1. In **Settings → Shortcuts**, find an action by name, key and context.
+   Check the search field and footer while scrolling with Tab and Shift+Tab.
+   Repeat in a 320 × 260 window using the category selector.
+2. Select **+** for **Next Image**. Try Left, G and the tab shortcut.
+   Check the conflict or reservation message and disabled **Add**.
+   Press Escape. Settings should stay open and the row should be unchanged.
+3. Add N to **Next Image** and **Move Right**. Cancel Settings and verify N
+   has no effect. Repeat and Save. Check N, Right and Enter advance once in
+   image view, Left goes back, and N moves one thumbnail in the gallery.
+   Type n in gallery search, tab rename and Settings without moving.
+4. Replace a rotation key with a modified letter. Remove another binding.
+   Check the old keys, new keys and menu hints after Save, switching windows
+   and restarting. In the macOS menu bar, click **Next Image** and the
+   unassigned action. Expect each command to run exactly once.
+5. Check the quick Open Folder key still bypasses options. Restore defaults
+   and Save. Check the original shortcuts and hints in both windows.
+
 ## Settings
 
 Use a disposable profile and a folder with enough images to scroll.
@@ -1495,7 +1517,7 @@ Use a disposable profile and a folder with enough images to scroll.
    320 × 260 windows at high display scale. Expect a fixed title above the
    controls and a stationary footer. The dialog should keep its size.
    Check the sidebar and the category list that replaces it in compact windows.
-   Select **Window** at the end of the list and check that long labels fit.
+   Select **Shortcuts** at the end of the list and check that long labels fit.
    Tab and Shift+Tab should show focus in both themes. Scroll through
    Loading. Only the current category should scroll. Try 320 × 128, then
    shrink further. Enlarge the window and confirm your draft is intact.

@@ -2,6 +2,7 @@ use crate::{
     Background, Sort, Viewer, animation::Command as Playback, menu::Action, rotation::Turn, tabs,
 };
 use eframe::egui::{self, Context, Key, Modifiers, ViewportId};
+use pureviewer::shortcuts::Action as Shortcut;
 use std::{borrow::Cow, cell::RefCell};
 
 #[derive(Debug, PartialEq)]
@@ -18,7 +19,7 @@ pub(super) struct Item {
     pub menu: &'static str,
     pub group: &'static str,
     pub title: Cow<'static, str>,
-    pub hint: &'static str,
+    pub hint: Cow<'static, str>,
     pub checked: bool,
     command: Option<Command>,
 }
@@ -40,7 +41,7 @@ impl Section<'_> {
     fn add(
         &mut self,
         title: impl Into<Cow<'static, str>>,
-        hint: &'static str,
+        hint: impl Into<Cow<'static, str>>,
         command: Command,
         enabled: bool,
         checked: bool,
@@ -49,7 +50,7 @@ impl Section<'_> {
             menu: self.menu,
             group: self.group,
             title: title.into(),
-            hint,
+            hint: hint.into(),
             checked,
             command: (self.free && enabled).then_some(command),
         });
@@ -60,7 +61,7 @@ impl Section<'_> {
             menu: self.menu,
             group: self.group,
             title: "".into(),
-            hint: "",
+            hint: "".into(),
             checked: false,
             command: None,
         });
@@ -69,6 +70,7 @@ impl Section<'_> {
 
 pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
     use Command::{Tab, Viewer as Run};
+    let hint = |action| viewer.shortcuts.hint(action, true);
     let key = |key| Command::Key(key, Modifiers::NONE);
     let mut rows = Vec::with_capacity(64);
     let unblocked = !viewer.picker.is_open()
@@ -96,7 +98,13 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
         free,
     };
     app.add("About PureViewer", "", Run(Action::About), true, false);
-    app.add("Settings…", "⌘,", Run(Action::Settings), true, false);
+    app.add(
+        "Settings…",
+        hint(Shortcut::Settings),
+        Run(Action::Settings),
+        true,
+        false,
+    );
     let mut file = Section {
         rows: &mut rows,
         menu: "File",
@@ -107,7 +115,7 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
     file.separator();
     file.add(
         "Open File…",
-        "⌘O",
+        hint(Shortcut::OpenFile),
         Run(Action::Pick(crate::empty::Action::File)),
         true,
         false,
@@ -176,7 +184,13 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
         false,
     );
     file.separator();
-    file.add("Refresh", "F5", Run(Action::Refresh), refresh, false);
+    file.add(
+        "Refresh",
+        hint(Shortcut::Refresh),
+        Run(Action::Refresh),
+        refresh,
+        false,
+    );
     file.add(
         "Hard Refresh",
         "⇧⌘R",
@@ -215,7 +229,7 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
     );
     edit.add(
         "Find in Gallery…",
-        "⌘F",
+        hint(Shortcut::Search),
         Command::Key(Key::F, Modifiers::MAC_CMD | Modifiers::COMMAND),
         gallery,
         false,
@@ -233,7 +247,7 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
         } else {
             "Show Gallery"
         },
-        "G",
+        hint(Shortcut::Gallery),
         key(Key::G),
         switch,
         false,
@@ -249,31 +263,55 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
     };
     view.add(
         "Show File Info",
-        "I",
+        hint(Shortcut::FileInfo),
         Run(Action::ToggleFileInfo),
         file_info,
         viewer.show_file_info,
     );
     view.separator();
-    view.add("Zoom In", "+", key(Key::Plus), image, false);
-    view.add("Zoom Out", "−", key(Key::Minus), image, false);
+    view.add(
+        "Zoom In",
+        hint(Shortcut::ZoomIn),
+        key(Key::Plus),
+        image,
+        false,
+    );
+    view.add(
+        "Zoom Out",
+        hint(Shortcut::ZoomOut),
+        key(Key::Minus),
+        image,
+        false,
+    );
     let (fit, actual) = session
         .filter(|_| image)
         .map(|s| s.view.zoom_presets())
         .unwrap_or_default();
-    view.add("Fit to Window", "0", Run(Action::Fit), image, fit);
-    view.add("Actual Size", "1", Run(Action::Actual), image, actual);
+    view.add(
+        "Fit to Window",
+        hint(Shortcut::Fit),
+        Run(Action::Fit),
+        image,
+        fit,
+    );
+    view.add(
+        "Actual Size",
+        hint(Shortcut::Actual),
+        Run(Action::Actual),
+        image,
+        actual,
+    );
     view.separator();
     view.add(
         "Rotate Left",
-        "⇧R",
+        hint(Shortcut::RotateLeft),
         Run(Action::Rotate(Turn::Left)),
         image,
         false,
     );
     view.add(
         "Rotate Right",
-        "R",
+        hint(Shortcut::RotateRight),
         Run(Action::Rotate(Turn::Right)),
         image,
         false,
@@ -377,8 +415,20 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
         free,
     };
     let multiple = !gallery && session.is_some_and(|s| s.matches().len() > 1);
-    go.add("Previous Image", "←", key(Key::ArrowLeft), multiple, false);
-    go.add("Next Image", "→", key(Key::ArrowRight), multiple, false);
+    go.add(
+        "Previous Image",
+        hint(Shortcut::PreviousImage),
+        key(Key::ArrowLeft),
+        multiple,
+        false,
+    );
+    go.add(
+        "Next Image",
+        hint(Shortcut::NextImage),
+        key(Key::ArrowRight),
+        multiple,
+        false,
+    );
     go.separator();
     go.free = free || (unblocked && gallery && viewer.dots_pinned());
     go.add("Show Tabs", "F6", Command::ShowTabs, true, false);
@@ -636,7 +686,7 @@ fn update(items: &[Item]) {
             menu: string(item.menu),
             group: string(item.group),
             title: string(&item.title),
-            hint: string(item.hint),
+            hint: string(&item.hint),
             enabled: item.enabled(),
             checked: item.checked,
         })

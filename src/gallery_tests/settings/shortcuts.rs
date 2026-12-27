@@ -1,0 +1,400 @@
+use super::*;
+
+fn open(ctx: &egui::Context, v: &mut Viewer) -> TestOutput {
+    frame(ctx, v, LARGE, shortcut());
+    frame(ctx, v, LARGE, vec![]);
+    let page = frame(ctx, v, LARGE, vec![]);
+    frame(ctx, v, LARGE, click(label(&page, "Shortcuts").center()));
+    frame(ctx, v, LARGE, vec![])
+}
+
+#[test]
+fn shortcuts_capture_blocks_conflicts_and_saves_alternatives_only_on_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    for save in [false, true] {
+        let page = open(&ctx, &mut v);
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        button_in_row(&page, "Next Image", "Enter");
+        draw(click(button_in_row(&page, "Next Image", "+")));
+        draw(vec![]);
+        draw(key(Key::ArrowLeft, Modifiers::NONE));
+        let blocked = draw(vec![]);
+        label(
+            &blocked,
+            "Left is already assigned to Previous Image in image view.",
+        );
+        draw(click(label(&blocked, "Add").center()));
+        draw(key(Key::Escape, Modifiers::NONE));
+        let page = draw(vec![]);
+        draw(click(button_in_row(&page, "Next Image", "+")));
+        draw(vec![]);
+        let mut events = key(Key::N, Modifiers::NONE);
+        events.push(Event::Text("n".into()));
+        draw(events);
+        draw(key(Key::ShiftLeft, Modifiers::SHIFT));
+        draw(key(Key::Tab, Modifiers::SHIFT));
+        let valid = draw(vec![]);
+        draw(click(label(&valid, "Add").center()));
+        let page = draw(vec![]);
+        button_in_row(&page, "Next Image", "N");
+        button_in_row(&page, "Next Image", "Right");
+        assert!(!path.exists());
+        draw(click(
+            label(&page, if save { "Save" } else { "Cancel" }).center(),
+        ));
+        draw(vec![]);
+        draw(key(Key::N, Modifiers::NONE));
+        assert_eq!(gallery_session(&v).index(), usize::from(save));
+    }
+    let ctx = egui::Context::default();
+    let mut reopened = viewer(&ctx, Some(store));
+    draw(&ctx, &mut reopened, &[Key::N, Key::ArrowRight, Key::Enter]);
+    assert_eq!(gallery_session(&reopened).index(), 3);
+}
+
+#[test]
+fn shortcuts_filter_replace_remove_and_restore_work_in_both_themes() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
+        ctx.set_theme(theme);
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let page = open(&ctx, &mut v);
+        page.assert_contrast(theme, &["Next Image", "Right", "Enter", "+"]);
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        draw(click(label(&page, "Find action or key").center()));
+        draw(vec![Event::Text("gallery".into())]);
+        let page = draw(vec![]);
+        label(&page, "Open Highlighted Thumbnail");
+        assert!(
+            !page.shapes.iter().any(
+                |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Next Image")
+            )
+        );
+        draw(click(button_in_row(&page, "Move Right", "Right")));
+        draw(vec![]);
+        draw(key(Key::N, Modifiers::SHIFT));
+        let capture = tab_to(&ctx, &mut draw, Modifiers::NONE, "Replace");
+        label(&capture, "Shift+N");
+        if theme == egui::Theme::Light {
+            let text = label(&capture, "Replace");
+            assert!(capture.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                if r.rect.contains_rect(text) && r.stroke.width >= 2. && r.stroke.color == egui::Color32::WHITE)));
+        }
+        draw(key(Key::Enter, Modifiers::NONE));
+        draw(vec![]);
+        let page = draw(vec![]);
+        draw(click(button_in_row(&page, "Move Right", "Shift+N")));
+        draw(vec![]);
+        let capture = draw(vec![]);
+        draw(click(label(&capture, "Remove").center()));
+        let page = draw(vec![]);
+        button_in_row(&page, "Move Right", "Unassigned");
+        draw(click(label(&page, "Restore defaults").center()));
+        let page = draw(vec![]);
+        button_in_row(&page, "Move Right", "Right");
+        draw(key(Key::Escape, Modifiers::NONE));
+        assert!(v.settings.is_none());
+    }
+}
+
+#[test]
+fn shortcuts_compact_selector_scroll_and_capture_keep_controls_reachable() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let small = vec2(320., 128.);
+    frame(&ctx, &mut v, small, shortcut());
+    frame(&ctx, &mut v, small, vec![]);
+    let page = frame(&ctx, &mut v, small, vec![]);
+    frame(&ctx, &mut v, small, click(label(&page, "Loading").center()));
+    frame(&ctx, &mut v, small, vec![]);
+    tab_to(
+        &ctx,
+        &mut |events| frame(&ctx, &mut v, small, events),
+        Modifiers::NONE,
+        "Shortcuts",
+    );
+    frame(&ctx, &mut v, small, key(Key::Enter, Modifiers::NONE));
+    frame(&ctx, &mut v, small, vec![]);
+    let page = frame(&ctx, &mut v, small, vec![]);
+    label(&page, "Find action or key");
+    let mut draw = |events| frame(&ctx, &mut v, vec2(320., 260.), events);
+    draw(vec![]);
+    let initial = draw(vec![]);
+    let position = label(&initial, "Find action or key");
+    tab_to(&ctx, &mut draw, Modifiers::NONE, "Right");
+    let down = tab_to(&ctx, &mut draw, Modifiers::NONE, "Down");
+    assert_eq!(position, label(&down, "Find action or key"));
+    let up = tab_to(&ctx, &mut draw, Modifiers::SHIFT, "Right");
+    assert_eq!(position, label(&up, "Find action or key"));
+    draw(key(Key::Enter, Modifiers::NONE));
+    draw(vec![]);
+    draw(key(Key::N, Modifiers::NONE));
+    tab_to(&ctx, &mut draw, Modifiers::NONE, "Replace");
+    draw(key(Key::Escape, Modifiers::NONE));
+    label(&draw(vec![]), "Find action or key");
+}
+
+#[test]
+fn customized_primary_settings_chord_works_while_typing_and_restores_search_focus() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(
+        &path,
+        "[shortcuts]\nsettings = ['Mod+J']\nsearch_gallery = ['Mod+L']",
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(path)));
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    draw(key(Key::G, Modifiers::NONE));
+    draw(key(Key::L, Modifiers::COMMAND));
+    draw(vec![Event::Text("tw".into())]);
+    assert!(ctx.text_edit_focused());
+    draw(key(Key::J, Modifiers::COMMAND));
+    draw(vec![]);
+    label(&draw(vec![]), "Settings");
+    draw(key(Key::Escape, Modifiers::NONE));
+    draw(vec![]);
+    label(&draw(vec![Event::Text("o".into())]), "two");
+}
+
+#[test]
+fn customized_settings_keeps_editing_commands_in_gallery_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(
+        &path,
+        "[shortcuts]\nsettings = ['Mod+Left','Mod+Right','Mod+Backspace','Mod+Delete']",
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(path)));
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    frame(&ctx, &mut v, LARGE, vec![Event::Text("one".into())]);
+    for code in [Key::ArrowLeft, Key::ArrowRight, Key::Delete, Key::Backspace] {
+        frame(&ctx, &mut v, LARGE, key(code, Modifiers::COMMAND));
+        assert!(v.settings.is_none());
+        assert!(ctx.text_edit_focused());
+    }
+    draw(&ctx, &mut v, &[Key::Escape]);
+    frame(&ctx, &mut v, LARGE, key(Key::ArrowLeft, Modifiers::COMMAND));
+    assert!(v.settings.is_some());
+}
+
+#[test]
+fn customized_settings_respects_ctrl_deletion_in_gallery_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    // Linux reports both ctrl and command for a physical Ctrl key.
+    let hide = if cfg!(target_os = "macos") {
+        ""
+    } else {
+        ", 'Mod+Shift+H'"
+    };
+    std::fs::write(
+        &path,
+        format!(
+            "[shortcuts]\nsettings = ['Mod+Ctrl+U','Mod+Ctrl+Shift+K','Mod+Ctrl+Shift+W'{hide}]"
+        ),
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(path)));
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    let ctrl = Modifiers::CTRL | Modifiers::COMMAND;
+    for code in [Key::U, Key::H, Key::K, Key::W] {
+        let modifiers = if code == Key::U {
+            ctrl
+        } else {
+            ctrl | Modifiers::SHIFT
+        };
+        frame(&ctx, &mut v, LARGE, vec![Event::Text("one".into())]);
+        frame(&ctx, &mut v, LARGE, key(code, modifiers));
+        assert!(v.settings.is_none());
+        assert!(ctx.text_edit_focused());
+    }
+    draw(&ctx, &mut v, &[Key::Escape]);
+    frame(&ctx, &mut v, LARGE, key(Key::U, ctrl));
+    assert!(v.settings.is_some());
+}
+
+#[test]
+fn shortcut_controls_keep_contrast_on_hover_focus_and_disabled_states() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
+        ctx.set_theme(theme);
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let page = open(&ctx, &mut v);
+        let blue = button_fill(&page, "Shortcuts");
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        let hover = |out: &TestOutput, name| vec![Event::PointerMoved(label(out, name).center())];
+        draw(hover(&page, "Restore defaults"));
+        let disabled = draw(vec![]);
+        assert_ne!(button_fill(&disabled, "Restore defaults"), blue);
+        disabled.assert_contrast(theme, &["Restore defaults"]);
+        for name in ["+", "Right"] {
+            draw(hover(&page, name));
+            let out = draw(vec![]);
+            out.assert_contrast(theme, &[name]);
+            assert_eq!(button_fill(&page, name), button_fill(&out, name));
+        }
+        draw(vec![Event::PointerGone]);
+        let keycap = tab_to(&ctx, &mut draw, Modifiers::NONE, "Right");
+        keycap.assert_contrast(theme, &["Right"]);
+        draw(key(Key::Enter, Modifiers::NONE));
+        draw(vec![]);
+        let capture = draw(vec![]);
+        draw(hover(&capture, "Replace"));
+        let disabled = draw(vec![]);
+        disabled.assert_contrast(theme, &["Replace"]);
+        assert_ne!(button_fill(&disabled, "Replace"), blue);
+        draw(hover(&capture, "Remove"));
+        draw(vec![]).assert_contrast(egui::Theme::Dark, &["Remove"]);
+        draw(key(Key::N, Modifiers::NONE));
+        let capture = draw(vec![]);
+        draw(hover(&capture, "Replace"));
+        let hovered = draw(vec![]);
+        assert_eq!(button_fill(&hovered, "Replace"), blue);
+        hovered.assert_contrast(egui::Theme::Dark, &["Replace"]);
+        draw(vec![Event::PointerGone]);
+        let focused = tab_to(&ctx, &mut draw, Modifiers::NONE, "Replace");
+        focused.assert_contrast(egui::Theme::Dark, &["Replace"]);
+        draw(key(Key::Enter, Modifiers::NONE));
+        draw(vec![]);
+        let page = draw(vec![]);
+        draw(hover(&page, "Restore defaults"));
+        let out = draw(vec![]);
+        assert_eq!(button_fill(&out, "Restore defaults"), blue);
+        out.assert_contrast(egui::Theme::Dark, &["Restore defaults"]);
+        draw(click(label(&page, "Find action or key").center()));
+        draw(vec![Event::PointerGone]);
+        let focused = tab_to(&ctx, &mut draw, Modifiers::SHIFT, "Restore defaults");
+        focused.assert_contrast(egui::Theme::Dark, &["Restore defaults"]);
+    }
+}
+
+fn punctuation(key_code: Key, mods: Modifiers, symbol: &str) -> Vec<Event> {
+    let mut keys = key(key_code, mods);
+    keys.insert(1, Event::Text(symbol.into()));
+    keys
+}
+
+#[test]
+fn layout_punctuation_survives_capture_search_restart_and_dispatch() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let mut page = open(&ctx, &mut v);
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    for (row, old, mods, symbol) in [
+        ("Next Image", "Right", Modifiers::NONE, "<"),
+        ("Previous Image", "Left", Modifiers::SHIFT, ">"),
+    ] {
+        draw(click(button_in_row(&page, row, old)));
+        draw(vec![]);
+        draw(punctuation(Key::Backtick, mods, symbol));
+        let out = draw(vec![]);
+        label(&out, symbol);
+        draw(click(label(&out, "Replace").center()));
+        page = draw(vec![]);
+        button_in_row(&page, row, symbol);
+    }
+    draw(click(label(&page, "Save").center()));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store));
+    frame(&ctx, &mut v, LARGE, key(Key::Backtick, Modifiers::NONE));
+    assert_eq!(gallery_session(&v).index(), 1);
+    frame(&ctx, &mut v, LARGE, key(Key::Backtick, Modifiers::SHIFT));
+    assert_eq!(gallery_session(&v).index(), 0);
+    use pureviewer::shortcuts::Action;
+    for native in [true, false] {
+        assert_eq!(v.shortcuts.hint(Action::NextImage, native), "<");
+        assert_eq!(v.shortcuts.hint(Action::PreviousImage, native), ">");
+    }
+    let page = open(&ctx, &mut v);
+    button_in_row(&page, "Next Image", "<");
+    button_in_row(&page, "Previous Image", ">");
+    frame(
+        &ctx,
+        &mut v,
+        LARGE,
+        click(label(&page, "Find action or key").center()),
+    );
+    frame(&ctx, &mut v, LARGE, vec![Event::Text(">".into())]);
+    let page = frame(&ctx, &mut v, LARGE, vec![]);
+    button_in_row(&page, "Previous Image", ">");
+    assert!(
+        !page
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Next Image"))
+    );
+}
+
+#[test]
+fn layout_punctuation_can_relabel_a_legacy_binding_without_allowing_duplicates() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "[shortcuts]\nnext_image = ['Backtick']").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(path)));
+    let page = open(&ctx, &mut v);
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    draw(click(label(&page, "`").center()));
+    draw(vec![]);
+    for text in ["`", "two", "z"] {
+        draw(punctuation(Key::Backtick, Modifiers::NONE, text));
+        let out = draw(vec![]);
+        label(&out, "Change `");
+        label(&out, "` is already assigned to Next Image in image view.");
+    }
+    draw(vec![
+        Event::Text("<".into()),
+        Event::Ime(egui::ImeEvent::Commit(">".into())),
+    ]);
+    label(
+        &draw(vec![]),
+        "` is already assigned to Next Image in image view.",
+    );
+    draw(punctuation(Key::Backtick, Modifiers::NONE, "<"));
+    let capture = draw(vec![]);
+    draw(click(label(&capture, "Replace").center()));
+    let page = draw(vec![]);
+    button_in_row(&page, "Next Image", "<");
+    draw(click(button_in_row(&page, "Next Image", "+")));
+    draw(vec![]);
+    draw(punctuation(Key::Backtick, Modifiers::NONE, "`"));
+    label(
+        &draw(vec![]),
+        "` is already assigned to Next Image in image view.",
+    );
+    draw(punctuation(Key::Slash, Modifiers::COMMAND, ">"));
+    label(
+        &draw(vec![]),
+        if cfg!(target_os = "macos") {
+            "⌘/"
+        } else {
+            "Ctrl+/"
+        },
+    );
+    draw(punctuation(Key::IntlBackslash, Modifiers::SHIFT, ">"));
+    label(&draw(vec![]), ">");
+    draw(punctuation(Key::R, Modifiers::SHIFT, "R"));
+    label(
+        &draw(vec![]),
+        "Shift+R is already assigned to Rotate Left in image view.",
+    );
+}

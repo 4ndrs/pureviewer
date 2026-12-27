@@ -1796,3 +1796,75 @@ fn short_gallery_keeps_the_query_and_scrolling_filters_visible_beside_window_con
         assert!(ctx.content_rect().contains_rect(other), "{other:?}");
     }
 }
+
+#[test]
+fn customized_shortcuts_reuse_keys_across_views_and_leave_search_text_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "[shortcuts]\nnext_image = ['N']\nmove_right = ['N']\ntoggle_gallery = ['B']\nsearch_gallery = ['S']").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    draw(&ctx, &mut v, &[Key::B]);
+    assert!(v.gallery.visible);
+    draw(&ctx, &mut v, &[Key::N, Key::Enter]);
+    assert!(!v.gallery.visible);
+    assert_eq!(gallery_session(&v).index(), 1);
+    draw(&ctx, &mut v, &[Key::N]);
+    assert_eq!(gallery_session(&v).index(), 2);
+    draw(&ctx, &mut v, &[Key::B]);
+    frame(
+        &ctx,
+        &mut v,
+        vec![press(Key::Slash), Event::Text("/".into())],
+    );
+    assert!(!v.gallery.search_visible());
+    frame(
+        &ctx,
+        &mut v,
+        vec![
+            press(Key::S),
+            Event::Text("s".into()),
+            Event::Text("two".into()),
+        ],
+    );
+    assert!(v.gallery.search_visible());
+    assert_eq!(gallery_session(&v).matches().len(), 1);
+    frame(&ctx, &mut v, vec![press(Key::B), Event::Text("b".into())]);
+    assert!(v.gallery.visible);
+    assert_eq!(gallery_session(&v).matches().len(), 0);
+}
+
+#[test]
+fn customized_slash_moves_once_and_replaced_settings_chord_stays_inactive_while_typing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(
+        &path,
+        "[shortcuts]\nmove_right = ['Slash']\nsettings = ['J']\nsearch_gallery = ['S']",
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    draw(&ctx, &mut v, &[Key::G]);
+    frame(
+        &ctx,
+        &mut v,
+        vec![press(Key::Slash), Event::Text("/".into())],
+    );
+    assert_eq!(gallery_session(&v).index(), 1);
+    assert!(!v.gallery.search_visible());
+    frame(&ctx, &mut v, vec![press(Key::S), Event::Text("s".into())]);
+    assert!(ctx.text_edit_focused());
+    frame(&ctx, &mut v, vec![press(Key::J), Event::Text("j".into())]);
+    assert!(v.settings.is_none());
+    let mut old = press(Key::Comma);
+    if let Event::Key { modifiers, .. } = &mut old {
+        *modifiers = if cfg!(target_os = "macos") {
+            egui::Modifiers::MAC_CMD
+        } else {
+            egui::Modifiers::CTRL
+        };
+    }
+    frame(&ctx, &mut v, vec![old]);
+    assert!(v.settings.is_none());
+}
