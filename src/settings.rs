@@ -344,6 +344,7 @@ struct Draft {
     fit_window_to_image: bool,
     gallery_frame: bool,
     video_playback: bool,
+    limit_video_resolution: bool,
     #[cfg(target_os = "macos")]
     skip_folder_rescans: bool,
     gif_thumbnails: GifThumbnails,
@@ -368,6 +369,7 @@ impl Draft {
             fit_window_to_image: original.fit_window_to_image,
             gallery_frame: original.gallery_frame,
             video_playback: original.video_playback,
+            limit_video_resolution: original.limit_video_resolution,
             #[cfg(target_os = "macos")]
             skip_folder_rescans: original.skip_folder_rescans,
             gif_thumbnails: original.gif_thumbnails,
@@ -393,6 +395,7 @@ impl Draft {
             saved.fit_window_to_image != edits.fit_window_to_image,
             saved.gallery_frame != edits.gallery_frame,
             saved.video_playback != edits.video_playback,
+            saved.limit_video_resolution != edits.limit_video_resolution,
             #[cfg(target_os = "macos")]
             {
                 saved.skip_folder_rescans != edits.skip_folder_rescans
@@ -426,6 +429,7 @@ impl Draft {
             fit_window_to_image: self.fit_window_to_image,
             gallery_frame: self.gallery_frame,
             video_playback: self.video_playback,
+            limit_video_resolution: self.limit_video_resolution,
             #[cfg(target_os = "macos")]
             skip_folder_rescans: self.skip_folder_rescans,
             gif_thumbnails: self.gif_thumbnails,
@@ -451,6 +455,18 @@ impl Draft {
                     video_notice(ui);
                     ui.add_space(4.);
                     note(ui, "Requires mpv to be installed.");
+                    ui.add_space(14.);
+                    ui.add_enabled_ui(self.video_playback, |ui| {
+                        style::switch(
+                            ui,
+                            &mut self.limit_video_resolution,
+                            "Limit video resolution to 1,280 px",
+                        );
+                    });
+                    note(
+                        ui,
+                        "Turn off to request the original size after restart. Larger frames use more CPU, memory and GPU upload bandwidth.",
+                    );
                 } else {
                     note(
                         ui,

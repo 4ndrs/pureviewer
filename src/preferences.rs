@@ -112,6 +112,7 @@ pub struct Preferences {
     pub fit_window_to_image: bool,
     pub gallery_frame: bool,
     pub video_playback: bool,
+    pub limit_video_resolution: bool,
     #[cfg(target_os = "macos")]
     pub skip_folder_rescans: bool,
     pub appearance: Appearance,
@@ -146,6 +147,7 @@ pub struct Settings {
     pub fit_window_to_image: bool,
     pub gallery_frame: bool,
     pub video_playback: bool,
+    pub limit_video_resolution: bool,
     #[cfg(target_os = "macos")]
     pub skip_folder_rescans: bool,
     pub appearance: Appearance,
@@ -170,6 +172,7 @@ impl Preferences {
             fit_window_to_image: self.fit_window_to_image,
             gallery_frame: self.gallery_frame,
             video_playback: self.video_playback,
+            limit_video_resolution: self.limit_video_resolution,
             #[cfg(target_os = "macos")]
             skip_folder_rescans: self.skip_folder_rescans,
             appearance: self.appearance,
@@ -272,6 +275,12 @@ impl Store {
                 .as_bool()
                 .ok_or_else(|| io::Error::other("expected boolean video_playback"))?,
         };
+        let limit_video_resolution = match doc.get("limit_video_resolution") {
+            None => true,
+            Some(item) => item
+                .as_bool()
+                .ok_or_else(|| io::Error::other("expected boolean limit_video_resolution"))?,
+        };
         #[cfg(target_os = "macos")]
         let skip_folder_rescans = match doc.get("skip_folder_rescans") {
             None => false,
@@ -344,6 +353,7 @@ impl Store {
             fit_window_to_image,
             gallery_frame,
             video_playback,
+            limit_video_resolution,
             #[cfg(target_os = "macos")]
             skip_folder_rescans,
             directory_sort,
@@ -470,6 +480,12 @@ impl Store {
         }
         if draft.gallery_frame != original.gallery_frame {
             replace("gallery_frame", draft.gallery_frame.into());
+        }
+        if draft.limit_video_resolution != original.limit_video_resolution {
+            replace(
+                "limit_video_resolution",
+                draft.limit_video_resolution.into(),
+            );
         }
         #[cfg(target_os = "macos")]
         if draft.skip_folder_rescans != original.skip_folder_rescans {

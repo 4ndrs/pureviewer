@@ -4,6 +4,9 @@ mod library;
 #[cfg(any(target_os = "macos", feature = "video"))]
 pub use library::Player;
 
+// One RGBA render surface stays within 64 MiB, even on 32-bit targets.
+pub const MAX_SIDE: usize = 4096;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Track {
     pub id: i64,

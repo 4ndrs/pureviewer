@@ -463,6 +463,15 @@ turn playback off. New installations start with video disabled.
 If Settings reports that playback is unavailable, you need a
 [build with video support](install.md#optional-video-support).
 
+**Limit video resolution to 1,280 px** is on by default. With video
+playback selected, clear this checkbox in **Settings → Experimental**
+to request the original display size. Save, quit and reopen PureViewer.
+Larger frames use more CPU, memory and GPU upload bandwidth. Playback
+can slow down, particularly at 4K. [Renderer limits](technical-notes.md#video-playback)
+still apply. Use File Info (I) to check the rendered size and, when
+reduced, the original size. Gallery previews and image memory settings
+stay unchanged.
+
 Use trusted local files. Even the still previews in a folder can use
 significant CPU and memory beyond the image budget. Some memory can
 remain in use until you quit.
@@ -1157,6 +1166,7 @@ Create the parent directory if needed.
 ```toml
 appearance = "auto"
 video_playback = false
+limit_video_resolution = true
 memory_budget_mib = 512
 prefetch_backward = 0
 prefetch_forward = 0

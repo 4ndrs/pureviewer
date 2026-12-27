@@ -2007,6 +2007,37 @@ Omit `PUREVIEWER_TEST_DEFAULT_TRACKS` to skip the default-track check.
 The two audio tracks are silent. Use the clip with audibly distinct
 tracks described above for the manual listening check.
 
+### Video resolution
+
+In an unsupported build, check that the resolution option is absent.
+In a supported build it should be checked by default and unavailable
+until **Video playback** is selected. Use the following synthetic clips
+for the automated and desktop checks.
+
+```bash
+fixture_dir=$(mktemp -d)
+for size in 1920x1080 3840x2160 4608x1152; do
+  ffmpeg -v error -f lavfi -i "testsrc2=s=${size}:r=24:d=8" \
+    -c:v libx264 -preset ultrafast -crf 26 "$fixture_dir/$size.mp4"
+done
+ffmpeg -v error -f lavfi -i 'testsrc2=s=160x90:r=24:d=2' \
+  -c:v libvpx-vp9 "$fixture_dir/bars.webm"
+PUREVIEWER_TEST_CLIPS="$fixture_dir" cargo test --features video \
+  video_resolution_ -- --ignored --test-threads=1
+```
+
+1. Enable video, save and restart. In File Info, check that the HD
+   and 4K clips show 1280 × 720 and their original dimensions.
+2. Clear the resolution limit, cancel and confirm the limit stays on.
+   Repeat with Save. Quit and reopen. On hardware supporting 4096 px
+   textures, expect 1920 × 1080 and 3840 × 2160 respectively. The wide
+   clip should show 4096 × 1024 and its original dimensions. The small
+   clip should stay at 160 × 90 in both modes.
+3. Compare playback speed and memory use in both modes. Pause, seek,
+   resume and switch repeatedly between clips and images. Check for
+   lingering playback, growing memory use and delays in the controls.
+   Confirm that gallery preview sizes remain unchanged.
+
 ## GIF thumbnail previews
 
 Use a gallery with at least six small looping GIFs on screen, a GIF over

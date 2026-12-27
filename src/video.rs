@@ -18,7 +18,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-static ENABLED: OnceLock<bool> = OnceLock::new();
+struct Playback {
+    enabled: bool,
+    limit_resolution: bool,
+}
+
+static PLAYBACK: OnceLock<Playback> = OnceLock::new();
+
+pub fn playback_side(texture_limit: usize, limit_resolution: bool) -> usize {
+    texture_limit.min(if limit_resolution {
+        1280
+    } else {
+        mpv::MAX_SIDE
+    })
+}
+
 #[derive(Default)]
 struct Timeline {
     timing: [Option<f64>; 2],
@@ -94,14 +108,20 @@ impl Timeline {
     }
 }
 
-pub fn configure(requested: bool) {
-    ENABLED
-        .set(requested && pureviewer::preferences::VIDEO_SUPPORTED)
-        .expect("video configured twice");
+pub fn configure(requested: bool, limit_resolution: bool) {
+    assert!(
+        PLAYBACK
+            .set(Playback {
+                enabled: requested && pureviewer::preferences::VIDEO_SUPPORTED,
+                limit_resolution,
+            })
+            .is_ok(),
+        "video configured twice"
+    );
 }
 
 pub fn enabled() -> bool {
-    ENABLED.get().copied().unwrap_or(false)
+    PLAYBACK.get().is_some_and(|p| p.enabled)
 }
 
 pub fn format(path: &Path) -> Option<&'static str> {
@@ -159,6 +179,15 @@ pub fn poster(
         }
     }
     Err("Poster unavailable")
+}
+
+fn playback_image(frame: &image::RgbaImage) -> egui::ColorImage {
+    let size = [frame.width() as usize, frame.height() as usize];
+    // mpv's output already has opaque RGBA pixels. Copy in bulk so per-pixel
+    // conversion doesn't delay the worker's next control or seek event.
+    let mut image = egui::ColorImage::filled(size, egui::Color32::TRANSPARENT);
+    image.as_raw_mut().copy_from_slice(frame);
+    image
 }
 
 // Do not queue stale frames behind a slow UI. When playback is paused,
@@ -223,6 +252,11 @@ impl Clip {
             started: Instant::now(),
         }
     }
+    #[cfg(all(test, any(target_os = "macos", feature = "video")))]
+    pub fn playback_position(&self) -> f64 {
+        self.timeline.lock().unwrap().position()
+    }
+
     #[cfg(all(test, any(target_os = "macos", feature = "video")))]
     pub fn seek_pending(&self) -> bool {
         let state = self.timeline.lock().unwrap();
@@ -328,7 +362,8 @@ impl Clip {
         let paused = self.paused.clone();
         let volume = self.volume.clone();
         let timeline = self.timeline.clone();
-        let side = ctx.input(|i| i.max_texture_side.min(1280));
+        let limit = PLAYBACK.get().is_none_or(|p| p.limit_resolution);
+        let side = ctx.input(|i| playback_side(i.max_texture_side, limit));
         std::thread::spawn(move || {
             let started = Instant::now();
             let play = || -> Result<(), &'static str> {
@@ -453,10 +488,7 @@ impl Clip {
                             break;
                         }
                         first = false;
-                        let pixels = egui::ColorImage::from_rgba_premultiplied(
-                            [frame.width() as usize, frame.height() as usize],
-                            &frame,
-                        );
+                        let pixels = playback_image(&frame);
                         updates.lock().unwrap().frame = Some((pixels, player.dimensions));
                         wake.request();
                     } else if first && started.elapsed().as_secs() >= 8 {
@@ -639,11 +671,16 @@ fn launch(path: &Path) -> bool {
 // change the parent test process's preference or library search path.
 #[cfg(test)]
 pub fn test_process(real_library: bool) -> bool {
+    test_process_with_limit(real_library, true)
+}
+
+#[cfg(test)]
+pub fn test_process_with_limit(real_library: bool, limited: bool) -> bool {
     const CHILD: &str = "PUREVIEWER_TEST_VIDEO_CHILD";
     let thread = std::thread::current();
     let name = thread.name().unwrap();
     if std::env::var(CHILD).as_deref() == Ok(name) {
-        configure(true);
+        configure(true, limited);
         return true;
     }
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());
@@ -678,6 +715,14 @@ fn video_external_request_requires_an_unchanged_local_clip() {
 }
 
 #[test]
+fn video_resolution_respects_the_texture_limit_in_both_modes() {
+    assert_eq!(playback_side(8192, true), 1280);
+    assert_eq!(playback_side(1024, true), 1024);
+    assert_eq!(playback_side(2048, false), 2048);
+    assert_eq!(playback_side(8192, false), 4096);
+}
+
+#[test]
 fn video_stalled_viewer_receives_the_final_paused_frame() {
     use crate::test_ui::TestContext;
     let ctx = egui::Context::default();
@@ -686,7 +731,8 @@ fn video_stalled_viewer_receives_the_final_paused_frame() {
     let mut content = Content::Waiting(Duration::ZERO);
     clip.worker_started = true;
     for value in [10, 40, 100] {
-        let pixels = egui::ColorImage::filled([3, 2], egui::Color32::from_gray(value));
+        let frame = image::RgbaImage::from_pixel(3, 2, image::Rgba([value, 20, 70, 255]));
+        let pixels = playback_image(&frame);
         clip.updates.lock().unwrap().frame = Some((pixels, [3000, 2000]));
     }
     let output = ctx.test_ui(Default::default(), |_| clip.poll(&ctx, &mut content, false));
@@ -697,7 +743,7 @@ fn video_stalled_viewer_receives_the_final_paused_frame() {
             (image.resolution() == [3, 2]).then(|| image.pixels()[0])
         })
         .last();
-    assert_eq!(last, Some(egui::Color32::from_gray(100)));
+    assert_eq!(last.unwrap().to_array(), [100, 20, 70, 255]);
     assert_eq!(clip.metadata.reduced_from, Some([3000, 2000]));
 }
 

@@ -303,7 +303,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     use pureviewer::preferences::{DEFAULT_MEMORY_BUDGET_MIB, MIB, Store};
-    let (budget_mib, prefetch, gallery_size, fit_window, video_playback) =
+    let (budget_mib, prefetch, gallery_size, fit_window, video_playback, limit_video_resolution) =
         match Store::for_user().and_then(|store| store.read()) {
             Ok(preferences) => (
                 preferences.memory_budget_mib,
@@ -311,13 +311,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 preferences.gallery_window_size,
                 preferences.fit_window_to_image,
                 preferences.video_playback,
+                preferences.limit_video_resolution,
             ),
             Err(error) => {
                 eprintln!("Cannot load PureViewer preferences: {error}");
-                (DEFAULT_MEMORY_BUDGET_MIB, [0, 0], None, false, false)
+                (DEFAULT_MEMORY_BUDGET_MIB, [0, 0], None, false, false, true)
             }
         };
-    video::configure(video_playback);
+    video::configure(video_playback, limit_video_resolution);
     let budget = memory::Budget::new(budget_mib * MIB);
     let fit_selection = fit_window
         && !gallery

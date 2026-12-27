@@ -729,8 +729,7 @@ impl Player {
             }
             self.redraw = false;
         }
-        // Bound the output surface to 64 MiB, including on 32-bit targets.
-        let side = side.clamp(1, 4096);
+        let side = side.clamp(1, super::MAX_SIDE);
         let max = self.dimensions[0].max(self.dimensions[1]);
         let [w, h] = self.dimensions.map(|d| (d * side.min(max) / max).max(1));
         let mut size = [w as c_int, h as c_int];
