@@ -673,5 +673,14 @@ fn include_hidden_follows_new_cache_entries_and_renames_in_both_directions() {
                 std::thread::sleep(Duration::from_millis(2));
             }
         }
+
+        let sidecar = folder.join("._photo.png");
+        std::fs::rename(&hidden, &sidecar).unwrap();
+        wait_for(&ctx, &mut v, 1);
+        assert_eq!(gallery_session(&v).current(), root.join("first.png"));
+        std::fs::rename(&sidecar, &visible).unwrap();
+        wait_for(&ctx, &mut v, 2);
+        let session = gallery_session(&v);
+        assert!((0..2).any(|i| session.image(i) == visible));
     }
 }

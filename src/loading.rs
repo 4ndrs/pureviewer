@@ -14,12 +14,20 @@ fn heic_extension(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("heic") || ext.eq_ignore_ascii_case("heif"))
 }
 
+pub fn has_appledouble_name(path: &Path) -> bool {
+    path.file_name()
+        .is_some_and(|name| name.as_encoded_bytes().starts_with(b"._"))
+}
+
 // Keep files with known extensions navigable even if corrupt or unreadable.
 pub fn is_candidate(path: &Path, cancelled: &AtomicBool) -> bool {
     check_candidate(path, cancelled).unwrap_or(false)
 }
 
 pub fn check_candidate(path: &Path, cancelled: &AtomicBool) -> std::io::Result<bool> {
+    if has_appledouble_name(path) {
+        return Ok(false);
+    }
     if crate::video::format(path).is_some()
         || heic_extension(path)
         || image::ImageFormat::from_path(path).is_ok_and(|format| format.reading_enabled())
@@ -1470,6 +1478,13 @@ fn gallery_keeps_full_jpeg_detail_when_only_the_standard_decoder_fits() {
     )
     .unwrap();
     assert_eq!(pixels.dimensions(), (512, 512));
+}
+
+#[test]
+fn appledouble_names_are_excluded_before_probing_unknown_extensions() {
+    let dir = tempfile::tempdir().unwrap();
+    let missing = dir.path().join("._missing");
+    assert!(!check_candidate(&missing, &AtomicBool::new(false)).unwrap());
 }
 
 #[test]
