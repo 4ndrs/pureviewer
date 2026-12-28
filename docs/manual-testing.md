@@ -1761,9 +1761,15 @@ and press Enter in the gallery to start each image-view check.
 2. On Gentoo, look for Suzume’s portrait beside **PureViewer** in **Open With**.
    Avoid choosing a default during the test. Launch a filename containing
    spaces from a directory with several images. Check that the selected
-   image opens without a terminal, Right and Enter keep it in place,
-   and `q` closes it. On Hyprland, `hyprctl clients` should report title
-   `PureViewer`, class `pureviewer`, and native Wayland.
+   image opens without a terminal and Right and Enter keep it in place.
+   On Hyprland, `hyprctl clients` should report title `PureViewer`,
+   class `pureviewer`, and native Wayland.
+   Open each [detached dialog](technical-notes.md#wayland-window-rules)
+   in turn. Compare its title and Hyprland class or Sway `app_id`
+   (`swaymsg -t get_tree`) with the table. Click the blocked viewer to
+   bring a dialog forward again and verify its class stays the same.
+   Check that a shared border rule covers the viewer and all five dialogs.
+   Dismiss the last dialog, then check that `q` closes the viewer.
 3. On macOS, run `cargo run -- pureviewer.png`. Check the Dock icon and
    the **PureViewer** name in the active app menu.
 

@@ -22,7 +22,7 @@ impl About {
         if crate::dialog_window::separate(ctx) {
             return crate::dialog_window::window(
                 ctx,
-                "About PureViewer",
+                crate::dialog_window::ABOUT,
                 [
                     390.,
                     if cfg!(target_os = "linux") {

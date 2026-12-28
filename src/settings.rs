@@ -92,9 +92,13 @@ impl Dialog {
     {
         if crate::dialog_window::separate(ctx) {
             let mut pick = Some(pick);
-            let result = crate::dialog_window::window(ctx, "Settings", [724., 535.], true, |ui| {
-                self.present(&ui.ctx().clone(), Some(ui), store, pending, &mut pick)
-            })
+            let result = crate::dialog_window::window(
+                ctx,
+                crate::dialog_window::SETTINGS,
+                [724., 535.],
+                true,
+                |ui| self.present(&ui.ctx().clone(), Some(ui), store, pending, &mut pick),
+            )
             .unwrap_or(Outcome::Cancelled);
             if !matches!(result, Outcome::Open) {
                 ctx.request_repaint();

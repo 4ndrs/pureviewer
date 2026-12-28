@@ -523,7 +523,25 @@ a styled gallery or empty prompt outside fullscreen. This targets overlapping Fi
 independently. Image view has no gallery clip or shadow. macOS can report
 the unbundled executable as `pureviewer` through NSWorkspace while the
 app menu uses PureViewer. On Wayland, the app requests an undecorated
-window and uses the app ID `pureviewer`.
+window and uses the app ID `pureviewer` for each viewer.
+
+### Wayland window rules
+
+To match every PureViewer top-level window, use `^pureviewer(-.+)?$` for
+the app ID (class on Hyprland). Use an exact ID for a single dialog type.
+
+| Window title | Wayland app ID |
+| --- | --- |
+| PureViewer | `pureviewer` |
+| Settings | `pureviewer-settings` |
+| About PureViewer | `pureviewer-about` |
+| Open Folder | `pureviewer-open-folder` |
+| Add Folders | `pureviewer-add-folders` |
+| Custom Color | `pureviewer-custom-color` |
+
+The folder IDs apply to the depth and hidden-file options. The desktop
+provides the subsequent file chooser. Wayland context menus are popups
+without their own top-level app ID.
 
 ### macOS window dragging
 

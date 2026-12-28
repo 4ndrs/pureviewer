@@ -1,6 +1,34 @@
 //! Immediate desktop viewports share the owning viewer’s dialog state.
 use eframe::egui::{self, Context, Ui, ViewportBuilder, ViewportId};
 
+// Keep compositor rules stable when a visible title changes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Dialog {
+    pub title: &'static str,
+    app_id: &'static str,
+}
+
+pub const SETTINGS: Dialog = Dialog {
+    title: "Settings",
+    app_id: "pureviewer-settings",
+};
+pub const ABOUT: Dialog = Dialog {
+    title: "About PureViewer",
+    app_id: "pureviewer-about",
+};
+pub const OPEN_FOLDER: Dialog = Dialog {
+    title: "Open Folder",
+    app_id: "pureviewer-open-folder",
+};
+pub const ADD_FOLDERS: Dialog = Dialog {
+    title: "Add Folders",
+    app_id: "pureviewer-add-folders",
+};
+pub const CUSTOM_COLOR: Dialog = Dialog {
+    title: "Custom Color",
+    app_id: "pureviewer-custom-color",
+};
+
 pub fn separate(ctx: &Context) -> bool {
     !ctx.embed_viewports()
 }
@@ -16,11 +44,12 @@ pub fn unified(ctx: &Context) -> bool {
 
 pub fn window<T>(
     ctx: &Context,
-    title: &str,
+    dialog: Dialog,
     size: [f32; 2],
     resizable: bool,
     mut draw: impl FnMut(&mut Ui) -> T,
 ) -> Option<T> {
+    let Dialog { title, app_id } = dialog;
     let merged = unified(ctx);
     let owner = ctx.viewport_id();
     let id = ViewportId::from_hash_of((owner, "dialog", title, merged));
@@ -28,6 +57,7 @@ pub fn window<T>(
     let (id, size) = present_dialog(ctx, id, size);
     let mut builder = ViewportBuilder::default()
         .with_title(title)
+        .with_app_id(app_id)
         .with_decorations(!cfg!(target_os = "linux"))
         .with_active(true)
         .with_inner_size(size)
@@ -85,8 +115,8 @@ pub fn window<T>(
         #[cfg(target_os = "linux")]
         {
             // Keep the entire header draggable, clear of the first input in each panel.
-            let height = match title {
-                "Settings" | "Open Folder" | "Add Folders" => 46.,
+            let height = match dialog {
+                SETTINGS | OPEN_FOLDER | ADD_FOLDERS => 46.,
                 _ => 36.,
             };
             if linux_header(ui, height, resizable) {
@@ -239,26 +269,91 @@ mod tests {
         );
     }
 
+    // egui installs this renderer for the lifetime of the calling thread.
+    fn close_dialog_on_render() {
+        Context::set_immediate_viewport_renderer(|ctx, viewport| {
+            let mut input = egui::RawInput {
+                viewport_id: viewport.ids.this,
+                ..Default::default()
+            };
+            input
+                .viewports
+                .entry(viewport.ids.this)
+                .or_default()
+                .events
+                .push(egui::ViewportEvent::Close);
+            ctx.run_ui(input, viewport.viewport_ui_cb)
+                .textures_delta
+                .clear();
+        });
+    }
+
+    #[test]
+    fn wayland_app_ids_distinguish_the_viewer_and_each_detached_dialog() {
+        use crate::{menu::Menu, settings};
+        assert_eq!(
+            crate::base_viewport().unwrap().app_id.as_deref(),
+            Some("pureviewer")
+        );
+
+        std::thread::spawn(|| {
+            close_dialog_on_render();
+            let check = |title: &str, id: &str, show: fn(&Context)| {
+                let ctx = Context::default();
+                ctx.set_embed_viewports(false);
+                let frame = ctx.test_ui(Default::default(), |_| show(&ctx));
+                let dialog = frame
+                    .viewport_output
+                    .values()
+                    .find(|v| v.builder.title.as_deref() == Some(title))
+                    .unwrap_or_else(|| panic!("missing {title}"));
+                assert_eq!(dialog.builder.app_id.as_deref(), Some(id), "{title}");
+            };
+            check("Settings", "pureviewer-settings", |ctx| {
+                settings::Dialog::open(ctx, None).show(
+                    ctx,
+                    None,
+                    settings::Pending {
+                        thumbnail: false,
+                        sort: false,
+                    },
+                    || async { None },
+                );
+            });
+            check("About PureViewer", "pureviewer-about", |ctx| {
+                let mut menu = Menu::default();
+                menu.open_about(ctx);
+                menu.show(ctx, false);
+            });
+            check("Open Folder", "pureviewer-open-folder", |ctx| {
+                let mut menu = Menu::default();
+                menu.folder_options(ctx);
+                menu.show(ctx, false);
+            });
+            check("Add Folders", "pureviewer-add-folders", |ctx| {
+                let mut menu = Menu::default();
+                menu.add_folder_options(ctx);
+                menu.show(ctx, false);
+            });
+            check("Custom Color", "pureviewer-custom-color", |ctx| {
+                let mut canvas = crate::background::Canvas::new(
+                    false,
+                    pureviewer::preferences::Background::Black,
+                    [0; 3],
+                    None,
+                );
+                canvas.open(ctx);
+                canvas.interact(ctx);
+            });
+        })
+        .join()
+        .unwrap();
+    }
+
     #[test]
     fn closing_the_about_viewport_releases_its_owner() {
-        // egui installs this renderer for the lifetime of the calling thread.
         std::thread::spawn(|| {
-            Context::set_immediate_viewport_renderer(|ctx, viewport| {
-                assert_eq!(viewport.builder.title.as_deref(), Some("About PureViewer"));
-                let mut input = egui::RawInput {
-                    viewport_id: viewport.ids.this,
-                    ..Default::default()
-                };
-                input
-                    .viewports
-                    .entry(viewport.ids.this)
-                    .or_default()
-                    .events
-                    .push(egui::ViewportEvent::Close);
-                ctx.run_ui(input, viewport.viewport_ui_cb)
-                    .textures_delta
-                    .clear();
-            });
+            close_dialog_on_render();
             let ctx = Context::default();
             ctx.set_embed_viewports(false);
             let mut menu = crate::menu::Menu::default();
