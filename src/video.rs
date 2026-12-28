@@ -217,6 +217,7 @@ pub struct Clip {
     worker_started: bool,
     sound: Arc<AtomicBool>,
     pub has_audio: bool,
+    pub(super) frame_key: Option<(egui::Key, egui::Key)>,
     paused: Arc<AtomicBool>,
     volume: Arc<AtomicU8>,
     timeline: Arc<Mutex<Timeline>>,
@@ -253,6 +254,7 @@ impl Clip {
             track_menu: None,
             select: None,
             has_audio: false,
+            frame_key: None,
             sound: Arc::new(AtomicBool::new(sound)),
             metadata: Default::default(),
             started: Instant::now(),
@@ -1113,4 +1115,96 @@ fn video_focus_loss_cancels_repeats_but_keeps_discrete_steps() {
         assert_eq!(state.repeat, focused.then_some(Direction::Back));
         assert_eq!(state.held, focused.then_some(Direction::Back));
     }
+}
+
+#[test]
+fn remapped_video_keys_route_once_and_release_even_after_the_modifier() {
+    use crate::test_ui::TestContext;
+    use egui::{Event, Key, Modifiers, RawInput};
+    use pureviewer::preferences::Store;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(
+        &path,
+        "video_playback = true
+[shortcuts]
+video_play_pause = ['K']
+video_seek_forward = ['B']
+video_mute = ['U']
+video_next_frame = ['Shift+N']
+",
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    let config = crate::ViewerConfig {
+        store: Some(Store::new(path)),
+        budget: crate::memory::Budget::new(32 << 20),
+        prefetch: [0; 2],
+        alpha: false,
+    };
+    let mut viewer = config.viewer(&ctx, egui::ViewportId::ROOT);
+    viewer.session = Ok(Some(crate::session::Session::single_file(
+        "clip.webm".into(),
+    )));
+    let mut clip = Clip::new("clip.webm".into(), "webm", false, 65);
+    clip.has_audio = true;
+    clip.timeline.lock().unwrap().timing = [Some(0.), Some(60.)];
+    viewer.loader.clip = Some(clip);
+    let mut sound = false;
+    let mut volume = 65;
+    let mut input = |key, pressed, modifiers| {
+        ctx.test_ui(
+            RawInput {
+                events: vec![Event::Key {
+                    key,
+                    modifiers,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                }],
+                ..Default::default()
+            },
+            |_| {
+                viewer.route_shortcuts(&ctx);
+                let clip = viewer.loader.clip.as_mut().unwrap();
+                clip.controls(&ctx, false, &mut sound, &mut volume);
+                clip.overlay(
+                    &ctx,
+                    ctx.content_rect(),
+                    &mut sound,
+                    &mut volume,
+                    &Default::default(),
+                );
+            },
+        );
+        let clip = viewer.loader.clip.as_ref().unwrap();
+        let state = clip.timeline.lock().unwrap();
+        (
+            clip.paused.load(Ordering::Acquire),
+            sound,
+            state.position(),
+            state.held.is_some(),
+        )
+    };
+    let plain = Modifiers::NONE;
+    for old in [Key::Space, Key::L, Key::M, Key::Period] {
+        assert_eq!(input(old, true, plain), (false, false, 0., false));
+    }
+    for _ in 0..2 {
+        assert!(input(Key::K, true, plain).0);
+        assert!(input(Key::U, true, plain).1);
+    }
+    assert_eq!(input(Key::B, true, plain).2, 5.);
+    assert_eq!(input(Key::B, true, plain).2, 10.);
+    assert!(input(Key::N, true, Modifiers::SHIFT).3);
+    assert!(!input(Key::N, false, plain).3);
+
+    let mut query = String::new();
+    for _ in 0..2 {
+        ctx.test_ui(Default::default(), |ui| {
+            ui.text_edit_singleline(&mut query).request_focus();
+        });
+    }
+    assert!(ctx.text_edit_focused());
+    assert_eq!(input(Key::B, true, plain).2, 10.);
 }

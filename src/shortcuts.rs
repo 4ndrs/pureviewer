@@ -83,11 +83,17 @@ pub enum Scope {
     Image,
     Gallery,
     Both,
+    Video,
 }
 
 impl Scope {
-    pub fn overlaps(self, other: Self) -> bool {
-        self == other || self == Self::Both || other == Self::Both
+    // Video uses image navigation, but its playback keys never apply to a still or GIF.
+    pub fn accepts(self, action: Self) -> bool {
+        match self {
+            Self::Video => action != Self::Gallery,
+            Self::Both => action != Self::Video,
+            Self::Gallery | Self::Image => action == self || action == Self::Both,
+        }
     }
 
     pub fn name(self) -> &'static str {
@@ -95,6 +101,7 @@ impl Scope {
             Self::Image => "Image view",
             Self::Gallery => "Gallery",
             Self::Both => "Both views",
+            Self::Video => "Video",
         }
     }
 }
@@ -158,6 +165,13 @@ actions! {
     OpenFolder, Both, "open_folder", "Open Folder", [Chord { modifiers: Modifiers::COMMAND.plus(Modifiers::SHIFT), ..plain(Key::O) }];
     Settings, Both, "settings", "Settings…", [primary(Key::Comma)];
     Refresh, Both, "refresh", "Refresh", [plain(Key::F5)];
+    VideoPlayPause, Video, "video_play_pause", "Play/Pause", [plain(Key::Space)];
+    VideoSeekBack, Video, "video_seek_backward", "Seek Backward 5 Seconds", [plain(Key::J)];
+    VideoSeekForward, Video, "video_seek_forward", "Seek Forward 5 Seconds", [plain(Key::L)];
+    VideoPreviousFrame, Video, "video_previous_frame", "Previous Frame", [plain(Key::Comma)];
+    VideoNextFrame, Video, "video_next_frame", "Next Frame", [plain(Key::Period)];
+    VideoMute, Video, "video_mute", "Mute", [plain(Key::M)];
+    VideoSubtitles, Video, "video_subtitles", "Toggle Subtitles", [plain(Key::V)];
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -188,9 +202,14 @@ impl Bindings {
         for &action in Action::ALL {
             let keys = result.keys(action);
             for (index, &key) in keys.iter().enumerate() {
+                let owner = if action.scope() == Scope::Video {
+                    result.video_action(key)
+                } else {
+                    result.resolve(action.scope(), key)
+                };
                 if key.reserved(action.scope()).is_some()
                     || keys[..index].iter().any(|other| other.same_input(key))
-                    || result.resolve(action.scope(), key) != Some(action)
+                    || owner != Some(action)
                 {
                     return Self::default();
                 }
@@ -203,14 +222,54 @@ impl Bindings {
         self.0.is_empty()
     }
 
+    pub fn restored(&self, video: bool) -> Self {
+        if video {
+            return Self::default();
+        }
+        let mut reset = self.clone();
+        Arc::make_mut(&mut reset.0).retain(|a, _| a.scope() == Scope::Video);
+        reset
+    }
+
     pub fn keys(&self, action: Action) -> &[Chord] {
         self.0.get(&action).map_or(action.defaults(), Vec::as_slice)
     }
 
+    // Read video bindings independently so an inactive shortcut or an older
+    // image binding cannot make the rest of the user's preferences disappear.
+    fn video_action(&self, chord: Chord) -> Option<Action> {
+        self.find_action(chord, |scope| scope == Scope::Video)
+    }
+
+    pub fn video_conflict(&self) -> Option<String> {
+        if self.is_default() {
+            return None;
+        }
+        for &action in Action::ALL {
+            if action.scope() != Scope::Video {
+                continue;
+            }
+            for &key in self.keys(action) {
+                if let Some(other) = self.resolve(Scope::Image, key) {
+                    return Some(format!(
+                        "{} is assigned to {} and {}. Change one in Shortcuts before saving.",
+                        key.label(false),
+                        other.name(),
+                        action.name()
+                    ));
+                }
+            }
+        }
+        None
+    }
+
     pub fn resolve(&self, scope: Scope, chord: Chord) -> Option<Action> {
+        self.find_action(chord, |candidate| scope.accepts(candidate))
+    }
+
+    fn find_action(&self, chord: Chord, accepts: impl Fn(Scope) -> bool) -> Option<Action> {
         Action::ALL.iter().copied().find(|&action| {
-            scope.overlaps(action.scope())
-                && self.keys(action).iter().any(|key| key.same_input(chord))
+            accepts(action.scope()) && self.keys(action).iter().any(|key| key.same_input(chord))
         })
     }
 }
@@ -294,6 +353,9 @@ impl Chord {
             Escape | Tab | F6 => Some("navigation and focus"),
             Copy | Paste | Cut => Some("text editing"),
             A | C | V | X | Y | Z if m.command => Some("text editing"),
+            K if scope == Scope::Video && m == Modifiers::COMMAND.plus(Modifiers::SHIFT) => {
+                Some("Tab Manager")
+            }
             K | T | W if m == Modifiers::COMMAND => Some("tabs and saved galleries"),
             T if m == Modifiers::SHIFT => Some("window pinning"),
             F | Q if m.is_none() => Some("window controls"),
@@ -302,13 +364,15 @@ impl Chord {
             R if mac && m == Modifiers::COMMAND.plus(Modifiers::SHIFT) => Some("Hard Refresh"),
             F5 if !mac && m == Modifiers::COMMAND => Some("Hard Refresh"),
             Home if m.is_none() => Some("playback or gallery navigation"),
-            Space | Comma | Period if scope.overlaps(Scope::Image) && m.is_none() => {
+            Space | Comma | Period
+                if matches!(scope, Scope::Image | Scope::Both) && m.is_none() =>
+            {
                 Some("playback")
             }
-            End | PageUp | PageDown if scope.overlaps(Scope::Gallery) && m.is_none() => {
+            End | PageUp | PageDown if scope.accepts(Scope::Gallery) && m.is_none() => {
                 Some("gallery navigation")
             }
-            Minus | Plus | Equals if scope.overlaps(Scope::Gallery) => Some("thumbnail size"),
+            Minus | Plus | Equals if scope.accepts(Scope::Gallery) => Some("thumbnail size"),
             _ => None,
         }
     }
@@ -338,6 +402,16 @@ impl Chord {
 
 impl Bindings {
     pub fn check(&self, action: Action, slot: Option<usize>, key: Chord) -> Result<(), String> {
+        self.check_for(action, slot, key, false)
+    }
+
+    pub fn check_for(
+        &self,
+        action: Action,
+        slot: Option<usize>,
+        key: Chord,
+        video: bool,
+    ) -> Result<(), String> {
         // Re-recording an existing shortcut can update its layout symbol.
         if let Some(old) = slot.and_then(|index| self.keys(action).get(index))
             && old.same_input(key)
@@ -348,7 +422,14 @@ impl Bindings {
         if let Some(reason) = key.reserved(action.scope()) {
             return Err(format!("{} is reserved for {reason}.", key.label(false)));
         }
-        if let Some(other) = self.resolve(action.scope(), key) {
+        let conflict = self.resolve(action.scope(), key).or_else(|| {
+            if video && action.scope() != Scope::Gallery {
+                self.video_action(key)
+            } else {
+                None
+            }
+        });
+        if let Some(other) = conflict {
             return Err(format!(
                 "{} is already assigned to {} in {}.",
                 key.label(false),
@@ -437,4 +518,31 @@ impl Bindings {
         }
         Ok(())
     }
+}
+
+#[test]
+fn video_keys_overlap_image_and_shared_actions_but_can_be_reused_in_the_gallery() {
+    let mut keys = Bindings::default();
+    let k = plain(Key::K);
+    assert!(
+        keys.check(Action::VideoMute, None, primary(Key::K))
+            .is_err()
+    );
+    keys.edit(Action::VideoMute, Some(0), Some(k)).unwrap();
+    for action in [Action::NextImage, Action::FileInfo] {
+        assert!(keys.check_for(action, None, k, true).is_err());
+        assert!(keys.check_for(action, None, k, false).is_ok());
+        assert!(
+            keys.check(Action::VideoMute, None, action.defaults()[0])
+                .is_err()
+        );
+    }
+    keys.edit(Action::Left, None, Some(k)).unwrap();
+    assert_eq!(keys.resolve(Scope::Gallery, k), Some(Action::Left));
+    assert_eq!(keys.resolve(Scope::Video, k), Some(Action::VideoMute));
+    assert_eq!(keys.resolve(Scope::Image, k), None);
+    let restored = keys.restored(false);
+    assert_eq!(restored.resolve(Scope::Gallery, k), None);
+    assert_eq!(restored.resolve(Scope::Video, k), Some(Action::VideoMute));
+    assert!(restored.restored(true).is_default());
 }

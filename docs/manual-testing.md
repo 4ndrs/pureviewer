@@ -1595,6 +1595,22 @@ four images. Repeat in both themes on macOS and Linux.
 5. Check the quick Open Folder key still bypasses options. Restore defaults
    and Save. Check the original shortcuts and hints in both windows.
 
+### Video shortcuts
+
+1. With playback off, search for Video in Shortcuts. Check that no video
+   actions appear. Assign J to Next Image and save. Enable playback in
+   Experimental and verify the conflict names both actions. Change one.
+2. Replace Play/Pause with K. Cancel and check that Space still works.
+   Repeat and save. Restart and try a clip with audio and subtitles.
+   Hold K to pause once. Confirm Space still works on a GIF.
+3. Remap seek, frame step, mute and subtitles. Hold each key. Only seek
+   and step should repeat. Release Shift before a modified step key and
+   check that stepping stops. Type the keys in Quick Search and check
+   the clip stays put. Confirm Command+K or Ctrl+K still opens search.
+4. Save with video off. Restore shortcut defaults, save, then enable video
+   again. Check the custom video keys return. On a build without video
+   support the rows should stay hidden even with playback saved as on.
+
 ## Settings
 
 Use a disposable profile and a folder with enough images to scroll.
@@ -1960,8 +1976,9 @@ Switch to a fresh profile for the following checks.
    the tab. Press V before choosing a subtitle and check that the first
    track turns on. Open the clip with a default subtitle and check that
    the marked track starts active. Select a different subtitle, then
-   press V twice and confirm that it restores your selection. Assign V to a
-   custom image shortcut and check that the custom shortcut takes priority.
+   press V twice and confirm that it restores your selection. Try assigning V to
+   **Next Image**. Check that the editor identifies **Toggle Subtitles**
+   and blocks the conflict.
 6. Check **Open Externally** with a known system association. Verify
    the intended file opens and the current selection stays in place.
 7. Start a fresh process with `PUREVIEWER_LIBMPV` pointing to a missing
