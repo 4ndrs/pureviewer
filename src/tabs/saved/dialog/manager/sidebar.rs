@@ -253,15 +253,21 @@ impl Manager {
                         };
                         let point = rect.left_center() + vec2(17., 0.);
                         if let Some(c) = dot {
-                            ui.painter().circle_filled(
-                                point,
-                                5.,
-                                if selected {
-                                    c
-                                } else {
-                                    editor::marker(c, ui.visuals())
-                                },
-                            );
+                            if selected {
+                                // A custom color can match the selection background.
+                                ui.painter().circle(
+                                    point,
+                                    5.,
+                                    c,
+                                    (1., Color32::from_white_alpha(192)),
+                                );
+                            } else {
+                                ui.painter().circle_filled(
+                                    point,
+                                    5.,
+                                    editor::marker(c, ui.visuals()),
+                                );
+                            }
                         } else {
                             ui.painter().rect_stroke(
                                 Rect::from_center_size(point, vec2(15., 11.)),

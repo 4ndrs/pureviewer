@@ -76,7 +76,7 @@ fn edit_keeps_the_tab_list_and_groups_the_actions_with_the_field() {
     viewer.apply_tab_command(&ctx, Command::New);
     viewer.apply_tab_command(
         &ctx,
-        Command::Customize(0, "Winter scenes".into(), editor::COLORS[3].1),
+        Command::Customize(0, "Winter scenes".into(), Colors::new(true).blue),
     );
     let command = Command::Manager(Some(0));
     let mut split = Manager::new(&viewer, &command);
@@ -111,6 +111,14 @@ fn edit_keeps_the_tab_list_and_groups_the_actions_with_the_field() {
         let field = at("Tab name");
         if size.x > 685. {
             assert!(at("Open Tabs  2").x < field.x);
+            assert!(
+                out.shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape,egui::Shape::Circle(c)
+                if c.center.x < field.x && c.fill.b() > c.fill.r() && c.fill.b() > c.fill.g()
+                    && c.stroke.width > 0. && c.stroke.color != c.fill)),
+                "tab marker disappears into the selected row"
+            );
         }
         assert!((at("Save").y - field.y).abs() < 155.);
         assert!((at("Cancel").y - at("Save").y).abs() < 2.);
@@ -311,7 +319,9 @@ fn custom_color_applies_to_the_tab_draft_only_until_save() {
     let mut manager = Manager::new(&viewer, &cmd);
     viewer.open_saved(&ctx, cmd);
     let mut d = viewer.tabs.saved.take().unwrap();
+    let mut open = true;
     let mut frame = |events: Vec<Event>| {
+        assert!(open, "an earlier action dismissed Edit Tab");
         let mut step = Step::Wait;
         let output = ctx.test_ui(
             egui::RawInput {
@@ -324,8 +334,8 @@ fn custom_color_applies_to_the_tab_draft_only_until_save() {
                 step = manager.draw(ui, ui.ctx().content_rect(), &mut d, &viewer);
             },
         );
-        let keep = manager.apply(&ctx, &mut d, &mut viewer, step);
-        if keep {
+        open = manager.apply(&ctx, &mut d, &mut viewer, step);
+        if open {
             assert_eq!(viewer.tab_row(0).color, initial);
         }
         output
@@ -385,6 +395,7 @@ fn custom_color_applies_to_the_tab_draft_only_until_save() {
     }
     let edit = frame(vec![]);
     frame(click(locate(&edit, "Save")));
+    assert!(!open);
     assert_eq!(viewer.tab_row(0).color, Color32::from_rgb(38, 89, 190));
     assert_eq!(viewer.active_tab(), 1);
     assert_eq!(viewer.background.settings().custom, bg);
