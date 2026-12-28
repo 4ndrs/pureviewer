@@ -4,6 +4,25 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.26.0]
+
+- Open **Tab Manager** with Command+Shift+K on macOS or Ctrl+Shift+K
+  on Linux. Search, switch and reorder open tabs, or manage saved
+  galleries in the same window. Use a tab’s **…** menu to edit or close
+  just that tab. **Edit Tab** now supports custom colors.
+- Settings, About, Open Folder, Add Folders and Custom Color now open
+  in separate windows. Click the viewer to bring a hidden dialog back.
+  Wayland users can target individual dialogs with window rules.
+- Right-click menus use the system menu on macOS. On Wayland, a popup
+  can extend beyond the viewer. Look under **Options → Appearance**
+  to switch themes from the gallery, an image or an empty window.
+- Window controls and scrollbars now follow the selected appearance.
+- In builds with video support, turn on **Settings → Experimental →
+  Video playback** to customize video keys under **Shortcuts → Video**.
+  Turning playback off hides the shortcuts and keeps your assignments.
+- Fixed a macOS issue that could leave folder options stuck on screen
+  after you chose a folder or canceled the picker.
+
 ## [0.25.1]
 
 - Folder browsing skips files whose names start with `._`, even when
