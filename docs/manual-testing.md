@@ -1599,7 +1599,8 @@ four images. Repeat in both themes on macOS and Linux.
 
 1. With playback off, search for Video in Shortcuts. Check that no video
    actions appear. Assign J to Next Image and save. Enable playback in
-   Experimental and verify the conflict names both actions. Change one.
+   Experimental and verify the conflict names both actions. Change one,
+   save, quit and reopen with a clip that has audio and subtitles.
 2. Replace Play/Pause with K. Cancel and check that Space still works.
    Repeat and save. Restart and try a clip with audio and subtitles.
    Hold K to pause once. Confirm Space still works on a GIF.
