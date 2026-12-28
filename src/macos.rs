@@ -128,7 +128,8 @@ impl Windows {
 // Keep drawing a closing window until Recent acknowledges its queued writes.
 fn ready_to_close(ctx: &egui::Context, viewer: Option<&Viewer>) -> bool {
     ctx.input(|i| i.viewport().close_requested())
-        && viewer.is_none_or(|viewer| !viewer.recent.has_pending_writes())
+        && viewer
+            .is_none_or(|viewer| !viewer.manager_dirty() && !viewer.recent.has_pending_writes())
 }
 
 impl eframe::App for Windows {

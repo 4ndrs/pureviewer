@@ -8,6 +8,14 @@ pub struct Dialog {
     app_id: &'static str,
 }
 
+pub const MANAGER: Dialog = Dialog {
+    title: "Tab Manager",
+    app_id: "pureviewer-tab-manager",
+};
+pub const EDIT_TAB: Dialog = Dialog {
+    title: "Edit Tab",
+    app_id: "pureviewer-edit-tab",
+};
 pub const SETTINGS: Dialog = Dialog {
     title: "Settings",
     app_id: "pureviewer-settings",
@@ -78,7 +86,13 @@ pub fn window<T>(
             .with_transparent(false);
     }
     if resizable {
-        builder = builder.with_min_inner_size(if merged { [624., 410.] } else { [430., 320.] });
+        builder = builder.with_min_inner_size(if dialog == MANAGER {
+            [405., 358.]
+        } else if merged {
+            [624., 410.]
+        } else {
+            [430., 320.]
+        });
     }
     // Center at creation. Subsequent position changes belong to the desktop.
     if !ctx.input(|i| i.raw.viewports.contains_key(&id))
@@ -116,7 +130,8 @@ pub fn window<T>(
         {
             // Keep the entire header draggable, clear of the first input in each panel.
             let height = match dialog {
-                SETTINGS | OPEN_FOLDER | ADD_FOLDERS => 46.,
+                MANAGER => 55.,
+                SETTINGS | OPEN_FOLDER | ADD_FOLDERS | EDIT_TAB => 46.,
                 _ => 36.,
             };
             if linux_header(ui, height, resizable) {

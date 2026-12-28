@@ -1,4 +1,5 @@
 use super::*;
+use crate::color_editor::{ColorEditor, Decision};
 use crate::dialog;
 use crate::scrollbar::StyledScroll as _;
 use egui::{Align, Color32, Context, Id, Layout, Ui, vec2};
@@ -14,13 +15,49 @@ pub(super) const COLORS: [(&str, Color32); 8] = [
     ("Pearl", Color32::from_rgb(238, 238, 237)),
 ];
 
-// Retain the tab hue while keeping the pastel markers distinct from a light panel.
+// Adapt the small marker for contrast without changing the saved RGB value.
 pub(super) fn marker(color: Color32, visuals: &egui::Visuals) -> Color32 {
+    let lightness = color.intensity();
     if visuals.dark_mode {
-        color
-    } else {
-        color.lerp_to_gamma(Color32::BLACK, 0.46)
+        if lightness < 0.45 {
+            return color.lerp_to_gamma(Color32::WHITE, (0.45 - lightness) / (1. - lightness));
+        }
+    } else if COLORS.iter().any(|&(_, c)| c == color) {
+        return color.lerp_to_gamma(Color32::BLACK, 0.46);
+    } else if lightness > 0.54 {
+        return color.lerp_to_gamma(Color32::BLACK, 1. - 0.54 / lightness);
     }
+    color
+}
+
+fn swatch(ui: &mut Ui, side: f32, name: &str, selected: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(side, side), egui::Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::accesskit::Role::RadioButton,
+            ui.is_enabled(),
+            selected,
+            name,
+        )
+    });
+    if selected {
+        ui.painter()
+            .circle_stroke(rect.center(), 12., (1.5, ui.visuals().text_color()));
+    }
+    if response.has_focus() || response.hovered() {
+        ui.painter().rect_stroke(
+            rect.expand((30. - side) / 2.),
+            5.,
+            (
+                if response.has_focus() { 2. } else { 1. },
+                ui.visuals().selection.bg_fill,
+            ),
+            egui::StrokeKind::Inside,
+        );
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(name)
 }
 
 pub(super) fn id() -> Id {
@@ -29,11 +66,12 @@ pub(super) fn id() -> Id {
 
 pub(super) struct Editor {
     index: usize,
-    name: String,
-    color: Color32,
+    pub(super) name: String,
+    pub(super) color: Color32,
     start: bool,
     initial_name: String,
     initial_color: Color32,
+    picker: Option<ColorEditor>,
     can_save: bool,
 }
 
@@ -43,6 +81,7 @@ impl Editor {
             index,
             initial_name: name.clone(),
             initial_color: color,
+            picker: None,
             can_save,
             name,
             color,
@@ -50,11 +89,27 @@ impl Editor {
         }
     }
 
-    fn dirty(&self) -> bool {
+    pub(super) fn dirty(&self) -> bool {
         self.name != self.initial_name || self.color != self.initial_color
     }
 
+    // Consume this frame even on dismissal so Escape and Enter stop at the picker.
+    pub(super) fn pick_color(&mut self, ctx: &Context) -> bool {
+        let Some(picker) = &mut self.picker else {
+            return false;
+        };
+        match picker.show(ctx) {
+            Decision::Pending => return true,
+            Decision::Choose([r, g, b]) => self.color = Color32::from_rgb(r, g, b),
+            Decision::Dismiss => {}
+        }
+        self.picker = None;
+        ctx.request_repaint();
+        true
+    }
+
     pub fn show(&mut self, ctx: &Context) -> Option<Option<Command>> {
+        let picking = self.pick_color(ctx);
         let size = ctx.content_rect().size();
         let short = size.y < 200. || size.x < 236.;
         let space = dialog::available(size, short);
@@ -75,6 +130,9 @@ impl Editor {
                     ctx.request_discard("measure tab editor");
                 }
                 dialog::apply(ui);
+                if picking {
+                    ui.disable();
+                }
                 ui.set_width(width);
                 ui.set_max_height(space.y);
 
@@ -138,6 +196,9 @@ impl Editor {
             i.smooth_scroll_delta = egui::Vec2::ZERO;
             i.raw.dropped_files.clear();
         });
+        if picking {
+            return None;
+        }
         let name = self.name.trim();
         let result = if cancel || modal.response.should_close() || modal.backdrop_response.clicked()
         {
@@ -157,8 +218,7 @@ impl Editor {
         Some(result)
     }
 
-    fn fields(&mut self, ui: &mut Ui, field: Id) -> Option<Command> {
-        let mut action = None;
+    pub(super) fn basic(&mut self, ui: &mut Ui, field: Id) {
         let response = ui.add(
             egui::TextEdit::singleline(&mut self.name)
                 .id(field)
@@ -176,45 +236,56 @@ impl Editor {
         dialog::field_edge(ui, &response);
         ui.horizontal_wrapped(|ui| {
             // Keep a single row when the original 26-point targets still fit.
-            let gaps = ui.spacing().item_spacing.x * (COLORS.len() - 1) as f32;
-            let side = ((ui.available_width() - gaps) / COLORS.len() as f32)
+            let slots = (COLORS.len() + 1) as f32;
+            let gap = ((ui.available_width() - 26. * slots) / (slots - 1.)).floor();
+            ui.spacing_mut().item_spacing.x = ui.spacing().item_spacing.x.min(gap.max(2.));
+            let gaps = ui.spacing().item_spacing.x * (slots - 1.);
+            let side = ((ui.available_width() - gaps) / slots)
                 .floor()
                 .clamp(26., 30.);
             for (name, color) in COLORS {
-                let (rect, response) =
-                    ui.allocate_exact_size(vec2(side, side), egui::Sense::click());
-                response.widget_info(|| {
-                    egui::WidgetInfo::selected(
-                        egui::accesskit::Role::RadioButton,
-                        true,
-                        self.color == color,
-                        name,
-                    )
-                });
+                let response = swatch(ui, side, name, self.color == color);
+                ui.painter()
+                    .circle_filled(response.rect.center(), 9., marker(color, ui.visuals()));
                 if response.clicked() {
                     self.color = color;
                 }
-                let painter = ui.painter();
-                if self.color == color {
-                    painter.circle_stroke(rect.center(), 12., (1.5, ui.visuals().text_color()));
-                }
-                if response.has_focus() || response.hovered() {
-                    painter.rect_stroke(
-                        rect.expand((30. - side) / 2.),
-                        5.,
-                        (
-                            if response.has_focus() { 2. } else { 1. },
-                            ui.visuals().selection.bg_fill,
-                        ),
-                        egui::StrokeKind::Inside,
-                    );
-                }
-                painter.circle_filled(rect.center(), 9., marker(color, ui.visuals()));
-                response
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text(name);
+            }
+            let custom = !COLORS.iter().any(|&(_, c)| c == self.color);
+            let button = swatch(ui, side, "Custom Color", custom);
+            let center = button.rect.center();
+            for i in 0..36 {
+                let hue = i as f32 / 36.;
+                let angle = std::f32::consts::TAU * hue;
+                let tint = egui::ecolor::Hsva::new(hue, 0.72, 0.96, 1.);
+                ui.painter().circle_filled(
+                    center + egui::Vec2::angled(angle) * 9.,
+                    1.6,
+                    Color32::from(tint),
+                );
+            }
+            if custom {
+                ui.painter().circle_filled(center, 7., self.color);
+            } else {
+                ui.painter().text(
+                    center,
+                    egui::Align2::CENTER_CENTER,
+                    "+",
+                    egui::FontId::proportional(14.),
+                    ui.visuals().text_color(),
+                );
+            }
+            if button.clicked() {
+                let [r, g, b, _] = self.color.to_array();
+                self.picker = Some(ColorEditor::new(button.rect.left_bottom(), [r, g, b]));
+                ui.ctx().request_repaint();
             }
         });
+    }
+
+    fn fields(&mut self, ui: &mut Ui, field: Id) -> Option<Command> {
+        self.basic(ui, field);
+        let mut action = None;
         let dirty = self.dirty();
         ui.add_space(6.);
         ui.horizontal_wrapped(|ui| {

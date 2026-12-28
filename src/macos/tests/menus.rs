@@ -13,6 +13,8 @@ fn empty_window_offers_new_tab_and_distinguishes_last_close() {
         .map(|row| (row.title.as_ref(), row.hint.as_ref()))
         .collect();
     assert!(file.contains(&("New Tab", "⌘T")));
+    assert!(file.contains(&("Tab Manager…", "⌘⇧K")));
+    assert!(file.contains(&("Saved Galleries…", "⌘K")));
     assert!(file.contains(&("Close Last Tab and Window", "⌘W")));
     assert!(file.contains(&("Close Window", "Q")));
     assert!(

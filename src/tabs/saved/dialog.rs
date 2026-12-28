@@ -7,6 +7,7 @@ use crate::{
 };
 use eframe::egui::{self, Context, Key, Modifiers, Ui, class::HasClasses as _, vec2};
 
+mod manager;
 enum Page {
     Search,
     Save(PreviousTabs),
@@ -31,6 +32,7 @@ enum Action {
 }
 
 pub(in crate::tabs) struct Dialog {
+    split: Option<manager::Manager>,
     library: Result<Library, String>,
     page: Page,
     query: String,
@@ -45,7 +47,7 @@ pub(in crate::tabs) struct Dialog {
     previous_focus: Option<egui::Id>,
 }
 
-fn consume(ctx: &Context) {
+pub(in crate::tabs) fn consume(ctx: &Context) {
     ctx.input_mut(|input| {
         input.events.clear();
         input.smooth_scroll_delta = egui::Vec2::ZERO;
@@ -54,8 +56,15 @@ fn consume(ctx: &Context) {
 }
 
 impl Viewer {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn manager_dirty(&self) -> bool {
+        self.tabs
+            .saved
+            .as_ref()
+            .is_some_and(|d| d.split.as_ref().is_some_and(|m| m.dirty(d)))
+    }
     pub(crate) fn saved_open(&self) -> bool {
-        self.tabs.saved.is_some()
+        self.tabs.saved.is_some() || self.tabs.actions.is_some()
     }
 
     pub(crate) fn saved_button(&mut self, ui: &mut Ui, blocked: bool, scale: f32) {
@@ -93,6 +102,13 @@ impl Viewer {
                 Library::load(store).map_err(|e| format!("Cannot read saved galleries. {e}"))
             });
         let mut dialog = Dialog {
+            split: if matches!(command, Command::Manager(_) | Command::EditTab(_))
+                || (crate::dialog_window::separate(ctx) && command == Command::SaveAll)
+            {
+                Some(manager::Manager::new(self, &command))
+            } else {
+                None
+            },
             library,
             can_save: self.describe_tabs().is_some(),
             results: Results::default(),
@@ -133,6 +149,16 @@ impl Dialog {
     }
 
     pub(in crate::tabs) fn show(&mut self, ctx: &Context, viewer: &mut Viewer) -> bool {
+        if let Some(mut split) = self.split.take() {
+            let keep = split.show(ctx, self, viewer);
+            self.split = Some(split);
+            consume(ctx);
+            if !keep {
+                viewer.restore_focus = self.previous_focus;
+                ctx.request_repaint();
+            }
+            return keep;
+        }
         let id = egui::Id::unique("saved galleries dialog").with(ctx.viewport_id());
         ctx.input_mut(|input| {
             input.events.retain(|e| {
@@ -243,32 +269,32 @@ impl Dialog {
                 viewer.add_saved(ctx, group);
                 return false;
             }
-            Action::Submit => {
-                let change = match &self.page {
-                    Page::Save(group) => Change::Save(&self.name, group, self.remember),
-                    Page::Update(i, group) => Change::Update(*i, group, self.remember),
-                    Page::Rename(i) => Change::Rename(*i, &self.name),
-                    Page::Delete(i) => Change::Delete(*i),
-                    _ => unreachable!(),
-                };
-                match self
-                    .library
-                    .as_ref()
-                    .unwrap()
-                    .apply(viewer.store.as_ref().unwrap(), change)
-                {
-                    Ok(()) => {
-                        viewer.restore_focus = self.previous_focus;
-                        return false;
-                    }
-                    Err(e) if matches!(self.page, Page::Update(..)) => {
-                        self.error = Some(format!("Cannot update saved gallery. {e}"));
-                    }
-                    Err(e) => self.error = Some(e.to_string()),
+            Action::Submit => match self.submit(viewer) {
+                Ok(()) => {
+                    viewer.restore_focus = self.previous_focus;
+                    return false;
                 }
-            }
+                Err(e) if matches!(self.page, Page::Update(..)) => {
+                    self.error = Some(format!("Cannot update saved gallery. {e}"));
+                }
+                Err(e) => self.error = Some(e.to_string()),
+            },
         }
         true
+    }
+
+    fn submit(&self, viewer: &Viewer) -> std::io::Result<()> {
+        let change = match &self.page {
+            Page::Save(group) => Change::Save(&self.name, group, self.remember),
+            Page::Update(i, group) => Change::Update(*i, group, self.remember),
+            Page::Rename(i) => Change::Rename(*i, &self.name),
+            Page::Delete(i) => Change::Delete(*i),
+            _ => unreachable!(),
+        };
+        self.library
+            .as_ref()
+            .unwrap()
+            .apply(viewer.store.as_ref().unwrap(), change)
     }
 
     fn search(&mut self, ui: &mut Ui, height: f32) -> Option<Action> {
@@ -363,7 +389,6 @@ impl Dialog {
     }
 
     fn form(&mut self, ui: &mut Ui, compact: bool) -> Option<Action> {
-        let items = &self.library.as_ref().unwrap().items;
         let mut action = None;
         let title = match self.page {
             Page::Save(_) => "Save all tabs",
@@ -375,27 +400,9 @@ impl Dialog {
         };
         dialog::heading(ui, title, compact);
         if matches!(self.page, Page::Save(_) | Page::Rename(_)) {
-            let field = egui::Id::unique("saved name").with(ui.ctx().viewport_id());
-            if ui.memory(|m| m.has_focus(field)) && ui.input(|i| i.key_pressed(Key::Enter)) {
-                action = Some(Action::Submit);
-            }
-            let response = ui.add(
-                egui::TextEdit::singleline(&mut self.name)
-                    .id(field)
-                    .desired_width(f32::INFINITY)
-                    .margin(6)
-                    .hint_text("Name"),
-            );
-            if !ui.is_sizing_pass() && std::mem::take(&mut self.start) {
-                let mut state = egui::text_edit::TextEditState::default();
-                state
-                    .cursor
-                    .set_char_range(Some(egui::text::CCursorRange::select_all_str(&self.name)));
-                state.store(ui.ctx(), field);
-                response.request_focus();
-            }
-            dialog::field_edge(ui, &response);
+            action = self.name_field(ui);
         }
+        let items = &self.library.as_ref().unwrap().items;
         match &self.page {
             Page::Delete(i) => {
                 ui.label(&items[*i].name);
@@ -461,6 +468,34 @@ impl Dialog {
             _ => {}
         }
         ui.separator();
+        self.form_buttons(ui).or(action)
+    }
+    fn name_field(&mut self, ui: &mut Ui) -> Option<Action> {
+        let mut action = None;
+        let field = egui::Id::unique("saved name").with(ui.ctx().viewport_id());
+        if ui.memory(|m| m.has_focus(field)) && ui.input(|i| i.key_pressed(Key::Enter)) {
+            action = Some(Action::Submit);
+        }
+        let response = ui.add(
+            egui::TextEdit::singleline(&mut self.name)
+                .id(field)
+                .desired_width(f32::INFINITY)
+                .margin(6)
+                .hint_text("Name"),
+        );
+        if !ui.is_sizing_pass() && std::mem::take(&mut self.start) {
+            let mut state = egui::text_edit::TextEditState::default();
+            state
+                .cursor
+                .set_char_range(Some(egui::text::CCursorRange::select_all_str(&self.name)));
+            state.store(ui.ctx(), field);
+            response.request_focus();
+        }
+        dialog::field_edge(ui, &response);
+        action
+    }
+    fn form_buttons(&mut self, ui: &mut Ui) -> Option<Action> {
+        let mut action = None;
         // Keep Cancel first in the tab order, especially on the delete page.
         ui.horizontal_wrapped(|ui| {
             let narrow = ui.available_width() < 236.;
@@ -565,18 +600,7 @@ impl Results {
         let matches = |s: &str| q.is_empty() || s.to_lowercase().contains(&q);
         let mut result = Self::default();
         for (index, item) in library.items.iter().enumerate() {
-            if matches(&item.name)
-                || item.group.tabs.iter().any(|tab| {
-                    tab.name.as_deref().is_some_and(matches)
-                        || (tab.name.is_none()
-                            && tab.inputs.single_path().is_none()
-                            && matches("Selection"))
-                        || tab
-                            .inputs
-                            .input_paths()
-                            .any(|p| matches(&p.to_string_lossy()))
-                })
-            {
+            if item.matches(&q) {
                 if result.rows.is_empty() {
                     result
                         .rows

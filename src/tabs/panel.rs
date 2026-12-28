@@ -21,6 +21,7 @@ pub(super) struct Panel {
 
 enum Action {
     Activate(usize),
+    More(usize),
     Edit(usize),
 }
 
@@ -108,7 +109,10 @@ impl Panel {
         let mut layout = Layout::new(window, count);
         let rows = layout.rows;
         let previous = self.previous_bounds.take().or(self.resting);
-        let editing = self.editor.is_some();
+        // AppKit can take the pointer outside the viewer while tracking the menu.
+        // Keep the rows in place and let only the menu handle input.
+        let menu_open = viewer.tabs.actions.is_some();
+        let editing = self.editor.is_some() || menu_open;
         let progress = if editing {
             Some(1.)
         } else {
@@ -168,6 +172,9 @@ impl Panel {
                 if ui.is_sizing_pass() {
                     ctx.request_discard("measure collection tabs");
                 }
+                if menu_open {
+                    ui.set_opacity(1.);
+                }
                 ui.set_min_size(visible.size());
                 if pinned {
                     ui.set_clip_rect(visible);
@@ -200,7 +207,14 @@ impl Panel {
         match action {
             Some(Action::Activate(index)) if index == count => return Some(Command::New),
             Some(Action::Activate(index)) => return Some(Command::Select(index)),
-            Some(Action::Edit(index)) => {
+            Some(Action::More(i)) if crate::dialog_window::separate(ctx) => {
+                return Some(Command::TabActions(i));
+            }
+            Some(Action::Edit(i)) if crate::dialog_window::separate(ctx) => {
+                self.dismissed = true;
+                return Some(Command::EditTab(i));
+            }
+            Some(Action::More(index) | Action::Edit(index)) => {
                 let row = viewer.tab_row(index);
                 self.editor = Some(editor::Editor::new(
                     index,
@@ -653,7 +667,7 @@ fn row_button(
     let mut right = pick.right() - 4.;
     if let Some(tab) = tab {
         if response.secondary_clicked() {
-            action = Some(Action::Edit(index));
+            action = Some(Action::More(index));
         }
         if can_edit {
             let more = row.with_min_x(pick.right());
@@ -678,11 +692,11 @@ fn row_button(
                 },
             );
             if button.clicked() || button.secondary_clicked() {
-                action = Some(Action::Edit(index));
+                action = Some(Action::More(index));
             }
             button
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text("Edit or close tab");
+                .on_hover_text("Tab actions");
         }
         dot(painter, center, tab.color, active);
         if row.width() >= 216. && row.height() >= 30. {

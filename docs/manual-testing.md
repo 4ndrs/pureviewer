@@ -340,23 +340,32 @@ Wayland. Check both a floating window and a tiled window where available.
 
 ### Edit a collection tab
 
-1. In Light and Dark, compare **Edit tab** with Settings at normal size
-   and in a narrow, short window. Use F6 and F2 on an inactive tab.
-   Check the name is selected and Save starts neutral. Hover Cancel and
-   check it stays gray. Tab to **Close tab**, then hover it. The red label
-   should turn white on a red fill with the focus outline still visible.
-   Return to the name, type a replacement and check Save turns blue.
-   Press Enter. Only that tab should change, without switching the view.
-2. Reopen with **…**. Hover and Tab through all eight colors. The current
-   color keeps a ring while focus moves with a blue outline. Use Space
-   to pick a different color. Check Save turns blue, the gallery commands
-   stay disabled and scrolling keeps the focused control visible.
-   Try Cancel and Escape separately, then repeat with Save. Only Save
-   should update the tab marker.
-3. Clear the name and verify Save and Enter cannot submit it. Cancel and
-   reopen. Check **Saved galleries…** opens the list and **Save all tabs…**
-   is available only with a savable collection. Reopen and use the separate
-   **Close tab** action. Only the chosen tab should disappear.
+1. In Light and Dark, use F6 and F2 on an inactive tab. Change the
+   selected name and use Tab and Space to pick a different color. Try
+   Cancel and Escape separately. Try closing a dirty editor and choosing
+   Keep Editing. Only Save or Enter with a nonblank name commits the change.
+2. Open **…** on an inactive tab. Check Edit, Manage and Close target
+   that row without changing the active collection. Repeat by right-click.
+   Keep the menu open near the window edge. Check that the floating tab
+   list stays visible, then cancel with Escape.
+3. In Edit Tab and in Tab Manager, choose the multicolor circle. Cancel
+   a custom color, then apply a hex value. Cancel the edit and check the
+   tab kept its original color. Repeat with Save. Reopen the picker and
+   check the hex value and that the viewer background stayed unchanged.
+
+### Tab Manager
+
+1. Open two windows with several tabs. Use Command+Shift+K on macOS or
+   Ctrl+Shift+K on Wayland. Verify the manager follows its owner and the
+   second window remains usable. Check the Mac File menu, title area,
+   dragging, focus return and Linux close and resize controls.
+2. Search, inspect an inactive tab, then edit and cancel. Check the filter,
+   row, list position and active collection. Clear search and drag a row.
+   Check switching, closing and reordering after narrowing and widening.
+3. Save all tabs. Select a saved gallery and try Rename, Update and Delete.
+   Back out before confirming each. Check the replacement names, colors,
+   counts, path hints and skipped tabs, then confirm one update and reopen.
+   Check Quick search still works with Command+K or Ctrl+K.
 
 ### Reorder collection tabs
 
@@ -403,7 +412,7 @@ Use isolated preferences and disposable fixtures. Check the
 Wayland, including a narrow window and light and dark appearance.
 
 1. Open a recursive gallery in a single tab. Choose **Save all tabs…**
-   from its row and save the entry. Open an explicit file selection in a
+   in Tab Manager and save the entry. Open an explicit file selection in a
    second tab. Name and color the tabs, filter the gallery, select a later
    image and leave a third tab empty. Choose **Save all tabs…** from Quick
    search. Check that the form lists both collections and one skipped tab.

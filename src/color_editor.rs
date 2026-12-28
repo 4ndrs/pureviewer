@@ -1,16 +1,16 @@
 use crate::dialog;
 use crate::scrollbar::StyledScroll as _;
 use eframe::egui::{self, Color32, Context, Key, Pos2};
-use pureviewer::preferences::{Background, hex_color, parse_color};
+use pureviewer::preferences::{hex_color, parse_color};
 
 #[derive(Debug, PartialEq)]
-pub(super) enum Decision {
+pub(crate) enum Decision {
     Pending,
-    Choose(Background),
+    Choose([u8; 3]),
     Dismiss,
 }
 
-pub(super) struct ColorEditor {
+pub(crate) struct ColorEditor {
     position: Pos2,
     custom: [u8; 3],
     hex: String,
@@ -64,7 +64,7 @@ impl ColorEditor {
         let frame = dialog::frame(ctx).inner_margin(padding as i8);
         let size = (space - frame.total_margin().sum()).max(egui::Vec2::splat(1.));
         let mut decision = Decision::Pending;
-        let id = egui::Id::unique("background choices");
+        let id = egui::Id::unique("custom color");
         let area = egui::Area::new(id)
             .order(egui::Order::Foreground)
             .fixed_pos(self.position)
@@ -256,7 +256,7 @@ impl ColorEditor {
                 if cancel.clicked() {
                     Decision::Dismiss
                 } else if valid && (apply.clicked() || submit) {
-                    Decision::Choose(Background::Custom(self.custom))
+                    Decision::Choose(self.custom)
                 } else {
                     Decision::Pending
                 }
@@ -343,10 +343,7 @@ mod tests {
                 (22.0..=32.0).contains(&bottom),
                 "footer center {bottom}pt from bottom"
             );
-            draw(
-                vec![key(Key::Enter)],
-                Decision::Choose(Background::Custom([1, 2, 3])),
-            );
+            draw(vec![key(Key::Enter)], Decision::Choose([1, 2, 3]));
             draw(vec![key(Key::Escape)], Decision::Dismiss);
             editor.hex = "#12".to_owned();
             let invalid = ctx.test_ui(egui::RawInput::default(), |ui| {
@@ -556,10 +553,7 @@ mod tests {
                 );
                 draw(vec![pointer(pos, false)], Decision::Dismiss);
             } else {
-                draw(
-                    vec![key(Key::Enter)],
-                    Decision::Choose(Background::Custom([38, 89, 190])),
-                );
+                draw(vec![key(Key::Enter)], Decision::Choose([38, 89, 190]));
             }
         }
     }
@@ -686,9 +680,6 @@ mod tests {
     fn small_color_editor_keeps_input_and_dismissal_out_of_the_viewer() {
         use Key::*;
         assert_eq!(select(&[R, Escape]), Decision::Dismiss);
-        assert_eq!(
-            select(&[Enter]),
-            Decision::Choose(Background::Custom([1, 2, 3]))
-        );
+        assert_eq!(select(&[Enter]), Decision::Choose([1, 2, 3]));
     }
 }
