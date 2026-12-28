@@ -329,6 +329,9 @@ impl Manager {
                 )
             })
         });
+        if !self.discard && self.edit.as_mut().is_some_and(|e| e.pick_color(&ctx)) {
+            ui.disable();
+        }
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
         let narrow = r.width() < 685.;
 

@@ -2,6 +2,7 @@ mod animation;
 mod appearance;
 mod background;
 mod clipboard;
+mod color_editor;
 #[cfg(any(test, target_os = "linux"))]
 mod desktop;
 mod dialog;

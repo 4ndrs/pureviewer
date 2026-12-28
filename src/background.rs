@@ -58,7 +58,7 @@ impl Canvas {
     pub fn interact(&mut self, ctx: &egui::Context) {
         let Some(menu) = &mut self.menu else { return };
         match menu.show(ctx) {
-            Decision::Choose(choice) => return self.apply(ctx, choice),
+            Decision::Choose(rgb) => return self.apply(ctx, Background::Custom(rgb)),
             Decision::Dismiss => self.dismiss(),
             Decision::Pending => return,
         }
@@ -147,8 +147,7 @@ fn backdrop(
     };
     Shape::rect_filled(rect, 0., fill)
 }
-mod editor;
-use editor::{ColorEditor, Decision};
+use crate::color_editor::{ColorEditor, Decision};
 
 #[cfg(test)]
 mod tests {

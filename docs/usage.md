@@ -330,8 +330,13 @@ the list to cancel. Moving a tab keeps the same collection active.
 Ctrl+Tab, saved tab sets and restored tabs follow the new order.
 
 Click **…** or right-click a row for **Edit Tab…**, **Manage Tabs…** and
-**Close Tab**. Edit Tab changes the name and color. Press Enter in the
-name field to save. Editing or closing an inactive tab keeps your current view.
+**Close Tab**. The tab list stays visible while you choose. Editing or
+closing an inactive tab keeps your current view.
+
+In **Edit Tab**, choose a preset or the multicolor circle for a custom
+color. Enter a hex value or use the picker, then choose **Apply** to preview
+it in the editor. Choose **Save** or press Enter in the name field to keep
+the changes. **Cancel** discards the draft. The background stays unchanged.
 
 For keyboard access, press F6, then use Up
 or Down to move through the rows. Tab and Shift+Tab also work. Page Up

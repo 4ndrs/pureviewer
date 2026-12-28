@@ -292,3 +292,100 @@ fn closing_the_viewer_protects_the_editors_draft() {
     );
     assert!(viewer.saved_open());
 }
+
+#[test]
+fn custom_color_applies_to_the_tab_draft_only_until_save() {
+    use crate::test_ui::TestContext;
+    use egui::{Event, Modifiers, PointerButton};
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut viewer = crate::tabs::recovery_tests::config(pureviewer::preferences::Store::new(
+        dir.path().join("preferences.toml"),
+    ))
+    .viewer(&ctx, egui::ViewportId::ROOT);
+    viewer.apply_tab_command(&ctx, Command::New);
+    let initial = editor::COLORS[3].1;
+    viewer.apply_tab_command(&ctx, Command::Customize(0, "Winter".into(), initial));
+    let bg = viewer.background.settings().custom;
+    let cmd = Command::EditTab(0);
+    let mut manager = Manager::new(&viewer, &cmd);
+    viewer.open_saved(&ctx, cmd);
+    let mut d = viewer.tabs.saved.take().unwrap();
+    let mut frame = |events: Vec<Event>| {
+        let mut step = Step::Wait;
+        let output = ctx.test_ui(
+            egui::RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(820., 542.))),
+                ..Default::default()
+            },
+            |ui| {
+                dialog::apply(ui);
+                step = manager.draw(ui, ui.ctx().content_rect(), &mut d, &viewer);
+            },
+        );
+        let keep = manager.apply(&ctx, &mut d, &mut viewer, step);
+        if keep {
+            assert_eq!(viewer.tab_row(0).color, initial);
+        }
+        output
+    };
+    let locate = |out: &crate::test_ui::TestOutput, label: &str| {
+        out.shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {label}"))
+    };
+    let click = |pos| {
+        vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: true,
+                modifiers: Modifiers::NONE,
+            },
+            Event::PointerButton {
+                pos,
+                button: PointerButton::Primary,
+                pressed: false,
+                modifiers: Modifiers::NONE,
+            },
+        ]
+    };
+    let key = |key, modifiers| Event::Key {
+        key,
+        modifiers,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+    };
+    for cancel in [true, false] {
+        frame(vec![]);
+        let edit = frame(vec![]);
+        frame(click(locate(&edit, "+")));
+        frame(vec![]);
+        let picker = frame(vec![]);
+        frame(click(locate(&picker, "#C6B5FF")));
+        let edited = frame(vec![
+            key(Key::A, Modifiers::COMMAND),
+            Event::Text("#2659BE".into()),
+        ]);
+        locate(&edited, "#2659BE");
+        if cancel {
+            frame(vec![key(Key::Escape, Modifiers::NONE)]);
+        } else {
+            frame(click(locate(&edited, "Apply")));
+        }
+    }
+    let edit = frame(vec![]);
+    frame(click(locate(&edit, "Save")));
+    assert_eq!(viewer.tab_row(0).color, Color32::from_rgb(38, 89, 190));
+    assert_eq!(viewer.active_tab(), 1);
+    assert_eq!(viewer.background.settings().custom, bg);
+}

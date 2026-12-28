@@ -346,7 +346,12 @@ Wayland. Check both a floating window and a tiled window where available.
    Keep Editing. Only Save or Enter with a nonblank name commits the change.
 2. Open **…** on an inactive tab. Check Edit, Manage and Close target
    that row without changing the active collection. Repeat by right-click.
-   Check the quick menu near the window edge and cancel with Escape.
+   Keep the menu open near the window edge. Check that the floating tab
+   list stays visible, then cancel with Escape.
+3. In Edit Tab and in Tab Manager, choose the multicolor circle. Cancel
+   a custom color, then apply a hex value. Cancel the edit and check the
+   tab kept its original color. Repeat with Save. Reopen the picker and
+   check the hex value and that the viewer background stayed unchanged.
 
 ### Tab Manager
 
