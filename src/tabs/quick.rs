@@ -55,19 +55,36 @@ impl Menu {
         if let Some(native) = &self.native {
             return native.poll(ctx);
         }
-        let mut result = None;
         let n = self.rows.len();
-        ctx.input(|i| {
+        let response = ctx.input(|i| {
             if !i.focused || i.key_pressed(Key::Escape) {
-                result = Some(None);
-            } else if i.key_pressed(Key::ArrowDown) {
-                self.selected = (self.selected + 1) % n;
-            } else if i.key_pressed(Key::ArrowUp) {
-                self.selected = (self.selected + n - 1) % n;
-            } else if i.key_pressed(Key::Enter) || i.key_pressed(Key::Space) {
-                result = Some(Some(self.rows[self.selected].1));
+                return Some(None);
             }
+            for event in &i.events {
+                let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    repeat,
+                    ..
+                } = event
+                else {
+                    continue;
+                };
+                match key {
+                    Key::ArrowDown => self.selected = (self.selected + 1) % n,
+                    Key::ArrowUp => self.selected = (self.selected + n - 1) % n,
+                    Key::Enter | Key::Space if !repeat => {
+                        return Some(Some(self.rows[self.selected].1));
+                    }
+                    _ => {}
+                }
+            }
+            None
         });
+        if response.is_some() {
+            return response;
+        }
+        let mut result = None;
         let id = egui::Id::unique("tab actions").with(ctx.viewport_id());
         let bounds = ctx.content_rect();
         let size = egui::vec2(215., 60. + n as f32 * 36.).min(bounds.size());
@@ -114,19 +131,31 @@ mod tests {
     use crate::test_ui::TestContext;
     #[test]
     fn keyboard_actions_keep_the_original_target_and_cancel_cleanly() {
-        let ctx = egui::Context::default();
         for (keys, expected) in [
-            (vec![Key::Enter], Some(Choice::Edit(2))),
-            (vec![Key::ArrowDown, Key::Enter], Some(Choice::Manage(2))),
-            (vec![Key::ArrowUp, Key::Enter], Some(Choice::Close(2))),
-            (vec![Key::Escape], None),
+            (vec![vec![Key::Enter]], Some(Choice::Edit(2))),
+            (
+                vec![vec![Key::ArrowDown], vec![Key::Enter]],
+                Some(Choice::Manage(2)),
+            ),
+            (
+                vec![vec![Key::ArrowUp], vec![Key::Enter]],
+                Some(Choice::Close(2)),
+            ),
+            (vec![vec![Key::Escape]], None),
+            (
+                vec![vec![Key::ArrowDown, Key::Enter]],
+                Some(Choice::Manage(2)),
+            ),
+            (vec![vec![Key::Enter, Key::ArrowUp]], Some(Choice::Edit(2))),
         ] {
+            let ctx = egui::Context::default();
             let mut menu = Menu::new(&ctx, "Target", Items::Tab(2));
             let mut result = None;
-            for k in [None, None].into_iter().chain(keys.into_iter().map(Some)) {
+            for frame in [vec![], vec![]].into_iter().chain(keys) {
                 ctx.test_ui(
                     egui::RawInput {
-                        events: k
+                        events: frame
+                            .into_iter()
                             .map(|key| egui::Event::Key {
                                 key,
                                 physical_key: None,
@@ -134,7 +163,6 @@ mod tests {
                                 repeat: false,
                                 modifiers: Default::default(),
                             })
-                            .into_iter()
                             .collect(),
                         ..Default::default()
                     },
