@@ -89,6 +89,31 @@ impl Dialog {
     where
         F: Future<Output = Option<PathBuf>> + Send + 'static,
     {
+        if crate::dialog_window::separate(ctx) {
+            let mut pick = Some(pick);
+            let result = crate::dialog_window::window(ctx, "Settings", [724., 535.], true, |ui| {
+                self.present(&ui.ctx().clone(), Some(ui), store, pending, &mut pick)
+            })
+            .unwrap_or(Outcome::Cancelled);
+            if !matches!(result, Outcome::Open) {
+                ctx.request_repaint();
+            }
+            return result;
+        }
+        self.present(ctx, None, store, pending, &mut Some(pick))
+    }
+
+    fn present<F>(
+        &mut self,
+        ctx: &Context,
+        parent: Option<&mut Ui>,
+        store: Option<&Store>,
+        pending: Pending,
+        pick: &mut Option<impl FnOnce() -> F>,
+    ) -> Outcome
+    where
+        F: Future<Output = Option<PathBuf>> + Send + 'static,
+    {
         let picking = self.picker.is_some();
         let mut saved = None;
         let capturing = self.draft.as_ref().is_some_and(|d| d.shortcuts.capturing());
@@ -97,22 +122,38 @@ impl Dialog {
         let too_small = viewport.x < 236. || viewport.y < 128.;
         let short = viewport.y < 200. || too_small;
         let size = style::available(viewport, short).min(vec2(723., 576.));
-        let response = style::modal(ctx, egui::Id::unique("Settings")).show(ctx, |ui| {
+        let (close, popup, backdrop) = if let Some(ui) = parent {
             if capturing || picking {
                 ui.disable();
             }
-            if too_small {
-                ui.set_width(size.x.min(230.));
-                ui.vertical_centered(|ui| {
-                    ui.label("Enlarge window for Settings");
-                    ui.weak("Esc to cancel");
-                });
-            } else {
-                saved = self.contents(ui, size, store, short, pending);
-            }
-        });
+            let popup_open = egui::Popup::is_any_open(ctx);
+            saved = self.contents(ui, viewport, store, short, pending);
+            (false, popup_open || egui::Popup::is_any_open(ctx), false)
+        } else {
+            let response = style::modal(ctx, egui::Id::unique("Settings")).show(ctx, |ui| {
+                if capturing || picking {
+                    ui.disable();
+                }
+                if too_small {
+                    ui.set_width(size.x.min(230.));
+                    ui.vertical_centered(|ui| {
+                        ui.label("Enlarge window for Settings");
+                        ui.weak("Esc to cancel");
+                    });
+                } else {
+                    saved = self.contents(ui, size, store, short, pending);
+                }
+            });
+            (
+                response.response.should_close(),
+                response.any_popup_open,
+                response.backdrop_response.clicked(),
+            )
+        };
         if let Some(draft) = &mut self.draft {
-            if std::mem::take(&mut draft.choose_library) {
+            if std::mem::take(&mut draft.choose_library)
+                && let Some(pick) = pick.take()
+            {
                 self.picker = Some(Box::pin(pick()));
             }
             if let Some(picker) = &mut self.picker {
@@ -146,11 +187,7 @@ impl Dialog {
         let dirty = self.draft.as_ref().is_some_and(|draft| {
             draft.edits().ok() != Some(draft.original) || draft.extra_changes() != 0
         });
-        if saved.is_some()
-            || response.response.should_close()
-            || (!response.any_popup_open
-                && (escape || (!dirty && response.backdrop_response.clicked())))
-        {
+        if saved.is_some() || close || (!popup && (escape || (!dirty && backdrop))) {
             ctx.request_repaint();
             return saved.unwrap_or(Outcome::Cancelled);
         }
@@ -188,10 +225,21 @@ impl Dialog {
         ];
         let compact = size.x <= 583. || size.y < categories.len() as f32 * 34. + 130.;
         let (padding, bar) = style::spacing(size.x, short, compact);
-        let body = area.shrink2(vec2(0., bar));
+        let native = crate::dialog_window::separate(ui.ctx());
+        let integrated = crate::dialog_window::unified(ui.ctx()) && !compact;
+        let sidebar = if integrated { 160. } else { 135. };
+        let mut body = area.shrink2(vec2(0., bar));
+        if native && !compact && !integrated {
+            body.min.y = area.top() + 12.;
+        }
         let title =
             Rect::from_min_size(area.min, vec2(area.width(), bar)).shrink2(vec2(padding, 0.));
-        let mut header = region(ui, title, Layout::left_to_right(Align::Center));
+        let heading = if integrated {
+            title.with_min_x(title.left() + sidebar)
+        } else {
+            title
+        };
+        let mut header = region(ui, heading, Layout::left_to_right(Align::Center));
         if short {
             ui.spacing_mut().interact_size.y = 22.;
             header.spacing_mut().interact_size.y = 22.;
@@ -201,7 +249,9 @@ impl Dialog {
             .find(|(c, _)| *c == self.category)
             .unwrap()
             .1;
-        style::heading(&mut header, "Settings", compact);
+        if !native || integrated {
+            style::heading(&mut header, "Settings", compact);
+        }
         if compact {
             header.spacing_mut().button_padding = vec2(4., 2.);
             header.spacing_mut().item_spacing.x = 4.;
@@ -226,40 +276,67 @@ impl Dialog {
                 })
                 .response
                 .on_hover_text("Settings category");
-        } else {
+        } else if !native || integrated {
             header.label(RichText::new(format!("›  {current}")).size(15.).weak());
         }
-        header.with_layout(Layout::right_to_left(Align::Center), |ui| {
-            if ui
-                .add(
-                    Secondary.button(
-                        egui::Button::new(RichText::new("×").size(19.))
-                            .frame_when_inactive(false)
-                            .min_size(vec2(26., ui.spacing().interact_size.y)),
-                    ),
-                )
-                .on_hover_text("Close without saving")
-                .clicked()
-            {
-                ui.close();
-            }
-        });
+        if !native {
+            header.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui
+                    .add(
+                        Secondary.button(
+                            egui::Button::new(RichText::new("×").size(19.))
+                                .frame_when_inactive(false)
+                                .min_size(vec2(26., ui.spacing().interact_size.y)),
+                        ),
+                    )
+                    .on_hover_text("Close without saving")
+                    .clicked()
+                {
+                    ui.close();
+                }
+            });
+        }
         let content = if compact {
             body
         } else {
-            let (nav, right) = body.split_left_right_at_x(body.left() + 135.);
+            let (nav, right) = body.split_left_right_at_x(body.left() + sidebar);
+            let backdrop = if integrated {
+                Rect::from_min_max(area.min, egui::pos2(nav.right(), area.bottom()))
+            } else {
+                nav
+            };
             ui.painter().rect_filled(
-                nav,
+                backdrop,
                 0.,
-                Color32::from_gray(if ui.visuals().dark_mode { 25 } else { 233 }),
+                if integrated {
+                    if ui.visuals().dark_mode {
+                        Color32::from_rgb(39, 39, 42)
+                    } else {
+                        Color32::from_rgb(234, 235, 239)
+                    }
+                } else {
+                    Color32::from_gray(if ui.visuals().dark_mode { 25 } else { 233 })
+                },
             );
-            let mut tabs = region(ui, nav.shrink(10.), Layout::top_down(Align::Min));
+            if integrated {
+                ui.painter().vline(
+                    nav.right(),
+                    area.y_range(),
+                    ui.visuals().widgets.noninteractive.bg_stroke,
+                );
+            }
+            let menu_rect = if integrated {
+                nav.with_min_y(area.top() + 39.).with_max_y(area.bottom())
+            } else {
+                nav
+            };
+            let mut tabs = region(ui, menu_rect.shrink(10.), Layout::top_down(Align::Min));
             style::choices(&mut tabs);
             for (category, title) in categories {
                 let text = title.atom_grow(true).atom_align(egui::Align2::LEFT_CENTER);
                 let tab = tabs.add(
                     egui::Button::selectable(category == self.category, text)
-                        .min_size(vec2(115., 30.)),
+                        .min_size(vec2(sidebar - 20., 30.)),
                 );
                 if category == self.category {
                     style::blue_edge(&tabs, &tab);
@@ -272,8 +349,15 @@ impl Dialog {
         }
         .shrink2(vec2(padding, 0.));
         for y in [body.top(), body.bottom()] {
+            if native && !compact && y == body.top() {
+                continue;
+            }
             ui.painter().hline(
-                area.x_range(),
+                if integrated {
+                    content.x_range()
+                } else {
+                    area.x_range()
+                },
                 y,
                 ui.visuals().widgets.noninteractive.bg_stroke,
             );
@@ -303,7 +387,10 @@ impl Dialog {
                 );
             }
         });
-        let footer = title.translate(vec2(0., area.height() - bar));
+        let mut footer = title.translate(vec2(0., area.height() - bar));
+        if integrated {
+            footer.min.x = content.left();
+        }
         let mut actions = region(ui, footer, Layout::right_to_left(Align::Center));
         let (edits, status) = match &self.draft {
             Some(draft) => match draft.edits() {

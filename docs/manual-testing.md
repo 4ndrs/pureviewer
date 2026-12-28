@@ -2139,3 +2139,23 @@ Record the build SHA, OS and compositor version for each run. Follow
 6. Disable the option and confirm ordinary overlap returns. On Hyprland
    check the viewer stays floating and stays on the workspace where you
    unpinned it.
+
+## Desktop dialog and menu routing
+
+1. Try a floating viewer in both themes. Open Settings, About, Open Folder,
+   Add Folders and Custom Color. Drag each title, resize Settings and try
+   native Close, Cancel and Escape. Check that closing a choice list keeps
+   the Settings draft. Verify that only Save or Apply commits changes.
+2. Click the viewer while About or Custom Color is active. The dialog should
+   come forward without activating a thumbnail or opening another menu.
+   Close it and check that viewer input resumes.
+3. With File Info off, right-click a thumbnail, the empty part of the gallery
+   and an empty tab. Check labels, glyphs, hints and mixed-script alignment
+   on a fresh frame. Try the viewer edge and a screen corner at normal and
+   high scale. Check Options, Back, About, Escape and an outside click.
+   Navigate with the keyboard, then click a different row without moving
+   the pointer. The clicked command should run once.
+4. Drop an image from a second gallery onto the viewer. Verify the desktop
+   menu can still extend past the viewer edge after the collection changes.
+   On Wayland repeat with the [embedded fallback](install.md#build-from-source)
+   and verify all commands remain reachable by scrolling.

@@ -1,5 +1,14 @@
 # Using PureViewer
 
+## Dialog windows
+
+Settings, About, Open Folder, Add Folders and Custom Color open in separate
+windows. Drag the title area to move one. Resize Settings from its corner.
+Closing a dialog without saving or applying discards its draft. The viewer
+that opened the dialog waits until you finish. If a dialog is hidden behind
+the viewer, click the viewer to bring it back. On Wayland the dialog may
+return to the center of the screen.
+
 ## macOS menu bar
 
 The macOS menu bar keeps the same menus in an empty window, in the gallery
@@ -980,6 +989,11 @@ Right-click to open the context menu in image view, the gallery or an empty
 window. **Open** comes first, **Options** sits directly above **Settings…**,
 and **About PureViewer** and **Close** are at the bottom. Image view also
 offers **Fit to Window**, **Actual Size**, and **Fullscreen**.
+
+On macOS this menu uses the system menu controls. On Wayland a desktop
+popup can extend beyond the viewer. Its submenus replace the current list.
+Click the top row marked **Back** to return. The [embedded fallback](install.md#build-from-source)
+stays within the viewer.
 
 Click an item or use Up and Down to highlight it, then Enter to select it.
 Use Right or Enter to open a submenu and Left or Escape to return. In a

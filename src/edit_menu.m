@@ -1,8 +1,44 @@
 #import <AppKit/AppKit.h>
 
+// An actual AppKit drag surface. Only the noninteractive header is covered.
+// The native traffic lights, shortcuts, links and form controls stay separate.
+@interface PVDialogHeader : NSView
+@end
+@implementation PVDialogHeader
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { (void)event; return YES; }
+- (void)mouseDown:(NSEvent *)event {
+    [self.window performWindowDragWithEvent:event];
+}
+@end
+
+static void prepareDialogWindow(NSWindow *window) {
+    if (!(window.styleMask & NSWindowStyleMaskFullSizeContentView) ||
+        !(window.styleMask & NSWindowStyleMaskTitled) ||
+        !window.titlebarAppearsTransparent || [window isKindOfClass:NSPanel.class]) return;
+    BOOL about = [window.title isEqual:@"About PureViewer"];
+    BOOL settings = [window.title isEqual:@"Settings"];
+    BOOL color = [window.title isEqual:@"Custom Color"];
+    if (!about && !settings && !color && ![window.title isEqual:@"Open Folder"] &&
+        ![window.title isEqual:@"Add Folders"]) return;
+    NSView *view = window.contentView;
+    if (!view) return;
+    for (NSView *child in view.subviews)
+        if ([child isKindOfClass:PVDialogHeader.class]) return;
+    window.movable = YES;
+    if (@available(macOS 11.0, *)) window.titlebarSeparatorStyle = NSTitlebarSeparatorStyleNone;
+    CGFloat height = about ? 132 : (settings ? 46 : (color ? 32 : 48));
+    NSRect rect = NSMakeRect(0, view.isFlipped ? 0 : NSHeight(view.bounds)-height, NSWidth(view.bounds), height);
+    PVDialogHeader *header = [[PVDialogHeader alloc] initWithFrame:rect];
+    header.autoresizingMask = NSViewWidthSizable | (view.isFlipped ? NSViewMaxYMargin : NSViewMinYMargin);
+    [view addSubview:header];
+}
+
 void pureviewer_install_edit_menu(void) {
     NSMenu *mainMenu = NSApp.mainMenu;
     if ([mainMenu itemWithTitle:@"Edit"]) return;
+    [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidBecomeKeyNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        prepareDialogWindow(note.object);
+    }];
 
     NSMenu *app = [mainMenu itemAtIndex:0].submenu;
     if (app.numberOfItems && [app itemAtIndex:0].action == @selector(orderFrontStandardAboutPanel:))
@@ -52,11 +88,11 @@ static PureViewerMenu *current;
 
 // egui owns the shortcuts. Display a right-aligned hint without registering
 // a second key equivalent that could intercept typing.
-static void align_hints(NSMenu *menu) {
+static void align_hints_for(NSMenu *menu, id target) {
     NSMutableDictionary *attributes = [@{ NSFontAttributeName: [NSFont menuFontOfSize:0] } mutableCopy];
     CGFloat labelWidth = 0, hintWidth = 0;
     for (NSMenuItem *item in menu.itemArray) {
-        if (item.target != current || !item.representedObject) continue;
+        if (item.target != target || !item.representedObject) continue;
         NSString *hint = item.representedObject;
         labelWidth = MAX(labelWidth, [item.title sizeWithAttributes:attributes].width);
         hintWidth = MAX(hintWidth, [hint sizeWithAttributes:attributes].width);
@@ -66,7 +102,7 @@ static void align_hints(NSMenu *menu) {
         location:ceil(labelWidth + hintWidth) + 32 options:@{}]];
     attributes[NSParagraphStyleAttributeName] = style;
     for (NSMenuItem *item in menu.itemArray) {
-        if (item.target != current || !item.representedObject) continue;
+        if (item.target != target || !item.representedObject) continue;
         item.accessibilityLabel = item.title;
         NSString *text = [item.title stringByAppendingFormat:@"\t%@", item.representedObject];
         item.attributedTitle = [[NSAttributedString alloc] initWithString:text attributes:attributes];
@@ -132,5 +168,68 @@ void pureviewer_update_menu(const struct PVItem *items, size_t count) {
         else [parent addItem:entry];
         [entries addObject:entry];
     }
-    for (NSMenu *menu in withHints) align_hints(menu);
+    for (NSMenu *menu in withHints) align_hints_for(menu, current);
+}
+
+// Defer tracking until winit has returned to the AppKit run loop.
+@interface PVContextTarget : NSObject
+@property NSInteger selected;
+@end
+@implementation PVContextTarget
+- (void)pick:(NSMenuItem *)item { self.selected = item.tag; }
+@end
+
+static NSMenu *contextMenu(NSArray *rows, PVContextTarget *target) {
+    NSMenu *menu = [[NSMenu alloc] initWithTitle:@""];
+    menu.autoenablesItems = NO;
+    for (NSDictionary *row in rows) {
+        if (row[@"heading"]) {
+            if (@available(macOS 14.0, *)) {
+                [menu addItem:[NSMenuItem sectionHeaderWithTitle:row[@"heading"]]];
+            }
+            continue;
+        }
+        if (!row[@"name"]) {
+            [menu addItem:NSMenuItem.separatorItem];
+            continue;
+        }
+        NSMenuItem *entry = [[NSMenuItem alloc] initWithTitle:row[@"name"] action:nil keyEquivalent:@""];
+        if (row[@"children"]) {
+            entry.submenu = contextMenu(row[@"children"],target);
+        } else {
+            entry.target = target;
+            entry.action = @selector(pick:);
+            entry.tag = [row[@"id"] integerValue];
+            entry.enabled = entry.tag >= 0;
+            entry.state = [row[@"on"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+            if ([row[@"hint"] length]) entry.representedObject = row[@"hint"];
+        }
+        [menu addItem:entry];
+    }
+    align_hints_for(menu,target);
+    return menu;
+}
+static uint64_t contextTicket;
+static NSInteger contextSelection;
+uint64_t pureviewer_context_popup(const uint8_t *data, size_t len, bool dark) {
+    NSArray *rows = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:data length:len] options:0 error:nil];
+    PVContextTarget *target = [PVContextTarget new];
+    target.selected = -1;
+    NSMenu *menu = contextMenu(rows,target);
+    menu.appearance = [NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    uint64_t ticket = ++contextTicket;
+    contextSelection = -2;
+    NSPoint pos = NSEvent.mouseLocation;
+    __weak NSWindow *owner = NSApp.keyWindow;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (ticket != contextTicket) return;
+        if (owner.isVisible && owner.isKeyWindow) {
+            [menu popUpMenuPositioningItem:nil atLocation:pos inView:nil];
+        }
+        if (ticket == contextTicket) contextSelection = target.selected;
+    });
+    return ticket;
+}
+int64_t pureviewer_context_result(uint64_t ticket) {
+    return ticket == contextTicket ? contextSelection : -1;
 }

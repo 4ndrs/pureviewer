@@ -1022,3 +1022,24 @@ Han characters keep Japanese forms regardless of label order. The system
 may select a different face depending on its font configuration. Other
 faces can supply characters missing from the Japanese font. If no suitable
 glyph is available, a box remains in its place.
+
+
+## Desktop dialogs and context menus
+
+Each dialog uses an immediate egui viewport keyed by its owner and dialog
+kind. The draft stays with the viewer. On Wayland, a press in the blocked
+viewer presents the draft in a fresh viewport because winit 0.30 does not
+raise an existing Wayland window on a focus request. The compositor controls
+placement. The embedded dialog path remains available to single-viewport
+integrations.
+
+The macOS context menu tracks an AppKit menu on the main queue after the
+current frame. A ticket identifies the command list that opened it.
+On Linux, the optional PangoCairo renderer uses system font fallback and
+a shared-memory buffer for the Wayland popup. The popup uses a right-click
+serial from the viewer surface and asks the compositor to flip or slide
+it at screen edges. The connection follows the viewer across collection
+changes. A missing seat, unrecognized parent, missing press or insufficient
+reported display size leaves the embedded scrollable menu in charge.
+The popup currently uses one seat and rounds fractional scale up for
+the buffer.

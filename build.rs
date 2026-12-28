@@ -3,6 +3,7 @@ mod build_version;
 
 fn main() {
     build_version::main();
+    println!("cargo:rustc-check-cfg=cfg(wayland_popup)");
     let mut jpeg = cc::Build::new();
     let include = std::env::var_os("DEP_JPEG_INCLUDE").expect("bundled JPEG headers");
     for path in std::env::split_paths(&include) {
@@ -42,6 +43,14 @@ fn main() {
             "src/loading/image_io.c"
         }
         "linux" => {
+            if let Ok(cairo) = pkg_config::probe_library("pangocairo") {
+                println!("cargo:rerun-if-changed=src/menu/popup.c");
+                println!("cargo:rustc-cfg=wayland_popup");
+                cc::Build::new()
+                    .includes(cairo.include_paths)
+                    .file("src/menu/popup.c")
+                    .compile("wayland_menu");
+            }
             let lib = pkg_config::Config::new()
                 .cargo_metadata(false)
                 .atleast_version("1.17")

@@ -1,8 +1,6 @@
 use crate::gallery::Gallery;
 use eframe::egui::{self, Context, Event, PointerButton, Rect, vec2};
 
-const RADIUS: u8 = 14;
-
 #[derive(Default)]
 pub struct FrameInput {
     pub close: bool,
@@ -81,7 +79,6 @@ impl Frame {
         close_pressed: &mut bool,
     ) -> FrameInput {
         let window = ctx.content_rect();
-        let radius = f32::from(RADIUS).min(window.size().min_elem() * 0.5);
         let mut result = FrameInput::default();
         let mut drag = false;
         ctx.input_mut(|input| {
@@ -121,7 +118,7 @@ impl Frame {
                 }
                 let consumed = on_close
                     || self.grip.contains(pos)
-                    || window.shrink(radius).distance_to_pos(pos) > radius;
+                    || !crate::window::border::contains(window, pos);
                 result.consumed_press |= primary && consumed;
                 !consumed
             });
@@ -158,55 +155,6 @@ impl Frame {
 pub fn paint(ctx: &Context, frame: Option<Frame>) {
     if let Some(frame) = &frame {
         frame.paint_controls(ctx);
-    } else if !cfg!(target_os = "macos") {
-        return;
     }
-    let framed = frame.is_some();
-    let painter = ctx.layer_painter(egui::LayerId::background());
-    let finish = eframe::egui_glow::CallbackFn::new(move |info, painter| {
-        #[cfg(target_os = "macos")]
-        crate::macos::gallery_shadow(framed);
-        if framed {
-            clip_corners(info, painter);
-        }
-    });
-    painter.add(egui::PaintCallback {
-        rect: ctx.viewport_rect(),
-        callback: std::sync::Arc::new(finish),
-    });
-    if framed {
-        painter.rect_stroke(
-            ctx.content_rect(),
-            RADIUS,
-            (1., egui::Color32::from_white_alpha(107)),
-            egui::StrokeKind::Inside,
-        );
-    }
-}
-
-// Egui clips to rectangles. Clear the outside of each arc after the grid,
-// including partially scrolled tiles, selection strokes and the scrollbar.
-fn clip_corners(info: egui::PaintCallbackInfo, painter: &eframe::egui_glow::Painter) {
-    use eframe::glow::{self, HasContext};
-    let [width, height] = info.screen_size_px.map(|v| v as i32);
-    let radius = (f32::from(RADIUS) * info.pixels_per_point).min(width.min(height) as f32 * 0.5);
-    let gl = painter.gl();
-    // SAFETY: egui_glow makes this viewport current with scissoring enabled
-    // and resets the scissor for each subsequent draw. Our clear is transparent.
-    unsafe {
-        gl.clear_color(0., 0., 0., 0.);
-        for row in 0..radius.ceil() as i32 {
-            let dy = radius - (row as f32 + 0.5);
-            let cut = (radius - (radius * radius - dy * dy).sqrt()).round() as i32;
-            if cut <= 0 {
-                break;
-            }
-            for x in [0, width - cut] {
-                for y in [row, height - 1 - row] {
-                    gl.scissor(x, y, cut, 1);
-                    gl.clear(glow::COLOR_BUFFER_BIT);
-                }
-            }
-        }
-    }
+    crate::window::border::paint(ctx, frame.is_some());
 }

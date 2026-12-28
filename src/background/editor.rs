@@ -15,7 +15,18 @@ pub(super) struct ColorEditor {
     hex: String,
 }
 
+#[derive(Clone, Copy)]
+enum Layout {
+    Popup,
+    Compact,
+    Window,
+}
+
 impl ColorEditor {
+    fn panel_size(unified: bool) -> [f32; 2] {
+        [284., if unified { 456. } else { 430. }]
+    }
+
     pub fn new(position: Pos2, custom: [u8; 3]) -> Self {
         Self {
             position,
@@ -25,6 +36,26 @@ impl ColorEditor {
     }
 
     pub fn show(&mut self, ctx: &Context) -> Decision {
+        let decision = self.present(ctx);
+        ctx.input_mut(|i| {
+            i.events.clear();
+            i.smooth_scroll_delta = egui::Vec2::ZERO;
+        });
+        decision
+    }
+
+    fn present(&mut self, ctx: &Context) -> Decision {
+        if crate::dialog_window::separate(ctx) {
+            let unified = crate::dialog_window::unified(ctx);
+            return crate::dialog_window::window(
+                ctx,
+                "Custom Color",
+                Self::panel_size(unified),
+                false,
+                |ui| self.panel(ui, unified),
+            )
+            .unwrap_or(Decision::Dismiss);
+        }
         let viewport = ctx.content_rect().size();
         let short = viewport.y < 200. || viewport.x < 236.;
         let space = dialog::available(viewport, short);
@@ -66,32 +97,14 @@ impl ColorEditor {
                     egui::CursorIcon::Grab
                 };
                 let drag = drag.on_hover_and_drag_cursor(cursor);
-                let height = if compact { 24. } else { 30. };
-                let enter = ui.input(|i| {
-                    i.events.iter().any(|e| {
-                        matches!(
-                            e,
-                            egui::Event::Key {
-                                key: Key::Enter,
-                                pressed: true,
-                                repeat: false,
-                                ..
-                            }
-                        )
-                    })
-                });
-                let mut submit = ui.memory(|m| m.focused().is_none());
-                egui::ScrollArea::both()
-                    .max_height(
-                        (ui.available_height() - height - ui.spacing().item_spacing.y).max(1.),
-                    )
-                    .min_scrolled_height(1.)
-                    .min_scrolled_width(1.)
-                    .show(ui, |ui| {
-                        submit |= self.editor(ui, compact);
-                        dialog::reveal_focus(ui);
-                    });
-                decision = self.actions(ui, height, submit && enter);
+                decision = self.controls(
+                    ui,
+                    if compact {
+                        Layout::Compact
+                    } else {
+                        Layout::Popup
+                    },
+                );
                 drag
             });
         let drag = popup.inner;
@@ -104,20 +117,73 @@ impl ColorEditor {
         if ctx.input(|i| i.key_pressed(Key::Escape)) {
             decision = Decision::Dismiss;
         }
-        ctx.input_mut(|i| {
-            i.events.clear();
-            i.smooth_scroll_delta = egui::Vec2::ZERO;
-        });
         decision
     }
 
-    fn editor(&mut self, ui: &mut egui::Ui, compact: bool) -> bool {
+    fn panel(&mut self, ui: &mut egui::Ui, unified: bool) -> Decision {
+        if ui.input(|i| i.key_pressed(Key::Escape)) {
+            return Decision::Dismiss;
+        }
+        let mut margin = egui::Margin::same(12);
+        if unified {
+            // Match the 32-point AppKit drag strip and leave the field below it.
+            margin.top = 38;
+            ui.painter().text(
+                ui.max_rect().center_top() + egui::vec2(0., 16.),
+                egui::Align2::CENTER_CENTER,
+                "Custom Color",
+                egui::FontId::proportional(16.),
+                ui.visuals().text_color(),
+            );
+        }
+        egui::Frame::new()
+            .inner_margin(margin)
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 6.;
+                self.controls(ui, Layout::Window)
+            })
+            .inner
+    }
+
+    fn controls(&mut self, ui: &mut egui::Ui, layout: Layout) -> Decision {
+        let height = if matches!(layout, Layout::Compact) {
+            24.
+        } else {
+            30.
+        };
+        let enter = ui.input(|i| {
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Key {
+                        key: Key::Enter,
+                        pressed: true,
+                        repeat: false,
+                        ..
+                    }
+                )
+            })
+        });
+        let mut submit = ui.memory(|m| m.focused().is_none());
+        egui::ScrollArea::both()
+            .max_height((ui.available_height() - height - ui.spacing().item_spacing.y).max(1.))
+            .min_scrolled_height(1.)
+            .min_scrolled_width(1.)
+            .show(ui, |ui| {
+                submit |= self.editor(ui, layout);
+                dialog::reveal_focus(ui);
+            });
+        self.actions(ui, height, submit && enter)
+    }
+
+    fn editor(&mut self, ui: &mut egui::Ui, layout: Layout) -> bool {
+        let inline_hint = !matches!(layout, Layout::Popup);
         let field = ui
             .scope(|ui| {
                 dialog::apply(ui);
                 let field = ui
                     .horizontal(|ui| {
-                        ui.label(if compact && parse_color(&self.hex).is_none() {
+                        ui.label(if inline_hint && parse_color(&self.hex).is_none() {
                             "#RRGGBB"
                         } else {
                             "Hex"
@@ -125,7 +191,11 @@ impl ColorEditor {
                         let field = ui.add(
                             egui::TextEdit::singleline(&mut self.hex)
                                 .desired_width(f32::INFINITY)
-                                .margin(if compact { 3 } else { 6 }),
+                                .margin(if matches!(layout, Layout::Compact) {
+                                    3
+                                } else {
+                                    6
+                                }),
                         );
                         dialog::field_edge(ui, &field);
                         if field.changed()
@@ -136,7 +206,7 @@ impl ColorEditor {
                         field
                     })
                     .inner;
-                if !compact && parse_color(&self.hex).is_none() {
+                if !inline_hint && parse_color(&self.hex).is_none() {
                     ui.label("Use #RRGGBB");
                 }
                 field
@@ -234,6 +304,56 @@ mod tests {
                 _ => None,
             })
             .unwrap()
+    }
+
+    #[test]
+    fn separate_color_panel_keeps_header_clear_and_submits_only_on_request() {
+        for unified in [false, true] {
+            let ctx = Context::default();
+            let mut editor = ColorEditor::new(Pos2::ZERO, [1, 2, 3]);
+            let mut draw = |events, expected| {
+                ctx.test_ui(
+                    egui::RawInput {
+                        screen_rect: Some(Rect::from_min_size(
+                            Pos2::ZERO,
+                            ColorEditor::panel_size(unified).into(),
+                        )),
+                        events,
+                        ..Default::default()
+                    },
+                    |ui| assert_eq!(editor.panel(ui, unified), expected),
+                )
+            };
+            draw(vec![], Decision::Pending);
+            let out = draw(vec![], Decision::Pending);
+            let hex = label(&out, "#010203");
+            if unified {
+                let title = label(&out, "Custom Color");
+                assert!((title.center().y - 16.).abs() <= 1.5, "{title:?}");
+                assert!(title.left() >= 78.);
+                assert!((42.0..=48.0).contains(&hex.top()), "{hex:?}");
+            } else {
+                assert!(hex.top() >= 10.);
+            }
+            assert!(picker(&out).bottom() < label(&out, "Cancel").top());
+            assert!(label(&out, "Apply").right() <= 284.);
+            let bottom = ColorEditor::panel_size(unified)[1] - label(&out, "Apply").center().y;
+            assert!(
+                (22.0..=32.0).contains(&bottom),
+                "footer center {bottom}pt from bottom"
+            );
+            draw(
+                vec![key(Key::Enter)],
+                Decision::Choose(Background::Custom([1, 2, 3])),
+            );
+            draw(vec![key(Key::Escape)], Decision::Dismiss);
+            editor.hex = "#12".to_owned();
+            let invalid = ctx.test_ui(egui::RawInput::default(), |ui| {
+                assert_eq!(editor.panel(ui, unified), Decision::Pending);
+            });
+            assert_eq!(label(&invalid, "Apply"), label(&out, "Apply"));
+            assert_eq!(picker(&invalid), picker(&out));
+        }
     }
 
     #[test]

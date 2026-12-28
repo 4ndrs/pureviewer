@@ -1,3 +1,5 @@
+pub(crate) mod border;
+
 use crate::preference_writer::PreferenceWriter;
 use eframe::egui::{Context, Event, Key, Pos2, Rect, Vec2, ViewportCommand};
 use pureviewer::preferences::Store;

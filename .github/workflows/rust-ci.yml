@@ -38,7 +38,7 @@ jobs:
         with:
           cache-bin: false
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libheif-dev libheif-plugin-libde265
+        run: sudo apt-get update && sudo apt-get install -y libwayland-dev libxkbcommon-dev libpango1.0-dev libheif-dev libheif-plugin-libde265
       - if: runner.os == 'Linux'
         run: |
           python3 scripts/check-dmg-inputs.py
