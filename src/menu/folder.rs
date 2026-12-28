@@ -13,6 +13,8 @@ pub(super) struct Options {
     limit: String,
     unlimited: bool,
     focus: bool,
+    #[cfg(target_os = "macos")]
+    submitted: Option<Depth>,
 }
 
 impl Default for Options {
@@ -23,6 +25,8 @@ impl Default for Options {
             limit: "1".into(),
             unlimited: false,
             focus: true,
+            #[cfg(target_os = "macos")]
+            submitted: None,
         }
     }
 }
@@ -69,6 +73,14 @@ impl Options {
     }
 
     pub fn show(&mut self, ctx: &Context) -> Outcome {
+        #[cfg(target_os = "macos")]
+        if let Some(depth) = self.submitted {
+            return if ctx.input(|i| i.focused) {
+                Outcome::Choose(depth)
+            } else {
+                Outcome::Open
+            };
+        }
         if crate::dialog_window::separate(ctx) {
             let dialog = if self.add {
                 crate::dialog_window::ADD_FOLDERS
@@ -76,7 +88,7 @@ impl Options {
                 crate::dialog_window::OPEN_FOLDER
             };
             let unified = crate::dialog_window::unified(ctx);
-            return crate::dialog_window::window(
+            let outcome = crate::dialog_window::window(
                 ctx,
                 dialog,
                 if unified { [362., 280.] } else { [332., 242.] },
@@ -127,6 +139,16 @@ impl Options {
                 },
             )
             .unwrap_or(Outcome::Cancel);
+            // rfd restores the key window when its sheet finishes. Let AppKit
+            // focus the viewer first, or it resurrects the retired dialog.
+            #[cfg(target_os = "macos")]
+            if let Outcome::Choose(depth) = outcome {
+                self.submitted = Some(depth);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
+                ctx.request_repaint();
+                return Outcome::Open;
+            }
+            return outcome;
         }
         let window = ctx.content_rect().size();
         let frame_space = 10.;

@@ -92,6 +92,20 @@ empty window for each selection.
    a thumbnail. Verify the image pastes into an image editor. Check that
    the application menu still offers Hide and Quit and both shortcuts work.
 
+## Detached folder options on macOS
+
+From an empty window, open **Open Folder** and click **Choose Folder…**.
+The options window should disappear before the native picker opens.
+Cancel the picker. Check that the prompt responds and the options window
+stays closed. Reopen, select **All subfolders**, Tab to **Choose Folder…**
+and press Enter. Choose a folder. Check that the gallery includes its
+nested images.
+
+Repeat from the gallery with **Open Folder** and **Add Folders**. After
+Cancel the same thumbnail should be selected. After confirmation only the
+initiating window should change. Check that no frozen options window
+reappears in either case. Repeat in a second viewer opened from Finder.
+
 ## Tabs during native file and folder selection
 
 With two tabs open, try both **Open File** and **Open Folder**. If the

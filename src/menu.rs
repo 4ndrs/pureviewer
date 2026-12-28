@@ -2204,6 +2204,70 @@ mod tests {
         );
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn detached_folder_picker_waits_for_the_viewer_to_reclaim_focus() {
+        use crate::empty::Action as Pick;
+        let settings = crate::Depth::Shallow.into();
+        let open: fn(&mut Menu, &Context) = Menu::folder_options;
+        for (start, expected) in [
+            (open, Pick::Folder(settings)),
+            (Menu::add_folder_options, Pick::AddFolders(settings)),
+        ] {
+            let ctx = Context::default();
+            ctx.set_embed_viewports(false);
+            Context::set_immediate_viewport_renderer(|ctx, viewport| {
+                let mut input = RawInput {
+                    viewport_id: viewport.ids.this,
+                    events: vec![press(Key::Enter)],
+                    ..Default::default()
+                };
+                input.viewports.entry(viewport.ids.this).or_default();
+                ctx.run_ui(input, viewport.viewport_ui_cb)
+                    .textures_delta
+                    .clear();
+            });
+            let mut menu = Menu::default();
+            start(&mut menu, &ctx);
+            let mut requests = Vec::new();
+            for (frame, focused) in [false, false, true, true].into_iter().enumerate() {
+                let out = ctx.test_pass(
+                    RawInput {
+                        focused,
+                        ..Default::default()
+                    },
+                    |ctx| {
+                        if let Some(action) = menu.show(ctx, false) {
+                            requests.push(action);
+                        }
+                    },
+                );
+                if !focused {
+                    assert!(menu.is_open());
+                    assert!(
+                        requests.is_empty(),
+                        "picker would restore the detached options window"
+                    );
+                }
+                if frame == 0 {
+                    assert!(
+                        out.viewport_output[&egui::ViewportId::ROOT]
+                            .commands
+                            .contains(&egui::ViewportCommand::Focus)
+                    );
+                } else {
+                    assert_eq!(
+                        out.viewport_output.len(),
+                        1,
+                        "options still visible on frame {frame}"
+                    );
+                }
+            }
+            assert_eq!(requests, [Action::Pick(expected)]);
+            assert!(!menu.is_open());
+        }
+    }
+
     #[test]
     fn first_enter_accepts_shallow_folder_options() {
         let ctx = Context::default();
