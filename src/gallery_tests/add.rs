@@ -65,6 +65,39 @@ fn add_files_keeps_image_and_original_repeats_and_appends_new_paths_in_picker_or
 }
 
 #[test]
+fn add_folders_and_refresh_skip_appledouble_names_even_with_hidden_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let explicit = root.join("._photo.png");
+    let hidden = root.join(".hidden.png");
+    for path in [&explicit, &hidden, &root.join("._other.png")] {
+        std::fs::copy("tests/images/red.png", path).unwrap();
+    }
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.opening.toggle_live_updates(&ctx);
+    v.replace_collection(
+        &ctx,
+        OpenPaths::new(explicit.clone(), vec![], Depth::Shallow),
+    );
+    settle(&ctx, &mut v);
+    let options = pureviewer::discovery::FolderOptions {
+        depth: Depth::Shallow,
+        include_hidden: true,
+    };
+    v.add_to_tab(&ctx, OpenPaths::new(root.to_owned(), vec![], options));
+    settle(&ctx, &mut v);
+    assert_eq!(gallery_session(&v).len(), 2);
+    std::fs::copy("tests/images/red.png", root.join("._later.png")).unwrap();
+    v.opening.request_refresh(&ctx);
+    settle(&ctx, &mut v);
+    let s = gallery_session(&v);
+    assert_eq!(s.len(), 2);
+    assert_eq!(s.image(0), explicit);
+    assert_eq!(s.image(1), hidden);
+}
+
+#[test]
 fn adding_a_recursive_folder_keeps_each_groups_hidden_and_depth_rules_on_paused_refresh() {
     use pureviewer::discovery::FolderOptions;
     let dir = tempfile::tempdir().unwrap();

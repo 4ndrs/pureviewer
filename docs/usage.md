@@ -67,6 +67,12 @@ Select **All subfolders** to browse without a depth limit. Turn on
 dot, including hidden subfolders within the chosen depth. The native
 picker controls which names it displays independently of this setting.
 
+Folder browsing always skips files whose names start with `._`, even
+when hidden items are included. macOS uses these names for AppleDouble
+metadata files. PureViewer checks only the name, so genuine images with
+this prefix are skipped too. Open those files directly to view them.
+Folders with this prefix follow the usual hidden-folder setting.
+
 Select **Choose Folder…** to proceed to the native picker, or use
 **Cancel** or Escape to close the options. The depth and hidden-file
 setting apply to every selected folder. The usual

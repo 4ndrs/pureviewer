@@ -759,7 +759,9 @@ impl Delivery {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                 Change::Remove(path.clone())
             }
-            Ok(file) if !file.is_file() => Change::Remove(path.clone()),
+            Ok(file) if !file.is_file() || crate::loading::has_appledouble_name(&path) => {
+                Change::Remove(path.clone())
+            }
             #[cfg(target_os = "macos")]
             Ok(file) if obsolete_spelling(&path, &file) => Change::Remove(path.clone()),
             // Extension alone qualifies for discovery, even before the
@@ -1301,6 +1303,39 @@ mod tests {
             watch.arrivals.recv_timeout(QUIET * 2),
             Err(mpsc::RecvTimeoutError::Timeout)
         );
+    }
+
+    #[test]
+    fn live_appledouble_files_do_not_retry_metadata_checks() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("._photo.jpg");
+        fs::write(&file, []).unwrap();
+        let mut roots: crate::session::RootSet = [(0, dir.path().to_owned())].into();
+        roots.options.include_hidden = true;
+        let checks = Arc::new(AtomicUsize::new(0));
+        let observed = checks.clone();
+        let watch = WatchWorkers::default()
+            .start_many_with(
+                &roots,
+                Repaint::current(&Default::default()),
+                &AtomicBool::new(false),
+                |directories, mut event| {
+                    event(Ok(
+                        Event::new(EventKind::Any).add_path(directories[0].join("._photo.jpg"))
+                    ));
+                    Some(())
+                },
+                move |path| {
+                    observed.fetch_add(1, Ordering::Relaxed);
+                    path.metadata()
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            watch.arrivals.recv_timeout(Duration::from_secs(5)).unwrap(),
+            Change::Remove(file)
+        );
+        assert_eq!(checks.load(Ordering::Relaxed), 1);
     }
 
     #[test]

@@ -241,7 +241,7 @@ impl Inbox {
             && path.symlink_metadata().is_ok_and(|m| m.is_dir());
         let present = match metadata {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
-            Ok(file) if !file.is_file() => false,
+            Ok(file) if !file.is_file() || crate::loading::has_appledouble_name(&path) => false,
             #[cfg(target_os = "macos")]
             Ok(file) if obsolete_spelling(&path, &file) => false,
             Ok(file)

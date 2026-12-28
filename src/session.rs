@@ -2001,6 +2001,30 @@ mod tests {
     }
 
     #[test]
+    fn folder_browsing_skips_appledouble_names_but_keeps_explicit_files_and_hidden_folders() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path();
+        fs::create_dir(root.join("._album")).unwrap();
+        for name in ["._photo.jpg", "._album/._entry", "._album/.hidden.png"] {
+            fs::copy("tests/images/red.png", root.join(name)).unwrap();
+        }
+        let explicit = root.join("._photo.jpg");
+        let session = OpenPaths::new(
+            explicit.clone(),
+            vec![root.into()],
+            FolderOptions {
+                depth: Depth::Recursive,
+                include_hidden: true,
+            },
+        )
+        .open(&Default::default())
+        .unwrap();
+        assert_eq!(session.len(), 2);
+        assert_eq!(session.image(0), explicit);
+        assert_eq!(session.image(1), root.join("._album/.hidden.png"));
+    }
+
+    #[test]
     fn include_hidden_respects_each_root_depth_and_image_headers() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path();
