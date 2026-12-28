@@ -4,6 +4,18 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.25.1]
+
+- Folder browsing skips files whose names start with `._`, even when
+  **Include hidden files and folders** is on. Open genuine images with
+  this prefix directly to view them.
+- In builds with video support, use **Settings → Experimental → Choose
+  libmpv…** to select a trusted libmpv 2 shared library. Enable **Video
+  playback** separately, then choose **Save** and restart PureViewer. To
+  restore the default search, select **Use automatic lookup**, save and
+  restart. For terminal launches, `PUREVIEWER_LIBMPV` takes precedence over
+  the Settings selection.
+
 ## [0.25.0]
 
 - Set **Max depth** directly in **Open Folder…** and **Add Folders…**.
