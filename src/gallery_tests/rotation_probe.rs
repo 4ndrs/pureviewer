@@ -29,34 +29,78 @@ fn repeat_offscreen_group() {
     if !enabled() {
         return;
     }
-    for trial in 1..=10 {
-        for workers in [1, 3] {
-            let start = Instant::now();
-            let mut tests = Command::new(std::env::current_exe().unwrap())
-                .arg("gallery_tests::downscaling::")
-                .arg(format!("--test-threads={workers}"))
-                .spawn()
-                .unwrap();
-            loop {
-                if let Some(status) = tests.try_wait().unwrap() {
-                    assert!(
-                        status.success(),
-                        "trial {trial}, workers {workers}: {status}"
-                    );
-                    break;
-                }
-                if start.elapsed() > Duration::from_secs(20) {
-                    let _ = tests.kill();
-                    tests.wait().unwrap();
-                    panic!("trial {trial}, workers {workers} exceeded 20 seconds");
-                }
-                std::thread::sleep(Duration::from_millis(50));
-            }
-            phase(&format!(
-                "trial {trial}, workers {workers} passed in {:?}",
-                start.elapsed()
-            ));
+    let exe = std::env::current_exe().unwrap();
+    let list = Command::new(&exe).arg("--list").output().unwrap();
+    assert!(list.status.success());
+    let list = String::from_utf8(list.stdout).unwrap();
+    let names: Vec<_> = list
+        .lines()
+        .filter_map(|s| s.strip_suffix(": test"))
+        .collect();
+    let index = names
+        .iter()
+        .position(|s| s.starts_with("gallery_tests::downscaling::rotated_translucent"))
+        .unwrap();
+    let nearby = &names[index - 13..index + 11];
+    assert_eq!(
+        nearby
+            .iter()
+            .filter(|s| s.starts_with("gallery_tests::downscaling::"))
+            .count(),
+        7
+    );
+    assert!(!nearby.iter().any(|s| s.contains("rotation_probe")));
+    for trial in 0..110 {
+        let (workers, neighbors) = match trial % 11 {
+            0 => (1, false),
+            1..=5 => (3, false),
+            _ => (3, true),
+        };
+        let mut command = Command::new(&exe);
+        if neighbors {
+            command.arg("--exact").args(nearby);
+        } else {
+            command.arg("gallery_tests::downscaling::");
         }
+        let start = Instant::now();
+        let log = tempfile::NamedTempFile::new().unwrap();
+        let mut tests = command
+            .arg(format!("--test-threads={workers}"))
+            .stdout(std::process::Stdio::null())
+            .stderr(log.reopen().unwrap())
+            .spawn()
+            .unwrap();
+        let status = loop {
+            if let Some(status) = tests.try_wait().unwrap() {
+                break status;
+            }
+            if start.elapsed() > Duration::from_secs(30) {
+                let _ = tests.kill();
+                break tests.wait().unwrap();
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        };
+        let trace = std::fs::read_to_string(log.path()).unwrap();
+        if !status.success() || !trace.contains("rotation done") {
+            for line in trace.lines().filter(|s| s.starts_with("[#416]")) {
+                phase(line);
+            }
+            panic!("trial {trial}, workers {workers}, neighbors {neighbors}: {status}");
+        }
+        let mut running = false;
+        let mut overlap = false;
+        for line in trace.lines() {
+            if line.contains("::eighth_size_") {
+                running = !line.ends_with("context gone");
+            }
+            if line.contains("::rotated_translucent") && line.ends_with("choose pixel format") {
+                overlap = running;
+            }
+        }
+        phase(&format!(
+            "trial {trial} workers={workers} neighbors={neighbors} overlap={overlap} group_ms={}",
+            start.elapsed().as_millis()
+        ));
     }
 }
 

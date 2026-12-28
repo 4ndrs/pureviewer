@@ -58,6 +58,7 @@ fn offscreen(test: impl FnOnce(&mut Painter)) {
         assert_eq!(cgl::CGLSetCurrentContext(previous), 0);
         phase("destroy context");
         assert_eq!(cgl::CGLDestroyContext(context), 0);
+        phase("context gone");
     }
 }
 
