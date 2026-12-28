@@ -29,6 +29,7 @@ struct Item {
     hint: String,
     checked: bool,
     separator: bool,
+    heading: bool,
 }
 struct Panel {
     popup: xdg_popup::XdgPopup,
@@ -172,6 +173,7 @@ impl Bridge {
                 hint: hint.into(),
                 checked: false,
                 separator,
+                heading: false,
             });
             if let Entry::Open(sub) = entry {
                 let mut rows = vec![Item {
@@ -180,16 +182,27 @@ impl Bridge {
                     hint: "Back".into(),
                     checked: false,
                     separator: false,
+                    heading: false,
                 }];
                 for &(action, label, check) in choices(sub) {
-                    let separator = rows.len() == 1
-                        || matches!(
-                            action,
-                            Action::SetAppearance {
-                                requested: Appearance::Auto,
-                                ..
-                            } | Action::ToggleHistory
-                        );
+                    if matches!(
+                        action,
+                        Action::SetAppearance {
+                            requested: Appearance::Auto,
+                            ..
+                        }
+                    ) {
+                        // Disabled rows are skipped by both pointer and keyboard navigation.
+                        rows.push(Item {
+                            entry: Entry::Disabled,
+                            name: "Appearance".into(),
+                            hint: String::new(),
+                            checked: false,
+                            separator: true,
+                            heading: true,
+                        });
+                    }
+                    let separator = rows.len() == 1 || action == Action::ToggleHistory;
                     let entry = if action == Action::TogglePin && pin.is_none() {
                         Entry::Disabled
                     } else {
@@ -201,6 +214,7 @@ impl Bridge {
                         hint: shortcut_hint(bindings, action),
                         checked: check == Some(true),
                         separator,
+                        heading: false,
                     });
                 }
                 pages.insert(sub, rows);
@@ -389,6 +403,7 @@ impl Panel {
                 arrow: matches!(item.entry, Entry::Open(_)) && self.page.is_none(),
                 checked: item.checked,
                 separator: item.separator,
+                heading: item.heading,
             };
             // SAFETY: both C strings and the scale-adjusted ARGB buffer remain
             // live for the call. The painter never retains their addresses.
@@ -439,6 +454,7 @@ struct PaintRow {
     arrow: bool,
     checked: bool,
     separator: bool,
+    heading: bool,
 }
 unsafe extern "C" {
     fn pureviewer_paint_row(pixels: *mut u32, row: &PaintRow);

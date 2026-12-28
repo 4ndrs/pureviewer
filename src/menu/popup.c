@@ -14,15 +14,16 @@ static void ink(cairo_t *cr, int rgb, double alpha) {
     cairo_set_source_rgba(cr, (rgb >> 16) / 255., ((rgb >> 8) & 255) / 255., (rgb & 255) / 255.,
                           alpha);
 }
-static void label(cairo_t *cr, const char *s, int x, int y, bool right) {
+enum LabelRole { Name, Hint, Heading };
+static void label(cairo_t *cr, const char *s, int x, int y, enum LabelRole role) {
     PangoLayout *l = pango_cairo_create_layout(cr);
     PangoFontDescription *font =
-        pango_font_description_from_string(right ? "Sans 13px" : "Sans 14px");
+        pango_font_description_from_string(role == Heading ? "Sans Bold 12px" : role == Hint ? "Sans 13px" : "Sans 14px");
     pango_layout_set_font_description(l, font);
     pango_layout_set_text(l, s, -1);
     int w, h;
     pango_layout_get_pixel_size(l, &w, &h);
-    cairo_move_to(cr, right ? x - w : x, y - h / 2);
+    cairo_move_to(cr, role == Hint ? x - w : x, y - h / 2);
     pango_cairo_show_layout(cr, l);
     pango_font_description_free(font);
     g_object_unref(l);
@@ -30,7 +31,7 @@ static void label(cairo_t *cr, const char *s, int x, int y, bool right) {
 struct PaintRow {
     int32_t width, height, scale, page_height, top, row_height;
     const char *name, *hint;
-    bool first, dark, selected, disabled, arrow, checked, separator;
+    bool first, dark, selected, disabled, arrow, checked, separator, heading;
 };
 void pureviewer_paint_row(uint32_t *pixels, const struct PaintRow *item) {
     int width = item->width, height = item->height, scale = item->scale;
@@ -60,8 +61,12 @@ void pureviewer_paint_row(uint32_t *pixels, const struct PaintRow *item) {
         cairo_fill(cr);
     }
     int y = top + row / 2;
-    ink(cr, selected || dark ? 0xffffff : 0x202023, item->disabled ? .45 : 1);
-    label(cr, item->name, 26, y, false);
+    int secondary = dark ? 0xc4c4c4 : 0x5c5c5c;
+    if (item->heading)
+        ink(cr, secondary, 1);
+    else
+        ink(cr, selected || dark ? 0xffffff : 0x202023, item->disabled ? .45 : 1);
+    label(cr, item->name, 26, y, item->heading ? Heading : Name);
     cairo_set_line_width(cr, 1.8);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
     if (item->checked) {
@@ -77,8 +82,8 @@ void pureviewer_paint_row(uint32_t *pixels, const struct PaintRow *item) {
         cairo_stroke(cr);
     } else if (*item->hint) {
         if (!selected)
-            ink(cr, dark ? 0xc4c4c4 : 0x5c5c5c, 1);
-        label(cr, item->hint, width - 17, y, true);
+            ink(cr, secondary, 1);
+        label(cr, item->hint, width - 17, y, Hint);
     }
     cairo_destroy(cr);
     cairo_surface_flush(surface);
