@@ -116,9 +116,9 @@ Choose **Clear both locations** and **Save** to forget both paths while
 keeping the feature on. Turning it off and saving also erases both paths.
 Recent images and tab recovery have separate controls.
 
-An empty tab shows recent images below the prompt. Scroll the row for
-more entries. Click an entry to open that file in single-image mode. The
-list keeps up to 20 distinct file paths, newest viewed first. A file on an
+An empty tab shows recent images below the prompt. Scroll the row or
+drag the rounded scrollbar along its lower edge to see more entries.
+Click an entry to open that file in single-image mode. The list keeps up to 20 distinct file paths, newest viewed first. A file on an
 unavailable share is hidden until PureViewer can read it on a later empty
 launch. A file that disappears after the list loads shows an error when
 opened.

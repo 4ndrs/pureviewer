@@ -1494,45 +1494,22 @@ impl Scrollbar {
         if self.max_offset == 0. || age >= 2.5 {
             return;
         }
-        let style = ctx.global_style();
-        let scroll = style.spacing.scroll;
-        let visuals = &style.visuals;
-        let (width, fade) = if expanded {
-            painter.rect_filled(
-                self.track,
-                0.,
-                visuals
-                    .extreme_bg_color
-                    .gamma_multiply(scroll.active_background_opacity),
-            );
-            (scroll.bar_width, 1.)
-        } else {
+        if !expanded {
             if age < 2. {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(2. - age));
             } else {
                 ctx.request_repaint();
             }
-            // Keep the fill visible inside the outline while the thumb is collapsed.
-            (
-                scroll.floating_width.max(6.).min(scroll.bar_width),
-                ((2.5 - age) * 2.).min(1.) as f32,
-            )
-        };
-        let rect = Rect::from_min_size(
-            egui::pos2(self.track.center().x - width * 0.5, self.top(offset)),
-            egui::vec2(width, self.length),
-        );
-        let mut stroke = visuals.window_stroke;
-        if expanded {
-            // Keep the active edge legible even over tiles that match the fill.
-            stroke.color = visuals.strong_text_color().gamma_multiply(0.7);
         }
-        painter.rect(
-            rect,
-            width * 0.5,
-            crate::appearance::floating_control_fill(visuals).gamma_multiply(fade),
-            (stroke.width, stroke.color.gamma_multiply(fade)),
-            egui::StrokeKind::Inside,
+        let top = self.top(offset);
+        let fade = ((2.5 - age) * 2.).min(1.) as f32;
+        crate::scrollbar::paint(
+            painter,
+            self.track,
+            1,
+            top..top + self.length,
+            expanded,
+            fade,
         );
     }
 

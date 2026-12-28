@@ -4,6 +4,7 @@ use crate::dialog::{
     self,
     Action::{Primary, Secondary},
 };
+use crate::scrollbar::StyledScroll as _;
 use eframe::egui::{self, Color32, Context, Key, Stroke, Ui, vec2};
 
 pub(super) struct Options {
@@ -119,7 +120,7 @@ impl Options {
                         })
                         .show(ui, |ui| {
                             egui::ScrollArea::vertical()
-                                .show(ui, |ui| self.controls(ui))
+                                .show_styled(ui, |ui| self.controls(ui))
                                 .inner
                         })
                         .inner
@@ -159,7 +160,7 @@ impl Options {
                 ui.set_max_height(size.y);
                 egui::ScrollArea::vertical()
                     .min_scrolled_height(1.)
-                    .show(ui, |ui| {
+                    .show_styled(ui, |ui| {
                         let outcome = self.controls(ui);
                         dialog::reveal_focus(ui);
                         outcome

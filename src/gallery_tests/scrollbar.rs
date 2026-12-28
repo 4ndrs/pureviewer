@@ -419,29 +419,18 @@ fn plain_thumb_matches_the_tab_strip_and_keeps_its_fill_on_hover() {
             ),
         ] {
             let handle = thumb(&out).unwrap();
-            let plate = |bounds| {
-                out.shapes
-                    .iter()
-                    .find_map(|s| match &s.shape {
-                        egui::Shape::Rect(r) if r.rect == bounds => Some((r.fill, r.stroke)),
-                        _ => None,
-                    })
-                    .expect("floating control")
-            };
-            let strip = out
+            let (fill, outline) = tab_strip_style(&out);
+            let plate = out
                 .shapes
                 .iter()
                 .find_map(|s| match &s.shape {
-                    egui::Shape::Rect(r) if r.rect.left() == 10. && r.rect.width() == 28. => {
-                        Some(r.rect)
-                    }
+                    egui::Shape::Rect(r) if r.rect == handle => Some(r),
                     _ => None,
                 })
-                .expect("tab strip");
-            if expanded {
-                assert_eq!(plate(handle).0, plate(strip).0);
-            } else {
-                assert_eq!(plate(handle), plate(strip));
+                .expect("scroll thumb");
+            assert_eq!(plate.fill, fill);
+            if !expanded {
+                assert_eq!(plate.stroke, outline);
             }
             let has_grip = out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
             if r.rect != handle && handle.contains_rect(r.rect) && r.rect.center() == handle.center()));

@@ -1,5 +1,6 @@
 use super::*;
 use crate::menu::{self, classic};
+use crate::scrollbar::StyledScroll as _;
 use egui::{Event, Key};
 use mpv::Selection;
 
@@ -165,7 +166,7 @@ impl Clip {
                     area = area.vertical_scroll_offset(0.);
                     menu.shown = true;
                 }
-                area.show(ui, |ui| {
+                area.show_styled(ui, |ui| {
                     for (index, row) in self.tracks.0.iter().enumerate() {
                         if let Some(heading) = row.heading {
                             if index > 0 {

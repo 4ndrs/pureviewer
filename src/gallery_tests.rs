@@ -45,6 +45,18 @@ fn draw_at(
     ctx.test_ui(input, |ui| viewer.draw(ui, None))
 }
 
+fn tab_strip_style(out: &egui::FullOutput) -> (Color32, egui::Stroke) {
+    out.shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Rect(r) if r.rect.left() == 10. && r.rect.width() == 28. => {
+                Some((r.fill, r.stroke))
+            }
+            _ => None,
+        })
+        .expect("tab strip")
+}
+
 fn outline(out: &crate::test_ui::TestOutput) -> egui::Rect {
     out.shapes
         .iter()

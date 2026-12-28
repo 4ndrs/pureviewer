@@ -1203,6 +1203,11 @@ no extension. See [search controls](usage.md#search-the-gallery).
    Hover at the right edge to expand it. Confirm the last column stays
    clickable beside the track and the grid keeps its column count.
    Resize until all rows fit and check the scrollbar disappears.
+   In both themes, compare the rounded thumb with the horizontal one on
+   an overflowing Recent images row and the vertical one in a short
+   Settings window. Check the fill matches the tab strip and the outline
+   strengthens when the pointer reaches the track. Drag each thumb to
+   the end. Verify that no image opens and the Settings footer stays put.
 2. Drag to the partial last row and back while paths arrive. Resize during
    the drag and release over a cell. Check the window stays put and the
    current image remains unchanged. Click the track to jump to a row.

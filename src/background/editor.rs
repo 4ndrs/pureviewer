@@ -1,4 +1,5 @@
 use crate::dialog;
+use crate::scrollbar::StyledScroll as _;
 use eframe::egui::{self, Color32, Context, Key, Pos2};
 use pureviewer::preferences::{Background, hex_color, parse_color};
 
@@ -169,7 +170,7 @@ impl ColorEditor {
             .max_height((ui.available_height() - height - ui.spacing().item_spacing.y).max(1.))
             .min_scrolled_height(1.)
             .min_scrolled_width(1.)
-            .show(ui, |ui| {
+            .show_styled(ui, |ui| {
                 submit |= self.editor(ui, layout);
                 dialog::reveal_focus(ui);
             });

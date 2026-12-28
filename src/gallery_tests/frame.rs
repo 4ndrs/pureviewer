@@ -429,7 +429,6 @@ fn frame_controls_follow_appearance_over_bright_and_dark_tiles() {
                 ..Default::default()
             };
             let out = ctx.test_ui(input, |ui| v.draw(ui, None));
-            let mut strip = None;
             let mut plate = None;
             let mut bar = None;
             let mut circle = None;
@@ -441,9 +440,6 @@ fn frame_controls_follow_appearance_over_bright_and_dark_tiles() {
                     }
                     egui::Shape::Rect(r) if r.rect.center() == grip && r.rect.height() == 4. => {
                         bar = Some(r.fill)
-                    }
-                    egui::Shape::Rect(r) if r.rect.left() == 10. && r.rect.width() == 28. => {
-                        strip = Some((r.fill, r.stroke))
                     }
                     egui::Shape::Circle(c) if c.center == close => {
                         circle = Some((c.fill, c.stroke))
@@ -458,7 +454,7 @@ fn frame_controls_follow_appearance_over_bright_and_dark_tiles() {
             }
             let ink = bar.expect("grip mark");
             assert_eq!(cross, [ink; 2]);
-            let (fill, stroke) = strip.expect("tab strip");
+            let (fill, stroke) = tab_strip_style(&out);
             assert_eq!(plate, Some((fill, stroke)), "grip must match the tab strip");
             assert_eq!(
                 circle,
