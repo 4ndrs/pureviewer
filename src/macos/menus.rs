@@ -170,6 +170,17 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
     file.group = "";
     file.separator();
     file.add(
+        "Tab Manager…",
+        if viewer.manager_shortcut_available() {
+            "⌘⇧K"
+        } else {
+            ""
+        },
+        Tab(tabs::Command::Manager(None)),
+        true,
+        false,
+    );
+    file.add(
         "Saved Galleries…",
         "⌘K",
         Tab(tabs::Command::Saved),

@@ -4,6 +4,8 @@ use pureviewer::shortcuts::{Action as Shortcut, Bindings};
 mod about;
 #[cfg(target_os = "macos")]
 mod appkit;
+#[cfg(target_os = "macos")]
+pub(crate) use appkit::{Pending as TabMenu, tab_menu};
 pub(crate) mod classic;
 mod folder;
 #[cfg(wayland_popup)]

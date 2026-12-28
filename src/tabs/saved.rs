@@ -1,6 +1,6 @@
 mod dialog;
 use super::recovery::PreviousTabs;
-pub(super) use dialog::Dialog;
+pub(super) use dialog::{Dialog, consume};
 use pureviewer::preferences::Store;
 use serde::{Deserialize, Serialize};
 use std::io;

@@ -16,7 +16,7 @@ static void prepareDialogWindow(NSWindow *window) {
         !(window.styleMask & NSWindowStyleMaskTitled) ||
         !window.titlebarAppearsTransparent || [window isKindOfClass:NSPanel.class]) return;
     BOOL about = [window.title isEqual:@"About PureViewer"];
-    BOOL settings = [window.title isEqual:@"Settings"];
+    BOOL settings = [window.title isEqual:@"Settings"] || [window.title isEqual:@"Tab Manager"] || [window.title isEqual:@"Edit Tab"];
     BOOL color = [window.title isEqual:@"Custom Color"];
     if (!about && !settings && !color && ![window.title isEqual:@"Open Folder"] &&
         ![window.title isEqual:@"Add Folders"]) return;

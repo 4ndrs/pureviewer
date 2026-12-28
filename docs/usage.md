@@ -329,9 +329,9 @@ top or bottom of the tab list to scroll. Press Escape or release outside
 the list to cancel. Moving a tab keeps the same collection active.
 Ctrl+Tab, saved tab sets and restored tabs follow the new order.
 
-Click **…** or right-click a row to edit its name, choose a color or
-**Close tab**. Press Enter in the name field to save, or Escape to cancel.
-Closing an inactive tab keeps your current view.
+Click **…** or right-click a row for **Edit Tab…**, **Manage Tabs…** and
+**Close Tab**. Edit Tab changes the name and color. Press Enter in the
+name field to save. Editing or closing an inactive tab keeps your current view.
 
 For keyboard access, press F6, then use Up
 or Down to move through the rows. Tab and Shift+Tab also work. Page Up
@@ -342,6 +342,7 @@ field with Down or dismiss any open dialog first.
 
 | Action | macOS | Linux |
 | --- | --- | --- |
+| Open Tab Manager | Command+Shift+K | Ctrl+Shift+K |
 | Open an empty tab at the end | Command+T | Ctrl+T |
 | Next tab, wrapping to the first | Ctrl+Tab | Ctrl+Tab |
 | Previous tab, wrapping to the last | Ctrl+Shift+Tab | Ctrl+Shift+Tab |
@@ -364,6 +365,25 @@ On return, the gallery checks visible files and can reuse recently seen
 thumbnails. Slow storage can delay these checks. If memory is tight, older
 thumbnails may need to load again. Animations stop when you leave and start
 over on return. A pipeline keeps delivering paths while you browse other tabs.
+
+### Tab Manager
+
+Choose **Manage Tabs…** on a tab or **File → Tab Manager…** on macOS.
+If you assigned the shortcut to another command, your assignment takes
+priority. Each manager belongs to one viewer window.
+
+- In **Open Tabs**, select a row to inspect it. Double-click or choose
+  **Switch to Tab** to visit it. Clear the search before dragging rows to
+  reorder them. Previews use images already available in memory.
+- In **Saved Galleries**, select a set to inspect its tabs. Choose **Open
+  Gallery** to add it to this window or **Update…** to replace the saved
+  set. Use **…** for Rename and Delete. **Save All Tabs…** makes a new set.
+- Search within either list. Use Up and Down in search, then Enter to
+  open the selection. In a narrow window select a row to see its details
+  and use **Back** to return.
+- **Cancel** abandons an edit and returns to the previous selection.
+  Escape steps back. Escape or closing the window prompts before discarding
+  unsaved changes. Choose **Keep Editing** to return to the draft.
 
 ### Add to the current tab
 
@@ -393,7 +413,7 @@ save, use **Update from this window…**.
 
 ### Saved galleries
 
-Open **Saved galleries…** from the empty view or a tab's **…** controls.
+Open **Saved galleries…** from the empty view or use [Tab Manager](#tab-manager).
 Leave the text field or close any open dialog before using Command+K
 on macOS or Ctrl+K on Linux to open Quick search. Type part of a saved
 gallery name, custom tab name or original path. Quick search also finds
@@ -423,7 +443,7 @@ Select a saved gallery to add it to this window. The first collection
 uses the active tab if it is empty. The other collections go at the
 end in order, and any existing collections stay open.
 
-Use **…** beside a saved gallery to rename, delete or update it. Choose
+In Quick search, use **…** beside a saved gallery to rename, delete or update it. Choose
 **Update from this window…** to replace its tabs and keep its name. The
 confirmation shows the old and proposed tab counts and any skipped tabs.
 It includes every reusable tab in this window, including tabs opened

@@ -1,0 +1,151 @@
+//! A menu owns its target until dismissal, even for an inactive tab.
+use eframe::egui::{self, Context, Key};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Choice {
+    Edit(usize),
+    Manage(usize),
+    Close(usize),
+    Rename(usize),
+    Delete(usize),
+}
+pub(super) enum Items {
+    Tab(usize),
+    Inspected(usize),
+    Saved(usize),
+}
+
+pub(super) struct Menu {
+    #[cfg(target_os = "macos")]
+    native: Option<crate::menu::TabMenu<Choice>>,
+    pos: egui::Pos2,
+    title: String,
+    rows: Vec<(&'static str, Choice)>,
+    selected: usize,
+}
+
+impl Menu {
+    pub(super) fn new(ctx: &Context, title: &str, items: Items) -> Self {
+        use Choice::*;
+        let rows = match items {
+            Items::Tab(i) => vec![
+                ("Edit Tab…", Edit(i)),
+                ("Manage Tabs…", Manage(i)),
+                ("Close Tab", Close(i)),
+            ],
+            Items::Inspected(i) => vec![("Edit Tab…", Edit(i)), ("Close Tab", Close(i))],
+            Items::Saved(i) => vec![("Rename…", Rename(i)), ("Delete Gallery…", Delete(i))],
+        };
+        ctx.request_repaint();
+        Self {
+            #[cfg(target_os = "macos")]
+            native: crate::dialog_window::appkit(ctx)
+                .then(|| crate::menu::tab_menu(ctx, title, &rows)),
+            pos: ctx
+                .pointer_latest_pos()
+                .unwrap_or_else(|| ctx.content_rect().center()),
+            title: title.into(),
+            rows,
+            selected: 0,
+        }
+    }
+
+    pub(super) fn poll(&mut self, ctx: &Context) -> Option<Option<Choice>> {
+        #[cfg(target_os = "macos")]
+        if let Some(native) = &self.native {
+            return native.poll(ctx);
+        }
+        let mut result = None;
+        let n = self.rows.len();
+        ctx.input(|i| {
+            if !i.focused || i.key_pressed(Key::Escape) {
+                result = Some(None);
+            } else if i.key_pressed(Key::ArrowDown) {
+                self.selected = (self.selected + 1) % n;
+            } else if i.key_pressed(Key::ArrowUp) {
+                self.selected = (self.selected + n - 1) % n;
+            } else if i.key_pressed(Key::Enter) || i.key_pressed(Key::Space) {
+                result = Some(Some(self.rows[self.selected].1));
+            }
+        });
+        let id = egui::Id::unique("tab actions").with(ctx.viewport_id());
+        let bounds = ctx.content_rect();
+        let size = egui::vec2(215., 60. + n as f32 * 36.).min(bounds.size());
+        let pos = self.pos.min(bounds.max - size).max(bounds.min);
+        let popup = egui::Modal::new(id)
+            .area(
+                egui::Area::new(id)
+                    .fixed_pos(pos)
+                    .movable(false)
+                    .order(egui::Order::Foreground)
+                    .fade_in(false),
+            )
+            .backdrop_color(egui::Color32::TRANSPARENT)
+            .show(ctx, |ui| {
+                crate::dialog::apply(ui);
+                ui.set_width((size.x - 18.).max(1.));
+                ui.add(egui::Label::new(egui::RichText::new(&self.title).weak()).truncate());
+                for (j, &(label, choice)) in self.rows.iter().enumerate() {
+                    if j + 1 == n {
+                        ui.separator();
+                    }
+                    let res = ui.add_sized(
+                        [ui.available_width(), 30.],
+                        egui::Button::selectable(j == self.selected, label),
+                    );
+                    if res.hovered() && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
+                        self.selected = j;
+                    }
+                    if res.clicked() {
+                        result = Some(Some(choice));
+                    }
+                }
+            });
+        if popup.backdrop_response.clicked() || popup.backdrop_response.secondary_clicked() {
+            return Some(None);
+        }
+        result
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_ui::TestContext;
+    #[test]
+    fn keyboard_actions_keep_the_original_target_and_cancel_cleanly() {
+        let ctx = egui::Context::default();
+        for (keys, expected) in [
+            (vec![Key::Enter], Some(Choice::Edit(2))),
+            (vec![Key::ArrowDown, Key::Enter], Some(Choice::Manage(2))),
+            (vec![Key::ArrowUp, Key::Enter], Some(Choice::Close(2))),
+            (vec![Key::Escape], None),
+        ] {
+            let mut menu = Menu::new(&ctx, "Target", Items::Tab(2));
+            let mut result = None;
+            for k in [None, None].into_iter().chain(keys.into_iter().map(Some)) {
+                ctx.test_ui(
+                    egui::RawInput {
+                        events: k
+                            .map(|key| egui::Event::Key {
+                                key,
+                                physical_key: None,
+                                pressed: true,
+                                repeat: false,
+                                modifiers: Default::default(),
+                            })
+                            .into_iter()
+                            .collect(),
+                        ..Default::default()
+                    },
+                    |_| {
+                        if result.is_none() {
+                            result = menu.poll(&ctx);
+                        }
+                    },
+                );
+            }
+            assert_eq!(result, Some(expected));
+        }
+    }
+}

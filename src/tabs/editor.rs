@@ -29,8 +29,8 @@ pub(super) fn id() -> Id {
 
 pub(super) struct Editor {
     index: usize,
-    name: String,
-    color: Color32,
+    pub(super) name: String,
+    pub(super) color: Color32,
     start: bool,
     initial_name: String,
     initial_color: Color32,
@@ -50,7 +50,7 @@ impl Editor {
         }
     }
 
-    fn dirty(&self) -> bool {
+    pub(super) fn dirty(&self) -> bool {
         self.name != self.initial_name || self.color != self.initial_color
     }
 
@@ -157,8 +157,7 @@ impl Editor {
         Some(result)
     }
 
-    fn fields(&mut self, ui: &mut Ui, field: Id) -> Option<Command> {
-        let mut action = None;
+    pub(super) fn basic(&mut self, ui: &mut Ui, field: Id) {
         let response = ui.add(
             egui::TextEdit::singleline(&mut self.name)
                 .id(field)
@@ -215,6 +214,10 @@ impl Editor {
                     .on_hover_text(name);
             }
         });
+    }
+    fn fields(&mut self, ui: &mut Ui, field: Id) -> Option<Command> {
+        self.basic(ui, field);
+        let mut action = None;
         let dirty = self.dirty();
         ui.add_space(6.);
         ui.horizontal_wrapped(|ui| {

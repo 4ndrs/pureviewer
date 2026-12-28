@@ -1,5 +1,6 @@
 mod editor;
 mod panel;
+mod quick;
 mod recovery;
 mod saved;
 use crate::{Viewer, gallery, loading::LoadError, session::Session};
@@ -10,6 +11,9 @@ pub(crate) const RESTORE_HEIGHT: f32 = crate::empty::BUTTON_HEIGHT + 8.;
 
 #[derive(Debug, PartialEq)]
 pub enum Command {
+    TabActions(usize),
+    Manager(Option<usize>),
+    EditTab(usize),
     Saved,
     SaveAll,
     New,
@@ -37,6 +41,9 @@ pub fn command(event: &Event) -> Option<Command> {
         return None;
     }
     match key {
+        Key::K if modifiers.matches_exact(Modifiers::COMMAND | Modifiers::SHIFT) => {
+            Some(Command::Manager(None))
+        }
         Key::K if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::Saved),
         Key::T if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::New),
         Key::W if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::Close),
@@ -72,6 +79,7 @@ struct Tab {
 #[derive(Default)]
 pub struct Tabs {
     panel: panel::Panel,
+    actions: Option<quick::Menu>,
     saved: Option<saved::Dialog>,
     suppress_return: bool,
     skipped: Option<(f64, usize)>,
@@ -107,11 +115,15 @@ struct Row {
 }
 
 impl Viewer {
-    #[cfg(target_os = "macos")]
+    pub(crate) fn manager_shortcut_available(&self) -> bool {
+        use pureviewer::shortcuts::{Chord, Scope};
+        let chord = Chord::new(Key::K, Modifiers::COMMAND | Modifiers::SHIFT);
+        self.shortcuts.resolve(Scope::Both, chord).is_none()
+    }
+
     pub(crate) fn tab_count(&self) -> usize {
         self.tabs.inactive.len() + 1
     }
-    #[cfg(target_os = "macos")]
     pub(crate) fn active_tab(&self) -> usize {
         self.tabs.active
     }
@@ -201,6 +213,23 @@ impl Viewer {
     }
 
     pub(super) fn tab_input(&mut self, ctx: &egui::Context) -> bool {
+        if let Some(menu) = &mut self.tabs.actions {
+            let result = menu.poll(ctx);
+            saved::consume(ctx);
+            let Some(choice) = result else {
+                return false;
+            };
+            self.tabs.actions = None;
+            ctx.request_repaint();
+            use quick::Choice::*;
+            let command = match choice {
+                Some(Edit(i)) => Command::EditTab(i),
+                Some(Manage(i)) => Command::Manager(Some(i)),
+                Some(Close(i)) => Command::CloseAt(i),
+                _ => return false,
+            };
+            return self.apply_tab_command(ctx, command);
+        }
         if let Some(mut dialog) = self.tabs.saved.take() {
             if dialog.show(ctx, self) {
                 self.tabs.saved = Some(dialog);
@@ -250,6 +279,9 @@ impl Viewer {
             return false;
         }
         for command in commands {
+            if matches!(command, Command::Manager(_)) && !self.manager_shortcut_available() {
+                continue;
+            }
             if self.background.editing() && command != Command::Close {
                 continue;
             }
@@ -268,7 +300,13 @@ impl Viewer {
         tabs.recovery_available = None;
         let count = tabs.inactive.len() + 1;
         let index = match command {
-            Command::Saved | Command::SaveAll => {
+            Command::TabActions(i) => {
+                let title = self.tab_title(i);
+                self.tabs.actions = Some(quick::Menu::new(ctx, &title, quick::Items::Tab(i)));
+                saved::consume(ctx);
+                return false;
+            }
+            Command::Saved | Command::SaveAll | Command::Manager(_) | Command::EditTab(_) => {
                 self.open_saved(ctx, command);
                 return false;
             }
@@ -393,7 +431,7 @@ mod recovery_tests {
     use pureviewer::preferences::{Settings, Store};
     use std::{fs, path::PathBuf, time::Instant};
 
-    fn config(store: Store) -> ViewerConfig {
+    pub(super) fn config(store: Store) -> ViewerConfig {
         let off = store.read().unwrap().settings();
         store
             .save_settings(
@@ -410,6 +448,30 @@ mod recovery_tests {
             prefetch: [0; 2],
             alpha: false,
         }
+    }
+
+    #[test]
+    fn split_manager_opens_on_selected_tab_without_switching_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut v = config(Store::new(dir.path().join("preferences.toml")))
+            .viewer(&ctx, egui::ViewportId::ROOT);
+        v.apply_tab_command(&ctx, Command::New);
+        let input = egui::RawInput {
+            events: vec![Event::Key {
+                key: Key::K,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Modifiers::COMMAND | Modifiers::SHIFT,
+            }],
+            ..Default::default()
+        };
+        ctx.test_ui(input, |_| {
+            v.tab_input(&ctx);
+        });
+        assert!(v.saved_open());
+        assert_eq!(v.tabs.active, 1);
     }
 
     fn settle(ctx: &egui::Context, v: &mut Viewer) {

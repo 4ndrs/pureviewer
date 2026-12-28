@@ -7,13 +7,13 @@ unsafe extern "C" {
     fn pureviewer_context_result(ticket: u64) -> i64;
 }
 
-pub(super) struct Pending {
+pub(crate) struct Pending<T = Action> {
     ticket: u64,
-    commands: Vec<Action>,
+    commands: Vec<T>,
 }
 
-impl Pending {
-    pub(super) fn poll(&self, ctx: &Context) -> Option<Option<Action>> {
+impl<T: Copy> Pending<T> {
+    pub(crate) fn poll(&self, ctx: &Context) -> Option<Option<T>> {
         // AppKit runs on this thread. -2 means tracking, -1 means dismissed.
         // SAFETY: polling on the AppKit thread only reads the matching ticket.
         let result = unsafe { pureviewer_context_result(self.ticket) };
@@ -74,6 +74,21 @@ pub(super) fn start<'a>(
         }
         rows.push(row);
     }
+    present(ctx, rows, commands)
+}
+
+pub(crate) fn tab_menu<T: Copy>(ctx: &Context, title: &str, items: &[(&str, T)]) -> Pending<T> {
+    let mut rows = vec![json!({"heading":title})];
+    for (i, (name, _)) in items.iter().enumerate() {
+        if i + 1 == items.len() {
+            rows.push(json!({}));
+        }
+        rows.push(json!({"name":name,"id":i}));
+    }
+    present(ctx, rows, items.iter().map(|&(_, choice)| choice).collect())
+}
+
+fn present<T>(ctx: &Context, rows: Vec<serde_json::Value>, commands: Vec<T>) -> Pending<T> {
     let bytes = serde_json::to_vec(&rows).unwrap();
     // The bridge consumes the byte slice synchronously. No borrowed pointers escape.
     let ticket = unsafe {

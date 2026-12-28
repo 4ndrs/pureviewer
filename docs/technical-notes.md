@@ -534,14 +534,17 @@ the app ID (class on Hyprland). Use an exact ID for a single dialog type.
 | --- | --- |
 | PureViewer | `pureviewer` |
 | Settings | `pureviewer-settings` |
+| Tab Manager | `pureviewer-tab-manager` |
+| Edit Tab | `pureviewer-edit-tab` |
 | About PureViewer | `pureviewer-about` |
 | Open Folder | `pureviewer-open-folder` |
 | Add Folders | `pureviewer-add-folders` |
 | Custom Color | `pureviewer-custom-color` |
 
 The folder IDs apply to the depth and hidden-file options. The desktop
-provides the subsequent file chooser. Wayland context menus are popups
-without their own top-level app ID.
+provides the subsequent file chooser. The viewer context menu uses a Wayland popup without a top-level ID.
+Small tab action menus render inside their owning window on Linux.
+On macOS these menus use AppKit.
 
 ### macOS window dragging
 
