@@ -19,6 +19,9 @@ check in the relevant issue or pull request. Use the
 [v0.1.0 verification issue](https://github.com/4ndrs/pureviewer/issues/12)
 for release-candidate results.
 
+For repeatable image-only timing checks, see the
+[local performance workload](performance.md).
+
 ## Empty window and picker
 
 On macOS and Gentoo/Wayland, run `cargo run` without a path. Use a fresh
@@ -28,9 +31,9 @@ empty window for each selection.
    distinct below the drop hint and above any recent images. Drag the empty
    space around them to move a floating window.
 2. Click **Open File**, then try Command+O on macOS or Ctrl+O on Linux.
-   Click **Open Folder** and check that **This folder only** is highlighted
-   and **Include hidden files and folders** is clear. Press Enter and
-   check that the native folder picker opens. Cancel it, then use
+   Click **Open Folder** and check that **Max depth** starts at 1 and
+   **Include hidden files and folders** is off. Press Enter and check
+   that the native folder picker opens. Cancel it, then use
    Command+Shift+O on macOS or Ctrl+Shift+O on Linux. Check on each
    platform that the shortcut opens the native picker immediately.
    Leave each picker open for ten seconds. Check desktop responsiveness
@@ -53,23 +56,23 @@ empty window for each selection.
    All four buttons should match in height, with similar padding around
    their icons and labels. With and without **Recent images**, check that
    there is space below **Saved galleries…** after scrolling to the bottom.
-   Tab to **Open Folder** and press Enter. Move the pointer away and use
-   the arrow keys. Check that the blue row and check mark follow the
-   highlighted depth. Check that the checkbox label lines up with the
-   depth labels and that opening **Custom depth…** keeps the panel width.
-   Repeat with **Open → Add Folders…** in a loaded tab.
-   Try a tree with one image at each of five levels. Expect one, two and
-   three images for **This folder only**, **One level down** and **Two
-   levels down**. In **Custom depth…**, check for a white selected
-   number on blue. Type 4, try − and +, then switch to **All subfolders**
-   and back to **Max depth**. The number should stay centered between
-   the two buttons and keep its value. A depth of 4 should show four
-   images. Check that **Choose Folder…** is blue and changes shade on
-   hover, while Cancel and the steppers stay gray. A blank value or 1
-   should disable **Choose Folder…** and leave its label legible.
-   Tab and Shift+Tab through the controls. Keep the focused control in
-   view, including when the choices and action buttons stack in a narrow
-   window. Check **Cancel** and Escape both close the panel.
+   Tab to **Open Folder** and press Enter. Check that depth and hidden
+   options appear together. Repeat from the gallery and image view with
+   **Open → Open Folder…** and **Open → Add Folders…**.
+   Try a tree with one image at each of five levels. At **Max depth** 1,
+   2 and 3, expect one, two and three images. Select the number and
+   check that it stays legible against the highlight. Type 4, try − and
+   +, then switch to **All subfolders** and back to **Max depth**. The
+   number should stay centered between the buttons and keep its value.
+   Depth 4 should show four images and **All subfolders** should show
+   five. Check that **Choose Folder…** is blue and changes shade on
+   hover, while **Cancel** and the stepper buttons stay neutral.
+   Try a blank value and 0 in **Max depth**. **Choose Folder…** should
+   be disabled with a legible label. Confirm that depth 1 is valid.
+   Tab and Shift+Tab through the controls and toggle **Include hidden
+   files and folders** with Space and by pointer. Check that focus stays
+   visible in compact windows and both themes, and that **Cancel** and
+   Escape close the dialog.
 6. Try a slow mounted folder. Check that the viewer stays responsive.
    Where the desktop permits a file drop during selection, confirm a late
    picker result cannot replace the dropped image. Check that dropping a
@@ -112,17 +115,16 @@ Record any step you cannot observe as unverified.
    image named `.photo.png`, a PNG named `.entry`, a plain text file
    named `.other`, and an image at `.cache/.nested.png`.
 2. Use **Open Folder** from the empty window or **Open → Open Folder…**
-   from a loaded view. Check **Include hidden files and folders** and
-   choose **This folder only**.
-   Select both folders and expect six images. Repeat with **One level
-   down**, **Custom depth…** set to 2 and **All subfolders**. Expect eight
-   each time. Compare with `pview -g --include-hidden --max-depth 2 A B`.
+   from a loaded view. Turn on **Include hidden files and folders** at
+   **Max depth** 1. Select both folders and expect six images. Repeat
+   with **Max depth** 2 and **All subfolders**. Expect eight each time.
+   Compare with `pview -g --include-hidden --max-depth 2 A B`.
 3. Rename a hidden image to a visible name and back. Verify one occurrence
    after each change. Add an extensionless PNG under `.cache` and check
    live updates where available, then Refresh and Hard Refresh. Verify
    the same images after reopening a saved gallery and restoring tabs.
-4. Cancel the options dialog or picker and reopen it. The checkbox should
-   start clear. Select both folders with the direct picker shortcut and
+4. Cancel the options dialog or picker and reopen it. The switch should
+   start off. Select both folders with the direct picker shortcut and
    check that only the two visible images appear. Try a large synthetic
    hidden tree and switch collections while it opens. Check that the replacement stays free of late arrivals.
 
@@ -151,9 +153,9 @@ Record any step you cannot observe as unverified.
    empty window, gallery and image view. It should offer exactly one
    **Open Folder…** command. Check that choosing the command opens
    the default options in each view and that the menus omit the direct
-   picker shortcut. From a filtered gallery, cancel the depth panel,
-   custom entry and native picker separately. Verify the query,
-   highlight and scroll. Repeat from a zoomed image and verify the
+   picker shortcut. From a filtered gallery, cancel the folder options
+   and native picker separately. Verify the query, highlight and scroll.
+   Repeat from a zoomed image and verify the
    zoom. Choose **All subfolders**, then select a folder with nested
    images and compare with `pview -r FOLDER` using the same saved sort
    order. Reopen with the direct picker shortcut and check that only
@@ -181,7 +183,7 @@ keep its own history even after PureViewer clears both paths.
    while opening the folder dialog and the platform default is usable.
 4. Choose **Clear both locations**, then **Cancel**. Check that A remains.
    Repeat with **Save**. Both stored paths should disappear and the
-   checkbox should stay on. If a picker in another window was open
+   switch should stay on. If a picker in another window was open
    during the clear, accepting its result should leave both paths empty.
    Make new selections, turn the feature off
    and save. Check that neither stored path returns on restart.
@@ -196,8 +198,8 @@ fallback and any restrictions on selecting more than one folder.
    through only those files and wraparound. Repeat from a loaded gallery
    using the shortcut and **Open** submenu. Cancel once in each view.
 2. Select two folders with direct and nested images. Check one shallow
-   gallery grouped by folder. Repeat with **One level down**, **Custom
-   depth…** and **All subfolders**. Check the same cutoff in both trees.
+   gallery grouped by folder. Repeat with **Max depth** 2 and
+   **All subfolders**. Check the same cutoff in both trees.
 3. Add an eligible image to each root. Check arrivals and **Refresh**.
    Switch back to the second tab and check the original highlight.
    Where a drop is possible while choosing, drop an image and then
@@ -217,8 +219,8 @@ See [Add to the current tab](usage.md#add-to-the-current-tab).
    Keep another collection in a separate tab. Name and color the first
    tab, sort by **Name**, search for a shared part of the filenames and
    highlight the later repeat. Use **Add Folders…** in the gallery to
-   select overlapping roots with **One level down** and **Include hidden
-   files and folders**. Add another folder with **This folder only** and
+   select overlapping roots with **Max depth** 2 and **Include hidden
+   files and folders** on. Add another folder with **Max depth** 1 and
    hidden items excluded. Check that the repeats and highlight remain,
    each new path appears once in the sorted results, and each batch uses
    its own depth and hidden-file settings. Check the tab name and color,
@@ -416,7 +418,7 @@ Wayland, including a narrow window and light and dark appearance.
    uses the empty tab, the rest append in order, and existing work
    remains open. Check the active tab, names, colors, depth, search,
    sort and image selection. Repeat with **Remember current image**
-   cleared and with a missing path. Switch tabs while opening.
+   off and with a missing path. Switch tabs while opening.
    Reopen a large gallery sorted by **Newest** with a remembered image.
    Check that thumbnails appear during discovery and the saved highlight
    returns when available. Repeat and move the highlight while discovery
@@ -459,14 +461,14 @@ Wayland, including a narrow window and light and dark appearance.
    tabs and one skipped tab, and explains that separately opened tabs
    are included. Try **Cancel** and Escape separately. After each, reopen
    the saved gallery in a separate window to check the original contents.
-3. Confirm an update with **Remember current image** selected. Check
+3. Confirm an update with **Remember current image** on. Check
    that the name is preserved, the comparison save still opens as before
    and the open tabs stay in place. Reopen the updated save in a fresh
    window and check tab order, active tab, names, colors, search, sort,
    folder options and Live Updates. Let discovery finish without navigating
    and check that the folder tab highlights the selected image after the
    first match. From the original update window, repeat the update without
-   changing its tabs or selection and clear **Remember current image**.
+   changing its tabs or selection and turn off **Remember current image**.
    Reopen the save in another fresh window, let discovery finish and check
    that the folder tab highlights the first match.
 4. In a window with only an empty tab, check that the update action is
@@ -1124,6 +1126,22 @@ no extension. See [search controls](usage.md#search-the-gallery).
    Edit a nested folder while paused. Resume Live Updates and verify that
    changes within the chosen depth appear, including a later save.
 
+### Skip automatic folder rescans on macOS
+
+1. Start with fresh preferences. In **Settings → Experimental**, check
+   that **Skip automatic folder rescans** is off. Try both themes and a
+   compact window. Tab to the switch and check that the warning is legible
+   and Save stays accessible. Toggle it, cancel and confirm it is still off.
+2. Open a scratch network folder in shallow and recursive tabs. On a
+   share that requests a rescan on each save, compare repeated saves
+   before and after enabling the switch and saving. Expect fewer broad
+   rescans. Files reported by name should still update. Check a new tab,
+   another window after focusing it and a fresh launch.
+3. For any missed changes, try **Refresh (F5)** and **Hard Refresh**.
+   Both should pick up changes even with **Live Updates** paused and
+   leave it paused. Resume updates, disable the experiment and save.
+   Check that the original rescan behavior returns.
+
 ### Refresh recursive folders
 
 1. Put distinct copies of `same.png` under `tree/a/` and `tree/b/`.
@@ -1203,9 +1221,10 @@ no extension. See [search controls](usage.md#search-the-gallery).
    Start dragging from the partial row and pause over another cell before
    leaving the window. On both platforms, check that the drag image shows the
    loaded picture you pressed with the correct orientation and proportions.
-   On Wayland, try small and large cells, different gap settings and
-   integer and fractional display scales. Grab near a corner and near the
-   center of wide, tall and transparent images. Check that the full square
+   Try small and large cells and different gap settings. Check Retina and
+   standard displays on macOS and integer and fractional display scales on
+   Wayland. Grab near a corner and near the center of wide, tall and
+   transparent images. Check that the full square
    preview matches the tile’s size and crop, the grabbed point stays under
    the pointer, and transparent areas stay clear. Compare the feel with the
    previous small preview on a real desktop. Check that the icon disappears
@@ -1602,6 +1621,14 @@ Use a disposable profile and a folder with enough images to scroll.
    Check the saved spacing in a second window on focus and after restart.
 6. Change the image budget. Verify the restart notice and repeat the
    [reduced image check](#reduced-images) before and after a full restart.
+7. In both themes, toggle **Remember picker locations** by clicking its
+   label and by tabbing to it and pressing Space. Check the focus outline,
+   the thumb animation and the disabled state of **Clear both locations**
+   when remembering is off. Repeat with reduced motion enabled and
+   expect an immediate thumb change. Test **Cancel** and **Save** with
+   a changed switch, then reopen Settings to verify the stored value.
+   Check the same focus and toggle behavior for the hidden-files switch
+   in the folder dialog and **Remember current image** in Saved Galleries.
 
 ### Appearance
 
@@ -1853,7 +1880,15 @@ one with a later subtitle track marked as default.
    Space pauses and resumes, J and L seek five seconds in each direction
    and M toggles sound without waking the pointer. In gallery search,
    type `j l m` and confirm all characters reach the search field.
-   Close search and open a longer clip, ideally with a visible clock.
+   Close search. Try a short clip and one over an hour long. Check that
+   elapsed time advances during playback, stops on pause and follows the
+   target while dragging. The total should stay visible and unchanged.
+   Cross a minute and an hour and check that the seek track stays put.
+   A clip with unknown duration should show elapsed time alone. With
+   **Tracks** visible, narrow the window and check that the total hides
+   first, then the elapsed time. Try seeking, mute, volume and **Tracks**
+   at each width where they appear.
+   Open a longer clip, ideally with a visible clock.
    Pause near the beginning and look for the subtle timeline segment ahead
    of the playhead when read-ahead is available. Drag beyond that segment
    and hold. Check that the thumb follows the pointer and the segment stays
@@ -1905,6 +1940,48 @@ one with a later subtitle track marked as default.
    Disable video, save and restart. Confirm image-only browsing returns
    and those four choices disappear.
 
+### Frame stepping
+
+Use clips with visible frame numbers in each supported container, including
+a variable-frame-rate clip and one with widely spaced keyframes.
+
+1. With the pointer hidden during playback, press period. Check that the
+   picture pauses, then tap comma and period to move one frame at a time.
+   The pointer and bar should stay hidden. Hold each key, release and
+   check that playback stays paused. Press Space to resume from that frame.
+2. Pause again, seek with J, L and the timeline, then step in both
+   directions. Check that comma stays on the first frame and that
+   stepping past the last frame leaves playback paused, even if the
+   clip loops back to the start. Navigate away while stepping
+   backward near the end of the long clip. Check that browsing responds
+   immediately and the next clip starts normally.
+3. Type `,.` into gallery search and check that both characters appear.
+   Try the keys with Settings open and check that the clip does not step.
+   Recheck frame stepping and wrapping on an animated GIF.
+
+Generate the synthetic decoder fixtures with FFmpeg. The short clips
+have frames at 0, 80, 280, 320 and 480 ms. The longer clip has one keyframe.
+
+```bash
+fixture_dir=$(mktemp -d)
+for ext in mp4 webm mkv mov; do
+  codec=libx264
+  if [ "$ext" = webm ]; then codec=libvpx-vp9; fi
+  ffmpeg -v error -f lavfi -i testsrc2=s=320x180:r=25:d=0.52 \
+    -vf "geq=lum='16+N*16':cb=128:cr=128,select='eq(n,0)+eq(n,2)+eq(n,7)+eq(n,8)+eq(n,12)'" \
+    -fps_mode vfr -c:v "$codec" -g 250 "$fixture_dir/steps.$ext"
+done
+ffmpeg -v error -f lavfi -i testsrc2=s=1280x720:r=25:d=10 \
+  -c:v libx264 -preset veryfast -g 250 -sc_threshold 0 "$fixture_dir/long.mp4"
+ffmpeg -v error -f lavfi -i testsrc2=s=160x90:r=25:d=2 \
+  -f lavfi -i sine=frequency=440:duration=2 \
+  -c:v libx264 -c:a aac "$fixture_dir/tone.mkv"
+PUREVIEWER_TEST_CLIPS="$fixture_dir" \
+  cargo test --features video video_steps_follow_frame_boundaries -- --ignored
+PUREVIEWER_TEST_CLIPS="$fixture_dir" \
+  cargo test --features video video_interrupted_frame_step -- --ignored
+```
+
 ### Opt-in embedded track decoder test
 
 With ffmpeg and libmpv installed, generate a synthetic fixture from
@@ -1929,6 +2006,37 @@ PUREVIEWER_TEST_DEFAULT_TRACKS="$fixture_dir/default-tracks.mkv" \
 Omit `PUREVIEWER_TEST_DEFAULT_TRACKS` to skip the default-track check.
 The two audio tracks are silent. Use the clip with audibly distinct
 tracks described above for the manual listening check.
+
+### Video resolution
+
+In an unsupported build, check that the resolution option is absent.
+In a supported build it should be checked by default and unavailable
+until **Video playback** is selected. Use the following synthetic clips
+for the automated and desktop checks.
+
+```bash
+fixture_dir=$(mktemp -d)
+for size in 1920x1080 3840x2160 4608x1152; do
+  ffmpeg -v error -f lavfi -i "testsrc2=s=${size}:r=24:d=8" \
+    -c:v libx264 -preset ultrafast -crf 26 "$fixture_dir/$size.mp4"
+done
+ffmpeg -v error -f lavfi -i 'testsrc2=s=160x90:r=24:d=2' \
+  -c:v libvpx-vp9 "$fixture_dir/bars.webm"
+PUREVIEWER_TEST_CLIPS="$fixture_dir" cargo test --features video \
+  video_resolution_ -- --ignored --test-threads=1
+```
+
+1. Enable video, save and restart. In File Info, check that the HD
+   and 4K clips show 1280 × 720 and their original dimensions.
+2. Clear the resolution limit, cancel and confirm the limit stays on.
+   Repeat with Save. Quit and reopen. On hardware supporting 4096 px
+   textures, expect 1920 × 1080 and 3840 × 2160 respectively. The wide
+   clip should show 4096 × 1024 and its original dimensions. The small
+   clip should stay at 160 × 90 in both modes.
+3. Compare playback speed and memory use in both modes. Pause, seek,
+   resume and switch repeatedly between clips and images. Check for
+   lingering playback, growing memory use and delays in the controls.
+   Confirm that gallery preview sizes remain unchanged.
 
 ## GIF thumbnail previews
 

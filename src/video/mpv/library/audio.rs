@@ -57,6 +57,7 @@ pub(super) struct Changes {
     sent: Option<Change>,
     output: Output,
     recovering: bool,
+    pub(super) reassert_pause: bool,
 }
 
 impl Changes {
@@ -171,8 +172,17 @@ impl Changes {
             Output::Software if !applied.sound && target.sound => Some(Change::Sound(true)),
             Output::Software => None,
         }
-        .or_else(|| (applied.paused != target.paused).then_some(Change::Pause(target.paused)));
+        .or_else(|| {
+            (self.reassert_pause || applied.paused != target.paused)
+                .then_some(Change::Pause(target.paused))
+        });
         self.sent
+    }
+
+    pub(super) fn paused(&self) -> bool {
+        !self.reassert_pause
+            && self.applied.paused
+            && !matches!(self.sent, Some(Change::Pause(false)))
     }
 
     pub(super) fn complete(&mut self) -> Option<Change> {
@@ -180,7 +190,10 @@ impl Changes {
         match sent {
             Change::Sound(on) => self.applied.sound = on,
             Change::Volume(level) => self.applied.volume = level,
-            Change::Pause(on) => self.applied.paused = on,
+            Change::Pause(on) => {
+                self.applied.paused = on;
+                self.reassert_pause = false;
+            }
             Change::Renderer(_) => {}
         }
         Some(sent)

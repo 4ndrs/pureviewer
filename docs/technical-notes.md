@@ -65,9 +65,13 @@ can load the library. It remains loaded until process exit.
 
 Each gallery starts at most two video previews at a time for visible
 cells. Each window plays one clip at a time in the active tab. PureViewer
-uses libmpv’s software renderer and limits the longer side of playback
-frames to 1,280 pixels. File Info also shows the original display dimensions
-when a frame is reduced. PureViewer opens regular files, rejects symbolic
+uses libmpv’s software renderer. By default the longer side of a playback
+frame is limited to 1,280 pixels. With that preference off, the renderer
+still limits each side to 4,096 pixels and the device’s texture limit.
+A single RGBA output surface therefore uses at most 64 MiB. The decoder,
+pending frames and texture uploads can require additional memory.
+Playback preserves the display aspect ratio to whole pixels and never
+upscales a smaller source for decoding. PureViewer opens regular files, rejects symbolic
 links to clips and disables mpv configuration, scripts, external track
 discovery and input bindings. These restrictions do not sandbox media decoders.
 The track menu depends on track selection support in the installed
@@ -423,9 +427,11 @@ a file URL receiver might resolve them differently across a symlink.
 
 On macOS, AppKit uses the originating window’s mouse event and a file URL
 with copying allowed outside PureViewer. The drag image uses the cached
-thumbnail pixels shared with the texture upload. AppKit gets a separate
-bitmap up to 192 pixels per side, or a generic icon if no matching
-thumbnail is available. The file URL is the only item offered. During
+thumbnail pixels shared with the texture upload. PureViewer draws the
+gallery crop into a separate bitmap at two pixels per point, up to
+1,536 × 1,536 pixels. The frame keeps the tile size and offset from the
+original press in view points. AppKit gets a generic icon if no matching
+preview is available. The file URL is the only item offered. During
 the drag, PureViewer suspends winit’s filename registration on its open
 viewer windows, including windows opened from Finder. It restores that
 registration on completion, cancellation or a failed start.
@@ -669,8 +675,8 @@ to `rfd` as a hint. A failed check or a wait of 150 ms leaves the dialog
 at its platform default. Each window allows one outstanding check per
 picker kind. A blocked check prevents further hints of that kind until
 the filesystem returns. The XDG portal receives `current_folder`.
-On macOS, `rfd` checks the path again when setting the AppKit panel URL.
-A share that stalls during this native step can still delay the dialog.
+On macOS, `rfd` passes the directory URL directly to the AppKit panel.
+A stalled share can still delay the dialog if AppKit accesses it.
 
 The preferences file stores each directory as hexadecimal path bytes.
 Anyone who can read the file can recover these paths. Clearing or turning
@@ -681,9 +687,9 @@ saving the location. Each picker has a separate revision, so a delayed
 retry cannot replace a newer choice made in another window.
 
 If the portal is unavailable, `rfd` can fall back to Zenity with
-`--multiple`. This fallback splits paths on `|`, so use the command line
-for names containing that character. An empty result leaves the active
-tab unchanged.
+`--multiple`. Zenity separates selected paths with newlines, so use the
+command line for file or folder names containing line breaks. An empty
+result leaves the active tab unchanged.
 
 ### Selection discovery
 
@@ -851,6 +857,14 @@ subtree triggers reconciliation of the affected roots. When a shallow
 subscription is replaced, the viewer drains completed checks and rechecks
 folders with unfinished work. A loss signal without a location or an
 overflowing queue can require checking all covered roots.
+
+On macOS, the [experimental rescan switch](usage.md#preferences) suppresses
+ordinary FSEvents `MustScanSubDirs` hints and redundant modification
+notifications for watched directories. The same event can still trigger
+an individual file check. Dropped events, overflow, mount or root changes
+and structural changes still trigger recovery. The window shares the
+setting across shallow and recursive watches, including inactive tabs.
+
 There is no polling or focus scan. Remote changes can go unreported. Separate notifications, including the usual
 macOS rename events, cannot establish identity. The worker checks those
 names independently. On case-insensitive macOS volumes, when both
@@ -863,9 +877,13 @@ The sort worker keeps earlier keys and merges changed entries and new
 paths into the previous order. A later save refreshes just the affected
 modification time. Stale results cannot undo a newer change. Removing a
 file releases its path and leaves an empty slot so other occurrences
-keep their identity. Slot and order storage can grow with the number
-of distinct arrivals during a long session. Reopening the
-collection releases that history.
+keep their identity. Single and overlapping folders keep a flat list of
+hidden positions. With repeated folder arguments, growing lists split
+into blocks of up to 256 positions. Inserting a file into an earlier
+argument can then shift a whole block by changing one offset. The cost
+still grows with the number of later blocks. Slot and order storage can
+grow with the number of distinct arrivals during a long session.
+Reopening the collection releases that history.
 
 A close after writing or a paired move destination can trigger an
 immediate check. Other writes normally wait for 200 ms of quiet per path,

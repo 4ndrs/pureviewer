@@ -421,10 +421,7 @@ impl Dialog {
                         tab_count(group.skipped)
                     ));
                 }
-                ui.checkbox(
-                    &mut self.remember,
-                    egui::RichText::new("Remember current image").color(ui.visuals().text_color()),
-                );
+                dialog::switch(ui, &mut self.remember, "Remember current image");
                 ui.small("Saves local paths, tab names, colors, search and sort. Folders reopen with their current contents.");
             }
             Page::Manage(i) => {

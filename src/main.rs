@@ -303,7 +303,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     use pureviewer::preferences::{DEFAULT_MEMORY_BUDGET_MIB, MIB, Store};
-    let (budget_mib, prefetch, gallery_size, fit_window, video_playback) =
+    let (budget_mib, prefetch, gallery_size, fit_window, video_playback, limit_video_resolution) =
         match Store::for_user().and_then(|store| store.read()) {
             Ok(preferences) => (
                 preferences.memory_budget_mib,
@@ -311,13 +311,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 preferences.gallery_window_size,
                 preferences.fit_window_to_image,
                 preferences.video_playback,
+                preferences.limit_video_resolution,
             ),
             Err(error) => {
                 eprintln!("Cannot load PureViewer preferences: {error}");
-                (DEFAULT_MEMORY_BUDGET_MIB, [0, 0], None, false, false)
+                (DEFAULT_MEMORY_BUDGET_MIB, [0, 0], None, false, false, true)
             }
         };
-    video::configure(video_playback);
+    video::configure(video_playback, limit_video_resolution);
     let budget = memory::Budget::new(budget_mib * MIB);
     let fit_selection = fit_window
         && !gallery
@@ -522,6 +523,7 @@ impl ViewerConfig {
         let mut shortcuts = Default::default();
         let mut prefetch = self.prefetch;
         let mut recovery_generation = None;
+        let opening = opening::Opening::new(self.store.clone());
         let (show_file_info, tab_dots, background, custom, gallery_size, directory_sort) = self
             .store
             .as_ref()
@@ -530,6 +532,8 @@ impl ViewerConfig {
                 appearance::set_preference(ctx, p.appearance);
                 recovery_generation = p.restore_previous_tabs.then_some(p.recovery_generation);
                 prefetch = [p.prefetch_backward, p.prefetch_forward];
+                #[cfg(target_os = "macos")]
+                opening.set_skip_folder_rescans(p.skip_folder_rescans);
                 shortcuts = p.shortcuts;
                 (
                     p.show_file_info,
@@ -569,7 +573,7 @@ impl ViewerConfig {
             session: Ok(None),
             startup: None,
             stdin: None,
-            opening: opening::Opening::new(self.store.clone()),
+            opening,
             loader: Loader::new(ctx.clone(), self.budget.clone()),
             prefetch,
             store: self.store.clone(),
@@ -730,6 +734,9 @@ impl Viewer {
             self.tab_dots = prefs.tab_dots;
             ctx.request_repaint();
         }
+        #[cfg(target_os = "macos")]
+        self.opening
+            .set_skip_folder_rescans(prefs.skip_folder_rescans);
         self.prefetch = [prefs.backward, prefs.forward];
         self.gallery.spacing = prefs.thumbnail_spacing;
         self.gallery.gif_thumbnails = prefs.gif_thumbnails;
@@ -1683,9 +1690,17 @@ impl Viewer {
             );
         }
         let playable = !self.loader.showing_error();
+        let loading = !self.loader.showing_image();
         if let Some(clip) = &mut self.loader.clip {
             if playable && shortcuts && !self.picker.is_open() && !self.background.editing() {
-                clip.controls(ctx, &mut self.loader.sound, &mut self.loader.volume);
+                clip.controls(
+                    ctx,
+                    loading,
+                    &mut self.loader.sound,
+                    &mut self.loader.volume,
+                );
+            } else {
+                clip.end_hold();
             }
             clip.status(ctx);
         }

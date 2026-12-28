@@ -161,6 +161,8 @@ fn check_cancelled(cancelled: &AtomicBool) -> std::io::Result<()> {
 impl std::io::Read for CancelableFile<'_> {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
         check_cancelled(self.cancelled)?;
+        #[cfg(test)]
+        crate::gallery_tests::performance::READS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.file.read(buf)
     }
 }

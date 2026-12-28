@@ -20,15 +20,28 @@ pub struct Source {
     pub preview: Option<egui::ColorImage>,
     #[cfg(test)]
     pub icon: Option<Icon>,
+    #[cfg(all(target_os = "macos", test))]
+    pub native_tile: Option<NativeTile>,
 }
 
 #[derive(Clone, Copy)]
 pub struct Preview<'a> {
     pub image: &'a egui::ColorImage,
-    #[cfg(any(target_os = "linux", test))]
     pub bounds: egui::Rect,
-    #[cfg(any(target_os = "linux", test))]
     pub uv: egui::Rect,
+}
+
+#[cfg(target_os = "macos")]
+#[repr(C)]
+#[derive(Clone, Copy, Default)]
+pub struct NativeTile {
+    pub x: f32,
+    pub y: f32,
+    pub edge: f32,
+    pub u: f32,
+    pub v: f32,
+    pub du: f32,
+    pub dv: f32,
 }
 
 pub struct File {
@@ -88,8 +101,22 @@ impl Source {
         {
             return;
         }
+        #[cfg(target_os = "macos")]
+        let tile = preview.map(|p| NativeTile {
+            x: p.bounds.left(),
+            y: p.bounds.top(),
+            edge: p.bounds.width(),
+            u: p.uv.left(),
+            v: p.uv.top(),
+            du: p.uv.width(),
+            dv: p.uv.height(),
+        });
         #[cfg(test)]
         {
+            #[cfg(target_os = "macos")]
+            {
+                self.native_tile = tile;
+            }
             self.preview = preview.map(|p| p.image.clone());
             self.icon = preview.and_then(Icon::new);
         }
@@ -111,7 +138,16 @@ impl Source {
             });
             // SAFETY: main thread. AppKit copies the path and premultiplied RGBA
             // pixels (width * height * 4 bytes, if present) before returning.
-            unsafe { pureviewer_start_drag(file.token, path.as_ptr(), rgba, width, height) }
+            unsafe {
+                pureviewer_start_drag(
+                    file.token,
+                    path.as_ptr(),
+                    rgba,
+                    width,
+                    height,
+                    tile.unwrap_or_default(),
+                )
+            }
         } else {
             false
         };
@@ -141,6 +177,7 @@ unsafe extern "C" {
         rgba: *const u8,
         width: usize,
         height: usize,
+        tile: NativeTile,
     ) -> bool;
 }
 

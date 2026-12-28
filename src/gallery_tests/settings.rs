@@ -301,12 +301,127 @@ fn settings_use_the_empty_window_palette_for_buttons_and_selection() {
         let folders = draw(vec![]);
         let clear = "Clear both locations";
         folders.assert_contrast(theme, &[clear]);
-        draw(click(label(&folders, "Remember picker locations").center()));
+        let picker = "Remember picker locations";
+        let thumb = |out: &TestOutput| {
+            let text = label(out, picker);
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Circle(c)
+                        if c.radius == 7.5
+                            && c.center.x > text.right()
+                            && text.y_range().contains(c.center.y) =>
+                    {
+                        Some(c.center)
+                    }
+                    _ => None,
+                })
+                .expect("switch thumb to the right of the label")
+        };
+        let off = thumb(&folders);
+        let on = draw(click(off));
+        assert_eq!(thumb(&on), off + vec2(13., 0.));
         let over = draw(vec![Event::PointerMoved(label(&folders, clear).center())]);
         let red = button_fill(&over, clear);
         assert!(red.r() > red.g() && red.r() > red.b());
         over.assert_contrast(egui::Theme::Dark, &[clear]);
     }
+}
+
+#[test]
+fn switches_in_different_windows_keep_independent_thumb_positions() {
+    let ctx = egui::Context::default();
+    let other = egui::ViewportId::from_hash_of("finder");
+    let thumb = |viewport_id, mut value| {
+        let mut input = egui::RawInput {
+            viewport_id,
+            ..Default::default()
+        };
+        input.viewports.entry(other).or_default();
+        let mut draw = || {
+            ctx.test_pass(input.clone(), |ctx| {
+                crate::dialog::modal(ctx, egui::Id::unique("Settings")).show(ctx, |ui| {
+                    ui.set_width(260.);
+                    crate::dialog::switch(ui, &mut value, "Remember picker locations");
+                });
+            })
+        };
+        draw();
+        let out = draw();
+        out.shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Circle(c) => Some(c.center.x),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let off = thumb(egui::ViewportId::ROOT, false);
+    assert_eq!(thumb(other, true), off + 13.);
+    assert_eq!(thumb(egui::ViewportId::ROOT, false), off);
+}
+
+#[test]
+fn compact_switch_wraps_and_reports_keyboard_changes_and_disabled_state() {
+    use egui::accesskit::Toggled;
+    let ctx = egui::Context::default();
+    ctx.enable_accesskit();
+    let name = "Style gallery and empty windows";
+    let mut value = false;
+    let mut draw = |enabled: bool, events| {
+        ctx.test_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                crate::dialog::apply(ui);
+                ui.set_width(150.);
+                if !enabled {
+                    ui.disable();
+                }
+                crate::dialog::switch(ui, &mut value, name);
+            },
+        )
+    };
+    let check = |out: &TestOutput, state, disabled| {
+        let tree = out.platform_output.accesskit_update.as_ref().unwrap();
+        let (_, node) = tree
+            .nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some(name))
+            .unwrap();
+        assert_eq!(node.role(), egui::Role::CheckBox);
+        assert_eq!(node.toggled(), Some(state));
+        assert_eq!(node.is_disabled(), disabled);
+    };
+    let initial = draw(true, vec![]);
+    let text = label(&initial, name);
+    assert!(text.height() > 30.);
+    assert!(initial.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.rect.size() == vec2(32., 19.) && r.rect.left() > text.right() && r.rect.right() <= 150.)));
+    check(&initial, Toggled::False, false);
+    draw(true, key(Key::Tab, Modifiers::NONE));
+    let focused = draw(true, vec![]);
+    assert!(
+        focused
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.stroke.width >= 2. && r.rect.contains_rect(text)))
+    );
+    check(
+        &draw(true, key(Key::Space, Modifiers::NONE)),
+        Toggled::True,
+        false,
+    );
+    check(
+        &draw(true, key(Key::Enter, Modifiers::NONE)),
+        Toggled::False,
+        false,
+    );
+    check(&draw(false, click(text.center())), Toggled::False, true);
+    assert!(!value);
 }
 
 #[test]
@@ -1695,6 +1810,7 @@ fn appearance_keeps_progress_errors_and_prompts_legible() {
         let empty = frame(&ctx, &mut v, LARGE, vec![]);
         empty.assert_contrast(theme, &["Drop images or folders", "Open File"]);
         v.session = Err(loading::LoadError::new("bad.png".as_ref(), "Invalid image"));
+        let _guard = clipboard::COPY_TEST.lock().unwrap();
         v.copy.copy_path(&ctx, "bad.png".into());
         let error = frame(&ctx, &mut v, LARGE, vec![]);
         error.assert_contrast(theme, &["Invalid image", "bad.png", "Path copied"]);
@@ -2095,6 +2211,35 @@ fn experimental_video_playback_is_staged_until_saved() {
 
 #[test]
 #[cfg(any(target_os = "macos", feature = "video"))]
+fn video_resolution_edits_require_playback_and_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    let limit = "Limit video resolution to 1,280 px";
+    for action in ["Cancel", "Save"] {
+        draw(shortcut());
+        draw(vec![]);
+        let mut out = draw(vec![]);
+        for item in ["Experimental", limit, "Video playback", limit] {
+            draw(click(label(&out, item).center()));
+            draw(vec![]);
+            out = draw(vec![]);
+        }
+        label(&out, "2 edited");
+        assert!(store.read().unwrap().limit_video_resolution);
+        draw(click(label(&out, action).center()));
+        draw(vec![]);
+        assert_eq!(
+            store.read().unwrap().limit_video_resolution,
+            action == "Cancel"
+        );
+    }
+}
+
+#[test]
+#[cfg(any(target_os = "macos", feature = "video"))]
 fn compact_settings_keep_video_playback_and_restart_notice_visible() {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let dir = tempfile::tempdir().unwrap();
@@ -2116,13 +2261,23 @@ fn compact_settings_keep_video_playback_and_restart_notice_visible() {
         assert!(label(&out, "Experimental").right() < label(&out, "×").left());
         assert!(label(&out, "Applies after restart").bottom() < save.top());
         assert!(label(&out, "Video playback").bottom() < save.top());
+        #[cfg(target_os = "macos")]
+        {
+            let switch = "Skip automatic folder rescans";
+            let warning = "Network folders can request a full rescan on every save. Files macOS reports by name still update. If it reports only the folder, you may miss changes until Refresh (F5).";
+            let out = tab_to(&ctx, &mut draw, Modifiers::NONE, switch);
+            assert!(label(&out, switch).bottom() < label(&out, warning).top());
+            assert!(label(&out, warning).bottom() < save.top());
+            assert_eq!(label(&out, "Save"), save);
+            out.assert_contrast(theme, &[switch, warning]);
+        }
         assert_eq!(label(&out, "Save"), save);
     }
 }
 
 #[test]
 #[cfg(any(target_os = "macos", feature = "video"))]
-fn experimental_video_has_one_bordered_notice_below_the_checkbox() {
+fn experimental_video_has_one_bordered_notice_below_the_switch() {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
@@ -2158,5 +2313,46 @@ fn experimental_video_has_one_bordered_notice_below_the_checkbox() {
         });
         assert_eq!(notices.count(), 1);
         out.assert_contrast(theme, &["Video playback", "Applies after restart", message]);
+    }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+fn experimental_folder_rescans_are_skipped_only_after_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let other_ctx = egui::Context::default();
+    let mut other = viewer(&other_ctx, Some(store.clone()));
+    assert!(!store.read().unwrap().skip_folder_rescans);
+    for (action, expected) in [("Cancel", false), ("Save", true), ("Save", false)] {
+        let before = store.read().unwrap().skip_folder_rescans;
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        draw(shortcut());
+        draw(vec![]);
+        let mut out = draw(vec![]);
+        for item in ["Experimental", "Skip automatic folder rescans"] {
+            draw(click(label(&out, item).center()));
+            draw(vec![]);
+            out = draw(vec![]);
+        }
+        label(&out, "1 edited");
+        assert_eq!(store.read().unwrap().skip_folder_rescans, before);
+        draw(click(label(&out, action).center()));
+        draw(vec![]);
+        assert_eq!(store.read().unwrap().skip_folder_rescans, expected);
+        assert_eq!(v.opening.folder_hint_requests_rescan(), !expected);
+        assert_eq!(v.opening.new_tab().folder_hint_requests_rescan(), !expected);
+        assert_eq!(other.opening.folder_hint_requests_rescan(), !before);
+        frame(
+            &other_ctx,
+            &mut other,
+            LARGE,
+            vec![Event::WindowFocused(true)],
+        );
+        assert_eq!(other.opening.folder_hint_requests_rescan(), !expected);
+        let fresh = viewer(&egui::Context::default(), Some(store.clone()));
+        assert_eq!(fresh.opening.folder_hint_requests_rescan(), !expected);
     }
 }

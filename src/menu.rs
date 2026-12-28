@@ -136,38 +136,36 @@ pub fn animation_shortcuts(ctx: &Context, blocked: bool, mut apply: impl FnMut(C
         return;
     }
     ctx.input(|i| {
-        for event in &i.events {
-            let egui::Event::Key {
-                key,
-                pressed,
-                repeat,
-                modifiers,
-                ..
-            } = event
-            else {
-                continue;
-            };
-            let direction = match key {
-                Key::Comma => Direction::Back,
-                Key::Period => Direction::Forward,
-                Key::Space if *pressed && !repeat && modifiers.is_none() => {
-                    apply(Command::Toggle);
-                    continue;
-                }
-                Key::Home if *pressed && !repeat && modifiers.is_none() => {
-                    apply(Command::Restart);
-                    continue;
-                }
-                _ => continue,
-            };
-            apply(if !pressed || !modifiers.is_none() {
-                Command::Release(direction)
-            } else if *repeat {
-                Command::Repeat(direction)
-            } else {
-                Command::Step(direction)
-            });
+        for command in i.events.iter().filter_map(animation_command) {
+            apply(command);
         }
+    })
+}
+
+pub(crate) fn animation_command(event: &egui::Event) -> Option<Command> {
+    let egui::Event::Key {
+        key,
+        pressed,
+        repeat,
+        modifiers,
+        ..
+    } = *event
+    else {
+        return None;
+    };
+    let direction = match key {
+        Key::Comma => Direction::Back,
+        Key::Period => Direction::Forward,
+        Key::Space if pressed && !repeat && modifiers.is_none() => return Some(Command::Toggle),
+        Key::Home if pressed && !repeat && modifiers.is_none() => return Some(Command::Restart),
+        _ => return None,
+    };
+    Some(if !pressed || !modifiers.is_none() {
+        Command::Release(direction)
+    } else if repeat {
+        Command::Repeat(direction)
+    } else {
+        Command::Step(direction)
     })
 }
 
@@ -1903,7 +1901,7 @@ mod tests {
     }
 
     #[test]
-    fn opening_and_adding_folders_align_presets_with_the_custom_panel() {
+    fn opening_and_adding_folders_show_depth_and_hidden_switch_together() {
         for theme in [egui::Theme::Light, egui::Theme::Dark] {
             let ctx = Context::default();
             ctx.set_theme(theme);
@@ -1940,80 +1938,21 @@ mod tests {
                 let choices = draw(vec![]);
                 let outer = panel(&choices);
                 assert_eq!(outer.width(), width);
-                let left = |label| {
+                let title = if add { "Add Folders" } else { "Open Folder" };
+                let hidden = "Include hidden files and folders";
+                choices.assert_contrast(theme, &[title, hidden, "The chosen folder is level 1"]);
+                assert!(center(&choices, "This folder only").is_none());
+                let switch = center(&choices, hidden).unwrap();
+                assert!(center(&choices, "+").unwrap().y < switch.y);
+                assert!(switch.y < center(&choices, "Choose Folder…").unwrap().y);
+                assert!(
                     choices
                         .shapes
                         .iter()
-                        .find_map(|s| match &s.shape {
-                            egui::Shape::Text(t) if t.galley.text() == label => Some(t.pos.x),
-                            _ => None,
-                        })
-                        .unwrap()
-                };
-                let first = "This folder only";
-                assert!((left(first) - left("Include hidden files and folders")).abs() <= 1.);
-                let row = center(&choices, first).unwrap();
-                assert!(choices.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
-                    if r.rect.contains(row) && r.rect.height() == 30. && r.rect.x_range() == outer.shrink(15.).x_range())));
-                let note =
-                    "Each selected folder starts at level 1.\nHidden names start with a dot.";
-                assert!(choices.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
-                    if t.galley.text() == note && t.galley.rows.len()==2 && s.clip_rect.contains_rect(t.visual_bounding_rect()))));
-                choices.assert_contrast(theme, &[note]);
-                draw(vec![press(Key::ArrowUp)]);
-                draw(vec![press(Key::Enter)]);
-                draw(vec![release_enter()]);
-                assert_eq!(panel(&draw(vec![])).x_range(), outer.x_range());
-                draw(vec![press(Key::Escape)]);
-            }
-        }
-    }
-
-    #[test]
-    fn folder_choices_keep_a_classic_highlight_without_a_pointer() {
-        for (theme, blue) in [
-            (egui::Theme::Light, egui::Color32::from_rgb(8, 103, 220)),
-            (egui::Theme::Dark, egui::Color32::from_rgb(18, 101, 206)),
-        ] {
-            let ctx = Context::default();
-            ctx.set_theme(theme);
-            ctx.enable_accesskit();
-            for add in [false, true] {
-                let mut menu = Menu::default();
-                if add {
-                    menu.add_folder_options(&ctx);
-                } else {
-                    menu.folder_options(&ctx);
-                }
-                let mut draw =
-                    |events| compact_folder_frame(&ctx, &mut menu, egui::vec2(180., 240.), events);
-                draw(vec![]);
-                for (events, current) in [
-                    (vec![], "This folder only"),
-                    (vec![press(Key::ArrowDown)], "One level down"),
-                ] {
-                    let out = draw(events);
-                    let pos = center(&out, current).unwrap();
-                    assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
-                        if r.rect.contains(pos) && r.fill == blue && s.clip_rect.contains_rect(r.rect))), "{theme:?} {current}");
-                    out.assert_contrast(egui::Theme::Dark, &[current]);
-                    out.assert_contrast(
-                        theme,
-                        &["Include hidden files and folders", "Custom depth…"],
-                    );
-                    assert!(
-                        out.platform_output
-                            .accesskit_update
-                            .as_ref()
-                            .unwrap()
-                            .nodes
-                            .iter()
-                            .any(|(_, node)| {
-                                node.label() == Some("Include hidden files and folders")
-                                    && node.role() == egui::Role::CheckBox
-                            })
-                    );
-                }
+                        .any(|s| matches!(&s.shape, egui::Shape::Circle(c)
+                    if c.center.x > switch.x && (c.center.y - switch.y).abs() <= 2.
+                        && outer.contains(c.center)))
+                );
                 draw(vec![press(Key::Escape)]);
             }
         }
@@ -2036,12 +1975,13 @@ mod tests {
             menu.show(ctx, false);
         });
         for label in [
-            "This folder only",
+            "Open Folder",
             "Include hidden files and folders",
             "All subfolders",
-            "One level down",
-            "Two levels down",
-            "Custom depth…",
+            "Max depth",
+            "1",
+            "Choose Folder…",
+            "Cancel",
         ] {
             assert!(
                 output
@@ -2051,7 +1991,7 @@ mod tests {
                 "missing {label}"
             );
         }
-        assert_eq!(frame(&ctx, &mut menu, press(Key::ArrowDown)), None);
+        assert_eq!(frame(&ctx, &mut menu, Event::Text("2".into())), None);
         assert_eq!(
             frame(&ctx, &mut menu, press(Key::Enter)),
             Some(Action::Pick(crate::empty::Action::Folder(
@@ -2066,7 +2006,10 @@ mod tests {
         let ctx = Context::default();
         let mut menu = Menu::default();
         menu.add_folder_options(&ctx);
-        frame(&ctx, &mut menu, press(Key::ArrowDown));
+        let size = egui::vec2(320., 300.);
+        compact_folder_frame(&ctx, &mut menu, size, vec![]);
+        compact_folder_frame(&ctx, &mut menu, size, vec![]);
+        compact_folder_frame(&ctx, &mut menu, size, vec![Event::Text("2".into())]);
         assert_eq!(
             frame(&ctx, &mut menu, press(Key::Enter)),
             Some(Action::Pick(crate::empty::Action::AddFolders(
@@ -2084,7 +2027,7 @@ mod tests {
     }
 
     #[test]
-    fn include_hidden_checkbox_toggles_before_choosing_direct_images_and_resets() {
+    fn include_hidden_switch_toggles_before_choosing_direct_images_and_resets() {
         let ctx = Context::default();
         let mut menu = Menu::default();
         for include_hidden in [true, false] {
@@ -2113,7 +2056,7 @@ mod tests {
                     }
                     _ => None,
                 })
-                .expect("missing hidden files checkbox");
+                .expect("missing hidden files switch");
             if include_hidden {
                 for pressed in [true, false] {
                     assert_eq!(
@@ -2161,50 +2104,89 @@ mod tests {
     }
 
     #[test]
-    fn tabbing_to_a_preset_activates_the_focused_choice() {
-        assert_eq!(
-            tabbed_choice(false),
-            Some(Action::Pick(crate::empty::Action::Folder(
-                crate::Depth::Limited(2).into()
-            )))
+    fn opening_folder_options_in_another_window_preserves_the_depth_cursor() {
+        let ctx = Context::default();
+        let other = egui::ViewportId::from_hash_of("finder");
+        let mut root = Menu::default();
+        let mut child = Menu::default();
+        root.folder_options(&ctx);
+        child.add_folder_options(&ctx);
+        let draw = |menu: &mut Menu, viewport_id, events| {
+            let mut input = RawInput {
+                viewport_id,
+                events,
+                ..Default::default()
+            };
+            input.viewports.entry(other).or_default();
+            ctx.test_pass(input, |ctx| assert_eq!(menu.show(ctx, false), None))
+        };
+        for _ in 0..2 {
+            draw(&mut root, egui::ViewportId::ROOT, vec![]);
+        }
+        draw(
+            &mut root,
+            egui::ViewportId::ROOT,
+            vec![Event::Text("2".into())],
+        );
+        for _ in 0..2 {
+            draw(&mut child, other, vec![]);
+        }
+        draw(
+            &mut root,
+            egui::ViewportId::ROOT,
+            vec![Event::Text("3".into())],
         );
         assert_eq!(
-            tabbed_choice(true),
+            frame(&ctx, &mut root, press(Key::Enter)),
+            Some(Action::Pick(crate::empty::Action::Folder(
+                crate::Depth::Limited(23).into()
+            )))
+        );
+    }
+
+    #[test]
+    fn first_enter_accepts_shallow_folder_options() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        menu.folder_options(&ctx);
+        assert_eq!(
+            frame(&ctx, &mut menu, press(Key::Enter)),
             Some(Action::Pick(crate::empty::Action::Folder(
                 crate::Depth::Shallow.into()
             )))
         );
     }
 
-    fn tabbed_choice(reverse: bool) -> Option<Action> {
+    #[test]
+    fn recursive_folder_keyboard_skips_disabled_depth_and_toggles_hidden_before_choosing() {
         let ctx = Context::default();
-        let mut menu = Menu::default();
-        menu.folder_options(&ctx);
-        let mut draw = |event: Option<Event>| {
-            let mut action = None;
-            ctx.test_pass(
-                RawInput {
-                    events: event.into_iter().collect(),
-                    ..Default::default()
-                },
-                |ctx| action = menu.show(ctx, false),
-            );
-            action
-        };
-        draw(None);
-        draw(None);
-        draw(Some(press(Key::Tab)));
-        draw(Some(press(Key::Tab)));
-        draw(Some(press(Key::Tab)));
-        if reverse {
+        let size = egui::vec2(260., 240.);
+        let mut menu = open_folder_dialog(&ctx, size);
+        let mut draw = |events| compact_folder_frame(&ctx, &mut menu, size, events);
+        for _ in 0..2 {
             let mut back = press(Key::Tab);
             if let Event::Key { modifiers, .. } = &mut back {
                 *modifiers = Modifiers::SHIFT;
             }
-            draw(Some(back));
-            draw(None);
+            draw(vec![back]);
+            draw(vec![]);
         }
-        draw(Some(press(Key::Enter)))
+        draw(vec![press(Key::Enter)]); // All subfolders
+        draw(vec![release_enter()]);
+        draw(vec![press(Key::Tab)]); // Max depth
+        draw(vec![press(Key::Tab)]); // Include hidden files and folders
+        draw(vec![press(Key::Enter)]);
+        draw(vec![release_enter()]);
+        draw(vec![press(Key::Tab)]);
+        assert_eq!(
+            frame(&ctx, &mut menu, press(Key::Enter)),
+            Some(Action::Pick(crate::empty::Action::Folder(
+                crate::FolderOptions {
+                    depth: crate::Depth::Recursive,
+                    include_hidden: true
+                }
+            )))
+        );
     }
 
     #[test]
@@ -2236,25 +2218,15 @@ mod tests {
             assert!(out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
                 if t.galley.text() == label && s.clip_rect.contains_rect(t.visual_bounding_rect()))), "clipped {label}");
         };
-        for _ in 0..6 {
-            draw(tab(false));
-        }
-        for _ in 0..5 {
-            draw(tab(true));
-            draw(vec![]);
-        }
+        draw(vec![Event::Text("4".into())]);
         // Shift+Tab settles one pass later, then the scroll offset takes effect.
-        draw(vec![]);
-        visible(&draw(vec![]), "Include hidden files and folders");
-        draw(vec![press(Key::ArrowUp)]);
-        draw(vec![press(Key::Enter)]);
-        draw(vec![release_enter()]);
-        draw(vec![]);
         for (back, label) in [
             (false, "+"),
+            (false, "Include hidden files and folders"),
             (false, "Choose Folder…"),
             (false, "Cancel"),
             (true, "Choose Folder…"),
+            (true, "Include hidden files and folders"),
             (true, "+"),
             (true, "4"),
             (true, "−"),
@@ -2270,12 +2242,10 @@ mod tests {
         }
     }
 
-    fn open_custom_depth(ctx: &Context, size: egui::Vec2) -> Menu {
+    fn open_folder_dialog(ctx: &Context, size: egui::Vec2) -> Menu {
         let mut menu = Menu::default();
         menu.folder_options(ctx);
-        frame(ctx, &mut menu, press(Key::ArrowUp));
-        frame(ctx, &mut menu, press(Key::Enter));
-        compact_folder_frame(ctx, &mut menu, size, vec![release_enter()]);
+        compact_folder_frame(ctx, &mut menu, size, vec![]);
         compact_folder_frame(ctx, &mut menu, size, vec![]);
         menu
     }
@@ -2299,13 +2269,13 @@ mod tests {
     }
 
     #[test]
-    fn custom_depth_offers_two_accessible_choices_in_one_row() {
+    fn folder_dialog_offers_two_accessible_choices_in_one_row() {
         for theme in [egui::Theme::Light, egui::Theme::Dark] {
             let ctx = Context::default();
             ctx.set_theme(theme);
             ctx.enable_accesskit();
             let size = egui::vec2(640., 400.);
-            let mut menu = open_custom_depth(&ctx, size);
+            let mut menu = open_folder_dialog(&ctx, size);
             let mut draw = |events| compact_folder_frame(&ctx, &mut menu, size, events);
             let out = draw(vec![]);
             let all = center(&out, "All subfolders").unwrap();
@@ -2317,13 +2287,17 @@ mod tests {
             out.assert_contrast(
                 theme,
                 &[
-                    "Custom depth",
+                    "Open Folder",
                     "The chosen folder is level 1",
                     "All subfolders",
                 ],
             );
             out.assert_contrast(egui::Theme::Dark, &["Max depth"]);
-            for label in ["All subfolders", "Max depth"] {
+            for (label, role) in [
+                ("All subfolders", egui::Role::RadioButton),
+                ("Max depth", egui::Role::RadioButton),
+                ("Include hidden files and folders", egui::Role::CheckBox),
+            ] {
                 assert!(
                     out.platform_output
                         .accesskit_update
@@ -2331,9 +2305,7 @@ mod tests {
                         .unwrap()
                         .nodes
                         .iter()
-                        .any(|(_, node)| {
-                            node.label() == Some(label) && node.role() == egui::Role::RadioButton
-                        })
+                        .any(|(_, node)| { node.label() == Some(label) && node.role() == role })
                 );
             }
             let choose = center(&out, "Choose Folder…").unwrap();
@@ -2351,7 +2323,7 @@ mod tests {
         ctx.set_theme(egui::Theme::Light);
         ctx.enable_accesskit();
         let size = egui::vec2(640., 400.);
-        let mut menu = open_custom_depth(&ctx, size);
+        let mut menu = open_folder_dialog(&ctx, size);
         let mut draw = |events| compact_folder_frame(&ctx, &mut menu, size, events);
         let initial = draw(vec![]);
         click_control(&mut draw, center(&initial, "All subfolders").unwrap());
@@ -2380,7 +2352,7 @@ mod tests {
         let ctx = Context::default();
         ctx.enable_accesskit();
         let size = egui::vec2(640., 400.);
-        let mut menu = open_custom_depth(&ctx, size);
+        let mut menu = open_folder_dialog(&ctx, size);
         let mut draw = |events| compact_folder_frame(&ctx, &mut menu, size, events);
         let initial = draw(vec![]);
         let unlimited = click_control(&mut draw, center(&initial, "All subfolders").unwrap());
@@ -2401,13 +2373,13 @@ mod tests {
         });
         draw(vec![edit.clone()]);
         let limited = click_control(&mut draw, center(&initial, "Max depth").unwrap());
-        assert!(center(&limited, "4").is_some());
+        assert!(center(&limited, "1").is_some());
         assert!(!field.supports_action(Action::SetValue));
         assert!(center(&draw(vec![edit]), "7").is_some());
     }
 
     #[test]
-    fn custom_depth_centers_a_high_contrast_selected_number_between_step_buttons() {
+    fn folder_dialog_centers_a_high_contrast_selected_number_between_step_buttons() {
         for (theme, blue) in [
             (egui::Theme::Light, egui::Color32::from_rgb(8, 103, 220)),
             (egui::Theme::Dark, egui::Color32::from_rgb(18, 101, 206)),
@@ -2415,12 +2387,12 @@ mod tests {
             let ctx = Context::default();
             ctx.set_theme(theme);
             let size = egui::vec2(640., 400.);
-            let mut menu = open_custom_depth(&ctx, size);
+            let mut menu = open_folder_dialog(&ctx, size);
             let mut draw = |events| compact_folder_frame(&ctx, &mut menu, size, events);
             let out = draw(vec![]);
             let minus = center(&out, "−").unwrap();
             let plus = center(&out, "+").unwrap();
-            let number = center(&out, "4").unwrap();
+            let number = center(&out, "1").unwrap();
             assert!((number.x - size.x / 2.).abs() <= 1., "{number:?}");
             assert!(number.distance(minus.lerp(plus, 0.5)) <= 2.);
             // Selection colors are baked into the text mesh, not the label style.
@@ -2428,7 +2400,7 @@ mod tests {
                 .shapes
                 .iter()
                 .find_map(|s| match &s.shape {
-                    egui::Shape::Text(t) if t.galley.text() == "4" => {
+                    egui::Shape::Text(t) if t.galley.text() == "1" => {
                         Some(&t.galley.rows[0].visuals)
                     }
                     _ => None,
@@ -2440,7 +2412,7 @@ mod tests {
                     .all(|v| v.color == egui::Color32::WHITE)
             );
             assert!(row.mesh.vertices.iter().any(|v| v.color == blue));
-            for (pos, expected) in [(plus, "5"), (minus, "4")] {
+            for (pos, expected) in [(plus, "2"), (minus, "1")] {
                 click_control(&mut draw, pos);
                 assert!(center(&draw(vec![]), expected).is_some());
             }
@@ -2448,12 +2420,12 @@ mod tests {
     }
 
     #[test]
-    fn custom_depth_places_cancel_beside_choose_and_stacks_them_in_narrow_windows() {
+    fn folder_dialog_places_cancel_beside_choose_and_stacks_them_in_narrow_windows() {
         // Raising the panel inset as the window grows must not re-stack the controls.
         for width in [180., 259., 260., 266., 640.] {
             let ctx = Context::default();
             let size = egui::vec2(width, 340.);
-            let mut menu = open_custom_depth(&ctx, size);
+            let mut menu = open_folder_dialog(&ctx, size);
             let mut draw = |events| compact_folder_frame(&ctx, &mut menu, size, events);
             let out = draw(vec![]);
             let button = |label| {
@@ -2498,10 +2470,10 @@ mod tests {
     }
 
     #[test]
-    fn narrow_custom_depth_keeps_every_digit_of_the_maximum_visible_after_tab() {
+    fn narrow_folder_dialog_keeps_every_digit_of_the_maximum_visible_after_tab() {
         let ctx = Context::default();
         let size = egui::vec2(150., 300.);
-        let mut menu = open_custom_depth(&ctx, size);
+        let mut menu = open_folder_dialog(&ctx, size);
         let mut draw = |events| compact_folder_frame(&ctx, &mut menu, size, events);
         let max = "4294967295";
         draw(vec![Event::Text(max.into())]);
@@ -2523,7 +2495,7 @@ mod tests {
     }
 
     #[test]
-    fn custom_depth_keeps_the_stepper_together_and_marks_a_valid_choice() {
+    fn folder_dialog_keeps_the_stepper_together_and_marks_a_valid_choice() {
         for (theme, blue) in [
             (egui::Theme::Light, egui::Color32::from_rgb(8, 103, 220)),
             (egui::Theme::Dark, egui::Color32::from_rgb(18, 101, 206)),
@@ -2532,11 +2504,9 @@ mod tests {
             ctx.set_theme(theme);
             let mut menu = Menu::default();
             menu.add_folder_options(&ctx);
-            frame(&ctx, &mut menu, press(Key::ArrowUp));
-            frame(&ctx, &mut menu, press(Key::Enter));
             let mut draw =
                 |events| compact_folder_frame(&ctx, &mut menu, egui::vec2(150., 300.), events);
-            draw(vec![release_enter()]);
+            draw(vec![]);
             draw(vec![]);
             let out = draw(vec![]);
             let minus = center(&out, "−").unwrap();
@@ -2556,10 +2526,10 @@ mod tests {
             out.assert_contrast(egui::Theme::Dark, &["Choose Folder…"]);
             out.assert_contrast(egui::Theme::Dark, &["Max depth"]);
             out.assert_contrast(theme, &["All subfolders", "Cancel", "−", "+"]);
-            let invalid = draw(vec![Event::Text("1".into())]);
+            let invalid = draw(vec![Event::Text("0".into())]);
             assert!(!enabled(&invalid));
             invalid.assert_contrast(theme, &["Choose Folder…"]);
-            assert!(center(&invalid, "Enter a whole number from 2 to 4,294,967,295.").is_some());
+            assert!(center(&invalid, "Enter a whole number from 1 to 4,294,967,295.").is_some());
         }
     }
 
@@ -2569,8 +2539,9 @@ mod tests {
             let ctx = Context::default();
             ctx.set_theme(theme);
             let size = egui::vec2(180., 340.);
-            let mut menu = open_custom_depth(&ctx, size);
+            let mut menu = open_folder_dialog(&ctx, size);
             let mut draw = |events| compact_folder_frame(&ctx, &mut menu, size, events);
+            draw(vec![Event::Text("2".into())]);
             let idle = draw(vec![]);
             let button = |out: &crate::test_ui::TestOutput, label| {
                 let pos = center(out, label).unwrap();
@@ -2602,6 +2573,9 @@ mod tests {
             assert!(blue.b() > blue.r());
             hover.assert_contrast(egui::Theme::Dark, &[choose]);
             for (target, other) in [("+", choose), (choose, "+")] {
+                if target == choose {
+                    draw(vec![press(Key::Tab)]); // Include hidden files and folders
+                }
                 let frame = draw(vec![press(Key::Tab)]);
                 let outlined = |name| {
                     let center = center(&frame, name).unwrap();
@@ -2623,27 +2597,18 @@ mod tests {
     }
 
     #[test]
-    fn custom_depth_can_be_changed_by_keyboard_before_choosing() {
+    fn folder_dialog_can_be_changed_by_keyboard_before_choosing() {
         let ctx = Context::default();
         ctx.enable_accesskit();
         let mut menu = Menu::default();
         menu.folder_options(&ctx);
-        // Let the modal finish sizing before tabbing to the checkbox.
-        for _ in 0..2 {
-            ctx.test_pass(Default::default(), |ctx| {
-                menu.show(ctx, false);
-            });
-        }
-        for key in [Key::Tab, Key::Space, Key::ArrowUp, Key::Enter] {
-            assert_eq!(frame(&ctx, &mut menu, press(key)), None);
-        }
         let mut draw = |events| {
             let mut action = None;
             let output = ctx.test_pass(
                 RawInput {
                     screen_rect: Some(egui::Rect::from_min_size(
                         egui::Pos2::ZERO,
-                        egui::vec2(180., 240.),
+                        egui::vec2(180., 340.),
                     )),
                     events,
                     ..Default::default()
@@ -2652,7 +2617,7 @@ mod tests {
             );
             (output, action)
         };
-        draw(vec![release_enter()]);
+        draw(vec![]);
         let output = draw(vec![]).0;
         assert!(
             output
@@ -2673,6 +2638,9 @@ mod tests {
             assert!(output.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label && s.clip_rect.contains_rect(t.visual_bounding_rect()))), "missing {label}");
         }
         draw(vec![Event::Text("7".into())]);
+        for key in [Key::Tab, Key::Tab, Key::Space, Key::Tab] {
+            assert_eq!(draw(vec![press(key)]).1, None);
+        }
         assert_eq!(
             draw(vec![press(Key::Enter)]).1,
             Some(Action::Pick(crate::empty::Action::Folder(

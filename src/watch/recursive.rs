@@ -100,6 +100,8 @@ struct Signals {
 }
 
 pub(super) struct Inbox {
+    #[cfg(target_os = "macos")]
+    skip_folder_rescans: Arc<AtomicBool>,
     pending: Arc<Mutex<Pending>>,
     ready: Arc<pool::Ready>,
     send: mpsc::SyncSender<(Change, Arc<Scope>)>,
@@ -132,6 +134,11 @@ impl Inbox {
     }
 
     fn record(&self, event: notify::Result<Event>) {
+        #[cfg(target_os = "macos")]
+        let Some(event) = fsevents::for_delivery(event, &self.skip_folder_rescans, |_| false)
+        else {
+            return;
+        };
         let Ok(event) = event else {
             return self.overflow();
         };
@@ -732,6 +739,8 @@ impl WatchWorkers {
             trees: Mutex::default(),
             budget: self.budget.clone(),
             inbox: Arc::new(Inbox {
+                #[cfg(target_os = "macos")]
+                skip_folder_rescans: self.skip_folder_rescans.clone(),
                 pending: pending.clone(),
                 ready: ready.clone(),
                 send: emit,

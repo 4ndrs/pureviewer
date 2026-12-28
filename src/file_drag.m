@@ -89,14 +89,20 @@ void pureviewer_move_window(uint64_t token) {
     });
 }
 
-// Render the cached, premultiplied thumbnail into a small owned bitmap before
-// returning to Rust. The drag can outlive the gallery cache.
-static NSImage *dragImage(const uint8_t *rgba, size_t width, size_t height) {
-    if (!rgba || !width || !height) return nil;
-    size_t edge = MAX(width, height);
-    NSSize size = NSMakeSize(96.0 * width / edge, 96.0 * height / edge);
-    size_t w = MIN(width, (192 * width + edge - 1) / edge);
-    size_t h = MIN(height, (192 * height + edge - 1) / edge);
+// Matches NativeTile in file_drag.rs. Offsets and edge are in view
+// points, and the crop uses normalized, top-left gallery coordinates.
+typedef struct {
+    float x, y, edge;
+    float u, v, du, dv;
+} NativeTile;
+
+// Own the pixels before returning to Rust. As on Wayland, allow up to
+// 768 points at two pixels per point, including on Retina displays.
+static NSImage *dragImage(const uint8_t *rgba, size_t width, size_t height, NativeTile tile) {
+    if (!rgba || !width || !height ||
+        !(tile.edge > 0 && tile.edge <= 768)) return nil;
+    NSSize size = NSMakeSize(tile.edge, tile.edge);
+    size_t w = ceil(size.width * 2), h = w;
     NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc]
         initWithBitmapDataPlanes:NULL pixelsWide:w pixelsHigh:h
         bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
@@ -118,7 +124,12 @@ static NSImage *dragImage(const uint8_t *rgba, size_t width, size_t height) {
     if (ready) {
         CGContextSetBlendMode(context, kCGBlendModeCopy);
         CGContextSetInterpolationQuality(context, kCGInterpolationHigh);
-        CGContextDrawImage(context, CGRectMake(0, 0, w, h), image);
+        // Clip the scaled texture to the tile. Core Graphics starts at
+        // the bottom left, unlike the gallery's texture coordinates.
+        CGFloat fullWidth = (CGFloat)w / tile.du;
+        CGFloat fullHeight = (CGFloat)h / tile.dv;
+        CGContextDrawImage(context, CGRectMake(-tile.u * fullWidth,
+            h - (1 - tile.v) * fullHeight, fullWidth, fullHeight), image);
     }
     CGContextRelease(context);
     CGImageRelease(image);
@@ -126,16 +137,23 @@ static NSImage *dragImage(const uint8_t *rgba, size_t width, size_t height) {
     CGColorSpaceRelease(space);
     if (!ready) return nil;
     NSImage *result = [[NSImage alloc] initWithSize:size];
+    bitmap.size = size;
     [result addRepresentation:bitmap];
     return result;
 }
 
+static NSRect dragFrame(NSPoint pressPoint, NSPoint offset, NSSize size, BOOL flipped) {
+    CGFloat dy = flipped ? offset.y : -offset.y - size.height;
+    return NSMakeRect(pressPoint.x + offset.x, pressPoint.y + dy, size.width, size.height);
+}
+
 bool pureviewer_start_drag(uint64_t token, const char *path,
-                           const uint8_t *rgba, size_t width, size_t height) {
+                           const uint8_t *rgba, size_t width, size_t height, NativeTile tile) {
     if (activeDrag || !press || token != generation) return false;
     NSURL *url = [NSURL fileURLWithFileSystemRepresentation:path isDirectory:NO relativeToURL:nil];
     if (!url) return false;
-    NSImage *preview = dragImage(rgba, width, height);
+    NSImage *preview = dragImage(rgba, width, height, tile);
+    NSPoint offset = preview ? NSMakePoint(tile.x, tile.y) : NSMakePoint(-16, -16);
     // Let eframe finish drawing and release any Finder viewer lock before
     // starting a native session. Reject a release or replacement in between.
     activeDrag = token;
@@ -151,8 +169,7 @@ bool pureviewer_start_drag(uint64_t token, const char *path,
         NSDraggingItem *item = [[NSDraggingItem alloc] initWithPasteboardWriter:url];
         NSPoint point = [view convertPoint:event.locationInWindow fromView:nil];
         NSSize size = preview ? preview.size : NSMakeSize(32, 32);
-        NSRect frame = NSMakeRect(point.x - size.width / 2, point.y - size.height / 2,
-                                  size.width, size.height);
+        NSRect frame = dragFrame(point, offset, size, view.isFlipped);
         [item setDraggingFrame:frame contents:preview ?: [NSImage imageNamed:NSImageNameQuickLookTemplate]];
         static PureViewerDrag *source;
         if (!source) source = [PureViewerDrag new];

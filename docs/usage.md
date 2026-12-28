@@ -47,13 +47,9 @@ press Tab until the button turns blue and press Enter.
   the chosen files in the order the dialog returns them.
 - Choose **Open → Open Folder…** in the gallery or image view, **File →
   Open Folder…** on macOS, or the **Open Folder** button in an empty tab.
-  **This folder only** starts highlighted in blue with a check mark.
-  Hidden items start excluded.
-  Press Enter to continue to the native picker with that depth. Use
-  ↑ and ↓ to highlight a different depth, or Escape to cancel.
+  The dialog starts at **Max depth** 1 with hidden items excluded.
 - Press Command+Shift+O on macOS or Ctrl+Shift+O on Linux to open the
-  native folder picker directly with **This folder only** and hidden
-  items excluded.
+  native folder picker directly at depth 1 with hidden items excluded.
 
 Select one or more folders to open their images in a single gallery.
 One folder uses the saved directory sort order. Multiple folders start
@@ -63,21 +59,18 @@ On macOS, press Command+Shift+G in either picker to open **Go to Folder**.
 Use Command+V to paste a path. The **Edit** menu also offers Cut, Copy
 and Select All for the focused native text field.
 
-Each chosen folder is level 1. **This folder only**
-opens direct images. **One level down** includes immediate subfolders
-(`--max-depth 2`), and **Two levels down** includes their subfolders too
-(`--max-depth 3`). **All subfolders** has no depth limit (`-r`).
-For **Custom depth…**, enter a maximum level of 2 or more and select
-**Choose Folder…**. The depth applies to every folder in this
-selection. The usual [folder notification limits](technical-notes.md#folder-notifications)
-apply.
+Each chosen folder is level 1. **Max depth** 1 opens only direct images.
+Set the depth by typing a number or using − and +. Depth 2 includes
+immediate subfolders and depth 3 includes their subfolders too.
+Select **All subfolders** to browse without a depth limit. Turn on
+**Include hidden files and folders** to include names that start with a
+dot, including hidden subfolders within the chosen depth. The native
+picker controls which names it displays independently of this setting.
 
-To include hidden images, check **Include hidden files and folders**
-before choosing a depth. The choice applies to every selected folder.
-**This folder only** includes direct hidden images. Deeper choices also
-search hidden subfolders within the limit. PureViewer treats a name as
-hidden only when it starts with a dot. The native picker controls which
-names it displays independently of this setting.
+Select **Choose Folder…** to proceed to the native picker, or use
+**Cancel** or Escape to close the options. The depth and hidden-file
+setting apply to every selected folder. The usual
+[folder notification limits](technical-notes.md#folder-notifications) apply.
 
 On the command line, use `pview --include-hidden photos/` for direct
 images or `pview --include-hidden --max-depth 2 photos/ scans/` for one
@@ -401,8 +394,8 @@ spaces. The save form shows how many empty tabs, pipelines and tabs
 with unsupported paths were skipped.
 
 A save keeps the original inputs, folder options, Live Updates, search,
-sort, tab names and colors, tab order and active tab. Clear **Remember current image** to
-reopen without the saved image selection. Folders reopen with their
+sort, tab names and colors, tab order and active tab. Turn off **Remember
+current image** to reopen without the saved image selection. Folders reopen with their
 current contents and Shuffle creates a fresh order. Missing inputs may
 show an error while you continue to use the other tabs.
 
@@ -470,6 +463,15 @@ turn playback off. New installations start with video disabled.
 If Settings reports that playback is unavailable, you need a
 [build with video support](install.md#optional-video-support).
 
+**Limit video resolution to 1,280 px** is on by default. With video
+playback selected, clear this checkbox in **Settings → Experimental**
+to request the original display size. Save, quit and reopen PureViewer.
+Larger frames use more CPU, memory and GPU upload bandwidth. Playback
+can slow down, particularly at 4K. [Renderer limits](technical-notes.md#video-playback)
+still apply. Use File Info (I) to check the rendered size and, when
+reduced, the original size. Gallery previews and image memory settings
+stay unchanged.
+
 Use trusted local files. Even the still previews in a folder can use
 significant CPU and memory beyond the image budget. Some memory can
 remain in use until you quit.
@@ -482,8 +484,11 @@ Leaving the clip stops
 playback. Returning starts it from the beginning.
 
 Move the pointer to show the playback bar. Use the left button to
-pause or resume. Narrow windows hide the elapsed time to leave room
-for the controls. Click or drag the timeline to seek, even while paused.
+pause or resume. The bar shows elapsed time and the total duration when
+known, for example `0:38 / 2:48`. Click or drag the timeline to seek, even
+while paused. As you drag, the time on the left shows your target.
+Narrow windows hide the total first, then the elapsed time to leave room
+for the controls.
 When available, a subtle segment ahead of the playhead shows roughly how
 far the player has read ahead. Seeking within that segment can still take
 time. While you seek, the thumb follows your target and the segment stays
@@ -508,10 +513,17 @@ pointer off the bar and let it hide to see the picture.
 | Key | Action |
 | --- | --- |
 | Space | Pause or resume |
+| Comma / Period | Pause and step back or forward one frame. Hold to repeat. Release to stay paused, then press Space to resume. |
 | J / L | Seek back or forward five seconds. Hold to repeat. |
 | M | Toggle mute |
 | V | Turn subtitles off or restore the last selected track for this playback. If none has been selected, turn on the first embedded subtitle track. |
 | Left / Right | Browse the collection as usual |
+
+Comma stays on the first frame. At the last frame, period can loop
+to the first frame and pause there. Stepping backward may be slow when
+the decoder needs to read many frames from an earlier keyframe.
+While you hold a key, the viewer drops excess repeats so they don’t
+pile up after release.
 
 For full player controls, right-click the clip and choose **Open Externally**.
 PureViewer asks the system to open the original file in its default app.
@@ -783,8 +795,8 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   offers one file for copying and leaves the grid and selection in place.
   The destination decides whether it can read or upload the file.
   On macOS and native Wayland, a preview of the pressed thumbnail
-  follows the pointer when the thumbnail is ready. On Wayland, the preview
-  keeps the thumbnail’s size and square crop, with the point you grabbed
+  follows the pointer when the thumbnail is ready. The preview keeps
+  the thumbnail’s size and square crop, with the point you grabbed
   under the pointer. Dropping back into the same viewer leaves the grid
   open. You can cancel with Escape where supported.
 - Left-drag gaps or other empty space to move a floating gallery window.
@@ -1042,13 +1054,21 @@ text share the same [font fallback](technical-notes.md#text-rendering).
 Right-click in the gallery, image view or empty window and choose
 **Settings…**. The default shortcut is Command+, on macOS and Ctrl+, on Linux.
 Choose a category in the sidebar or, in compact windows, from the list
-beside **Settings**. Use Tab and Shift+Tab to move between controls.
+beside **Settings**. Use Tab and Shift+Tab to move between controls and
+Space to toggle a focused switch.
 Changes stay in the dialog while you switch categories. When the sidebar
 is visible, the footer shows the number of edited settings. If **Check
 Loading** appears, correct the values in **Loading** before saving.
 If the window is too small for Settings, enlarge it to continue editing
 or press Escape to cancel.
 
+- **Experimental → Skip automatic folder rescans** is off by default on
+  macOS. Try it if a network folder requests a full rescan on every save.
+  Live Updates still handles files macOS reports by name. When macOS
+  reports only the folder, changes may be missed until **Refresh (F5)**.
+  Save applies the choice to open and future tabs, including local folders.
+  Other windows pick it up on focus. The choice persists across restarts
+  and leaves Live Updates, Refresh and Hard Refresh available as usual.
 - **Experimental → Video playback** enables [video browsing](#experimental-video-playback)
   on the next launch in supported builds.
 - **Shortcuts** lets you [customize keyboard shortcuts](#customize-keyboard-shortcuts).
@@ -1146,6 +1166,7 @@ Create the parent directory if needed.
 ```toml
 appearance = "auto"
 video_playback = false
+limit_video_resolution = true
 memory_budget_mib = 512
 prefetch_backward = 0
 prefetch_forward = 0

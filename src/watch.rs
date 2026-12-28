@@ -270,6 +270,8 @@ pub struct WatchWorkers {
     pub budget: recursive::Budget,
     #[cfg(target_os = "macos")]
     streams: Arc<AtomicUsize>,
+    #[cfg(target_os = "macos")]
+    skip_folder_rescans: Arc<AtomicBool>,
     paused: bool,
 }
 
@@ -469,6 +471,11 @@ impl Watch {
 }
 
 impl WatchWorkers {
+    #[cfg(target_os = "macos")]
+    pub fn set_skip_folder_rescans(&self, enabled: bool) {
+        self.skip_folder_rescans.store(enabled, Ordering::Relaxed);
+    }
+
     // Keep the worker pool and directory budget across tabs. All groups
     // within this collection share a single recursive stream allowance.
     #[cfg(target_os = "macos")]
@@ -609,9 +616,17 @@ impl WatchWorkers {
         let notify_loss = repaint.clone();
         let rescan = watch.rescan.clone();
         let routes = aliases.clone();
+        #[cfg(target_os = "macos")]
+        let skip_folder_rescans = self.skip_folder_rescans.clone();
         let watcher = register(
             &mut directories,
             Box::new(move |result| {
+                #[cfg(target_os = "macos")]
+                let Some(result) = fsevents::for_delivery(result, &skip_folder_rescans, |path| {
+                    routes.contains_key(path)
+                }) else {
+                    return;
+                };
                 let mut queue = events.lock().unwrap();
                 let scheduled = match result {
                     Ok(event) => queue.record(&routes, event, Instant::now()),
@@ -930,7 +945,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let image = dir.path().join("0.png");
         fs::copy("tests/images/red.png", &image).unwrap();
-        let mut watch = WatchWorkers::default()
+        let workers = WatchWorkers::default();
+        #[cfg(target_os = "macos")]
+        workers.set_skip_folder_rescans(true);
+        let mut watch = workers
             .start_with(
                 dir.path(),
                 Repaint::current(&Default::default()),

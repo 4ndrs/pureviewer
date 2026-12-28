@@ -417,3 +417,20 @@ fn video_playback_requires_opt_in_and_survives_other_windows_saving() {
     std::fs::write(path, "video_playback = 'yes'").unwrap();
     assert!(store.read().is_err());
 }
+
+#[test]
+fn video_resolution_defaults_to_limited_and_survives_restart_with_playback_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    let original = store.read().unwrap().settings();
+    assert!(original.limit_video_resolution);
+    let mut draft = original;
+    draft.limit_video_resolution = false;
+    store.save_settings(original, draft).unwrap();
+    let restarted = Store::new(path.clone()).read().unwrap();
+    assert!(!restarted.video_playback);
+    assert!(!restarted.limit_video_resolution);
+    std::fs::write(path, "limit_video_resolution = 'no'").unwrap();
+    assert!(store.read().is_err());
+}

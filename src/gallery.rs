@@ -101,7 +101,6 @@ enum CellClick {
 }
 
 struct CellPress {
-    #[cfg(any(target_os = "linux", test))]
     tile: Rect,
     file: Option<crate::file_drag::File>,
     moved: bool,
@@ -979,9 +978,8 @@ impl Gallery {
                         let cancelled = last_wheel.is_some_and(|wheel| index < wheel);
                         let modified = crate::window::drag_modifier(modifiers);
                         self.pressed_cell = cell_at(pos, self.offset).filter(|_| !modified).map(
-                            |(index, _tile, path)| CellPress {
-                                #[cfg(any(target_os = "linux", test))]
-                                tile: _tile,
+                            |(index, tile, path)| CellPress {
+                                tile,
                                 file: path
                                     .filter(|_| !cancelled && modifiers.is_none())
                                     .and_then(|path| self.drag.press(path, pos, input.viewport())),
@@ -1238,9 +1236,7 @@ impl Gallery {
                 file,
                 preview.map(|p| crate::file_drag::Preview {
                     image: &p.pixels,
-                    #[cfg(any(target_os = "linux", test))]
                     bounds: press.tile.translate(-press.origin.to_vec2()),
-                    #[cfg(any(target_os = "linux", test))]
                     uv: p.crop(),
                 }),
             );
@@ -2142,6 +2138,10 @@ impl Tiles {
                             "Could not decode thumbnail",
                         ))
                     });
+            #[cfg(test)]
+            if tile.is_ok() {
+                crate::gallery_tests::performance::TILE.get_or_init(std::time::Instant::now);
+            }
             let _ = send.send(Delivery::Decoded(tile));
             wake.request();
         });

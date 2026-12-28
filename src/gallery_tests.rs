@@ -95,10 +95,11 @@ fn gallery_keeps_spacing_between_rows_and_scrolls_the_last_tile_flush() {
 
 #[test]
 fn gallery_fits_the_last_column_at_fractional_scale_for_every_preference() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("preferences.toml");
     for spacing in [4, 8, 16] {
         for framed in [false, true] {
+            // Keep each viewer’s asynchronous size saves out of the next layout case.
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("preferences.toml");
             let inset = if framed { 0. } else { spacing as f32 * 0.5 };
             std::fs::write(
                 &path,
@@ -106,10 +107,7 @@ fn gallery_fits_the_last_column_at_fractional_scale_for_every_preference() {
             )
             .unwrap();
             let ctx = egui::Context::default();
-            let mut v = viewer(
-                &ctx,
-                Some(pureviewer::preferences::Store::new(path.clone())),
-            );
+            let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
             v.session = OpenPaths::new("one".into(), vec!["one".into(); 12], Depth::Shallow)
                 .open(&Default::default())
                 .map(Some);
@@ -337,7 +335,59 @@ fn choose_gallery_order(ctx: &egui::Context, v: &mut Viewer, action: menu::Actio
 }
 
 #[test]
-fn cancelling_custom_depth_preserves_the_gallery_highlight() {
+fn image_view_folder_dialog_handles_keyboard_input_without_changing_images() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = OpenPaths::new(
+        "tests/images/red.png".into(),
+        vec!["tests/images/red.jpg".into()],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
+    refresh::wait_for_image(&ctx, &mut v);
+    v.menu.add_folder_options(&ctx);
+    draw(&ctx, &mut v, &[]);
+    draw(&ctx, &mut v, &[]);
+    let tab = draw_at(&ctx, &mut v, &[Key::Tab], egui::vec2(512., 256.));
+    let plus = tab
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "+" => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .unwrap();
+    assert!(
+        tab.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+        if r.rect.contains(plus) && r.stroke.width >= 2.))
+    );
+    let frame = draw_at(&ctx, &mut v, &[Key::Enter], egui::vec2(512., 256.));
+    assert!(
+        frame
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Add Folders"))
+    );
+    assert!(v.menu.is_open());
+    let next = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert!(
+        next.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "2"))
+    );
+    draw(&ctx, &mut v, &[Key::Escape]);
+    assert!(!v.menu.is_open());
+    assert!(!v.picker.is_open());
+    assert_eq!(v.session.unwrap().unwrap().index(), 0);
+}
+
+#[test]
+fn cancelling_folder_dialog_preserves_the_gallery_highlight() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
     let before = draw_at(&ctx, &mut v, &[Key::G, Key::End], egui::vec2(512., 256.));
@@ -353,13 +403,7 @@ fn cancelling_custom_depth_preserves_the_gallery_highlight() {
         },
         |ui| v.draw(ui, None),
     );
-    for key in [
-        Key::ArrowRight,
-        Key::ArrowUp,
-        Key::Enter,
-        Key::ArrowUp,
-        Key::Enter,
-    ] {
+    for key in [Key::ArrowRight, Key::ArrowUp, Key::Enter] {
         draw(&ctx, &mut v, &[key]);
     }
     draw(&ctx, &mut v, &[]);
@@ -2129,6 +2173,12 @@ fn gallery_drag_shows_the_cached_pressed_picture_but_offers_the_original_file() 
     let icon = v.gallery.drag.icon.as_ref().unwrap();
     assert_eq!(icon.edge, 254);
     assert_eq!(icon.offset, [-92, -100]);
+    #[cfg(target_os = "macos")]
+    {
+        let tile = v.gallery.drag.native_tile.unwrap();
+        assert_eq!([tile.x, tile.y, tile.edge], [-92., -100., 254.]);
+        assert_eq!([tile.u, tile.v, tile.du, tile.dv], [0.25, 0., 0.5, 1.]);
+    }
     assert!(v.gallery.visible);
     assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
 }
@@ -2634,6 +2684,8 @@ fn mac_window_drag_waits_for_movement_of_the_held_press() {
 }
 mod gif_thumbnails;
 mod idle_pointer;
+#[cfg(any(target_os = "macos", feature = "video"))]
+mod video_resolution;
 
 #[cfg(any(target_os = "macos", feature = "video"))]
 #[test]
@@ -2755,6 +2807,11 @@ fn video_frames_change_and_sound_belongs_to_the_active_tab() {
     let idle = pointer(&mut v, 12., vec![]);
     assert_eq!(idle.platform_output.cursor_icon, egui::CursorIcon::None);
     assert!(!clock(&idle));
+    for key in [Key::Period, Key::Comma] {
+        let step = draw_at(&ctx, &mut v, &[key], egui::vec2(512., 256.));
+        assert_eq!(step.platform_output.cursor_icon, egui::CursorIcon::None);
+        assert!(!clock(&step));
+    }
     let hidden = draw_at(&ctx, &mut v, &[Key::M], egui::vec2(512., 256.));
     assert_eq!(hidden.platform_output.cursor_icon, egui::CursorIcon::None);
     assert!(!clock(&hidden));
@@ -2810,7 +2867,7 @@ fn video_frames_change_and_sound_belongs_to_the_active_tab() {
                 && frame
                     .shapes
                     .iter()
-                    .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="0:01"))
+                    .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().starts_with("0:01 / ")))
             {
                 break;
             }
@@ -3005,3 +3062,5 @@ fn video_controls_require_an_unclaimed_press_and_release_on_mute() {
         (true, 65)
     );
 }
+
+pub(crate) mod performance;

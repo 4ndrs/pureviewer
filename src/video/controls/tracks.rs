@@ -315,7 +315,7 @@ fn video_track_picker_routes_input_and_applies_choices_to_this_clip() {
             |_| {
                 clip.track_input(&ctx);
                 clip.poll(&ctx, &mut content, false);
-                clip.controls(&ctx, &mut false, &mut 65);
+                clip.controls(&ctx, false, &mut false, &mut 65);
                 clip.overlay(&ctx, bounds, &mut false, &mut 65, &Default::default());
             },
         )
@@ -470,7 +470,7 @@ fn video_v_toggles_only_available_subtitles_without_waking_controls() {
                 ..Default::default()
             },
             |_| {
-                clip.controls(&ctx, &mut false, &mut 65);
+                clip.controls(&ctx, false, &mut false, &mut 65);
                 clip.overlay(&ctx, ctx.content_rect(), &mut false, &mut 65, &idle);
                 idle.on_canvas = true;
                 idle.update(&ctx);

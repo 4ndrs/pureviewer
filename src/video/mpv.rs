@@ -4,6 +4,9 @@ mod library;
 #[cfg(any(target_os = "macos", feature = "video"))]
 pub use library::Player;
 
+// One RGBA render surface stays within 64 MiB, even on 32-bit targets.
+pub const MAX_SIDE: usize = 4096;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Track {
     pub id: i64,
@@ -71,6 +74,12 @@ mod disabled {
             Err(DISABLED)
         }
         pub fn seek_to(&mut self, _: f64) -> Result<()> {
+            Err(DISABLED)
+        }
+        pub fn ready_to_step(&self) -> bool {
+            false
+        }
+        pub fn step_frame(&mut self, _: crate::animation::Direction) -> Result<()> {
             Err(DISABLED)
         }
         pub fn can_seek(&self) -> bool {
@@ -342,4 +351,40 @@ fn video_embedded_tracks_default_once_and_toggle_while_paused() {
     wait(&mut player, Some(0), Some(original.id));
     player.select_track(Selection::ToggleSubtitles).unwrap();
     wait(&mut player, None, None);
+}
+
+#[cfg(any(target_os = "macos", feature = "video"))]
+#[test]
+#[ignore = "requires libmpv and synthetic tone.mkv under PUREVIEWER_TEST_CLIPS"]
+fn video_interrupted_frame_step_reconfirms_pause_before_the_next_step() {
+    use crate::animation::Direction;
+    use std::time::{Duration, Instant};
+    let dir = std::path::PathBuf::from(std::env::var_os("PUREVIEWER_TEST_CLIPS").unwrap());
+    let file = std::fs::File::open(dir.join("tone.mkv")).unwrap();
+    let mut player = Player::new(file, "mkv", false).unwrap();
+    let start = Instant::now();
+    while player.frame(96).unwrap().is_none() {
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+    player.pause(true).unwrap();
+    while !player.ready_to_step() {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        player.frame(96).unwrap();
+    }
+    player.step_frame(Direction::Forward).unwrap();
+    assert!(player.seek_settled(Duration::from_secs(8)));
+    assert!(
+        !player.ready_to_step(),
+        "pause needs a fresh acknowledgement"
+    );
+    while !player.ready_to_step() {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        player.frame(96).unwrap();
+    }
+    player.step_frame(Direction::Forward).unwrap();
+    while !player.seek_settled(start.elapsed()) {
+        assert!(start.elapsed() < Duration::from_secs(5));
+        player.frame(96).unwrap();
+    }
+    assert!(player.ready_to_step());
 }
