@@ -1512,7 +1512,7 @@ impl Scrollbar {
             } else {
                 ctx.request_repaint();
             }
-            // Leave room for the outline and grip while the thumb is collapsed.
+            // Keep the fill visible inside the outline while the thumb is collapsed.
             (
                 scroll.floating_width.max(6.).min(scroll.bar_width),
                 ((2.5 - age) * 2.).min(1.) as f32,
@@ -1522,19 +1522,17 @@ impl Scrollbar {
             egui::pos2(self.track.center().x - width * 0.5, self.top(offset)),
             egui::vec2(width, self.length),
         );
-        let stroke = visuals.window_stroke;
+        let mut stroke = visuals.window_stroke;
+        if expanded {
+            // Keep the active edge legible even over tiles that match the fill.
+            stroke.color = visuals.strong_text_color().gamma_multiply(0.7);
+        }
         painter.rect(
             rect,
             width * 0.5,
             crate::appearance::floating_control_fill(visuals).gamma_multiply(fade),
             (stroke.width, stroke.color.gamma_multiply(fade)),
             egui::StrokeKind::Inside,
-        );
-        let grip = egui::vec2(2., (self.length * 0.5).min(24.));
-        painter.rect_filled(
-            Rect::from_center_size(rect.center(), grip),
-            1,
-            visuals.strong_text_color().gamma_multiply(fade),
         );
     }
 

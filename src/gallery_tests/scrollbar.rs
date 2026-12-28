@@ -394,6 +394,63 @@ fn wheel_invalidates_a_cell_press_before_release() {
 }
 
 #[test]
+fn plain_thumb_matches_the_tab_strip_and_keeps_its_fill_on_hover() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let ctx = egui::Context::default();
+        ctx.set_theme(theme);
+        let mut v = viewer(&ctx, None);
+        v.gallery.visible = true;
+        let out = frame(
+            &ctx,
+            &mut v,
+            512.,
+            vec![Event::PointerMoved(egui::pos2(509., 8.))],
+        );
+        for (out, expanded) in [
+            (out, true),
+            (
+                frame(
+                    &ctx,
+                    &mut v,
+                    512.,
+                    vec![Event::PointerMoved(egui::pos2(100., 8.))],
+                ),
+                false,
+            ),
+        ] {
+            let handle = thumb(&out).unwrap();
+            let plate = |bounds| {
+                out.shapes
+                    .iter()
+                    .find_map(|s| match &s.shape {
+                        egui::Shape::Rect(r) if r.rect == bounds => Some((r.fill, r.stroke)),
+                        _ => None,
+                    })
+                    .expect("floating control")
+            };
+            let strip = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.rect.left() == 10. && r.rect.width() == 28. => {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .expect("tab strip");
+            if expanded {
+                assert_eq!(plate(handle).0, plate(strip).0);
+            } else {
+                assert_eq!(plate(handle), plate(strip));
+            }
+            let has_grip = out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+            if r.rect != handle && handle.contains_rect(r.rect) && r.rect.center() == handle.center()));
+            assert!(!has_grip, "scroll thumb should be plain");
+        }
+    }
+}
+
+#[test]
 fn appearance_contrasts_the_highlight_and_scrollbar_against_bright_and_dark_tiles() {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let ctx = egui::Context::default();
@@ -407,41 +464,12 @@ fn appearance_contrasts_the_highlight_and_scrollbar_against_bright_and_dark_tile
             vec![Event::PointerMoved(egui::pos2(509., 8.))],
         );
         let handle = thumb(&out).unwrap();
-        let plate = |bounds| {
-            out.shapes
-                .iter()
-                .find_map(|s| match &s.shape {
-                    egui::Shape::Rect(r) if r.rect == bounds => Some((r.fill, r.stroke)),
-                    _ => None,
-                })
-                .expect("floating control")
-        };
-        let strip = out
-            .shapes
-            .iter()
-            .find_map(|s| match &s.shape {
-                egui::Shape::Rect(r) if r.rect.left() == 10. && r.rect.width() == 28. => {
-                    Some(r.rect)
-                }
-                _ => None,
-            })
-            .expect("tab strip");
-        assert_eq!(
-            plate(handle),
-            plate(strip),
-            "scroll thumb should match the tab strip"
-        );
         let tile = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(254., 254.));
         for rect in [tile, handle] {
             let mut colors = vec![];
             for s in &out.shapes {
                 if let egui::Shape::Rect(r) = &s.shape
-                    && (r.rect.intersect(s.clip_rect) == rect
-                        || (rect == handle
-                            && r.rect.center() == handle.center()
-                            && handle.contains_rect(r.rect)
-                            && r.rect.width() >= 2.
-                            && r.rect.height() >= 12.))
+                    && r.rect.intersect(s.clip_rect) == rect
                 {
                     if r.stroke.width > 0. {
                         colors.push(r.stroke.color);
