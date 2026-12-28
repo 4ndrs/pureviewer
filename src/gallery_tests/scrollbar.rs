@@ -407,12 +407,41 @@ fn appearance_contrasts_the_highlight_and_scrollbar_against_bright_and_dark_tile
             vec![Event::PointerMoved(egui::pos2(509., 8.))],
         );
         let handle = thumb(&out).unwrap();
+        let plate = |bounds| {
+            out.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.rect == bounds => Some((r.fill, r.stroke)),
+                    _ => None,
+                })
+                .expect("floating control")
+        };
+        let strip = out
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r) if r.rect.left() == 10. && r.rect.width() == 28. => {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .expect("tab strip");
+        assert_eq!(
+            plate(handle),
+            plate(strip),
+            "scroll thumb should match the tab strip"
+        );
         let tile = egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(254., 254.));
         for rect in [tile, handle] {
             let mut colors = vec![];
             for s in &out.shapes {
                 if let egui::Shape::Rect(r) = &s.shape
-                    && r.rect.intersect(s.clip_rect) == rect
+                    && (r.rect.intersect(s.clip_rect) == rect
+                        || (rect == handle
+                            && r.rect.center() == handle.center()
+                            && handle.contains_rect(r.rect)
+                            && r.rect.width() >= 2.
+                            && r.rect.height() >= 12.))
                 {
                     if r.stroke.width > 0. {
                         colors.push(r.stroke.color);

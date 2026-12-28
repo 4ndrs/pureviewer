@@ -1512,18 +1512,29 @@ impl Scrollbar {
             } else {
                 ctx.request_repaint();
             }
-            (scroll.floating_width, ((2.5 - age) * 2.).min(1.) as f32)
+            // Leave room for the outline and grip while the thumb is collapsed.
+            (
+                scroll.floating_width.max(6.).min(scroll.bar_width),
+                ((2.5 - age) * 2.).min(1.) as f32,
+            )
         };
         let rect = Rect::from_min_size(
-            egui::pos2(self.track.right() - width, self.top(offset)),
+            egui::pos2(self.track.center().x - width * 0.5, self.top(offset)),
             egui::vec2(width, self.length),
         );
+        let stroke = visuals.window_stroke;
         painter.rect(
             rect,
-            visuals.widgets.hovered.corner_radius,
+            width * 0.5,
+            crate::appearance::floating_control_fill(visuals).gamma_multiply(fade),
+            (stroke.width, stroke.color.gamma_multiply(fade)),
+            egui::StrokeKind::Inside,
+        );
+        let grip = egui::vec2(2., (self.length * 0.5).min(24.));
+        painter.rect_filled(
+            Rect::from_center_size(rect.center(), grip),
+            1,
             visuals.strong_text_color().gamma_multiply(fade),
-            (1., visuals.extreme_bg_color.gamma_multiply(fade)),
-            egui::StrokeKind::Outside,
         );
     }
 

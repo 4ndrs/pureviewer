@@ -809,7 +809,8 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   scrolls only as needed to show it. Viewing thumbnails alone leaves
   recent image history unchanged.
 - Move the pointer to the right edge to expand the scrollbar. Drag the
-  thumb or click the track to jump through rows without changing the
+  rounded thumb with the vertical grip or click the track to jump through
+  rows without changing the
   current image. The scrollbar fades after a pause and disappears when
   all rows fit.
 - Left-drag a thumbnail into another app that accepts files, such as a
