@@ -77,7 +77,7 @@ fn gallery_frame_overlays_the_grid_and_leaves_image_window_geometry_alone() {
             |s| matches!(s, egui::Shape::Rect(r) if r.rect == egui::Rect::from_center_size(egui::pos2(256., 21.), egui::vec2(112., 26.))),
         );
         let close = has(
-            |s| matches!(s, egui::Shape::Circle(c) if c.radius == 15. && c.center == egui::pos2(487., 25.)),
+            |s| matches!(s, egui::Shape::Circle(c) if c.radius + c.stroke.width == 15. && c.center == egui::pos2(487., 25.)),
         );
         let edge = has(
             |s| matches!(s, egui::Shape::Rect(r) if r.corner_radius == egui::CornerRadius::same(14) && r.stroke == egui::Stroke::new(1., Color32::from_white_alpha(107))),

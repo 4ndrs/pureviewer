@@ -147,7 +147,9 @@ impl Frame {
             painter.rect_filled(Rect::from_center_size(self.grip.center(), line), 2, ink);
         }
         let center = self.close.center();
-        painter.circle(center, 15., overlay.fill, overlay.stroke);
+        // egui adds the circle stroke outside the fill radius.
+        let radius = self.close.width() * 0.5 - overlay.stroke.width;
+        painter.circle(center, radius, overlay.fill, overlay.stroke);
         for y in [-5., 5.] {
             let offset = vec2(5., y);
             painter.line_segment([center - offset, center + offset], (1.8, ink));

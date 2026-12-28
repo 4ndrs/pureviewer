@@ -1372,7 +1372,7 @@ fn window_settings_are_staged_until_saved() {
         reopened.session = Ok(None);
         let empty = frame(&ctx, &mut reopened, LARGE, vec![]);
         assert_eq!(empty.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c)
-            if c.radius == 15. && c.center == ctx.content_rect().right_top() + egui::vec2(-25.,25.))), action == "Cancel");
+            if c.radius + c.stroke.width == 15. && c.center == ctx.content_rect().right_top() + egui::vec2(-25.,25.))), action == "Cancel");
         draw(vec![]);
     }
 }
