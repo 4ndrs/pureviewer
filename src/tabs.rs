@@ -213,23 +213,6 @@ impl Viewer {
     }
 
     pub(super) fn tab_input(&mut self, ctx: &egui::Context) -> bool {
-        if let Some(menu) = &mut self.tabs.actions {
-            let result = menu.poll(ctx);
-            saved::consume(ctx);
-            let Some(choice) = result else {
-                return false;
-            };
-            self.tabs.actions = None;
-            ctx.request_repaint();
-            use quick::Choice::*;
-            let command = match choice {
-                Some(Edit(i)) => Command::EditTab(i),
-                Some(Manage(i)) => Command::Manager(Some(i)),
-                Some(Close(i)) => Command::CloseAt(i),
-                _ => return false,
-            };
-            return self.apply_tab_command(ctx, command);
-        }
         if let Some(mut dialog) = self.tabs.saved.take() {
             if dialog.show(ctx, self) {
                 self.tabs.saved = Some(dialog);
@@ -259,6 +242,23 @@ impl Viewer {
         let mut panel = std::mem::take(&mut self.tabs.panel);
         let action = panel.show(ctx, self);
         self.tabs.panel = panel;
+        if let Some(menu) = &mut self.tabs.actions {
+            let result = menu.poll(ctx);
+            saved::consume(ctx);
+            let Some(choice) = result else {
+                return false;
+            };
+            self.tabs.actions = None;
+            ctx.request_repaint();
+            use quick::Choice::*;
+            let command = match choice {
+                Some(Edit(i)) => Command::EditTab(i),
+                Some(Manage(i)) => Command::Manager(Some(i)),
+                Some(Close(i)) => Command::CloseAt(i),
+                _ => return false,
+            };
+            return self.apply_tab_command(ctx, command);
+        }
         if let Some(action) = action {
             return self.apply_tab_command(ctx, action);
         }
@@ -448,6 +448,57 @@ mod recovery_tests {
             prefetch: [0; 2],
             alpha: false,
         }
+    }
+
+    #[test]
+    fn tab_actions_keep_the_strip_visible_and_block_switching() {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut v = config(Store::new(dir.path().join("preferences.toml")))
+            .viewer(&ctx, egui::ViewportId::ROOT);
+        v.apply_tab_command(&ctx, Command::New);
+        for (i, name) in ["First", "Second"].into_iter().enumerate() {
+            v.apply_tab_command(&ctx, Command::Customize(i, name.into(), egui::Color32::RED));
+        }
+        let mut frame = |open, events| {
+            ctx.test_ui(
+                egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(820., 540.),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |_| {
+                    if open {
+                        v.apply_tab_command(&ctx, Command::TabActions(0));
+                    }
+                    v.tab_input(&ctx);
+                },
+            )
+        };
+        frame(true, vec![]);
+        frame(false, vec![]);
+        let out = frame(
+            false,
+            vec![Event::Key {
+                key: Key::Tab,
+                modifiers: Modifiers::CTRL,
+                pressed: true,
+                physical_key: None,
+                repeat: false,
+            }],
+        );
+        for label in ["Manage Tabs…", "First", "Second"] {
+            assert!(
+                out.shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == label)),
+                "missing {label}"
+            );
+        }
+        assert_eq!(v.active_tab(), 1);
     }
 
     #[test]
