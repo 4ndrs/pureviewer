@@ -303,22 +303,27 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     use pureviewer::preferences::{DEFAULT_MEMORY_BUDGET_MIB, MIB, Store};
-    let (budget_mib, prefetch, gallery_size, fit_window, video_playback, limit_video_resolution) =
+    let (budget_mib, prefetch, gallery_size, fit_window) =
         match Store::for_user().and_then(|store| store.read()) {
-            Ok(preferences) => (
-                preferences.memory_budget_mib,
-                [preferences.prefetch_backward, preferences.prefetch_forward],
-                preferences.gallery_window_size,
-                preferences.fit_window_to_image,
-                preferences.video_playback,
-                preferences.limit_video_resolution,
-            ),
+            Ok(preferences) => {
+                video::configure(
+                    preferences.video_playback,
+                    preferences.limit_video_resolution,
+                    preferences.libmpv_path,
+                );
+                (
+                    preferences.memory_budget_mib,
+                    [preferences.prefetch_backward, preferences.prefetch_forward],
+                    preferences.gallery_window_size,
+                    preferences.fit_window_to_image,
+                )
+            }
             Err(error) => {
                 eprintln!("Cannot load PureViewer preferences: {error}");
-                (DEFAULT_MEMORY_BUDGET_MIB, [0, 0], None, false, false, true)
+                video::configure(false, true, None);
+                (DEFAULT_MEMORY_BUDGET_MIB, [0, 0], None, false)
             }
         };
-    video::configure(video_playback, limit_video_resolution);
     let budget = memory::Budget::new(budget_mib * MIB);
     let fit_selection = fit_window
         && !gallery
@@ -959,7 +964,20 @@ impl Viewer {
                 .suspend_pan(ctx.input(|i| i.pointer.latest_pos()));
         }
         if let Some(dialog) = &mut self.settings {
-            let outcome = dialog.show(ctx, self.store.as_ref(), pending);
+            let outcome = dialog.show(ctx, self.store.as_ref(), pending, || {
+                let picker = rfd::AsyncFileDialog::new();
+                #[cfg(target_os = "macos")]
+                let picker = picker
+                    .set_title("Choose a trusted libmpv.2.dylib")
+                    .add_filter("Shared libraries", &["dylib"]);
+                #[cfg(not(target_os = "macos"))]
+                let picker = picker.set_title("Choose a trusted libmpv.so.2");
+                let picker = match frame.as_deref() {
+                    Some(frame) => picker.set_parent(frame),
+                    None => picker,
+                };
+                async move { picker.pick_file().await.map(|file| file.path().to_owned()) }
+            });
             if !matches!(outcome, settings::Outcome::Open) {
                 self.restore_focus = dialog.previous_focus;
                 self.settings = None;

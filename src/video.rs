@@ -21,6 +21,8 @@ use std::{
 struct Playback {
     enabled: bool,
     limit_resolution: bool,
+    #[cfg(any(target_os = "macos", feature = "video"))]
+    libmpv_path: Option<String>,
 }
 
 static PLAYBACK: OnceLock<Playback> = OnceLock::new();
@@ -108,12 +110,16 @@ impl Timeline {
     }
 }
 
-pub fn configure(requested: bool, limit_resolution: bool) {
+pub fn configure(requested: bool, limit_resolution: bool, libmpv_path: Option<String>) {
+    #[cfg(not(any(target_os = "macos", feature = "video")))]
+    let _ = libmpv_path;
     assert!(
         PLAYBACK
             .set(Playback {
                 enabled: requested && pureviewer::preferences::VIDEO_SUPPORTED,
                 limit_resolution,
+                #[cfg(any(target_os = "macos", feature = "video"))]
+                libmpv_path,
             })
             .is_ok(),
         "video configured twice"
@@ -680,7 +686,7 @@ pub fn test_process_with_limit(real_library: bool, limited: bool) -> bool {
     let thread = std::thread::current();
     let name = thread.name().unwrap();
     if std::env::var(CHILD).as_deref() == Ok(name) {
-        configure(true, limited);
+        configure(true, limited, None);
         return true;
     }
     let mut command = std::process::Command::new(std::env::current_exe().unwrap());

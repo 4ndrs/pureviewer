@@ -2299,8 +2299,18 @@ fn experimental_video_has_one_bordered_notice_below_the_switch() {
         let body = label(&out, message);
         assert!(label(&out, "Requires mpv to be installed.").top() > body.bottom());
         assert!(title.bottom() < body.top());
-        assert!(!out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Text(t)
-            if t.galley.text() == "Local video" || t.galley.text().contains("trusted") || t.galley.text().contains("brew"))));
+        assert!(
+            !out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t)
+            if t.galley.text() == "Local video" || t.galley.text().contains("brew")))
+        );
+        label(&out, "Choose libmpv…");
+        label(&out, "Automatic lookup");
+        label(
+            &out,
+            "Only choose a trusted library. It runs code inside PureViewer.",
+        );
         let notices = out.shapes.iter().filter(|s| {
             let egui::Shape::Rect(r) = &s.shape else {
                 return false;
@@ -2354,5 +2364,88 @@ fn experimental_folder_rescans_are_skipped_only_after_save() {
         assert_eq!(other.opening.folder_hint_requests_rescan(), !expected);
         let fresh = viewer(&egui::Context::default(), Some(store.clone()));
         assert_eq!(fresh.opening.folder_hint_requests_rescan(), !expected);
+    }
+}
+
+#[test]
+#[cfg(any(target_os = "macos", feature = "video"))]
+fn experimental_library_picker_stages_a_single_choice_until_save() {
+    use crate::settings::{Dialog, Pending};
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let library = "/trusted build/libmpv.so.2";
+    for (before, picks, action, after) in [
+        (None, vec![Some(library), None], "Cancel", None),
+        (None, vec![Some(library)], "Save", Some(library)),
+        (Some(library), vec![None], "Cancel", Some(library)),
+        (
+            Some(library),
+            vec![Some("relative")],
+            "Cancel",
+            Some(library),
+        ),
+        (Some(library), vec![], "Save", None),
+    ] {
+        let ctx = egui::Context::default();
+        let mut dialog = Dialog::open(&ctx, Some(&store));
+        let invalid = picks.contains(&Some("relative"));
+        let reset = picks.is_empty();
+        let count = picks.len();
+        let mut picks = picks.into_iter();
+        let mut draw = |events| {
+            ctx.test_ui(
+                egui::RawInput {
+                    events,
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, LARGE)),
+                    ..Default::default()
+                },
+                |_| {
+                    dialog.show(
+                        &ctx,
+                        Some(&store),
+                        Pending {
+                            thumbnail: false,
+                            sort: false,
+                        },
+                        || {
+                            let mut result = picks.next().unwrap().map(PathBuf::from);
+                            let ctx = ctx.clone();
+                            let opened = ctx.cumulative_frame_nr();
+                            std::future::poll_fn(move |cx| {
+                                if ctx.cumulative_frame_nr() == opened {
+                                    cx.waker().wake_by_ref();
+                                    std::task::Poll::Pending
+                                } else {
+                                    std::task::Poll::Ready(result.take())
+                                }
+                            })
+                        },
+                    );
+                },
+            )
+        };
+        draw(vec![]);
+        let mut out = draw(vec![]);
+        for item in std::iter::once("Experimental")
+            .chain(std::iter::repeat_n("Choose libmpv…", count))
+            .chain(reset.then_some("Use automatic lookup"))
+        {
+            draw(click(label(&out, item).center()));
+            if item == "Choose libmpv…" {
+                // A Save click as the native sheet returns must not commit the draft.
+                draw(click(label(&out, "Save").center()));
+            } else {
+                draw(vec![]);
+            }
+            out = draw(vec![]);
+        }
+        if invalid {
+            label(&out, "Choose a library with an absolute UTF-8 path.");
+        }
+        label(&out, if reset { "Automatic lookup" } else { library });
+        assert_eq!(store.read().unwrap().libmpv_path.as_deref(), before);
+        draw(click(label(&out, action).center()));
+        assert_eq!(store.read().unwrap().libmpv_path.as_deref(), after);
+        assert!(!store.read().unwrap().video_playback);
     }
 }

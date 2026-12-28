@@ -3,6 +3,12 @@ use crate::dialog::{
     self as style,
     Action::{Risk, Secondary},
 };
+use std::{
+    path::PathBuf,
+    pin::Pin,
+    sync::Arc,
+    task::{Poll, Waker},
+};
 
 use eframe::egui::{self, Align, Color32, Context, Key, Layout, Rect, Ui, vec2};
 use egui::{AtomExt as _, RichText};
@@ -48,7 +54,10 @@ pub enum Outcome {
     Saved(Settings, pureviewer::shortcuts::Bindings),
 }
 
+type LibraryPicker = Pin<Box<dyn Future<Output = Option<PathBuf>> + Send>>;
+
 pub struct Dialog {
+    picker: Option<LibraryPicker>,
     draft: Option<Draft>,
     error: Option<String>,
     category: Category,
@@ -60,16 +69,27 @@ impl Dialog {
         ctx.request_repaint();
         let draft = store
             .and_then(|s| s.read().ok())
-            .map(|p| Draft::new(p.settings(), p.shortcuts));
+            .map(|p| Draft::new(p.settings(), p.shortcuts, p.libmpv_path));
         Self {
             draft,
+            picker: None,
             error: None,
             category: Category::Loading,
             previous_focus: ctx.memory(|m| m.focused()),
         }
     }
 
-    pub fn show(&mut self, ctx: &Context, store: Option<&Store>, pending: Pending) -> Outcome {
+    pub fn show<F>(
+        &mut self,
+        ctx: &Context,
+        store: Option<&Store>,
+        pending: Pending,
+        pick: impl FnOnce() -> F,
+    ) -> Outcome
+    where
+        F: Future<Output = Option<PathBuf>> + Send + 'static,
+    {
+        let picking = self.picker.is_some();
         let mut saved = None;
         let capturing = self.draft.as_ref().is_some_and(|d| d.shortcuts.capturing());
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
@@ -78,7 +98,7 @@ impl Dialog {
         let short = viewport.y < 200. || too_small;
         let size = style::available(viewport, short).min(vec2(723., 576.));
         let response = style::modal(ctx, egui::Id::unique("Settings")).show(ctx, |ui| {
-            if capturing {
+            if capturing || picking {
                 ui.disable();
             }
             if too_small {
@@ -91,6 +111,32 @@ impl Dialog {
                 saved = self.contents(ui, size, store, short, pending);
             }
         });
+        if let Some(draft) = &mut self.draft {
+            if std::mem::take(&mut draft.choose_library) {
+                self.picker = Some(Box::pin(pick()));
+            }
+            if let Some(picker) = &mut self.picker {
+                let waker = Waker::from(Arc::new(crate::window::Repaint::current(ctx)));
+                if let Poll::Ready(choice) = picker
+                    .as_mut()
+                    .poll(&mut std::task::Context::from_waker(&waker))
+                {
+                    self.picker = None;
+                    if let Some(path) = choice {
+                        draft.invalid_library = true;
+                        if let Some(path) = path
+                            .to_str()
+                            .filter(|s| path.is_absolute() && !s.contains('\0'))
+                        {
+                            draft.library = Some(path.to_owned());
+                            draft.invalid_library = false;
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+                return Outcome::Open;
+            }
+        }
         if capturing {
             if let Some(draft) = &mut self.draft {
                 draft.shortcuts.dialog(ctx);
@@ -98,7 +144,7 @@ impl Dialog {
             return Outcome::Open;
         }
         let dirty = self.draft.as_ref().is_some_and(|draft| {
-            draft.edits().ok() != Some(draft.original) || draft.shortcuts.changes() != 0
+            draft.edits().ok() != Some(draft.original) || draft.extra_changes() != 0
         });
         if saved.is_some()
             || response.response.should_close()
@@ -262,12 +308,9 @@ impl Dialog {
         let (edits, status) = match &self.draft {
             Some(draft) => match draft.edits() {
                 Err(_) => (None, Some("Check Loading".to_owned())),
-                Ok(edits) if edits != draft.original || draft.shortcuts.changes() != 0 => {
+                Ok(edits) if edits != draft.original || draft.extra_changes() != 0 => {
                     let status = (!compact).then(|| {
-                        format!(
-                            "{} edited",
-                            draft.edit_count(edits) + draft.shortcuts.changes()
-                        )
+                        format!("{} edited", draft.edit_count(edits) + draft.extra_changes())
                     });
                     (Some(edits), status)
                 }
@@ -289,11 +332,13 @@ impl Dialog {
             let result = if saving_queued_field {
                 Err(std::io::ErrorKind::WouldBlock.into())
             } else {
-                store.save_with_shortcuts(
+                store.save_dialog(
                     draft.original,
                     edits,
                     &draft.shortcuts.original,
                     &draft.shortcuts.draft,
+                    draft.original_library.as_deref(),
+                    draft.library.as_deref(),
                 )
             };
             match result {
@@ -344,6 +389,10 @@ struct Draft {
     fit_window_to_image: bool,
     gallery_frame: bool,
     video_playback: bool,
+    original_library: Option<String>,
+    library: Option<String>,
+    choose_library: bool,
+    invalid_library: bool,
     limit_video_resolution: bool,
     #[cfg(target_os = "macos")]
     skip_folder_rescans: bool,
@@ -359,7 +408,11 @@ struct Draft {
 }
 
 impl Draft {
-    fn new(original: Settings, bindings: pureviewer::shortcuts::Bindings) -> Self {
+    fn new(
+        original: Settings,
+        bindings: pureviewer::shortcuts::Bindings,
+        library: Option<String>,
+    ) -> Self {
         Self {
             shortcuts: shortcuts::Editor::new(bindings),
             appearance: original.appearance,
@@ -369,6 +422,10 @@ impl Draft {
             fit_window_to_image: original.fit_window_to_image,
             gallery_frame: original.gallery_frame,
             video_playback: original.video_playback,
+            original_library: library.clone(),
+            library,
+            choose_library: false,
+            invalid_library: false,
             limit_video_resolution: original.limit_video_resolution,
             #[cfg(target_os = "macos")]
             skip_folder_rescans: original.skip_folder_rescans,
@@ -383,6 +440,10 @@ impl Draft {
             directory_sort: original.directory_sort,
             original,
         }
+    }
+
+    fn extra_changes(&self) -> usize {
+        self.shortcuts.changes() + usize::from(self.library != self.original_library)
     }
 
     fn edit_count(&self, edits: Settings) -> usize {
@@ -467,6 +528,45 @@ impl Draft {
                         ui,
                         "Turn off to request the original size after restart. Larger frames use more CPU, memory and GPU upload bandwidth.",
                     );
+                    ui.add_space(6.);
+                    ui.horizontal_wrapped(|ui| {
+                        if ui
+                            .add(Secondary.button(egui::Button::new("Choose libmpv…")))
+                            .clicked()
+                        {
+                            self.choose_library = true;
+                        }
+                        if self.library.is_some()
+                            && ui
+                                .add(Secondary.button(egui::Button::new("Use automatic lookup")))
+                                .clicked()
+                        {
+                            self.library = None;
+                            self.invalid_library = false;
+                        }
+                    });
+                    ui.add_space(5.);
+                    note(
+                        ui,
+                        "Only choose a trusted library. It runs code inside PureViewer.",
+                    );
+                    if self.invalid_library {
+                        ui.colored_label(
+                            ui.visuals().error_fg_color,
+                            "Choose a library with an absolute UTF-8 path.",
+                        );
+                    }
+                    ui.add(
+                        egui::Label::new(self.library.as_deref().unwrap_or("Automatic lookup"))
+                            .wrap(),
+                    );
+                    ui.add_space(8.);
+                    if std::env::var_os("PUREVIEWER_LIBMPV").is_some() {
+                        note(
+                            ui,
+                            "PUREVIEWER_LIBMPV overrides this setting. Unset it and restart to use your selection.",
+                        );
+                    }
                 } else {
                     note(
                         ui,

@@ -17,8 +17,8 @@ use std::{
     time::Instant,
 };
 
-fn library_candidates(requested: Option<OsString>) -> Vec<PathBuf> {
-    if let Some(path) = requested {
+fn library_candidates(requested: Option<OsString>, saved: Option<&str>) -> Vec<PathBuf> {
+    if let Some(path) = requested.or_else(|| saved.map(OsString::from)) {
         return Some(PathBuf::from(path))
             .filter(|path| path.is_absolute())
             .into_iter()
@@ -89,12 +89,16 @@ const SELECT_TRACK: u64 = 8;
 const FIRST_SEEK: u64 = 10; // Our command token, distinct from observed property IDs.
 const END: Param = Param(0, ptr::null_mut());
 type Result<T> = std::result::Result<T, &'static str>;
-const MISSING: &str = "Video unavailable. Install mpv, then restart PureViewer.";
+const MISSING: &str = "Video unavailable. Check libmpv in Settings → Experimental and restart.";
 const INVALID: &str = "Unsupported or corrupt video";
-const INCOMPATIBLE: &str = "Incompatible libmpv (need client API 2)";
+const INCOMPATIBLE: &str =
+    "Incompatible libmpv. Choose a libmpv 2 library in Settings → Experimental and restart.";
 
 fn load_library() -> Result<Library> {
-    let path = library_candidates(std::env::var_os("PUREVIEWER_LIBMPV"))
+    let saved = crate::video::PLAYBACK
+        .get()
+        .and_then(|p| p.libmpv_path.as_deref());
+    let path = library_candidates(std::env::var_os("PUREVIEWER_LIBMPV"), saved)
         .into_iter()
         .find(|p| p.is_file())
         .ok_or(MISSING)?;
@@ -768,18 +772,36 @@ mod tests {
     #[test]
     fn override_is_exclusive_and_never_resolved_from_the_working_directory() {
         for name in ["", "libmpv.so.2", "./libmpv.2.dylib"] {
-            assert!(library_candidates(Some(name.into())).is_empty());
+            assert!(library_candidates(Some(name.into()), None).is_empty());
         }
         let custom = "/custom/lib/libmpv.so.2";
         assert_eq!(
-            library_candidates(Some(custom.into())),
+            library_candidates(Some(custom.into()), None),
             [PathBuf::from(custom)]
         );
     }
 
     #[test]
+    fn environment_then_saved_library_each_replace_all_defaults() {
+        let saved = "/custom/lib/libmpv.so.2";
+        let env = "/different/libmpv.so.2";
+        assert_eq!(
+            library_candidates(None, Some(saved)),
+            [PathBuf::from(saved)]
+        );
+        assert_eq!(
+            library_candidates(Some(env.into()), Some(saved)),
+            [PathBuf::from(env)]
+        );
+        for invalid in ["", "relative.so"] {
+            assert!(library_candidates(None, Some(invalid)).is_empty());
+            assert!(library_candidates(Some(invalid.into()), Some(saved)).is_empty());
+        }
+    }
+
+    #[test]
     fn discovery_searches_only_fixed_install_locations() {
-        let paths = library_candidates(None);
+        let paths = library_candidates(None, None);
         assert!(!paths.is_empty());
         assert!(paths.iter().all(|path| path.is_absolute()));
         #[cfg(all(target_os = "macos", target_arch = "aarch64"))]

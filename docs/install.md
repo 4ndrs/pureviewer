@@ -52,12 +52,25 @@ your distribution. On Gentoo, enable the `libmpv` USE flag on
 [`media-video/mpv`](https://packages.gentoo.org/packages/media-video/mpv).
 For **Open Externally**, install `xdg-utils`.
 
-For a custom installation, launch PureViewer from the terminal with
-`PUREVIEWER_LIBMPV` set to the absolute path of a trusted libmpv 2
-shared library. The library runs inside PureViewer. This setting replaces
-automatic lookup, so an invalid path prevents playback. Unset the variable
-and restart to restore automatic lookup. Installing mpv alone leaves
-playback disabled.
+For a source installation, build mpv with shared library support and
+install it with its dependencies in a trusted, stable location. In
+**Settings → Experimental → Choose libmpv…**, select the installed
+`libmpv.2.dylib` on macOS or `libmpv.so.2` on Linux. The `mpv` executable
+is a separate file. Only choose libraries you trust. Their code runs
+inside PureViewer. Save and restart to use the selection, including
+when launching from Finder. [Enable playback](usage.md#experimental-video-playback)
+separately.
+
+For a terminal launch, `PUREVIEWER_LIBMPV` overrides the saved path.
+Both overrides require an absolute path. The path saved in Settings
+must also be valid UTF-8. Automatic lookup uses only
+fixed system installation locations when neither override is present.
+A missing or incompatible override stops playback. Unset the variable
+if set, then choose a compatible library or select **Use automatic lookup**
+in Experimental settings, save and restart. If libmpv rejects required
+options, fails to initialize or lacks software rendering, check the
+installation and its dependencies or switch to a compatible libmpv 2
+build with software rendering support.
 
 ### Build identification
 
