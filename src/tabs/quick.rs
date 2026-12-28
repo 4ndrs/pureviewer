@@ -65,13 +65,15 @@ impl Menu {
                     key,
                     pressed: true,
                     repeat,
+                    modifiers,
                     ..
                 } = event
                 else {
                     continue;
                 };
                 match key {
-                    Key::ArrowDown => self.selected = (self.selected + 1) % n,
+                    Key::Tab if modifiers.shift => self.selected = (self.selected + n - 1) % n,
+                    Key::ArrowDown | Key::Tab => self.selected = (self.selected + 1) % n,
                     Key::ArrowUp => self.selected = (self.selected + n - 1) % n,
                     Key::Enter | Key::Space if !repeat => {
                         return Some(Some(self.rows[self.selected].1));
@@ -113,6 +115,9 @@ impl Menu {
                     if res.hovered() && ctx.input(|i| i.pointer.delta() != egui::Vec2::ZERO) {
                         self.selected = j;
                     }
+                    if self.selected == j {
+                        res.request_focus();
+                    }
                     if res.clicked() {
                         result = Some(Some(choice));
                     }
@@ -142,6 +147,10 @@ mod tests {
                 Some(Choice::Close(2)),
             ),
             (vec![vec![Key::Escape]], None),
+            (
+                vec![vec![Key::ArrowUp], vec![Key::Tab], vec![Key::Enter]],
+                Some(Choice::Edit(2)),
+            ),
             (
                 vec![vec![Key::ArrowDown, Key::Enter]],
                 Some(Choice::Manage(2)),
