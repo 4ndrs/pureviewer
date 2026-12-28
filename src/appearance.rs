@@ -57,6 +57,10 @@ pub fn configure(ctx: &egui::Context) {
     });
 }
 
+pub fn floating_control_fill(v: &Visuals) -> Color32 {
+    v.window_fill.gamma_multiply(0.92)
+}
+
 pub fn overlay(v: &Visuals) -> egui::Frame {
     egui::Frame::new()
         .fill(v.window_fill.gamma_multiply(0.94))

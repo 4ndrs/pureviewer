@@ -1,4 +1,5 @@
 use super::{group, note, style};
+use crate::scrollbar::StyledScroll as _;
 use egui::{Align, Button, Color32, Context, Event, Id, Key, Layout, RichText, Ui, vec2};
 use pureviewer::shortcuts::{Action, Bindings, Chord, Scope};
 use style::Action::{Primary, Risk, Secondary};
@@ -227,7 +228,7 @@ impl Editor {
                 egui::ScrollArea::vertical()
                     .max_height((ctx.content_rect().height() - 54.).max(30.))
                     .min_scrolled_height(1.)
-                    .show(ui, |ui| {
+                    .show_styled(ui, |ui| {
                         let title = slot.map_or_else(
                             || "Add shortcut".into(),
                             |i| format!("Change {}", self.draft.keys(action)[i].label(false)),

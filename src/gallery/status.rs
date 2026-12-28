@@ -1,5 +1,6 @@
 use super::*;
 use crate::opening::{Coverage, FolderStatus};
+use crate::scrollbar::StyledScroll as _;
 use pureviewer::discovery::Depth;
 use pureviewer::shortcuts::{Action, Bindings};
 
@@ -380,7 +381,7 @@ impl Gallery {
             egui::ScrollArea::vertical()
                 .max_height(fixed.unwrap_or(space.height()))
                 .min_scrolled_height(0.)
-                .show(&mut child, |ui| details(ui, status, shortcuts));
+                .show_styled(&mut child, |ui| details(ui, status, shortcuts));
             let height = fixed.unwrap_or(child.min_rect().height());
             rect.max.y = space.top() + height;
             self.details_height = Some(height);

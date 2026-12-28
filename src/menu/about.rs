@@ -1,4 +1,5 @@
 use crate::dialog;
+use crate::scrollbar::StyledScroll as _;
 use eframe::egui::{self, Context, RichText, TextureHandle, Ui};
 
 const EMAIL: &str = "me@4ndrs.dev";
@@ -41,8 +42,9 @@ impl About {
                         margin.top = if cfg!(target_os = "linux") { 38 } else { 26 };
                     }
                     egui::Frame::new().inner_margin(margin).show(ui, |ui| {
-                        egui::ScrollArea::vertical()
-                            .show(ui, |ui| ui.vertical_centered(|ui| self.show_contents(ui)));
+                        egui::ScrollArea::vertical().show_styled(ui, |ui| {
+                            ui.vertical_centered(|ui| self.show_contents(ui))
+                        });
                     });
                     true
                 },
@@ -63,7 +65,7 @@ impl About {
                 egui::ScrollArea::vertical()
                     .auto_shrink([false, true])
                     .min_scrolled_height(1.)
-                    .show(ui, |ui| {
+                    .show_styled(ui, |ui| {
                         ui.vertical_centered(|ui| {
                             self.show_contents(ui);
                             dialog::reveal_focus(ui);

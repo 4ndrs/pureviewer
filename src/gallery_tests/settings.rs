@@ -520,7 +520,18 @@ fn short_settings_category_list_reveals_the_last_choice_by_keyboard() {
     draw(click(label(&out, "Loading").center()));
     draw(vec![]);
     let out = draw(vec![]);
-    label(&out, "Appearance");
+    let first = label(&out, "Appearance");
+    let list = draw(vec![Event::PointerMoved(first.center())]);
+    assert!(
+        list.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+                if r.rect.width() == 6. && r.rect.left() > first.right()
+                && r.stroke == ctx.global_style().visuals.window_stroke
+                && r.fill == crate::appearance::floating_control_fill(&ctx.global_style().visuals)
+            )),
+        "expected a floating thumb inside the dropdown"
+    );
     tab_to(&ctx, &mut draw, Modifiers::NONE, "Window");
     draw(key(Key::Enter, Modifiers::NONE));
     draw(vec![]);
@@ -1372,7 +1383,7 @@ fn window_settings_are_staged_until_saved() {
         reopened.session = Ok(None);
         let empty = frame(&ctx, &mut reopened, LARGE, vec![]);
         assert_eq!(empty.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Circle(c)
-            if c.radius == 15. && c.center == ctx.content_rect().right_top() + egui::vec2(-25.,25.))), action == "Cancel");
+            if c.radius + c.stroke.width == 15. && c.center == ctx.content_rect().right_top() + egui::vec2(-25.,25.))), action == "Cancel");
         draw(vec![]);
     }
 }
@@ -2448,4 +2459,53 @@ fn experimental_library_picker_stages_a_single_choice_until_save() {
         assert_eq!(store.read().unwrap().libmpv_path.as_deref(), after);
         assert!(!store.read().unwrap().video_playback);
     }
+}
+
+#[test]
+fn compact_settings_thumb_expands_and_drags_without_moving_the_footer() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(dir.path().join("preferences.toml"))));
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut draw = |events| frame(&ctx, &mut v, vec2(320., 260.), events);
+    draw(shortcut());
+    draw(vec![]);
+    let start = draw(vec![]);
+    let footer = label(&start, "Save");
+    let heading = label(&start, "Load nearby images").center();
+    let handle = |out: &TestOutput, width| {
+        out.shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Rect(r)
+                    if r.rect.width() == width
+                        && r.rect.height() >= 12.
+                        && r.fill
+                            == crate::appearance::floating_control_fill(
+                                &ctx.global_style().visuals,
+                            )
+                        && r.stroke.width == 1. =>
+                {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .expect("visible settings thumb")
+    };
+    let thin = handle(&draw(vec![Event::PointerMoved(heading)]), 6.);
+    let grab = thin.center();
+    let expanded = handle(&draw(vec![Event::PointerMoved(grab)]), 10.);
+    assert_eq!(thin.center(), expanded.center());
+    let press = |pressed, pos| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Modifiers::NONE,
+    };
+    draw(vec![press(true, grab)]);
+    let end = grab + vec2(-40., 60.);
+    let dragged = draw(vec![Event::PointerMoved(end)]);
+    assert!(handle(&dragged, 10.).top() > thin.top());
+    let released = draw(vec![press(false, end)]);
+    assert_eq!(label(&released, "Save"), footer);
 }

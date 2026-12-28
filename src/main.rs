@@ -30,6 +30,7 @@ mod placeholder;
 mod preference_writer;
 mod recent;
 mod rotation;
+mod scrollbar;
 mod session;
 mod settings;
 mod shortcut_input;
@@ -44,6 +45,7 @@ mod watch;
 mod wayland;
 mod window;
 
+use crate::scrollbar::StyledScroll as _;
 use eframe::egui::{self, Color32, ViewportCommand};
 use loader::{Content, Loader};
 use pureviewer::discovery::{Depth, FolderOptions, Sort};
@@ -1484,7 +1486,7 @@ impl Viewer {
                 }
                 let choice = area
                     .min_scrolled_height(0.)
-                    .show(&mut body, |ui| {
+                    .show_styled(&mut body, |ui| {
                         // Only the vertical bar needs a gutter for window dragging.
                         ui.spacing_mut().scroll.floating_allocated_width = original_width;
                         ui.set_height(bounds.height().max(min_height));

@@ -1,3 +1,4 @@
+use crate::scrollbar::StyledScroll as _;
 use crate::{
     loading,
     memory::{Budget, Reservation},
@@ -253,7 +254,7 @@ impl Recent {
             .show(ui, |ui| {
                 ui.label("Recent images");
                 let edge = (ui.available_height() - 3.).max(1.);
-                egui::ScrollArea::horizontal().show(ui, |ui| {
+                egui::ScrollArea::horizontal().show_styled(ui, |ui| {
                     ui.horizontal(|ui| {
                         for entry in &self.thumbnails.entries {
                             let name = entry.path.file_name().unwrap_or(entry.path.as_os_str());
@@ -531,6 +532,69 @@ fn thumbnail(
 mod tests {
     use super::*;
     use crate::test_ui::TestContext;
+
+    #[test]
+    fn recent_images_use_the_floating_thumb_only_when_the_row_overflows() {
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            let ctx = egui::Context::default();
+            ctx.set_theme(theme);
+            let mut recent = Recent::new(&ctx, egui::ViewportId::ROOT, Budget::new(0), None);
+            ctx.global_style_mut(|s| s.animation_time = 0.);
+            let mut render = |count, events| {
+                recent.thumbnails.entries = (0..count)
+                    .map(|i| Entry {
+                        path: format!("{i}.png").into(),
+                        image: None,
+                    })
+                    .collect();
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(320., 230.),
+                    )),
+                    events,
+                    ..Default::default()
+                };
+                let out = ctx.test_ui(input, |ui| {
+                    assert!(
+                        recent.show(ui, false, 105.).is_none(),
+                        "scroll opened a file"
+                    );
+                });
+                let visuals = &ctx.global_style().visuals;
+                out.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r)
+                        if r.rect.width() > 30.
+                            && r.rect.height() <= 10.
+                            && r.fill == crate::appearance::floating_control_fill(visuals)
+                            && r.stroke.width == 1. =>
+                    {
+                        Some((r.rect, r.corner_radius.nw, r.stroke))
+                    }
+                    _ => None,
+                })
+            };
+            use egui::Event::{PointerButton, PointerMoved};
+            let button = |pressed, pos| PointerButton {
+                pos,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: Default::default(),
+            };
+            render(12, vec![]);
+            let (thumb, radius, stroke) =
+                render(12, vec![PointerMoved(egui::pos2(130., 180.))]).expect("horizontal thumb");
+            assert_eq!((thumb.height(), radius), (6., 3));
+            assert_eq!(stroke, ctx.global_style().visuals.window_stroke);
+            let start = thumb.center();
+            let end = start + egui::vec2(120., -30.);
+            render(12, vec![PointerMoved(start), button(true, start)]);
+            let (dragged, _, _) = render(12, vec![PointerMoved(end)]).expect("dragging thumb");
+            assert!(dragged.left() > thumb.left() && dragged.height() == 10.);
+            render(12, vec![button(false, end)]);
+            assert!(render(1, vec![]).is_none());
+        }
+    }
 
     #[test]
     fn application_exit_drains_records_and_privacy_changes_without_another_frame() {

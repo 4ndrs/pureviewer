@@ -116,9 +116,9 @@ Choose **Clear both locations** and **Save** to forget both paths while
 keeping the feature on. Turning it off and saving also erases both paths.
 Recent images and tab recovery have separate controls.
 
-An empty tab shows recent images below the prompt. Scroll the row for
-more entries. Click an entry to open that file in single-image mode. The
-list keeps up to 20 distinct file paths, newest viewed first. A file on an
+An empty tab shows recent images below the prompt. Scroll the row or
+drag the rounded scrollbar along its lower edge to see more entries.
+Click an entry to open that file in single-image mode. The list keeps up to 20 distinct file paths, newest viewed first. A file on an
 unavailable share is hidden until PureViewer can read it on a later empty
 launch. A file that disappears after the list loads shows an error when
 opened.
@@ -723,8 +723,10 @@ them. Gallery thumbnails sit flush with the edges. The selection outline appears
 only along thumbnail sides away from the window edge, and the window outline
 remains visible. Drag the grip at the top center to
 move a floating window. In short windows, the grip can move beside the
-search field. Click the top-right × to close the window. The
-frame and controls disappear in fullscreen and image view. Turn off
+search field. Click the top-right × to close the window. Both controls
+use the tab strip’s colors and follow the current [appearance](#preferences),
+including system changes in **Auto**. The frame and controls disappear in
+fullscreen and image view. Turn off
 **Settings → Window → Style gallery and empty windows** to hide the frame and
 controls in both views and restore the gallery inset.
 
@@ -807,9 +809,9 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   scrolls only as needed to show it. Viewing thumbnails alone leaves
   recent image history unchanged.
 - Move the pointer to the right edge to expand the scrollbar. Drag the
-  thumb or click the track to jump through rows without changing the
-  current image. The scrollbar fades after a pause and disappears when
-  all rows fit.
+  rounded thumb or click the track to jump through rows without changing
+  the current image. The scrollbar fades after a pause and disappears
+  when all rows fit.
 - Left-drag a thumbnail into another app that accepts files, such as a
   Firefox upload area. The app receives a reference to the original file,
   including animation, even if another cell has the outline. PureViewer

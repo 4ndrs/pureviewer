@@ -1,4 +1,5 @@
 use crate::animation::{Command, Direction};
+use crate::scrollbar::StyledScroll as _;
 use pureviewer::shortcuts::{Action as Shortcut, Bindings};
 mod about;
 #[cfg(target_os = "macos")]
@@ -784,11 +785,11 @@ impl Menu {
                     ui.set_width(size.x.min(menu_width));
                     // Area remembers its previous size, even after the window grows.
                     ui.set_max_height(size.y);
-                    let mut menu_scroll_area = egui::ScrollArea::vertical();
+                    let mut menu_scroll_area = egui::ScrollArea::vertical().min_scrolled_height(1.);
                     if opening.is_some() {
                         menu_scroll_area = menu_scroll_area.vertical_scroll_offset(0.);
                     }
-                    menu_scroll_area.min_scrolled_height(1.).show(ui, |ui| {
+                    menu_scroll_area.show_styled(ui, |ui| {
                         for (n, (item, label, shortcut, new_group)) in
                             items.iter().copied().enumerate()
                         {
@@ -866,7 +867,7 @@ impl Menu {
                         ui.set_max_height(size.y);
                         egui::ScrollArea::vertical()
                             .min_scrolled_height(1.)
-                            .show(ui, |ui| {
+                            .show_styled(ui, |ui| {
                                 for (index, (choice, label, check)) in
                                     options.iter().copied().enumerate()
                                 {

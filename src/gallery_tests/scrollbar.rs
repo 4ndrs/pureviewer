@@ -394,6 +394,52 @@ fn wheel_invalidates_a_cell_press_before_release() {
 }
 
 #[test]
+fn plain_thumb_matches_the_tab_strip_and_keeps_its_fill_on_hover() {
+    for theme in [egui::Theme::Light, egui::Theme::Dark] {
+        let ctx = egui::Context::default();
+        ctx.set_theme(theme);
+        let mut v = viewer(&ctx, None);
+        v.gallery.visible = true;
+        let out = frame(
+            &ctx,
+            &mut v,
+            512.,
+            vec![Event::PointerMoved(egui::pos2(509., 8.))],
+        );
+        for (out, expanded) in [
+            (out, true),
+            (
+                frame(
+                    &ctx,
+                    &mut v,
+                    512.,
+                    vec![Event::PointerMoved(egui::pos2(100., 8.))],
+                ),
+                false,
+            ),
+        ] {
+            let handle = thumb(&out).unwrap();
+            let (fill, outline) = tab_strip_style(&out);
+            let plate = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::Shape::Rect(r) if r.rect == handle => Some(r),
+                    _ => None,
+                })
+                .expect("scroll thumb");
+            assert_eq!(plate.fill, fill);
+            if !expanded {
+                assert_eq!(plate.stroke, outline);
+            }
+            let has_grip = out.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
+            if r.rect != handle && handle.contains_rect(r.rect) && r.rect.center() == handle.center()));
+            assert!(!has_grip, "scroll thumb should be plain");
+        }
+    }
+}
+
+#[test]
 fn appearance_contrasts_the_highlight_and_scrollbar_against_bright_and_dark_tiles() {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let ctx = egui::Context::default();

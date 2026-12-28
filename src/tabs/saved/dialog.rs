@@ -1,4 +1,5 @@
 use super::{Change, Library, PreviousTabs};
+use crate::scrollbar::StyledScroll as _;
 use crate::{
     Viewer,
     dialog::{self, Action as Role},
@@ -169,7 +170,7 @@ impl Dialog {
                         egui::ScrollArea::vertical()
                             .max_height(height)
                             .min_scrolled_height(1.)
-                            .show(ui, |ui| {
+                            .show_styled(ui, |ui| {
                                 action = match &self.library {
                                     Err(message) => {
                                         ui.colored_label(ui.visuals().error_fg_color, message);
@@ -329,7 +330,7 @@ impl Dialog {
         }
         let row_height = ui.spacing().interact_size.y;
         let pitch = row_height + ui.spacing().item_spacing.y;
-        scroll.show_viewport(ui, |ui, viewport| {
+        scroll.show_styled_viewport(ui, |ui, viewport| {
             dialog::choices(ui);
             let rows = &self.results.rows;
             ui.set_height(pitch * rows.len() as f32 - ui.spacing().item_spacing.y);
@@ -520,7 +521,7 @@ fn details(ui: &mut Ui, group: &PreviousTabs) {
     egui::ScrollArea::vertical()
         .id_salt("tabs")
         .max_height(122.)
-        .show(ui, |ui| {
+        .show_styled(ui, |ui| {
             for tab in &group.tabs {
                 ui.horizontal(|ui| {
                     let color = tab

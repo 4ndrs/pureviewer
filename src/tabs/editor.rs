@@ -1,5 +1,6 @@
 use super::*;
 use crate::dialog;
+use crate::scrollbar::StyledScroll as _;
 use egui::{Align, Color32, Context, Id, Layout, Ui, vec2};
 
 pub(super) const COLORS: [(&str, Color32); 8] = [
@@ -80,7 +81,7 @@ impl Editor {
                 egui::ScrollArea::vertical()
                     .max_height(space.y)
                     .min_scrolled_height(1.)
-                    .show(ui, |ui| {
+                    .show_styled(ui, |ui| {
                         ui.spacing_mut().item_spacing.y = 0.;
                         let row = vec2(ui.available_width(), bar);
                         ui.allocate_ui_with_layout(

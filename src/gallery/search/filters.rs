@@ -1,4 +1,5 @@
 use super::*;
+use crate::scrollbar::StyledScroll as _;
 
 fn fill(ui: &egui::Ui, response: &egui::Response, selected: bool) -> Color32 {
     if selected {
@@ -242,7 +243,7 @@ impl Bar {
                 if button.clicked() {
                     scroll = scroll.vertical_scroll_offset(0.);
                 }
-                scroll.show(ui, |ui| {
+                scroll.show_styled(ui, |ui| {
                     let row = if short { 28. } else { 34. };
                     let path = switch(ui, row, "Path", &mut self.filter.path);
                     self.dirty |= path.clicked();

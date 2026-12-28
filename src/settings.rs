@@ -3,6 +3,7 @@ use crate::dialog::{
     self as style,
     Action::{Risk, Secondary},
 };
+use crate::scrollbar::StyledScroll as _;
 use std::{
     path::PathBuf,
     pin::Pin,
@@ -255,27 +256,23 @@ impl Dialog {
         if compact {
             header.spacing_mut().button_padding = vec2(4., 2.);
             header.spacing_mut().item_spacing.x = 4.;
-            egui::ComboBox::from_id_salt("Settings category")
+            let picker = egui::ComboBox::from_id_salt("Settings category")
                 .selected_text(RichText::new(current).size(13.))
-                .width(110.)
-                .height((ui.ctx().content_rect().height() - bar - 26.).max(40.))
-                .show_ui(&mut header, |ui| {
-                    ui.ctx().move_to_top(ui.layer_id());
-                    style::apply(ui);
-                    style::choices(ui);
-                    ui.spacing_mut().interact_size.y = 22.;
-                    for (category, title) in categories {
-                        let item = ui.selectable_value(&mut self.category, category, title);
-                        if category == self.category {
-                            style::blue_edge(ui, &item);
-                        }
-                        if item.gained_focus() {
-                            item.scroll_to_me(None);
-                        }
+                .width(110.);
+            let height = (ui.ctx().content_rect().height() - bar - 26.).max(40.);
+            dropdown(&mut header, picker, height, |ui| {
+                ui.spacing_mut().interact_size.y = 22.;
+                for (category, title) in categories {
+                    let item = ui.selectable_value(&mut self.category, category, title);
+                    if category == self.category {
+                        style::blue_edge(ui, &item);
                     }
-                })
-                .response
-                .on_hover_text("Settings category");
+                    if item.gained_focus() {
+                        item.scroll_to_me(None);
+                    }
+                }
+            })
+            .on_hover_text("Settings category");
         } else if !native || integrated {
             header.label(RichText::new(format!("›  {current}")).size(15.).weak());
         }
@@ -372,7 +369,7 @@ impl Dialog {
         {
             scroll = scroll.vertical_scroll_offset(0.);
         }
-        let scroll = scroll.show(&mut page, |ui| {
+        let scroll = scroll.show_styled(&mut page, |ui| {
             ui.spacing_mut().item_spacing.y = 0.;
             ui.spacing_mut().interact_size.y = 30.;
             if let Some(error) = &self.error {
@@ -999,6 +996,28 @@ fn action_row(ui: &mut Ui, title: &str, width: f32, controls: impl FnOnce(&mut U
     ui.add_space(6.);
 }
 
+fn dropdown(
+    ui: &mut Ui,
+    picker: egui::ComboBox<'_>,
+    height: f32,
+    choices: impl FnOnce(&mut Ui),
+) -> egui::Response {
+    // Let the styled list own the height limit so the ComboBox's built-in
+    // scroll area fits the list and never needs a second scrollbar.
+    picker
+        .height(f32::INFINITY)
+        .show_ui(ui, |ui| {
+            ui.ctx().move_to_top(ui.layer_id());
+            style::apply(ui);
+            style::choices(ui);
+            egui::ScrollArea::vertical()
+                .max_height(height)
+                .min_scrolled_height(1.)
+                .show_styled(ui, choices);
+        })
+        .response
+}
+
 fn choice<T: Copy + PartialEq, const N: usize>(
     ui: &mut Ui,
     title: &str,
@@ -1007,26 +1026,21 @@ fn choice<T: Copy + PartialEq, const N: usize>(
     label: impl Fn(T) -> String,
 ) {
     action_row(ui, title, 204., |ui, label_id| {
-        egui::ComboBox::from_id_salt(title)
+        let picker = egui::ComboBox::from_id_salt(title)
             .selected_text(label(*selected))
-            .width(ui.available_width())
-            .show_ui(ui, |ui| {
-                // Keep a reopened dropdown above the Settings modal.
-                ui.ctx().move_to_top(ui.layer_id());
-                style::apply(ui);
-                style::choices(ui);
-                for value in choices {
-                    let item = ui.selectable_value(selected, value, label(value));
-                    if *selected == value {
-                        style::blue_edge(ui, &item);
-                    }
-                    if item.gained_focus() {
-                        item.scroll_to_me(None);
-                    }
+            .width(ui.available_width());
+        dropdown(ui, picker, ui.spacing().combo_height, |ui| {
+            for value in choices {
+                let item = ui.selectable_value(selected, value, label(value));
+                if *selected == value {
+                    style::blue_edge(ui, &item);
                 }
-            })
-            .response
-            .labelled_by(label_id);
+                if item.gained_focus() {
+                    item.scroll_to_me(None);
+                }
+            }
+        })
+        .labelled_by(label_id);
     });
 }
 

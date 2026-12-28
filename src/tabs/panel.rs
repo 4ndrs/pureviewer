@@ -572,7 +572,7 @@ fn backdrop(painter: &egui::Painter, bounds: Rect) {
     painter.rect(
         bounds,
         16.,
-        visuals.window_fill.gamma_multiply(0.92),
+        crate::appearance::floating_control_fill(visuals),
         visuals.window_stroke,
         egui::StrokeKind::Inside,
     );

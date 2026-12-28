@@ -791,7 +791,9 @@ pub(super) fn panel_rect(out: &crate::test_ui::TestOutput) -> egui::Rect {
         .iter()
         .find_map(|s| match &s.shape {
             egui::Shape::Rect(r)
-                if r.fill == overlay.fill && r.stroke.color == overlay.stroke.color =>
+                if r.corner_radius == overlay.corner_radius
+                    && r.fill == overlay.fill
+                    && r.stroke.color == overlay.stroke.color =>
             {
                 Some(r.rect)
             }
