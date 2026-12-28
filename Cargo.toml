@@ -36,10 +36,10 @@ wayland-client = { version = "0.31", features = ["system"] }
 winit = { version = "0.30", default-features = false, features = ["wayland", "rwh_06"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
-libloading = { version = "0.8", optional = true }
+libloading = { version = "0.9", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
-libloading = "0.8"
+libloading = "0.9"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSProcessInfo", "NSString", "NSAppleEventDescriptor", "NSURL"] }
 
 [build-dependencies]
