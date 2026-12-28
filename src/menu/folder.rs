@@ -70,15 +70,15 @@ impl Options {
 
     pub fn show(&mut self, ctx: &Context) -> Outcome {
         if crate::dialog_window::separate(ctx) {
-            let title = if self.add {
-                "Add Folders"
+            let dialog = if self.add {
+                crate::dialog_window::ADD_FOLDERS
             } else {
-                "Open Folder"
+                crate::dialog_window::OPEN_FOLDER
             };
             let unified = crate::dialog_window::unified(ctx);
             return crate::dialog_window::window(
                 ctx,
-                title,
+                dialog,
                 if unified { [362., 280.] } else { [332., 242.] },
                 false,
                 |ui| {
@@ -102,7 +102,7 @@ impl Options {
                         ui.painter().text(
                             ui.max_rect().center_top() + vec2(0., 24.),
                             egui::Align2::CENTER_CENTER,
-                            title,
+                            dialog.title,
                             egui::FontId::proportional(16.),
                             ui.visuals().text_color(),
                         );

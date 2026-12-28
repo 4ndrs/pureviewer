@@ -50,7 +50,7 @@ impl ColorEditor {
             let unified = crate::dialog_window::unified(ctx);
             return crate::dialog_window::window(
                 ctx,
-                "Custom Color",
+                crate::dialog_window::CUSTOM_COLOR,
                 Self::panel_size(unified),
                 false,
                 |ui| self.panel(ui, unified),
