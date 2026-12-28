@@ -403,3 +403,66 @@ fn layout_punctuation_can_relabel_a_legacy_binding_without_allowing_duplicates()
         "Shift+R is already assigned to Rotate Left in image view.",
     );
 }
+
+#[test]
+fn video_shortcuts_follow_experimental_switch_and_commit_only_on_save() {
+    use pureviewer::{preferences::VIDEO_SUPPORTED, shortcuts::Action};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, Some(store.clone()));
+    if !VIDEO_SUPPORTED {
+        std::fs::write(&path, "video_playback = true").unwrap();
+    }
+    for save in [false, true] {
+        let page = open(&ctx, &mut v);
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        draw(click(label(&page, "Find action or key").center()));
+        draw(vec![Event::Text("video".into())]);
+        let mut page = draw(vec![]);
+        assert!(
+            !page
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Video"))
+        );
+        if !VIDEO_SUPPORTED {
+            return;
+        }
+        for item in ["Experimental", "Video playback", "Shortcuts"] {
+            draw(click(label(&page, item).center()));
+            draw(vec![]);
+            page = draw(vec![]);
+        }
+        label(&page, "Video");
+        button_in_row(&page, "Seek Backward 5 Seconds", "J");
+        button_in_row(&page, "Seek Forward 5 Seconds", "L");
+        button_in_row(&page, "Toggle Subtitles", "V");
+        draw(click(button_in_row(&page, "Play/Pause", "Space")));
+        draw(vec![]);
+        draw(key(Key::J, Modifiers::NONE));
+        let blocked = draw(vec![]);
+        label(
+            &blocked,
+            "J is already assigned to Seek Backward 5 Seconds in video.",
+        );
+        draw(key(Key::K, Modifiers::NONE));
+        let valid = draw(vec![]);
+        draw(click(label(&valid, "Replace").center()));
+        let page = draw(vec![]);
+        button_in_row(&page, "Play/Pause", "K");
+        assert!(!path.exists());
+        draw(click(
+            label(&page, if save { "Save" } else { "Cancel" }).center(),
+        ));
+        draw(vec![]);
+        let saved = store.read().unwrap();
+        assert_eq!(saved.video_playback, save);
+        assert_eq!(
+            saved.shortcuts.keys(Action::VideoPlayPause)[0].key,
+            if save { Key::K } else { Key::Space }
+        );
+    }
+}

@@ -543,9 +543,8 @@ at its last reported position. It disappears if the player reports
 no new estimate shortly after the seek.
 Click the speaker to toggle mute or raise the volume
 to turn on sound. The bar disappears with the idle pointer. Keyboard
-playback controls leave it hidden. If you’ve assigned a playback key to a
-[custom image shortcut](#customize-keyboard-shortcuts), your shortcut takes
-priority.
+playback controls leave it hidden. To [change the playback keys](#customize-keyboard-shortcuts),
+search for **Video** in **Settings → Shortcuts**.
 
 The playback bar shows a **Tracks** button when the clip has more than
 one embedded audio track or any embedded subtitles. Open **Tracks** to
@@ -1176,7 +1175,15 @@ edits so you can retry.
 ### Customize keyboard shortcuts
 
 The keys in this guide are the defaults. In **Settings → Shortcuts**, search
-by action, key or context (**Image view**, **Gallery** or **Both views**).
+by action, key or context (**Image view**, **Gallery**, **Both views** or **Video**).
+
+Turn on **Experimental → Video playback** to show **Video** in supported
+builds. You can change video keys before saving. For example, replace
+Space with K for **Play/Pause**. GIF controls stay the same and Command+K
+or Ctrl+K still opens Quick Search. If a video key conflicts with an image
+or shared action, change or remove one assignment before saving. Gallery
+actions can reuse video keys. Turning playback off hides and preserves your
+video shortcuts, even when you restore defaults for the other actions.
 
 - Select **+** beside **Next Image**, press N and choose **Add**. Right and
   Enter still advance, and Left still goes back.
@@ -1196,7 +1203,7 @@ labels until you record them again.
 A key can open the highlighted thumbnail in the gallery and advance in
 image view. Actions in **Both views** need a free key in each view.
 Remove a conflicting assignment before reusing its key. Window, tab,
-playback, thumbnail and text editing commands keep their reserved keys.
+GIF playback, thumbnail and text editing commands keep their reserved keys.
 Some combinations go directly to the desktop and never reach the viewer.
 **Open Folder** is the quick shortcut for opening a folder at the default
 depth. The menu still offers folder options.

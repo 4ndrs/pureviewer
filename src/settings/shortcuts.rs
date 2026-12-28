@@ -35,7 +35,8 @@ impl Editor {
             .count()
     }
 
-    pub fn restore(&mut self, ui: &mut Ui) {
+    pub fn restore(&mut self, ui: &mut Ui, video: bool) {
+        let reset = self.draft.restored(video);
         let title = RichText::new(if ui.available_width() < 132. {
             "Reset"
         } else {
@@ -44,12 +45,12 @@ impl Editor {
         .size(13.);
         if ui
             .add_enabled(
-                !self.draft.is_default(),
+                self.draft != reset,
                 Secondary.button(Button::new(title).frame_when_inactive(false)),
             )
             .clicked()
         {
-            self.draft = Bindings::default();
+            self.draft = reset;
         }
     }
 
@@ -72,13 +73,16 @@ impl Editor {
         field.changed()
     }
 
-    pub fn rows(&mut self, ui: &mut Ui) {
+    pub fn rows(&mut self, ui: &mut Ui, video: bool) {
         let q = self.filter.trim().to_lowercase();
         let matches = |s: &str| s.to_lowercase().contains(&q);
         let mut group_shown = None;
         for &action in Action::ALL {
             let keys = self.draft.keys(action);
             let scope = action.scope();
+            if scope == Scope::Video && !video {
+                continue;
+            }
             if !matches(action.name())
                 && !matches(scope.name())
                 && !keys.iter().any(|key| matches(&key.label(false)))
@@ -88,6 +92,7 @@ impl Editor {
             if group_shown != Some(scope) {
                 let hint = match scope {
                     Scope::Image => None,
+                    Scope::Video => Some("Videos only"),
                     Scope::Gallery => Some("Enter can do something different here"),
                     Scope::Both => Some("Active in either view"),
                 };
@@ -163,7 +168,7 @@ impl Editor {
         self.capture.is_some()
     }
 
-    pub fn dialog(&mut self, ctx: &Context) {
+    pub fn dialog(&mut self, ctx: &Context, video: bool) {
         let Some(capture) = &mut self.capture else {
             return;
         };
@@ -282,7 +287,7 @@ impl Editor {
                             });
                         ui.add_space(8.);
                         let valid = if let Some(key) = capture.key {
-                            match self.draft.check(action, slot, key) {
+                            match self.draft.check_for(action, slot, key, video) {
                                 Err(message) => {
                                     ui.colored_label(danger(ui), message);
                                     false

@@ -185,7 +185,7 @@ impl Dialog {
         }
         if capturing {
             if let Some(draft) = &mut self.draft {
-                draft.shortcuts.dialog(ctx);
+                draft.shortcuts.dialog(ctx, draft.video_shortcuts());
             }
             return Outcome::Open;
         }
@@ -406,7 +406,17 @@ impl Dialog {
             },
             None => (None, None),
         };
-        let save = if edits.is_some() {
+        let conflict = self.draft.as_ref().zip(edits).is_some_and(|(d, edits)| {
+            edits
+                .shortcut_conflict(&d.original, &d.shortcuts.original, &d.shortcuts.draft)
+                .is_some()
+        });
+        let status = if conflict {
+            Some("Check Shortcuts".to_owned())
+        } else {
+            status
+        };
+        let save = if edits.is_some() && !conflict {
             style::Save::Edited
         } else {
             style::Save::Disabled
@@ -447,7 +457,9 @@ impl Dialog {
         if self.category == Category::Shortcuts
             && let Some(draft) = &mut self.draft
         {
-            draft.shortcuts.restore(&mut actions);
+            draft
+                .shortcuts
+                .restore(&mut actions, draft.video_shortcuts());
         }
         if let Some(status) = status {
             actions.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -593,9 +605,19 @@ impl Draft {
         })
     }
 
+    fn video_shortcuts(&self) -> bool {
+        VIDEO_SUPPORTED && self.video_playback
+    }
+
     fn page(&mut self, ui: &mut Ui, category: Category) {
+        if matches!(category, Category::Shortcuts | Category::Experimental)
+            && self.video_shortcuts()
+            && let Some(message) = self.shortcuts.draft.video_conflict()
+        {
+            ui.colored_label(ui.visuals().error_fg_color, message);
+        }
         match category {
-            Category::Shortcuts => self.shortcuts.rows(ui),
+            Category::Shortcuts => self.shortcuts.rows(ui, self.video_shortcuts()),
             Category::Experimental => {
                 ui.add_space(14.);
                 if VIDEO_SUPPORTED {

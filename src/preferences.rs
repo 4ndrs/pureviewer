@@ -158,6 +158,24 @@ pub struct Settings {
     pub directory_sort: Sort,
 }
 
+impl Settings {
+    pub fn shortcut_conflict(
+        &self,
+        original: &Settings,
+        previous: &Bindings,
+        shortcuts: &Bindings,
+    ) -> Option<String> {
+        if VIDEO_SUPPORTED
+            && self.video_playback
+            && (!original.video_playback || previous != shortcuts)
+        {
+            shortcuts.video_conflict()
+        } else {
+            None
+        }
+    }
+}
+
 impl Preferences {
     pub fn settings(&self) -> Settings {
         Settings {
@@ -557,7 +575,16 @@ impl Store {
         if shortcuts != previous {
             shortcuts.write(previous, &mut doc)?;
         }
+        // Validate the effective settings under lock, including edits from other windows.
+        let current_keys = saved.shortcuts;
         let saved = Self::parse(&doc)?;
+        if let Some(message) =
+            saved
+                .settings()
+                .shortcut_conflict(&current, &current_keys, &saved.shortcuts)
+        {
+            return Err(io::Error::other(message));
+        }
         if shortcuts != previous && &saved.shortcuts != shortcuts {
             return Err(io::Error::other(
                 "Check conflicting shortcuts in preferences.toml.",
@@ -1195,4 +1222,49 @@ fn skipping_folder_rescans_requires_an_explicit_boolean() {
     let store = Store::new(path.clone());
     std::fs::write(&path, "skip_folder_rescans='yes'").unwrap();
     assert!(store.read().is_err());
+}
+
+#[test]
+fn enabling_video_requires_resolving_a_conflicting_shortcut_before_writing() {
+    use crate::shortcuts::{Action, Chord};
+    use egui::{Key, Modifiers};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    let original = "[shortcuts]\nnext_image = ['J']\nvideo_mute = ['K']\n";
+    std::fs::write(&path, original).unwrap();
+    let prefs = store.read().unwrap();
+    let mut draft = prefs.settings();
+    draft.video_playback = true;
+    let saving = store.save_settings(prefs.settings(), draft);
+    if !VIDEO_SUPPORTED {
+        saving.unwrap();
+        return;
+    }
+    let Err(err) = saving else {
+        panic!("video silently took a shortcut")
+    };
+    let why = err.to_string();
+    for label in ["J", "Next Image", "Seek Backward", "Shortcuts"] {
+        assert!(why.contains(label), "{why}");
+    }
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), original);
+    let mut keys = prefs.shortcuts.clone();
+    keys.edit(
+        Action::NextImage,
+        Some(0),
+        Some(Chord::new(Key::N, Modifiers::NONE)),
+    )
+    .unwrap();
+    store
+        .save_with_shortcuts(prefs.settings(), draft, &prefs.shortcuts, &keys)
+        .unwrap();
+    let saved = store.read().unwrap();
+    assert!(saved.video_playback);
+    assert_eq!(saved.shortcuts.keys(Action::NextImage)[0].key, Key::N);
+    assert!(
+        std::fs::read_to_string(&path)
+            .unwrap()
+            .contains("video_mute = ['K']")
+    );
 }

@@ -5,7 +5,7 @@ use pureviewer::shortcuts::{Action, Chord, Scope};
 impl Viewer {
     // Translate hardware input once. Native commands inject their canonical
     // events afterwards, so menu clicks work even for unassigned actions.
-    pub(super) fn route_shortcuts(&self, ctx: &Context) {
+    pub(super) fn route_shortcuts(&mut self, ctx: &Context) {
         if self.shortcuts.is_default()
             || self.settings.is_some()
             || self.menu.is_open()
@@ -20,9 +20,12 @@ impl Viewer {
         let empty = self.empty_prompt();
         let scope = if self.gallery.visible {
             Scope::Gallery
+        } else if !empty && self.loader.clip.is_some() {
+            Scope::Video
         } else {
             Scope::Image
         };
+        let mut frame_key = self.loader.clip.as_mut().map(|clip| &mut clip.frame_key);
         let mut opening_thumbnail = false;
         let mut editing = ctx.text_edit_focused();
         let mut swallow_text = false;
@@ -37,6 +40,24 @@ impl Viewer {
                     if scope == Scope::Gallery && !editing && text == "/" {
                         return self.shortcuts.resolve(scope, slash) == Some(Action::Search);
                     }
+                }
+                // Release the original step even if Shift was released first.
+                if scope == Scope::Video
+                    && let Event::Key {
+                        key,
+                        pressed: false,
+                        ..
+                    } = event
+                {
+                    if let Some(held) = frame_key.as_deref_mut()
+                        && let Some((source, canonical)) = *held
+                        && *key == source
+                    {
+                        *key = canonical;
+                        *held = None;
+                        return true;
+                    }
+                    return !matches!(*key, Key::Comma | Key::Period);
                 }
                 let Event::Key {
                     key,
@@ -88,7 +109,7 @@ impl Viewer {
                             action.scope() == Scope::Both && action.defaults().contains(&chord)
                         });
                     }
-                    if scope == Scope::Image
+                    if scope.accepts(Scope::Image)
                         && matches!(
                             key,
                             Key::ArrowUp
@@ -107,7 +128,7 @@ impl Viewer {
                             .is_some_and(|action| action.defaults().contains(&plain));
                     }
                     return !Action::ALL.iter().any(|action| {
-                        action.scope().overlaps(scope) && action.defaults().contains(&chord)
+                        scope.accepts(action.scope()) && action.defaults().contains(&chord)
                     });
                 };
                 if action == Action::Search {
@@ -115,6 +136,12 @@ impl Viewer {
                     swallow_text = !chord.modifiers.command;
                 }
                 opening_thumbnail |= action == Action::OpenThumbnail;
+                if matches!(action, Action::VideoPreviousFrame | Action::VideoNextFrame)
+                    && !*repeat
+                    && let Some(held) = frame_key.as_deref_mut()
+                {
+                    *held = Some((*key, action.defaults()[0].key));
+                }
                 if action.defaults().contains(&chord) {
                     return true;
                 }

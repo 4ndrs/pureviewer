@@ -242,8 +242,12 @@ capture can store that single ASCII symbol after a colon, for example
 `"Shift+Backtick:>"`. The suffix affects display and search only. Matching
 and conflict checks use the key and modifiers before it.
 
-PureViewer checks the resulting assignments together. Duplicate bindings
-in overlapping views and reserved keys disable the entire shortcut override
+PureViewer validates video bindings separately when reading preferences.
+This allows an image shortcut to reuse an inactive video key. If an older
+configuration enables both, the image or shared action takes priority.
+Settings requires resolving the overlap when enabling playback or editing
+active shortcuts. Duplicate bindings within overlapping non-video views,
+duplicates within video, and reserved keys disable the shortcut override
 set without disabling unrelated preferences or history recording. These
 fallbacks leave the original file intact. Settings checks shortcut changes
 as a group under the preferences lock. A malformed table or unresolved
