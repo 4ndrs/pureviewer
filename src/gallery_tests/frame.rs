@@ -429,6 +429,7 @@ fn frame_controls_follow_appearance_over_bright_and_dark_tiles() {
                 ..Default::default()
             };
             let out = ctx.test_ui(input, |ui| v.draw(ui, None));
+            let mut strip = None;
             let mut plate = None;
             let mut bar = None;
             let mut circle = None;
@@ -436,12 +437,17 @@ fn frame_controls_follow_appearance_over_bright_and_dark_tiles() {
             for s in &out.shapes {
                 match &s.shape {
                     egui::Shape::Rect(r) if r.rect.center() == grip && r.rect.height() == 26. => {
-                        plate = Some(r.fill)
+                        plate = Some((r.fill, r.stroke))
                     }
                     egui::Shape::Rect(r) if r.rect.center() == grip && r.rect.height() == 4. => {
                         bar = Some(r.fill)
                     }
-                    egui::Shape::Circle(c) if c.center == close => circle = Some(c.fill),
+                    egui::Shape::Rect(r) if r.rect.left() == 10. && r.rect.width() == 28. => {
+                        strip = Some((r.fill, r.stroke))
+                    }
+                    egui::Shape::Circle(c) if c.center == close => {
+                        circle = Some((c.fill, c.stroke))
+                    }
                     egui::Shape::LineSegment { points, stroke }
                         if points[0].lerp(points[1], 0.5) == close =>
                     {
@@ -452,8 +458,13 @@ fn frame_controls_follow_appearance_over_bright_and_dark_tiles() {
             }
             let ink = bar.expect("grip mark");
             assert_eq!(cross, [ink; 2]);
-            let fill = plate.expect("grip background");
-            assert_eq!(circle, Some(fill));
+            let (fill, stroke) = strip.expect("tab strip");
+            assert_eq!(plate, Some((fill, stroke)), "grip must match the tab strip");
+            assert_eq!(
+                circle,
+                Some((fill, stroke)),
+                "close must match the tab strip"
+            );
             for tile in [Color32::WHITE, Color32::BLACK] {
                 let difference = tile.blend(fill).intensity() - ink.intensity();
                 assert!(

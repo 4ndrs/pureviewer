@@ -724,9 +724,9 @@ only along thumbnail sides away from the window edge, and the window outline
 remains visible. Drag the grip at the top center to
 move a floating window. In short windows, the grip can move beside the
 search field. Click the top-right × to close the window. Both controls
-follow the current [appearance](#preferences), including system changes
-in **Auto**. The
-frame and controls disappear in fullscreen and image view. Turn off
+use the tab strip’s colors and follow the current [appearance](#preferences),
+including system changes in **Auto**. The frame and controls disappear in
+fullscreen and image view. Turn off
 **Settings → Window → Style gallery and empty windows** to hide the frame and
 controls in both views and restore the gallery inset.
 
