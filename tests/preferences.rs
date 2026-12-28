@@ -434,3 +434,52 @@ fn video_resolution_defaults_to_limited_and_survives_restart_with_playback_off()
     std::fs::write(path, "limit_video_resolution = 'no'").unwrap();
     assert!(store.read().is_err());
 }
+
+#[test]
+fn saved_libmpv_path_is_independent_of_playback_and_picker_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    let store = Store::new(path.clone());
+    assert_eq!(store.read().unwrap().libmpv_path, None);
+    std::fs::write(&path, "libmpv_path = '/source build/libmpv.2.dylib'").unwrap();
+    let prefs = store.read().unwrap();
+    assert_eq!(
+        prefs.libmpv_path.as_deref(),
+        Some("/source build/libmpv.2.dylib")
+    );
+    assert!(!prefs.video_playback);
+    assert!(!std::fs::read_to_string(path).unwrap().contains("picker"));
+}
+
+#[test]
+fn library_edits_merge_with_unrelated_preferences_and_reject_stale_choices() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "file_picker_directory = '/images'").unwrap();
+    let store = Store::new(path.clone());
+    let prefs = store.read().unwrap();
+    let settings = prefs.settings();
+    let save = |before: Option<&str>, after: Option<&str>| {
+        store.save_dialog(
+            settings,
+            settings,
+            &prefs.shortcuts,
+            &prefs.shortcuts,
+            before,
+            after,
+        )
+    };
+    let choice = Some("/trusted/光/libmpv.so.2");
+    save(None, choice).unwrap();
+    assert!(save(None, Some("/other/library")).is_err());
+    let mut edit = settings;
+    edit.gallery_frame = !edit.gallery_frame;
+    store.save_settings(settings, edit).unwrap();
+    let current = store.read().unwrap();
+    assert_eq!(current.libmpv_path.as_deref(), choice);
+    assert!(!current.video_playback);
+    save(choice, None).unwrap();
+    let text = std::fs::read_to_string(path).unwrap();
+    assert!(!text.contains("libmpv_path"));
+    assert!(text.contains("file_picker_directory = '/images'"));
+}

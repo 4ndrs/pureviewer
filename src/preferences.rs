@@ -112,6 +112,7 @@ pub struct Preferences {
     pub fit_window_to_image: bool,
     pub gallery_frame: bool,
     pub video_playback: bool,
+    pub libmpv_path: Option<String>,
     pub limit_video_resolution: bool,
     #[cfg(target_os = "macos")]
     pub skip_folder_rescans: bool,
@@ -353,6 +354,14 @@ impl Store {
             fit_window_to_image,
             gallery_frame,
             video_playback,
+            libmpv_path: doc
+                .get("libmpv_path")
+                .map(|item| {
+                    item.as_str()
+                        .map(str::to_owned)
+                        .ok_or_else(|| io::Error::other("expected string libmpv_path"))
+                })
+                .transpose()?,
             limit_video_resolution,
             #[cfg(target_os = "macos")]
             skip_folder_rescans,
@@ -394,6 +403,18 @@ impl Store {
         previous: &Bindings,
         shortcuts: &Bindings,
     ) -> io::Result<Preferences> {
+        self.save_dialog(original, draft, previous, shortcuts, None, None)
+    }
+
+    pub fn save_dialog(
+        &self,
+        original: Settings,
+        draft: Settings,
+        previous: &Bindings,
+        shortcuts: &Bindings,
+        previous_library: Option<&str>,
+        library: Option<&str>,
+    ) -> io::Result<Preferences> {
         let lock = self.lock_file()?;
         lock.try_lock().map_err(io::Error::from)?;
         let mut doc = self.document().map_err(|error| {
@@ -410,6 +431,7 @@ impl Store {
             before != edit && before != now && now != edit
         }
         if conflicts(previous, &saved.shortcuts, shortcuts)
+            || conflicts(previous_library, saved.libmpv_path.as_deref(), library)
             || conflicts(original.appearance, current.appearance, draft.appearance)
             || conflicts(
                 original.gif_thumbnails,
@@ -521,6 +543,16 @@ impl Store {
             replace("picker_generation", fastrand::i64(..).into());
             doc.remove("file_picker_directory");
             doc.remove("folder_picker_directory");
+        }
+        if library != previous_library {
+            if let Some(path) = library {
+                if !std::path::Path::new(path).is_absolute() || path.contains('\0') {
+                    return Err(io::Error::other("Choose an absolute libmpv path."));
+                }
+                Self::replace_value(&mut doc, "libmpv_path", path.into());
+            } else {
+                doc.remove("libmpv_path");
+            }
         }
         if shortcuts != previous {
             shortcuts.write(previous, &mut doc)?;

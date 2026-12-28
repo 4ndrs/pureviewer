@@ -469,6 +469,12 @@ turn playback off. New installations start with video disabled.
 If Settings reports that playback is unavailable, you need a
 [build with video support](install.md#optional-video-support).
 
+For a [custom installation](install.md#optional-video-support), use
+**Choose libmpv…** in the same panel. Cancelling the picker keeps the
+current choice. **Use automatic lookup** clears the custom path.
+Both changes take effect after Save and a full restart. The library
+selection is independent of remembered file and folder locations.
+
 **Limit video resolution to 1,280 px** is on by default. With video
 playback selected, clear this checkbox in **Settings → Experimental**
 to request the original display size. Save, quit and reopen PureViewer.

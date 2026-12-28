@@ -1862,6 +1862,17 @@ clip with two audibly distinct embedded audio tracks and an embedded
 subtitle cue at a known time. Use a clip without a default subtitle and
 one with a later subtitle track marked as default.
 
+Use a separate fresh profile on a [video-capable build](install.md#optional-video-support)
+for the custom library check. Start with `PUREVIEWER_LIBMPV` unset. Check **Automatic lookup** and the trust notice.
+Choose a trusted source build, cancel the picker on a second attempt and
+confirm the path remains. Cancel Settings and reopen to verify the choice
+was discarded. Choose again, save and confirm playback stays off. Enable
+playback and relaunch from Finder or the desktop. Check a synthetic clip
+and its gallery preview. Try an unavailable environment override and
+check for recovery guidance. Unset the variable, select **Use automatic
+lookup**, save and restart. Check that media picker locations are unchanged.
+Switch to a fresh profile for the following checks.
+
 1. With defaults, check that only images appear. In a default Linux
    build, **Settings → Experimental** should explain that playback is
    unavailable. Use a [supported build](install.md#optional-video-support)

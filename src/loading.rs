@@ -1522,3 +1522,84 @@ fn video_posters_are_real_frames() {
         );
     }
 }
+
+#[cfg(any(target_os = "macos", feature = "video"))]
+#[test]
+#[ignore = "requires trusted PUREVIEWER_TEST_LIBMPV and synthetic PUREVIEWER_TEST_CLIPS/bars.webm"]
+fn video_poster_uses_saved_libmpv_after_restart() {
+    use pureviewer::preferences::Store;
+    const CHILD: &str = "PUREVIEWER_TEST_SAVED_LIBRARY_CHILD";
+    let Ok(case) = std::env::var(CHILD) else {
+        for case in ["missing", "installed"] {
+            let thread = std::thread::current();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", thread.name().unwrap(), "--ignored"])
+                .env(CHILD, case)
+                .env_remove("PUREVIEWER_LIBMPV")
+                .status()
+                .unwrap();
+            assert!(status.success());
+        }
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let prefs = store.read().unwrap();
+    let mut settings = prefs.settings();
+    settings.video_playback = true;
+    let library = if case == "missing" {
+        dir.path()
+            .join("missing")
+            .into_os_string()
+            .into_string()
+            .unwrap()
+    } else {
+        std::env::var("PUREVIEWER_TEST_LIBMPV").unwrap()
+    };
+    store
+        .save_dialog(
+            prefs.settings(),
+            settings,
+            &prefs.shortcuts,
+            &prefs.shortcuts,
+            None,
+            Some(&library),
+        )
+        .unwrap();
+    let saved = store.read().unwrap();
+    crate::video::configure(
+        saved.video_playback,
+        saved.limit_video_resolution,
+        saved.libmpv_path,
+    );
+    // Resetting the preference should affect only the next process.
+    store
+        .save_dialog(
+            settings,
+            settings,
+            &prefs.shortcuts,
+            &prefs.shortcuts,
+            Some(&library),
+            None,
+        )
+        .unwrap();
+    let path = PathBuf::from(std::env::var_os("PUREVIEWER_TEST_CLIPS").unwrap()).join("bars.webm");
+    let poster = load_thumbnail(
+        &path,
+        90,
+        1024,
+        &Budget::new(BUDGET),
+        &AtomicBool::new(false),
+    );
+    if case == "missing" {
+        assert!(matches!(poster, Err(error) if error.reason.contains("Video unavailable")));
+        return;
+    }
+    let (pixels, _, _) = poster.unwrap();
+    assert_eq!(pixels.dimensions(), (160, 90));
+    assert!(
+        pixels
+            .pixels()
+            .any(|p| p[0] > 170 && p[1] < 60 && p[3] == 255)
+    );
+}
