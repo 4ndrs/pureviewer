@@ -395,3 +395,76 @@ fn cancelled_close_above_scrolled_open_folder_leaves_the_prompt_alone() {
         assert!(!v.menu.is_open());
     }
 }
+
+#[test]
+fn frame_controls_follow_appearance_over_bright_and_dark_tiles() {
+    use egui::{
+        Theme::{Dark, Light},
+        ThemePreference::System,
+        pos2,
+    };
+    for empty in [false, true] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        if empty {
+            v.session = Ok(None);
+        } else {
+            v.gallery.visible = true;
+        }
+        let grip = pos2(256., 21.);
+        let close = pos2(487., 25.);
+        for (preference, system, expected) in [
+            (Light.into(), Dark, Light),
+            (Dark.into(), Light, Dark),
+            (System, Light, Light),
+            (System, Dark, Dark),
+        ] {
+            ctx.set_theme(preference);
+            let input = egui::RawInput {
+                system_theme: Some(system),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(512., 256.),
+                )),
+                ..Default::default()
+            };
+            let out = ctx.test_ui(input, |ui| v.draw(ui, None));
+            let mut plate = None;
+            let mut bar = None;
+            let mut circle = None;
+            let mut cross = vec![];
+            for s in &out.shapes {
+                match &s.shape {
+                    egui::Shape::Rect(r) if r.rect.center() == grip && r.rect.height() == 26. => {
+                        plate = Some(r.fill)
+                    }
+                    egui::Shape::Rect(r) if r.rect.center() == grip && r.rect.height() == 4. => {
+                        bar = Some(r.fill)
+                    }
+                    egui::Shape::Circle(c) if c.center == close => circle = Some(c.fill),
+                    egui::Shape::LineSegment { points, stroke }
+                        if points[0].lerp(points[1], 0.5) == close =>
+                    {
+                        cross.push(stroke.color)
+                    }
+                    _ => {}
+                }
+            }
+            let ink = bar.expect("grip mark");
+            assert_eq!(cross, [ink; 2]);
+            let fill = plate.expect("grip background");
+            assert_eq!(circle, Some(fill));
+            for tile in [Color32::WHITE, Color32::BLACK] {
+                let difference = tile.blend(fill).intensity() - ink.intensity();
+                assert!(
+                    if expected == Light {
+                        difference > 0.65
+                    } else {
+                        difference < -0.65
+                    },
+                    "{expected:?} on {tile:?}, empty={empty}, fill={fill:?}, ink={ink:?}"
+                );
+            }
+        }
+    }
+}

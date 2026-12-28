@@ -131,23 +131,26 @@ impl Frame {
     }
 
     fn paint_controls(&self, ctx: &Context) {
-        use egui::Color32;
         let painter = ctx.layer_painter(egui::LayerId::background());
-        let background = Color32::from_rgba_unmultiplied(13, 13, 13, 173);
+        let visuals = &ctx.global_style().visuals;
+        let overlay = crate::appearance::overlay(visuals);
+        let ink = visuals.strong_text_color();
         if self.grip.is_positive() {
-            painter.rect_filled(self.grip, 13, background);
-            let line = vec2(self.grip.width() * 62. / 112., 4.);
-            painter.rect_filled(
-                Rect::from_center_size(self.grip.center(), line),
-                2,
-                Color32::WHITE,
+            painter.rect(
+                self.grip,
+                13,
+                overlay.fill,
+                overlay.stroke,
+                egui::StrokeKind::Inside,
             );
+            let line = vec2(self.grip.width() * 62. / 112., 4.);
+            painter.rect_filled(Rect::from_center_size(self.grip.center(), line), 2, ink);
         }
         let center = self.close.center();
-        painter.circle_filled(center, 15., background);
+        painter.circle(center, 15., overlay.fill, overlay.stroke);
         for y in [-5., 5.] {
             let offset = vec2(5., y);
-            painter.line_segment([center - offset, center + offset], (1.8, Color32::WHITE));
+            painter.line_segment([center - offset, center + offset], (1.8, ink));
         }
     }
 }
