@@ -16,6 +16,10 @@ Install Rust 1.95 or newer and a C compiler.
   bus and a portal backend that reports the color scheme through Settings.
   Both are optional for viewing images. Cargo builds the bundled D-Bus
   library on Linux.
+  Install the PangoCairo development files before building for desktop
+  context menus that can extend outside the viewer. If pkg-config cannot
+  find `pangocairo`, the menu stays inside the viewer. To explicitly build
+  with the embedded fallback, set `PANGOCAIRO_NO_PKG_CONFIG=1`.
 
 Oversized JPEG fallback compiles the vendored MozJPEG C sources as part of
 the Cargo build. A separate JPEG library and NASM are unnecessary.

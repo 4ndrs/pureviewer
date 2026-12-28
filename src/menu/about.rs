@@ -18,6 +18,37 @@ impl About {
     }
 
     pub fn show(&self, ctx: &Context) -> bool {
+        if crate::dialog_window::separate(ctx) {
+            return crate::dialog_window::window(
+                ctx,
+                "About PureViewer",
+                [
+                    390.,
+                    if cfg!(target_os = "linux") {
+                        474.
+                    } else {
+                        462.
+                    },
+                ],
+                false,
+                |ui| {
+                    if ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+                        return false;
+                    }
+                    dialog::apply(ui);
+                    let mut margin = egui::Margin::same(16);
+                    if crate::dialog_window::unified(ui.ctx()) {
+                        margin.top = if cfg!(target_os = "linux") { 38 } else { 26 };
+                    }
+                    egui::Frame::new().inner_margin(margin).show(ui, |ui| {
+                        egui::ScrollArea::vertical()
+                            .show(ui, |ui| ui.vertical_centered(|ui| self.show_contents(ui)));
+                    });
+                    true
+                },
+            )
+            .unwrap_or(false);
+        }
         let viewport = ctx.content_rect().size();
         let short = viewport.y < 200.;
         let available = dialog::available(viewport, short);

@@ -2177,10 +2177,12 @@ dependencies = [
  "rustix 1.1.7",
  "serde",
  "serde_json",
+ "smithay-client-toolkit 0.19.2",
  "tempfile",
  "toml_edit",
  "url",
  "wayland-client",
+ "wayland-protocols",
  "winit",
 ]
 

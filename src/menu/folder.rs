@@ -68,6 +68,65 @@ impl Options {
     }
 
     pub fn show(&mut self, ctx: &Context) -> Outcome {
+        if crate::dialog_window::separate(ctx) {
+            let title = if self.add {
+                "Add Folders"
+            } else {
+                "Open Folder"
+            };
+            let unified = crate::dialog_window::unified(ctx);
+            return crate::dialog_window::window(
+                ctx,
+                title,
+                if unified { [362., 280.] } else { [332., 242.] },
+                false,
+                |ui| {
+                    if ui.input(|i| i.key_pressed(Key::Escape)) {
+                        return Outcome::Cancel;
+                    }
+                    ui.input_mut(|i| {
+                        i.events.retain(|e| {
+                            !matches!(
+                                e,
+                                egui::Event::Key {
+                                    key: Key::Enter,
+                                    repeat: true,
+                                    ..
+                                }
+                            )
+                        })
+                    });
+                    panel_style(ui, &Colors::new(ui.visuals().dark_mode));
+                    if unified {
+                        ui.painter().text(
+                            ui.max_rect().center_top() + vec2(0., 24.),
+                            egui::Align2::CENTER_CENTER,
+                            title,
+                            egui::FontId::proportional(16.),
+                            ui.visuals().text_color(),
+                        );
+                    }
+                    egui::Frame::new()
+                        .inner_margin(if unified {
+                            egui::Margin {
+                                top: 52,
+                                bottom: 16,
+                                left: 20,
+                                right: 20,
+                            }
+                        } else {
+                            egui::Margin::same(16)
+                        })
+                        .show(ui, |ui| {
+                            egui::ScrollArea::vertical()
+                                .show(ui, |ui| self.controls(ui))
+                                .inner
+                        })
+                        .inner
+                },
+            )
+            .unwrap_or(Outcome::Cancel);
+        }
         let window = ctx.content_rect().size();
         let frame_space = 10.;
         // Grow the inset only after both depth choices fit side by side.
@@ -273,17 +332,19 @@ impl Options {
         let colors = Colors::new(ui.visuals().dark_mode);
         let compact = ui.available_width() < ROW_WIDTH;
         ui.spacing_mut().item_spacing.y = 0.;
-        ui.label(
-            egui::RichText::new(if self.add {
-                "Add Folders"
-            } else {
-                "Open Folder"
-            })
-            .size(if compact { 15. } else { 17. })
-            .strong()
-            .color(colors.text),
-        );
-        ui.add_space(if compact { 1. } else { 3. });
+        if !crate::dialog_window::separate(ui.ctx()) {
+            ui.label(
+                egui::RichText::new(if self.add {
+                    "Add Folders"
+                } else {
+                    "Open Folder"
+                })
+                .size(if compact { 15. } else { 17. })
+                .strong()
+                .color(colors.text),
+            );
+            ui.add_space(if compact { 1. } else { 3. });
+        }
         ui.label(
             egui::RichText::new("The chosen folder is level 1")
                 .size(if compact { 12. } else { 13. })

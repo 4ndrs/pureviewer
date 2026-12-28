@@ -1,8 +1,12 @@
 use crate::animation::{Command, Direction};
 use pureviewer::shortcuts::{Action as Shortcut, Bindings};
 mod about;
+#[cfg(target_os = "macos")]
+mod appkit;
 pub(crate) mod classic;
 mod folder;
+#[cfg(wayland_popup)]
+mod popup;
 use pureviewer::{
     discovery::Sort,
     preferences::{Appearance, Background},
@@ -28,7 +32,7 @@ pub fn sort_label(sort: Sort) -> &'static str {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum Submenu {
     Open,
     Sort,
@@ -84,6 +88,10 @@ pub struct Menu {
     option_selected: usize,
     about: Option<about::About>,
     folders: Option<folder::Options>,
+    #[cfg(target_os = "macos")]
+    native: Option<appkit::Pending>,
+    #[cfg(wayland_popup)]
+    popup: Option<popup::Bridge>,
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -316,6 +324,15 @@ impl Menu {
         self.pin = pin;
     }
 
+    pub(crate) fn reset_for_collection(&mut self) {
+        // A popup belongs to the old selection. Its Wayland connection belongs to the window.
+        *self = Self {
+            #[cfg(wayland_popup)]
+            popup: self.popup.take().map(popup::Bridge::dismiss),
+            ..Default::default()
+        };
+    }
+
     pub fn is_open(&self) -> bool {
         self.position.is_some() || self.about.is_some() || self.folders.is_some()
     }
@@ -355,6 +372,26 @@ impl Menu {
         mode: Mode,
         background: crate::background::Settings,
     ) -> Option<Action> {
+        #[cfg(target_os = "macos")]
+        if let Some(pending) = &self.native {
+            ctx.input_mut(|i| i.events.retain(pointer_tracking));
+            let action = pending.poll(ctx)?;
+            self.native = None;
+            self.position = None;
+            ctx.request_repaint();
+            return action;
+        }
+        #[cfg(wayland_popup)]
+        if let Some(bridge) = &mut self.popup {
+            bridge.dispatch();
+            if bridge.active() {
+                ctx.input_mut(|i| i.events.retain(pointer_tracking));
+                let action = bridge.poll(ctx, self.pin)?;
+                self.position = None;
+                ctx.request_repaint();
+                return action;
+            }
+        }
         if let Some(options) = &mut self.folders {
             let result = options.show(ctx);
             ctx.input_mut(|i| {
@@ -617,6 +654,26 @@ impl Menu {
             Submenu::Background => &backgrounds[..],
             Submenu::Options => options.as_slice(),
         };
+        #[cfg(target_os = "macos")]
+        if crate::dialog_window::appkit(ctx) {
+            ctx.input_mut(|i| i.events.retain(pointer_tracking));
+            self.native = Some(appkit::start(
+                ctx,
+                &items,
+                choices,
+                &self.shortcuts,
+                self.pin.is_some(),
+            ));
+            return None;
+        }
+        #[cfg(wayland_popup)]
+        if opening.is_some()
+            && let Some(bridge) = &mut self.popup
+            && bridge.open(ctx, &items, choices, &self.shortcuts, self.pin)
+        {
+            ctx.input_mut(|i| i.events.retain(pointer_tracking));
+            return None;
+        }
         self.selected = self.selected.min(items.len() - 1);
 
         let mut action = None;

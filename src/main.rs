@@ -5,6 +5,7 @@ mod clipboard;
 #[cfg(any(test, target_os = "linux"))]
 mod desktop;
 mod dialog;
+mod dialog_window;
 mod downscale;
 mod empty;
 mod file_drag;
@@ -403,6 +404,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         viewer.stdin = stdin.map(|(separator, sort)| {
             path_stream::PathStream::from_stdin(&cc.egui_ctx, separator).sorted(sort)
         });
+        #[cfg(wayland_popup)]
+        if let Some(window) = cc.winit_window() {
+            viewer.menu.connect_popup(window);
+        }
         if fit_selection && let Some(window) = cc.winit_window() {
             // eframe keeps the root hidden until it presents the first frame.
             let dimensions =
@@ -801,7 +806,7 @@ impl Viewer {
             self.gallery.reveal();
         }
         self.opening.submit(paths, ctx);
-        self.menu = Default::default();
+        self.menu.reset_for_collection();
         self.background.dismiss();
         self.picker.supersede(ctx);
         self.loader.clear(ctx);
@@ -1091,9 +1096,9 @@ impl Viewer {
             }
         };
         #[cfg(target_os = "macos")]
-        let mode = mode.or_else(|| {
-            (native_action.is_some() || self.menu.is_open()).then_some(menu::Mode::Empty)
-        });
+        let mode = mode.or_else(|| native_action.is_some().then_some(menu::Mode::Empty));
+        // Keep tracking an open desktop menu or dialog across loading transitions.
+        let mode = mode.or_else(|| self.menu.is_open().then_some(menu::Mode::Empty));
         if let Some(mode) = mode {
             if image_menu_active
                 && ctx.input(|i| i.pointer.secondary_pressed())
