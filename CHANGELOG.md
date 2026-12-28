@@ -4,6 +4,31 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.25.0]
+
+- Set **Max depth** directly in **Open Folder…** and **Add Folders…**.
+  Depth 1 includes only the selected folder. Type a depth, use − and +,
+  or select **All subfolders**. The same dialog lets you include hidden
+  files and folders.
+- Toggle switches in Settings, the folder options and Saved Galleries
+  by clicking their labels or pressing Space when the switch has focus.
+- When a gallery includes the same folder more than once, Live Updates
+  handles large batches of removals and replacements more efficiently.
+- On macOS, the drag preview matches the gallery thumbnail’s size and
+  square crop and keeps the point you grabbed under the pointer.
+- On macOS, turn on **Settings → Experimental → Skip automatic folder
+  rescans** if a network folder requests a full rescan on every save.
+  Live Updates still handles named file changes. Use **Refresh (F5)**
+  to pick up changes that macOS reports only at the folder level.
+- Experimental video playback shows elapsed and total time when space
+  allows and the duration is known. The elapsed time shows your seek
+  target while you drag the timeline. Press comma or period to pause
+  and step back or forward one frame. Hold either key to keep stepping.
+- Video playback defaults to a 1,280 px resolution limit. Turn off
+  **Limit video resolution to 1,280 px** in **Settings → Experimental**,
+  save and relaunch to request the original display size. Renderer
+  limits still apply and larger frames can slow playback.
+
 ## [0.24.0]
 
 - In **Settings → Gallery → GIF thumbnails**, keep **Still** (the default)
