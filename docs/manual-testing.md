@@ -2155,6 +2155,10 @@ Record the build SHA, OS and compositor version for each run. Follow
    high scale. Check Options, Back, About, Escape and an outside click.
    Navigate with the keyboard, then click a different row without moving
    the pointer. The clicked command should run once.
+   In **Options**, click the **Appearance** heading. The menu should stay
+   open. Arrow keys should skip the heading. Choose **Light** or **Dark**,
+   check the new theme and the selection in Settings, then reopen the app
+   and confirm the same choice is checked.
 4. Drop an image from a second gallery onto the viewer. Verify the desktop
    menu can still extend past the viewer edge after the collection changes.
    On Wayland repeat with the [embedded fallback](install.md#build-from-source)
