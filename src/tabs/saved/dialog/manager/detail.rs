@@ -57,7 +57,11 @@ impl Manager {
                         ui.painter()
                             .circle_filled(r.center(), 5., editor::marker(c, ui.visuals()));
                         ui.add(egui::Label::new(tab_label(t)).truncate())
-                            .on_hover_text(t.inputs.first.to_string_lossy().as_ref());
+                            .on_hover_ui(|ui| {
+                                for path in t.inputs.input_paths() {
+                                    ui.label(path.to_string_lossy().as_ref());
+                                }
+                            });
                     });
                 }
             });
@@ -70,44 +74,57 @@ impl Manager {
             rect.with_max_y(footer.top()).shrink2(vec2(22., 14.)),
             false,
         );
-        egui::ScrollArea::vertical().id_salt("gallery form").show_styled(&mut body,|ui|{
-            ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y=6.;
-            if matches!(d.page,Page::Save(_)|Page::Rename(_)){
-                ui.strong("Gallery name");
-                if let Some(a)=d.name_field(ui){out=Step::Form(a);}
-            }
-            let items=&d.library.as_ref().unwrap().items;
-            if let Page::Update(i,_) | Page::Delete(i)=d.page {
-                ui.add(egui::Label::new(RichText::new(&items[i].name).size(20.)).truncate()).on_hover_text(&items[i].name);
-            }
-            match &d.page {
-                Page::Save(group) | Page::Update(_,group) => {
-                    let count=tab_count(group.tabs.len());
-                    if let Page::Update(i,_) = d.page{
-                        let old=tab_count(items[i].group.tabs.len());
-                        ui.label(format!("Replace {old} with {count} from this window?"));
-                    } else {ui.label(format!("{count} from this window"));}
-                    if group.skipped>0 {ui.weak(format!("Skipped {} · Empty, piped or unsupported inputs",tab_count(group.skipped)));}
-                    ui.add_space(3.);
-                    ui.scope(|ui|{
-                        ui.spacing_mut().item_spacing.y=1.;
-                        egui::ScrollArea::vertical().id_salt("included").max_height((ui.available_height()-83.).max(95.)).show_styled(ui,|ui|{
-                            Self::gallery_rows(ui,group,25.);
+        egui::ScrollArea::vertical()
+            .id_salt("gallery form")
+            .show_styled(&mut body, |ui| {
+                ui.set_width(ui.available_width());
+                ui.spacing_mut().item_spacing.y = 6.;
+                if matches!(d.page, Page::Save(_) | Page::Rename(_)) {
+                    ui.strong("Gallery name");
+                    if let Some(a) = d.name_field(ui) {
+                        out = Step::Form(a);
+                    }
+                }
+                let items = &d.library.as_ref().unwrap().items;
+                if let Page::Update(i, _) | Page::Delete(i) = d.page {
+                    ui.add(egui::Label::new(RichText::new(&items[i].name).size(20.)).truncate())
+                        .on_hover_text(&items[i].name);
+                }
+                match &d.page {
+                    Page::Save(group) | Page::Update(_, group) => {
+                        let count = tab_count(group.tabs.len());
+                        if let Page::Update(i, _) = d.page {
+                            let old = tab_count(items[i].group.tabs.len());
+                            ui.label(format!("Replace {old} with {count} from this window?"));
+                        } else {
+                            ui.label(format!("{count} from this window"));
+                        }
+                        if group.skipped > 0 {
+                            ui.weak(format!("Skipped {} · Empty, piped or unsupported inputs", tab_count(group.skipped)));
+                        }
+                        ui.add_space(3.);
+                        ui.scope(|ui| {
+                            ui.spacing_mut().item_spacing.y = 1.;
+                            egui::ScrollArea::vertical()
+                                .id_salt("included")
+                                .max_height((ui.available_height() - 83.).max(95.))
+                                .show_styled(ui, |ui| Self::gallery_rows(ui, group, 25.));
                         });
-                    });
-                    ui.add_space(2.);
-                    dialog::switch(ui,&mut d.remember,"Remember current image");
-                    ui.weak("All reusable tabs are included, even those opened separately.").on_hover_text("Saves paths, names, colors, search and sort. Folders reopen with their current contents.");
+                        ui.add_space(2.);
+                        dialog::switch(ui, &mut d.remember, "Remember current image");
+                        ui.weak("All reusable tabs are included, even those opened separately.")
+                            .on_hover_text("Saves paths, names, colors, search and sort. Folders reopen with their current contents.");
+                    }
+                    Page::Delete(i) => {
+                        ui.label(format!("Delete this saved gallery ({})?", tab_count(items[*i].group.tabs.len())));
+                        ui.weak("Open tabs, files and previous window recovery stay unchanged.");
+                    }
+                    _ => {}
                 }
-                Page::Delete(i)=>{
-                    ui.label(format!("Delete this saved gallery ({})?",tab_count(items[*i].group.tabs.len())));
-                    ui.weak("Open tabs, files and previous window recovery stay unchanged.");
+                if let Some(err) = &d.error {
+                    ui.colored_label(ui.visuals().error_fg_color, err).scroll_to_me(None);
                 }
-                _=>{}
-            }
-            if let Some(err)=&d.error{ui.colored_label(ui.visuals().error_fg_color,err);}
-        });
+            });
         line(ui, footer);
         let mut foot = area(ui, footer.shrink2(vec2(22., 12.)), false);
         if let Some(a) = d.form_buttons(&mut foot) {
@@ -219,11 +236,7 @@ impl Manager {
                         v.tab_count(),
                         if row.active { "  ·  Current tab" } else { "" }
                     );
-                    let count = if row.count == "Empty" {
-                        row.count.clone()
-                    } else {
-                        format!("{} images", row.count)
-                    };
+                    let count = contents(&row.count);
                     egui::Frame::new()
                         .fill(colors.surface)
                         .stroke((1., colors.line))
@@ -252,7 +265,7 @@ impl Manager {
         if self.saved {
             if foot
                 .add_enabled(
-                    v.can_save_tabs(),
+                    d.can_save,
                     Role::Secondary.button(Button::new("Update…").min_size(vec2(89., 31.))),
                 )
                 .clicked()

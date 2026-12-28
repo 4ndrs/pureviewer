@@ -113,16 +113,10 @@ impl Manager {
             d.library
                 .as_ref()
                 .map(|l| {
-                    Results::filter(l, &q, false)
-                        .rows
-                        .into_iter()
-                        .filter_map(|row| {
-                            if let Row::Saved(i) = row {
-                                Some(i)
-                            } else {
-                                None
-                            }
-                        })
+                    l.items
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(i, g)| g.matches(&q).then_some(i))
                         .collect()
                 })
                 .unwrap_or_default()
@@ -148,7 +142,7 @@ impl Manager {
                 if editing {
                     break 'rows;
                 }
-                return (self.save_button(ui, side, v, d), false);
+                return (self.save_button(ui, side, d), false);
             };
             if !editing && self.popup.is_none() && had_focus && (up || down) {
                 pos = if up {
@@ -230,11 +224,7 @@ impl Manager {
                             (g.name.clone(), tab_count(g.group.tabs.len()), None)
                         } else {
                             let row = v.tab_row(i);
-                            let mut n = if row.count == "Empty" {
-                                row.count
-                            } else {
-                                format!("{} images", row.count)
-                            };
+                            let mut n = contents(&row.count);
                             if row.active {
                                 n.push_str("  ·  Current");
                             }
@@ -313,19 +303,19 @@ impl Manager {
                 self.dragged = None;
             }
         }
-        if matches!(self.save_button(ui, side, v, d), Step::SaveAll) {
+        if matches!(self.save_button(ui, side, d), Step::SaveAll) {
             step = Step::SaveAll;
         }
         (step, true)
     }
-    fn save_button(&self, ui: &mut Ui, r: Rect, v: &Viewer, d: &Dialog) -> Step {
+    fn save_button(&self, ui: &mut Ui, r: Rect, d: &Dialog) -> Step {
         let rect = r.with_min_y(r.bottom() - 56.);
         line(ui, rect);
         let mut footer = area(ui, rect, true);
         footer.add_space((rect.width() - 158.) * 0.5);
         if footer
             .add_enabled(
-                v.can_save_tabs() && d.library.is_ok(),
+                d.can_save && d.library.is_ok(),
                 Role::Secondary.button(Button::new("Save All Tabs…").min_size(vec2(158., 31.))),
             )
             .clicked()

@@ -56,6 +56,13 @@ pub(in crate::tabs) fn consume(ctx: &Context) {
 }
 
 impl Viewer {
+    #[cfg(target_os = "macos")]
+    pub(crate) fn manager_dirty(&self) -> bool {
+        self.tabs
+            .saved
+            .as_ref()
+            .is_some_and(|d| d.split.as_ref().is_some_and(|m| m.dirty(d)))
+    }
     pub(crate) fn saved_open(&self) -> bool {
         self.tabs.saved.is_some() || self.tabs.actions.is_some()
     }
@@ -593,18 +600,7 @@ impl Results {
         let matches = |s: &str| q.is_empty() || s.to_lowercase().contains(&q);
         let mut result = Self::default();
         for (index, item) in library.items.iter().enumerate() {
-            if matches(&item.name)
-                || item.group.tabs.iter().any(|tab| {
-                    tab.name.as_deref().is_some_and(matches)
-                        || (tab.name.is_none()
-                            && tab.inputs.single_path().is_none()
-                            && matches("Selection"))
-                        || tab
-                            .inputs
-                            .input_paths()
-                            .any(|p| matches(&p.to_string_lossy()))
-                })
-            {
+            if item.matches(&q) {
                 if result.rows.is_empty() {
                     result
                         .rows

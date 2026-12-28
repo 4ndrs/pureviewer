@@ -14,15 +14,36 @@ fn split_search_enter_opens_the_highlighted_tab() {
     viewer.open_saved(&ctx, command);
     let mut dialog = viewer.tabs.saved.take().unwrap();
     let mut opened = None;
-    for key in [None, None, Some(Key::ArrowUp), Some(Key::Enter)] {
+    // egui determines repeats from the keys held in the previous frame.
+    ctx.test_ui(
+        egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: Key::Enter,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        },
+        |_| {},
+    );
+    for (key, repeat, pressed) in [
+        (None, false, true),
+        (None, false, true),
+        (Some(Key::ArrowUp), false, true),
+        (Some(Key::Enter), true, true),
+        (Some(Key::Enter), false, false),
+        (Some(Key::Enter), false, true),
+    ] {
         let input = egui::RawInput {
             screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(820., 542.))),
             events: key
                 .map(|key| egui::Event::Key {
                     key,
                     physical_key: None,
-                    pressed: true,
-                    repeat: false,
+                    pressed,
+                    repeat,
                     modifiers: Default::default(),
                 })
                 .into_iter()
@@ -34,6 +55,7 @@ fn split_search_enter_opens_the_highlighted_tab() {
                 split.draw(ui, ui.ctx().content_rect(), &mut dialog, &viewer),
                 Step::Open
             ) {
+                assert!(!repeat, "held Enter opened a second action");
                 opened = Some(split.index[0]);
             }
         });
@@ -121,6 +143,11 @@ fn update_keeps_the_gallery_selected_and_shows_names_without_paths() {
     dialog.page = Page::Update(0, group);
     split.saved = true;
     for width in [820., 405.] {
+        ctx.set_theme(if width > 685. {
+            egui::Theme::Light
+        } else {
+            egui::Theme::Dark
+        });
         let out = ctx.test_ui(
             egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 542.))),
@@ -224,4 +251,44 @@ fn renamed_gallery_stays_visible_when_its_old_name_matched_the_filter() {
     manager.apply(&ctx, &mut dialog, &mut viewer, Step::Form(Action::Submit));
     assert_eq!(Library::load(&store).unwrap().items[0].name, "Summer");
     assert!(manager.filter[1].is_empty());
+}
+
+#[test]
+fn closing_the_viewer_protects_the_editors_draft() {
+    use crate::test_ui::TestContext;
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut viewer = crate::tabs::recovery_tests::config(pureviewer::preferences::Store::new(
+        dir.path().join("preferences.toml"),
+    ))
+    .viewer(&ctx, egui::ViewportId::ROOT);
+    viewer.open_saved(&ctx, Command::EditTab(0));
+    viewer
+        .tabs
+        .saved
+        .as_mut()
+        .unwrap()
+        .split
+        .as_mut()
+        .unwrap()
+        .edit
+        .as_mut()
+        .unwrap()
+        .name = "Draft".to_owned();
+    let mut input = egui::RawInput::default();
+    input
+        .viewports
+        .get_mut(&egui::ViewportId::ROOT)
+        .unwrap()
+        .events
+        .push(egui::ViewportEvent::Close);
+    let out = ctx.test_ui(input, |_| {
+        viewer.tab_input(&ctx);
+    });
+    assert!(
+        out.viewport_output[&egui::ViewportId::ROOT]
+            .commands
+            .contains(&egui::ViewportCommand::CancelClose)
+    );
+    assert!(viewer.saved_open());
 }

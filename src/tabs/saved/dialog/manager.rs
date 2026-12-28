@@ -21,6 +21,7 @@ pub(super) struct Manager {
     first: bool,
     dragged: Option<usize>,
     closing: bool,
+    close_owner: bool,
     original: Option<(String, bool)>,
 }
 enum Step {
@@ -67,15 +68,26 @@ fn header(ui: &Ui, rect: Rect, title: &str) {
     );
 }
 fn tab_label(t: &crate::tabs::recovery::Collection) -> String {
-    t.name.clone().unwrap_or_else(|| {
-        t.inputs
-            .first
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_string()
-    })
+    if let Some(name) = &t.name {
+        return name.clone();
+    }
+    let Some((path, _)) = t.inputs.single_path() else {
+        return "Selection".into();
+    };
+    path.file_name()
+        .unwrap_or(path.as_os_str())
+        .to_string_lossy()
+        .into_owned()
 }
+
+fn contents(count: &str) -> String {
+    match count {
+        "Empty" => "Empty".into(),
+        "1" => "1 image".into(),
+        n => format!("{n} images"),
+    }
+}
+
 impl Manager {
     pub(super) fn new(viewer: &Viewer, c: &Command) -> Self {
         let i = match *c {
@@ -96,6 +108,7 @@ impl Manager {
             first: true,
             dragged: None,
             closing: false,
+            close_owner: false,
             original: None,
         }
     }
@@ -103,9 +116,33 @@ impl Manager {
         let row = v.tab_row(i);
         editor::Editor::new(i, row.name, row.color, false)
     }
+    pub(super) fn dirty(&self, d: &Dialog) -> bool {
+        self.edit.as_ref().is_some_and(editor::Editor::dirty)
+            || self
+                .original
+                .as_ref()
+                .is_some_and(|(name, remember)| name != &d.name || *remember != d.remember)
+    }
+
     pub(super) fn show(&mut self, ctx: &Context, d: &mut Dialog, v: &mut Viewer) -> bool {
         if self.original.is_none() && !matches!(d.page, Page::Search) {
             self.original = Some((d.name.clone(), d.remember));
+        }
+        // Intercept the owner's close before it reaches the recent-write queue.
+        if self.dirty(d) && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            let owner = ctx.viewport_id();
+            ctx.input_mut(|input| {
+                if let Some(viewport) = input.raw.viewports.get_mut(&owner) {
+                    viewport
+                        .events
+                        .retain(|e| !matches!(e, egui::ViewportEvent::Close));
+                }
+            });
+            self.discard = true;
+            self.closing = true;
+            self.close_owner = true;
+            ctx.request_repaint();
         }
         let (window, size) = if self.quick {
             (desktop::EDIT_TAB, [402., 226.])
@@ -131,11 +168,7 @@ impl Manager {
             return true;
         }
         ctx.request_repaint();
-        let dirty = self.edit.as_ref().is_some_and(editor::Editor::dirty)
-            || self
-                .original
-                .as_ref()
-                .is_some_and(|(name, remember)| name != &d.name || *remember != d.remember);
+        let dirty = self.dirty(d);
         if matches!(step, Step::Back | Step::Close) && dirty && !self.discard {
             self.discard = true;
             self.closing = matches!(step, Step::Close);
@@ -143,14 +176,24 @@ impl Manager {
         }
         if self.discard && matches!(step, Step::Close | Step::Back) {
             self.discard = false;
+            self.close_owner = false;
             return true;
         }
         if matches!(step, Step::Discard) && self.closing {
+            if self.close_owner {
+                v.recent.close_window(ctx);
+            }
             return false;
         }
         let was_form = self.edit.is_some() || !matches!(d.page, Page::Search);
         d.error = None;
         d.start = true;
+        if matches!(
+            step,
+            Step::Edit(_) | Step::Form(Action::Update(_) | Action::Rename(_) | Action::Delete(_))
+        ) {
+            self.reveal = true;
+        }
         match step {
             Step::Wait => {}
             Step::Discard | Step::Back | Step::Form(Action::Cancel) => {
@@ -203,6 +246,7 @@ impl Manager {
             Step::CloseTab(i) => {
                 if v.tab_count() > 1 {
                     v.apply_tab_command(ctx, Command::CloseAt(i));
+                    d.can_save = v.describe_tabs().is_some();
                     self.index[0] = v.active_tab();
                     self.detail = false;
                     self.reveal = true;
@@ -246,17 +290,6 @@ impl Manager {
                         self.filter[1].clear();
                         self.reveal = true;
                     }
-                    if let Page::Rename(i) = d.page {
-                        self.index[1] = i;
-                        if !d
-                            .name
-                            .to_lowercase()
-                            .contains(&self.filter[1].trim().to_lowercase())
-                        {
-                            self.filter[1].clear();
-                        }
-                        self.reveal = true;
-                    }
                     if matches!(d.page, Page::Delete(_)) {
                         self.detail = false;
                     }
@@ -264,6 +297,17 @@ impl Manager {
                     self.first = true;
                     self.saved = true;
                     d.library = Library::load(v.store.as_ref().unwrap()).map_err(|e| e.to_string());
+                    if let Page::Rename(i) | Page::Update(i, _) = d.page {
+                        self.index[1] = i;
+                        if let Ok(lib) = &d.library
+                            && lib.items.get(i).is_some_and(|item| {
+                                !item.matches(&self.filter[1].trim().to_lowercase())
+                            })
+                        {
+                            self.filter[1].clear();
+                        }
+                        self.reveal = true;
+                    }
                     d.page = Page::Search;
                 }
             },
@@ -273,6 +317,18 @@ impl Manager {
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, d: &mut Dialog, v: &Viewer) -> Step {
         let ctx = ui.ctx().clone();
+        ctx.input_mut(|input| {
+            input.events.retain(|event| {
+                !matches!(
+                    event,
+                    egui::Event::Key {
+                        key: Key::Enter,
+                        repeat: true,
+                        ..
+                    }
+                )
+            })
+        });
         let escape = ctx.input(|i| i.key_pressed(Key::Escape));
         let narrow = r.width() < 685.;
 
@@ -390,7 +446,11 @@ impl Manager {
             let mut u = area(ui, right.shrink(16.), false);
             u.vertical_centered(|ui| {
                 ui.heading("Discard your changes?");
-                ui.label("Your edits haven’t been saved.");
+                ui.label(if self.close_owner {
+                    "Discarding will also close the viewer."
+                } else {
+                    "Your edits haven’t been saved."
+                });
             });
             u.add_space(16.);
             return u

@@ -379,7 +379,8 @@ priority. Each manager belongs to one viewer window.
   Gallery** to add it to this window or **Update…** to replace the saved
   set. Use **…** for Rename and Delete. **Save All Tabs…** makes a new set.
 - Search within either list. Use Up and Down in search, then Enter to
-  open the selection. In a narrow window select a row to see its details
+  open the selection. In a narrow window Enter shows the details first.
+  Choose the action in the detail pane
   and use **Back** to return.
 - **Cancel** abandons an edit and returns to the previous selection.
   Escape steps back. Escape or closing the window prompts before discarding

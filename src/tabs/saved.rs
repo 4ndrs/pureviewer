@@ -12,6 +12,24 @@ struct Saved {
     group: PreviousTabs,
 }
 
+impl Saved {
+    fn matches(&self, query: &str) -> bool {
+        let matches = |s: &str| s.to_lowercase().contains(query);
+        query.is_empty()
+            || matches(&self.name)
+            || self.group.tabs.iter().any(|tab| {
+                tab.name.as_deref().is_some_and(matches)
+                    || (tab.name.is_none()
+                        && tab.inputs.single_path().is_none()
+                        && matches("Selection"))
+                    || tab
+                        .inputs
+                        .input_paths()
+                        .any(|p| matches(&p.to_string_lossy()))
+            })
+    }
+}
+
 struct Library {
     original: Vec<u8>,
     items: Vec<Saved>,
