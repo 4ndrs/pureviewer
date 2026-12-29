@@ -1,7 +1,9 @@
+mod sampler;
 use crate::dialog;
 use crate::scrollbar::StyledScroll as _;
 use eframe::egui::{self, Color32, Context, Key, Pos2};
 use pureviewer::preferences::{hex_color, parse_color};
+use sampler::{Request, Sample};
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum Decision {
@@ -14,6 +16,10 @@ pub(crate) struct ColorEditor {
     position: Pos2,
     custom: [u8; 3],
     hex: String,
+    pick: fn(sampler::Reply),
+    pending: Option<Request>,
+    unavailable: bool,
+    sampled: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -33,7 +39,15 @@ impl ColorEditor {
             position,
             custom,
             hex: hex_color(custom),
+            pick: sampler::start,
+            pending: None,
+            unavailable: false,
+            sampled: false,
         }
+    }
+
+    pub fn preview(&self) -> Option<[u8; 3]> {
+        self.sampled.then_some(self.custom)
     }
 
     pub fn show(&mut self, ctx: &Context) -> Decision {
@@ -56,6 +70,10 @@ impl ColorEditor {
                 |ui| self.panel(ui, unified),
             )
             .unwrap_or(Decision::Dismiss);
+        }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            ctx.request_repaint();
+            return self.escape();
         }
         let viewport = ctx.content_rect().size();
         let short = viewport.y < 200. || viewport.x < 236.;
@@ -115,15 +133,21 @@ impl ColorEditor {
             self.position = popup.response.rect.min + ctx.input(|i| i.pointer.delta());
             ctx.request_repaint();
         }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            decision = Decision::Dismiss;
-        }
         decision
+    }
+
+    fn escape(&mut self) -> Decision {
+        if self.pending.take().is_some() {
+            Decision::Pending
+        } else {
+            Decision::Dismiss
+        }
     }
 
     fn panel(&mut self, ui: &mut egui::Ui, unified: bool) -> Decision {
         if ui.input(|i| i.key_pressed(Key::Escape)) {
-            return Decision::Dismiss;
+            ui.ctx().request_repaint();
+            return self.escape();
         }
         let mut margin = egui::Margin::same(12);
         if unified {
@@ -147,6 +171,20 @@ impl ColorEditor {
     }
 
     fn controls(&mut self, ui: &mut egui::Ui, layout: Layout) -> Decision {
+        let sampling = self.pending.is_some();
+        if let Some(result) = self.pending.as_ref().and_then(Request::result) {
+            self.pending = None;
+            match result {
+                Sample::Picked(rgb) => {
+                    self.sampled = true;
+                    self.custom = rgb;
+                    self.hex = hex_color(rgb);
+                }
+                Sample::Cancelled => {}
+                Sample::Unavailable => self.unavailable = true,
+            }
+            ui.ctx().request_repaint();
+        }
         let height = if matches!(layout, Layout::Compact) {
             24.
         } else {
@@ -171,10 +209,13 @@ impl ColorEditor {
             .min_scrolled_height(1.)
             .min_scrolled_width(1.)
             .show_styled(ui, |ui| {
+                if sampling {
+                    ui.disable();
+                }
                 submit |= self.editor(ui, layout);
                 dialog::reveal_focus(ui);
             });
-        self.actions(ui, height, submit && enter)
+        self.actions(ui, height, !sampling && submit && enter)
     }
 
     fn editor(&mut self, ui: &mut egui::Ui, layout: Layout) -> bool {
@@ -213,6 +254,9 @@ impl ColorEditor {
                 field
             })
             .inner;
+        if self.unavailable {
+            ui.label("Screen picker unavailable");
+        }
         let [r, g, b] = self.custom;
         let mut color = Color32::from_rgb(r, g, b);
         ui.spacing_mut().slider_width = ui.available_width();
@@ -233,11 +277,11 @@ impl ColorEditor {
         field.has_focus() || field.lost_focus()
     }
 
-    fn actions(&self, ui: &mut egui::Ui, height: f32, submit: bool) -> Decision {
+    fn actions(&mut self, ui: &mut egui::Ui, height: f32, submit: bool) -> Decision {
         use dialog::Action::{Primary, Secondary};
         dialog::apply(ui);
         ui.spacing_mut().interact_size.y = height;
-        let valid = parse_color(&self.hex).is_some();
+        let valid = self.pending.is_none() && parse_color(&self.hex).is_some();
         let role = if valid { Primary } else { Secondary };
         let width = if ui.available_width() < 137. {
             ui.spacing_mut().button_padding.x = 4.;
@@ -253,8 +297,27 @@ impl ColorEditor {
             |ui| {
                 let apply = ui.add_enabled(valid, role.button(button("Apply")));
                 let cancel = ui.add(Secondary.button(button("Cancel")));
+                if ui.available_width() >= width {
+                    ui.add_space(ui.available_width() - width);
+                    let pick = if self.pending.is_some() {
+                        button("Picking…")
+                    } else {
+                        egui::Button::new((eyedropper(), "Pick"))
+                            .gap(4.)
+                            .min_size(egui::vec2(width, height))
+                    };
+                    if ui
+                        .add_enabled(self.pending.is_none(), Secondary.button(pick))
+                        .on_hover_text("Pick a color from the screen")
+                        .clicked()
+                    {
+                        self.unavailable = false;
+                        self.pending = Some(Request::new(ui.ctx(), self.pick));
+                        ui.ctx().request_repaint();
+                    }
+                }
                 if cancel.clicked() {
-                    Decision::Dismiss
+                    self.escape()
                 } else if valid && (apply.clicked() || submit) {
                     Decision::Choose(self.custom)
                 } else {
@@ -264,6 +327,27 @@ impl ColorEditor {
         )
         .inner
     }
+}
+
+fn eyedropper() -> egui::Atom<'static> {
+    egui::Atom::paint(egui::Vec2::splat(14.), |ui, icon| {
+        let p = |x, y| icon.rect.center() + egui::vec2(x, y);
+        let ink = icon.fallback_text_color;
+        let painter = ui.painter();
+        painter.add(egui::Shape::closed_line(
+            vec![
+                p(-6., 6.),
+                p(-5.4, 3.),
+                p(0., -2.4),
+                p(2.4, 0.),
+                p(-3., 5.4),
+            ],
+            (1.4, ink),
+        ));
+        painter.line_segment([p(-1.5, -3.9), p(3.9, 1.5)], (1.6, ink));
+        painter.line_segment([p(1.3, -1.3), p(4.7, -4.7)], (4.2, ink));
+        painter.circle_filled(p(4.7, -4.7), 2.1, ink);
+    })
 }
 
 #[cfg(test)]
@@ -307,6 +391,175 @@ mod tests {
             .unwrap()
     }
 
+    fn color_panel(
+        editor: &mut ColorEditor,
+        theme: Theme,
+    ) -> impl FnMut(Vec<Event>, Decision) -> crate::test_ui::TestOutput {
+        let ctx = Context::default();
+        ctx.set_theme(theme);
+        let mut draw = move |events, expected| {
+            ctx.test_ui(
+                egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(
+                        Pos2::ZERO,
+                        ColorEditor::panel_size(true).into(),
+                    )),
+                    events,
+                    ..Default::default()
+                },
+                |ui| assert_eq!(editor.panel(ui, true), expected),
+            )
+        };
+        draw(vec![], Decision::Pending);
+        draw
+    }
+
+    fn pick_screen(
+        editor: &mut ColorEditor,
+        pick: fn(sampler::Reply),
+    ) -> impl FnMut(Vec<Event>, Decision) -> crate::test_ui::TestOutput {
+        editor.pick = pick;
+        let mut draw = color_panel(editor, Theme::Dark);
+        let before = draw(vec![], Decision::Pending);
+        let point = label(&before, "Pick").center();
+        draw(
+            vec![Event::PointerMoved(point), pointer(point, true)],
+            Decision::Pending,
+        );
+        draw(vec![pointer(point, false)], Decision::Pending);
+        draw
+    }
+
+    #[test]
+    fn pick_icon_is_visible_and_clickable_in_both_themes() {
+        for theme in [Theme::Light, Theme::Dark] {
+            let mut editor = ColorEditor::new(Pos2::ZERO, [1, 2, 3]);
+            editor.pick = |reply| reply.finish(Sample::Picked([38, 89, 190]));
+            let mut draw = color_panel(&mut editor, theme);
+            let out = draw(vec![], Decision::Pending);
+            let text = label(&out, "Pick");
+            let button = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Rect(r) if r.rect.contains_rect(text) && r.rect.width() < 100. => {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .expect("Pick button");
+            assert!((button.width() - 65.).abs() < 1., "{button:?}");
+            let icon = out
+                .shapes
+                .iter()
+                .find_map(|s| {
+                    let r = s.shape.visual_bounding_rect();
+                    (button.contains_rect(r)
+                        && s.clip_rect.contains_rect(r)
+                        && r.width() >= 8.
+                        && r.height() >= 8.
+                        && r.right() < text.left())
+                    .then_some(r)
+                })
+                .expect("visible icon left of Pick");
+            let pos = icon.center();
+            draw(
+                vec![Event::PointerMoved(pos), pointer(pos, true)],
+                Decision::Pending,
+            );
+            draw(vec![pointer(pos, false)], Decision::Pending);
+            label(&draw(vec![], Decision::Pending), "#2659BE");
+        }
+    }
+
+    #[test]
+    fn screen_pick_previews_only_after_a_successful_sample() {
+        let mut editor = ColorEditor::new(Pos2::ZERO, [1, 2, 3]);
+        assert_eq!(editor.preview(), None);
+        pick_screen(&mut editor, |reply| reply.finish(Sample::Cancelled))(
+            vec![],
+            Decision::Pending,
+        );
+        assert_eq!(editor.preview(), None);
+        pick_screen(&mut editor, |reply| {
+            reply.finish(Sample::Picked([38, 89, 190]))
+        })(vec![], Decision::Pending);
+        assert_eq!(editor.preview(), Some([38, 89, 190]));
+    }
+
+    #[test]
+    fn screen_pick_updates_the_draft_and_requires_apply() {
+        let mut editor = ColorEditor::new(Pos2::ZERO, [1, 2, 3]);
+        let mut draw = pick_screen(&mut editor, |reply| {
+            reply.finish(Sample::Picked([38, 89, 190]))
+        });
+        let picked = draw(vec![], Decision::Pending);
+        label(&picked, "#2659BE");
+        let apply = label(&picked, "Apply").center();
+        draw(
+            vec![Event::PointerMoved(apply), pointer(apply, true)],
+            Decision::Pending,
+        );
+        draw(vec![pointer(apply, false)], Decision::Choose([38, 89, 190]));
+    }
+
+    #[test]
+    fn screen_pick_cancel_and_unavailable_keep_the_draft_editable() {
+        for sample in [Sample::Cancelled, Sample::Unavailable] {
+            let mut editor = ColorEditor::new(Pos2::ZERO, [1, 2, 3]);
+            let mut draw = pick_screen(
+                &mut editor,
+                match sample {
+                    Sample::Cancelled => |reply| reply.finish(Sample::Cancelled),
+                    _ => |reply| reply.finish(Sample::Unavailable),
+                },
+            );
+            draw(vec![], Decision::Pending);
+            let after = draw(vec![], Decision::Pending);
+            if matches!(sample, Sample::Unavailable) {
+                label(&after, "Screen picker unavailable");
+            }
+            let hex = label(&after, "#010203").center();
+            draw(
+                vec![Event::PointerMoved(hex), pointer(hex, true)],
+                Decision::Pending,
+            );
+            draw(vec![pointer(hex, false)], Decision::Pending);
+            let mut select = key(Key::A);
+            if let Event::Key { modifiers, .. } = &mut select {
+                *modifiers = Modifiers::COMMAND;
+            }
+            let manual = draw(
+                vec![select, Event::Text("#332211".into())],
+                Decision::Pending,
+            );
+            label(&manual, "#332211");
+            draw(vec![key(Key::Enter)], Decision::Choose([51, 34, 17]));
+        }
+    }
+
+    #[test]
+    fn screen_pick_escape_beats_a_simultaneous_result_in_the_embedded_editor() {
+        let ctx = Context::default();
+        let mut editor = ColorEditor::new(Pos2::ZERO, [1, 2, 3]);
+        editor.pick = |reply| reply.finish(Sample::Picked([38, 89, 190]));
+        let mut draw = |events| {
+            ctx.test_pass(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| assert_eq!(editor.show(ctx), Decision::Pending),
+            )
+        };
+        draw(vec![]);
+        let pos = label(&draw(vec![]), "Pick").center();
+        draw(vec![Event::PointerMoved(pos), pointer(pos, true)]);
+        draw(vec![pointer(pos, false)]);
+        draw(vec![key(Key::Escape)]);
+        label(&draw(vec![]), "#010203");
+    }
+
     #[test]
     fn separate_color_panel_keeps_header_clear_and_submits_only_on_request() {
         for unified in [false, true] {
@@ -337,6 +590,9 @@ mod tests {
                 assert!(hex.top() >= 10.);
             }
             assert!(picker(&out).bottom() < label(&out, "Cancel").top());
+            let pick = label(&out, "Pick");
+            assert!(pick.right() < label(&out, "Cancel").left());
+            assert!((pick.top() - label(&out, "Apply").top()).abs() < 1.);
             assert!(label(&out, "Apply").right() <= 284.);
             let bottom = ColorEditor::panel_size(unified)[1] - label(&out, "Apply").center().y;
             assert!(

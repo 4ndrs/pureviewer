@@ -27,16 +27,14 @@ fn main() {
                 .file("src/clipboard.m")
                 .compile("clipboard");
             cc::Build::new().file("src/finder.m").compile("finder");
-            println!("cargo:rerun-if-changed=src/edit_menu.m");
-            cc::Build::new()
-                .file("src/edit_menu.m")
-                .flag("-fobjc-arc")
-                .compile("edit_menu");
-            println!("cargo:rerun-if-changed=src/file_drag.m");
-            cc::Build::new()
-                .file("src/file_drag.m")
-                .flag("-fobjc-arc")
-                .compile("file_drag");
+            for (file, name) in [
+                ("src/edit_menu.m", "edit_menu"),
+                ("src/color_editor/sampler.m", "color_sampler"),
+                ("src/file_drag.m", "file_drag"),
+            ] {
+                println!("cargo:rerun-if-changed={file}");
+                cc::Build::new().file(file).flag("-fobjc-arc").compile(name);
+            }
             for framework in ["AppKit", "ImageIO", "CoreGraphics", "CoreFoundation"] {
                 println!("cargo:rustc-link-lib=framework={framework}");
             }
