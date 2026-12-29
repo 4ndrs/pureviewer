@@ -233,7 +233,8 @@ fn single_image_selection_title_survives_until_the_first_visit() {
             dir.path().join("Second"),
             vec![empty.clone()],
             Depth::Shallow,
-        ),
+        )
+        .for_gallery(true),
     );
     settle(&ctx, &mut v);
     assert_eq!(v.tab_title(1), "red.png");
@@ -248,6 +249,22 @@ fn single_image_selection_title_survives_until_the_first_visit() {
         assert_eq!(v.tab_title(1), "red.png");
         assert!(v.save_recovery());
     }
+    fs::remove_file(dir.path().join("Second/red.png")).unwrap();
+    // Complete discovery in the background, before the next visit resolves
+    // the saved selection against the new contents.
+    v.apply_tab_command(&ctx, Command::Next);
+    v.apply_tab_command(&ctx, Command::Previous);
+    let start = Instant::now();
+    while v.tab_details(1).opening.started_at().is_some() {
+        update::frame(&ctx, &mut v, vec![]);
+        assert!(start.elapsed().as_secs() < 5);
+    }
+    assert_eq!(v.tab_title(1), "second.png");
+    assert!(v.save_recovery());
+    v = config.viewer(&ctx, egui::ViewportId::ROOT);
+    v.restore_previous_tabs(&ctx);
+    assert_eq!(v.tab_title(1), "second.png");
+    fs::copy("tests/images/red.png", empty.join("third.png")).unwrap();
     v.apply_tab_command(&ctx, Command::Next);
     settle(&ctx, &mut v);
     assert_eq!(v.tab_title(1), "Selection");

@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 pub(super) struct Collection {
     pub(super) inputs: OpenPaths,
     // Preserve a derived filename without storing it as a permanent custom name.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(super) single_image_title: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) single_image_title: Option<String>,
     #[serde(default)]
     pub(super) image_view: bool,
     #[serde(default)]
@@ -94,9 +94,7 @@ impl TabDetails<'_> {
             .selection()
             .map(|(index, path)| (index, base.join(path)));
         Some(Collection {
-            single_image_title: self.appearance.name.is_none()
-                && self.opening.name.is_none()
-                && self.single_image_title().is_some(),
+            single_image_title: self.single_image_title(),
             updates_paused: self.opening.updates_paused,
             image_view: !self.gallery
                 && (self.session.is_some() || self.opening.restore_image_view),
