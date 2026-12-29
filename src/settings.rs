@@ -488,6 +488,8 @@ struct Draft {
     restore_previous_tabs: bool,
     fit_window_to_image: bool,
     gallery_frame: bool,
+    #[cfg(target_os = "macos")]
+    image_shadow: bool,
     video_playback: bool,
     original_library: Option<String>,
     library: Option<String>,
@@ -521,6 +523,8 @@ impl Draft {
             restore_previous_tabs: original.restore_previous_tabs,
             fit_window_to_image: original.fit_window_to_image,
             gallery_frame: original.gallery_frame,
+            #[cfg(target_os = "macos")]
+            image_shadow: original.image_shadow,
             video_playback: original.video_playback,
             original_library: library.clone(),
             library,
@@ -555,6 +559,10 @@ impl Draft {
             saved.picker_generation != edits.picker_generation,
             saved.fit_window_to_image != edits.fit_window_to_image,
             saved.gallery_frame != edits.gallery_frame,
+            #[cfg(target_os = "macos")]
+            {
+                saved.image_shadow != edits.image_shadow
+            },
             saved.video_playback != edits.video_playback,
             saved.limit_video_resolution != edits.limit_video_resolution,
             #[cfg(target_os = "macos")]
@@ -589,6 +597,8 @@ impl Draft {
             recovery_generation: self.original.recovery_generation,
             fit_window_to_image: self.fit_window_to_image,
             gallery_frame: self.gallery_frame,
+            #[cfg(target_os = "macos")]
+            image_shadow: self.image_shadow,
             video_playback: self.video_playback,
             limit_video_resolution: self.limit_video_resolution,
             #[cfg(target_os = "macos")]
@@ -745,7 +755,7 @@ impl Draft {
                 );
                 note(
                     ui,
-                    "Fit window to image waits up to 150 ms for the image dimensions. If they’re unavailable, this window stays at gallery size. Your preference stays unchanged.",
+                    "If image dimensions take over 150 ms to load, use gallery size for this window.",
                 );
                 group(ui, "Window frame", None);
                 style::switch(
@@ -755,8 +765,16 @@ impl Draft {
                 );
                 note(
                     ui,
-                    "Show rounded corners, an outline, a drag handle and a close button in the gallery and on the empty prompt, including blank tabs.",
+                    "Show rounded corners, an outline, a drag handle and a close button.",
                 );
+                #[cfg(target_os = "macos")]
+                {
+                    style::switch(ui, &mut self.image_shadow, "Show shadow in image view");
+                    note(
+                        ui,
+                        "Off in fullscreen and when the background is Transparent.",
+                    );
+                }
                 group(ui, "Collection tabs", None);
                 choice(ui, "Tab dots", &mut self.tab_dots, TabDots::ALL, |mode| {
                     match mode {

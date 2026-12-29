@@ -111,6 +111,8 @@ pub struct Preferences {
     pub recovery_generation: i64,
     pub fit_window_to_image: bool,
     pub gallery_frame: bool,
+    #[cfg(target_os = "macos")]
+    pub image_shadow: bool,
     pub video_playback: bool,
     pub libmpv_path: Option<String>,
     pub limit_video_resolution: bool,
@@ -147,6 +149,8 @@ pub struct Settings {
     pub recovery_generation: i64,
     pub fit_window_to_image: bool,
     pub gallery_frame: bool,
+    #[cfg(target_os = "macos")]
+    pub image_shadow: bool,
     pub video_playback: bool,
     pub limit_video_resolution: bool,
     #[cfg(target_os = "macos")]
@@ -190,6 +194,8 @@ impl Preferences {
             recovery_generation: self.recovery_generation,
             fit_window_to_image: self.fit_window_to_image,
             gallery_frame: self.gallery_frame,
+            #[cfg(target_os = "macos")]
+            image_shadow: self.image_shadow,
             video_playback: self.video_playback,
             limit_video_resolution: self.limit_video_resolution,
             #[cfg(target_os = "macos")]
@@ -288,6 +294,13 @@ impl Store {
                 .as_bool()
                 .ok_or_else(|| io::Error::other("expected boolean gallery_frame"))?,
         };
+        #[cfg(target_os = "macos")]
+        let image_shadow = match doc.get("image_shadow") {
+            None => true,
+            Some(item) => item
+                .as_bool()
+                .ok_or_else(|| io::Error::other("expected boolean image_shadow"))?,
+        };
         let video_playback = match doc.get("video_playback") {
             None => false,
             Some(item) => item
@@ -371,6 +384,8 @@ impl Store {
             tab_dots,
             fit_window_to_image,
             gallery_frame,
+            #[cfg(target_os = "macos")]
+            image_shadow,
             video_playback,
             libmpv_path: doc
                 .get("libmpv_path")
@@ -520,6 +535,10 @@ impl Store {
         }
         if draft.gallery_frame != original.gallery_frame {
             replace("gallery_frame", draft.gallery_frame.into());
+        }
+        #[cfg(target_os = "macos")]
+        if draft.image_shadow != original.image_shadow {
+            replace("image_shadow", draft.image_shadow.into());
         }
         if draft.limit_video_resolution != original.limit_video_resolution {
             replace(

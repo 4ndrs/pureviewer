@@ -1403,6 +1403,32 @@ fn gallery_spacing_changes_on_save_and_focus_without_moving_the_highlight() {
     );
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn image_shadow_is_independent_and_only_changes_on_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    for action in ["Cancel", "Save"] {
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        draw(shortcut());
+        draw(vec![]);
+        let out = draw(vec![]);
+        draw(click(label(&out, "Window").center()));
+        let out = draw(vec![]);
+        let out = draw(click(label(&out, "Show shadow in image view").center()));
+        assert!(store.read().unwrap().image_shadow);
+        draw(click(label(&out, action).center()));
+        let saved = store.read().unwrap();
+        assert_eq!(saved.image_shadow, action == "Cancel");
+        assert!(saved.gallery_frame);
+        assert_eq!(v.window_shadow(&ctx, false), action == "Cancel");
+        let reopened = viewer(&ctx, Some(store.clone()));
+        assert_eq!(reopened.window_shadow(&ctx, false), action == "Cancel");
+    }
+}
+
 #[test]
 fn window_settings_are_staged_until_saved() {
     let dir = tempfile::tempdir().unwrap();

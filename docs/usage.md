@@ -1154,6 +1154,11 @@ or press Escape to cancel.
   still takes priority.
 - **Window → Style gallery and empty windows** is on by default. See the
   [thumbnail gallery](#thumbnail-gallery) for its controls.
+- **Window → Show shadow in image view** (macOS) is on by default and
+  works independently of gallery styling. The window casts a shadow on
+  **Black**, **White**, **Checkerboard** and **Custom Color**, even for a
+  PNG with transparent pixels. Select [**Transparent**](#change-the-background)
+  or enter fullscreen to hide the shadow.
 - **Window → Restore previous tabs** enables [recovery](#restore-previous-tabs).
 - **Window → Tab dots** controls the [collection tab strip](#collection-tabs).
   **Gallery and empty tabs** is the default. Choose **Always** to keep

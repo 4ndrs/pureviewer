@@ -136,6 +136,54 @@ fn closing_the_gallery_requires_an_active_click_released_on_the_button() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn macos_shadow_follows_view_background_and_fullscreen_per_window() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let mut other = viewer(&ctx, None);
+    other.background.for_window(Background::Transparent);
+    let shadow = |v: &Viewer, fullscreen| {
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .fullscreen = Some(fullscreen);
+        let mut enabled = false;
+        ctx.test_ui(input, |ui| {
+            let frame = v.gallery.window_frame(ui.ctx(), v.empty_prompt());
+            enabled = v.window_shadow(ui.ctx(), frame.is_some());
+        });
+        enabled
+    };
+    for choice in [
+        Background::Black,
+        Background::White,
+        Background::Checkerboard,
+        Background::Custom([10, 20, 30]),
+    ] {
+        v.background.for_window(choice);
+        assert!(shadow(&v, false));
+        assert!(!shadow(&v, true));
+        assert!(!shadow(&other, false));
+    }
+    v.background.for_window(Background::Transparent);
+    assert!(!shadow(&v, false));
+    draw(&ctx, &mut v, &[Key::G]);
+    assert!(shadow(&v, false));
+    assert!(!shadow(&v, true));
+    v.gallery.frame_enabled = false;
+    v.background.for_window(Background::White);
+    assert!(!shadow(&v, false));
+    draw(&ctx, &mut v, &[Key::Enter]);
+    assert!(shadow(&v, false));
+    v.session = Ok(None);
+    assert!(!shadow(&v, false));
+    v.gallery.frame_enabled = true;
+    assert!(shadow(&v, false));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn macos_viewports_start_borderless_and_without_an_image_shadow() {
     let viewport = base_viewport().unwrap();
     assert_eq!(viewport.decorations, Some(false));

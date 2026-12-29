@@ -949,8 +949,9 @@ scroll. See [gallery controls](usage.md#thumbnail-gallery).
    **Save**. Check for the outside inset without the frame, grip or ×.
    Focus a second window and relaunch to verify the preference. Save it on
    again and verify the frame returns.
-5. On macOS, check the system shadow over a light desktop and switch to
-   a transparent image to check that the gallery shadow clears. On
+5. On macOS, check the system shadow over a light desktop. Open a PNG
+   with the **Transparent** background and check that switching between
+   gallery and image view clears and restores the shadow with the frame. On
    Hyprland, switch between floating and tiled layouts. Check that the grip
    leaves a tiled window in place and works again when floating.
 6. Launch without paths, open a new window and add a blank tab. Check
@@ -1325,12 +1326,28 @@ fullscreen and, on Wayland, a tiled window.
    Move the pointer, wait one second and press Right. Expect it to hide
    about one second later.
 
+## Image window shadows on macOS
+
+1. Over a light desktop, open the same PNG with transparent margins in
+   two windows, one with `--background white` and one with
+   `--background transparent`. Expect a shadow only around the white
+   window, even as the windows overlap and you switch focus.
+2. In the first window, try Black, Checkerboard and Custom Color. Check
+   that the shadow stays around the square window. Switch to Transparent,
+   enter and leave the gallery, then return to White. Watch for a lingering
+   or flashing shadow around transparent content.
+3. Enter and leave fullscreen. The shadow should return only in windowed
+   view with an opaque background. In **Settings → Window**, turn off
+   **Show shadow in image view**. Try Cancel, then Save and relaunch.
+   Only Save should disable the image shadow. Check that the gallery and
+   empty window still follow their own frame switch.
+
 ## Window, zoom, and context menu
 
 1. Open a bright, opaque image against a dark desktop. Compare initial
    size to the saved opening preference. Check that the window
    has no title bar, gallery controls or rounded gallery outline.
-   On macOS, check that the image reaches square corners without a shadow.
+   On macOS, check that the image reaches square corners.
    Check edge and corner resizing. On Wayland, try floating and tiled
    launches. Once the image is still,
    sample idle CPU in a system monitor and record the result.

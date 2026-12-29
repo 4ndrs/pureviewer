@@ -535,6 +535,8 @@ impl ViewerConfig {
         appearance::configure(ctx);
         let mut shortcuts = Default::default();
         let mut prefetch = self.prefetch;
+        #[cfg(target_os = "macos")]
+        let mut image_shadow = true;
         let mut recovery_generation = None;
         let opening = opening::Opening::new(self.store.clone());
         let (show_file_info, tab_dots, background, custom, gallery_size, directory_sort) = self
@@ -546,7 +548,10 @@ impl ViewerConfig {
                 recovery_generation = p.restore_previous_tabs.then_some(p.recovery_generation);
                 prefetch = [p.prefetch_backward, p.prefetch_forward];
                 #[cfg(target_os = "macos")]
-                opening.set_skip_folder_rescans(p.skip_folder_rescans);
+                {
+                    image_shadow = p.image_shadow;
+                    opening.set_skip_folder_rescans(p.skip_folder_rescans);
+                }
                 shortcuts = p.shortcuts;
                 (
                     p.show_file_info,
@@ -561,6 +566,8 @@ impl ViewerConfig {
         Viewer {
             #[cfg(target_os = "macos")]
             last_focus: None,
+            #[cfg(target_os = "macos")]
+            image_shadow,
             filter: None,
             idle_pointer: Default::default(),
             #[cfg(any(test, target_os = "linux"))]
@@ -619,6 +626,8 @@ struct Viewer {
     prompt_press_blocked: bool,
     #[cfg(target_os = "macos")]
     last_focus: Option<Instant>,
+    #[cfg(target_os = "macos")]
+    image_shadow: bool,
     #[cfg(any(test, target_os = "linux"))]
     desktop: desktop::Appearance,
     filter: Option<downscale::Filter>,
@@ -751,8 +760,11 @@ impl Viewer {
             ctx.request_repaint();
         }
         #[cfg(target_os = "macos")]
-        self.opening
-            .set_skip_folder_rescans(prefs.skip_folder_rescans);
+        {
+            self.image_shadow = prefs.image_shadow;
+            self.opening
+                .set_skip_folder_rescans(prefs.skip_folder_rescans);
+        }
         self.prefetch = [prefs.backward, prefs.forward];
         self.gallery.spacing = prefs.thumbnail_spacing;
         self.gallery.gif_thumbnails = prefs.gif_thumbnails;
@@ -843,6 +855,11 @@ impl Viewer {
         self.draw_with_window(ui, frame, layout, live_resize);
         let gallery_frame = self.gallery.window_frame(ui.ctx(), self.empty_prompt());
         self.close_pressed &= gallery_frame.is_some();
+        #[cfg(target_os = "macos")]
+        macos::paint_shadow(
+            ui.ctx(),
+            self.window_shadow(ui.ctx(), gallery_frame.is_some()),
+        );
         gallery_frame::paint(ui.ctx(), gallery_frame);
         if self.show_file_info
             && let Some(status) = self.opening.folder_status()
