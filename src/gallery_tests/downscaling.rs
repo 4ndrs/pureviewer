@@ -107,6 +107,8 @@ fn fine_stripes_average_when_shrunk_and_return_intact_at_actual_size() {
     offscreen(|painter| {
         let ctx = egui::Context::default();
         let mut v = viewer(&ctx, None);
+        // Sample the image itself, including its edges, without the window controls.
+        v.gallery.frame_enabled = false;
         v.filter = crate::downscale::Filter::new(painter.gl());
         let stripes = egui::ColorImage::new(
             [256; 2],

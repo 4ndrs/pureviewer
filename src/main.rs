@@ -853,14 +853,7 @@ impl Viewer {
         self.file_info_hud.top = None;
         self.picker.prompt_bounds = None;
         self.draw_with_window(ui, frame, layout, live_resize);
-        let gallery_frame = self.gallery.window_frame(ui.ctx(), self.empty_prompt());
-        self.close_pressed &= gallery_frame.is_some();
-        #[cfg(target_os = "macos")]
-        macos::paint_shadow(
-            ui.ctx(),
-            self.window_shadow(ui.ctx(), gallery_frame.is_some()),
-        );
-        gallery_frame::paint(ui.ctx(), gallery_frame);
+        self.paint_window_frame(ui.ctx());
         if self.show_file_info
             && let Some(status) = self.opening.folder_status()
         {
@@ -1030,8 +1023,7 @@ impl Viewer {
             }
         };
         let frame_input = self
-            .gallery
-            .window_frame(ctx, empty)
+            .window_frame(ctx)
             .map(|frame| {
                 let blocked = menu_was_open
                     || self.background.editing()
@@ -1489,7 +1481,7 @@ impl Viewer {
                     || self.prompt_press_blocked;
                 self.prompt_press_blocked = blocked && ui.input(|i| i.pointer.any_down());
                 let mut bounds = ui.available_rect_before_wrap();
-                if let Some(frame) = self.gallery.window_frame(ui.ctx(), true) {
+                if let Some(frame) = self.gallery.window_frame(ui.ctx()) {
                     bounds = frame.content_area(bounds);
                 }
                 let restore = self.recovery_available(ui.ctx());

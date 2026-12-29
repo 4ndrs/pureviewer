@@ -1,4 +1,4 @@
-use crate::gallery::Gallery;
+use crate::{Background, Viewer, gallery::Gallery};
 use eframe::egui::{self, Context, Event, PointerButton, Rect, vec2};
 
 #[derive(Default)]
@@ -11,44 +11,87 @@ pub struct Frame {
     close: Rect,
     grip: Rect,
     compact: bool,
+    alpha: f32,
+}
+
+impl Viewer {
+    pub(super) fn window_frame(&self, ctx: &Context) -> Option<Frame> {
+        let mut frame = self.gallery.window_frame(ctx)?;
+        if !self.gallery.visible && !self.empty_prompt() {
+            if self.background.settings().current == Background::Transparent {
+                return None;
+            }
+            // A click that wakes the pointer must not activate a hidden close button.
+            if self.idle_pointer.is_idle(ctx) {
+                frame.alpha = 0.;
+            }
+        }
+        Some(frame)
+    }
+
+    pub(super) fn paint_window_frame(&mut self, ctx: &Context) {
+        let mut frame = self.window_frame(ctx);
+        self.close_pressed &= frame.is_some();
+        #[cfg(target_os = "macos")]
+        crate::macos::paint_shadow(ctx, self.window_shadow(ctx, frame.is_some()));
+        if let Some(frame) = &mut frame
+            && !self.gallery.visible
+            && !self.empty_prompt()
+        {
+            if ctx.input(|i| {
+                i.pointer
+                    .hover_pos()
+                    .is_some_and(|pos| frame.close.contains(pos) || frame.grip.contains(pos))
+            }) {
+                self.idle_pointer.on_canvas = false;
+                frame.alpha = 1.;
+            } else {
+                frame.alpha = self.idle_pointer.controls_alpha(ctx);
+            }
+        }
+        paint(ctx, frame);
+    }
 }
 
 impl Gallery {
     pub fn frame(&self, ctx: &Context) -> Option<Frame> {
-        self.window_frame(ctx, false)
+        if !self.visible {
+            return None;
+        }
+        self.window_frame(ctx)
     }
 
-    pub fn window_frame(&self, ctx: &Context, empty: bool) -> Option<Frame> {
-        ((self.visible || empty)
-            && self.frame_enabled
-            && !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)))
-        .then(|| {
-            let window = ctx.content_rect();
-            let close =
-                Rect::from_center_size(window.right_top() + vec2(-25., 25.), vec2(30., 30.));
-            // Keep the grip centered until it must move to leave a usable target.
-            let compact =
-                window.height() < 146. && window.width() >= 160. && !empty && self.search_visible();
-            let width = if compact {
-                28.
-            } else {
-                (window.width() - 88.).clamp(28., 112.)
-            };
-            let right = if compact {
-                close.left() - 4.
-            } else {
-                (window.center().x + width * 0.5).min(close.left() - 4.)
-            };
-            let grip = Rect::from_min_size(
-                egui::pos2((right - width).max(window.left() + 8.), window.top() + 8.),
-                vec2(width, 26.),
-            )
-            .with_max_x(right);
-            Frame {
-                grip,
-                close,
-                compact,
-            }
+    pub fn window_frame(&self, ctx: &Context) -> Option<Frame> {
+        if !self.frame_enabled || ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
+            return None;
+        }
+        let window = ctx.content_rect();
+        let close = Rect::from_center_size(window.right_top() + vec2(-25., 25.), vec2(30., 30.));
+        // Keep the grip centered until it must move to leave a usable target.
+        let compact = window.height() < 146.
+            && window.width() >= 160.
+            && self.visible
+            && self.search_visible();
+        let width = if compact {
+            28.
+        } else {
+            (window.width() - 88.).clamp(28., 112.)
+        };
+        let right = if compact {
+            close.left() - 4.
+        } else {
+            (window.center().x + width * 0.5).min(close.left() - 4.)
+        };
+        let grip = Rect::from_min_size(
+            egui::pos2((right - width).max(window.left() + 8.), window.top() + 8.),
+            vec2(width, 26.),
+        )
+        .with_max_x(right);
+        Some(Frame {
+            grip,
+            close,
+            compact,
+            alpha: 1.,
         })
     }
 }
@@ -111,14 +154,13 @@ impl Frame {
                     }
                     return true;
                 }
-                let on_close = self.close.contains(pos);
+                let on_close = self.alpha > 0. && self.close.contains(pos);
+                let on_grip = self.alpha > 0. && self.grip.contains(pos);
                 if primary {
                     *close_pressed = active && on_close;
-                    drag = active && self.grip.contains(pos);
+                    drag = active && on_grip;
                 }
-                let consumed = on_close
-                    || self.grip.contains(pos)
-                    || !crate::window::border::contains(window, pos);
+                let consumed = on_close || on_grip || !crate::window::border::contains(window, pos);
                 result.consumed_press |= primary && consumed;
                 !consumed
             });
@@ -131,7 +173,11 @@ impl Frame {
     }
 
     fn paint_controls(&self, ctx: &Context) {
-        let painter = ctx.layer_painter(egui::LayerId::background());
+        if self.alpha <= 0. {
+            return;
+        }
+        let mut painter = ctx.layer_painter(egui::LayerId::background());
+        painter.set_opacity(self.alpha);
         let visuals = &ctx.global_style().visuals;
         let fill = crate::appearance::floating_control_fill(visuals);
         let stroke = visuals.window_stroke;

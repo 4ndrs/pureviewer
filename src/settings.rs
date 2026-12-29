@@ -758,14 +758,10 @@ impl Draft {
                     "If image dimensions take over 150 ms to load, use gallery size for this window.",
                 );
                 group(ui, "Window frame", None);
-                style::switch(
-                    ui,
-                    &mut self.gallery_frame,
-                    "Style gallery and empty windows",
-                );
+                style::switch(ui, &mut self.gallery_frame, "Show rounded window frame");
                 note(
                     ui,
-                    "Show rounded corners, an outline, a drag handle and a close button.",
+                    "In image view, the drag handle and close button hide with the pointer.",
                 );
                 #[cfg(target_os = "macos")]
                 {

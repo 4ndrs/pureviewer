@@ -34,9 +34,10 @@ fn idle_pointer_hides_after_two_seconds_then_the_image_sleeps() {
     draw(10.1, vec![]);
     let waiting = draw(11.5, vec![]);
     assert_eq!(waiting.platform_output.cursor_icon, CursorIcon::Default);
+    // The controls start fading 180 ms before the two-second deadline.
     assert_eq!(
         waiting.viewport_output[&ViewportId::ROOT].repaint_delay,
-        Duration::from_millis(500)
+        Duration::from_millis(320)
     );
     let idle = draw(12., vec![]);
     assert_eq!(idle.platform_output.cursor_icon, CursorIcon::None);
@@ -233,6 +234,9 @@ fn keyboard_navigation_keeps_the_stationary_pointer_hidden() {
     let loaded = draw(14.2, vec![]);
     assert!(preview::displayed_mesh(&loaded).is_some());
     let settled = draw(14.5, vec![]);
+    for out in [&navigating, &waiting, &loaded, &settled] {
+        assert!(!image_close_visible(out));
+    }
     assert_eq!(
         [&navigating, &waiting, &loaded, &settled].map(|out| out.platform_output.cursor_icon),
         [CursorIcon::None; 4]
@@ -251,10 +255,57 @@ fn keyboard_navigation_keeps_the_stationary_pointer_hidden() {
     assert_eq!(pending.platform_output.cursor_icon, CursorIcon::Default);
     assert_eq!(
         pending.viewport_output[&ViewportId::ROOT].repaint_delay,
-        Duration::from_millis(500)
+        Duration::from_millis(320)
     );
     assert_eq!(
         draw(17., vec![]).platform_output.cursor_icon,
         CursorIcon::None
     );
+}
+
+fn image_close_visible(out: &crate::test_ui::TestOutput) -> bool {
+    out.shapes.iter().any(|s| {
+        matches!(&s.shape, egui::Shape::Circle(c)
+        if c.radius + c.stroke.width == 15.)
+    })
+}
+
+#[test]
+fn image_controls_fade_with_the_cursor_but_the_outline_and_image_stay_put() {
+    let ctx = egui::Context::default();
+    let mut v = image(&ctx);
+    let mut draw = |time, events| frame(&ctx, &mut v, time, events);
+    let start = draw(10., vec![Event::PointerMoved(pos2(300., 160.))]);
+    assert!(image_close_visible(&start));
+    let idle = draw(12., vec![]);
+    assert!(!image_close_visible(&idle));
+    assert!(idle.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Rect(r)
+        if r.corner_radius == egui::CornerRadius::same(14) && r.stroke == egui::Stroke::new(1.,Color32::from_white_alpha(107)))));
+    let bounds = |out| preview::displayed_mesh(out).unwrap().calc_bounds();
+    assert_eq!(bounds(&start), bounds(&idle));
+
+    let close = ctx.content_rect().right_top() + egui::vec2(-25., 25.);
+    let click = || {
+        [true, false]
+            .map(|pressed| Event::PointerButton {
+                pos: close,
+                pressed,
+                button: egui::PointerButton::Primary,
+                modifiers: Default::default(),
+            })
+            .to_vec()
+    };
+    let closed = |out: &crate::test_ui::TestOutput| {
+        out.viewport_output[&ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::Close)
+    };
+    let wake = draw(13., click());
+    assert!(!closed(&wake));
+    assert!(image_close_visible(&wake));
+    draw(13.1, vec![Event::PointerMoved(close)]);
+    let hover = draw(16., vec![]);
+    assert!(image_close_visible(&hover));
+    assert_eq!(hover.platform_output.cursor_icon, CursorIcon::Default);
+    assert!(closed(&draw(16.1, click())));
 }

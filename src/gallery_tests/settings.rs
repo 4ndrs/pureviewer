@@ -294,7 +294,7 @@ fn settings_use_the_empty_window_palette_for_buttons_and_selection() {
         draw(vec![]).assert_contrast(theme, &["Reset to 0"]);
         draw(click(label(&out, "Window").center()));
         let window = draw(vec![]);
-        let option = "Style gallery and empty windows";
+        let option = "Show rounded window frame";
         draw(vec![Event::PointerMoved(label(&window, option).center())]);
         draw(vec![]).assert_contrast(theme, &[option, "Window frame"]);
         draw(click(label(&window, "Folders").center()));
@@ -366,7 +366,7 @@ fn compact_switch_wraps_and_reports_keyboard_changes_and_disabled_state() {
     use egui::accesskit::Toggled;
     let ctx = egui::Context::default();
     ctx.enable_accesskit();
-    let name = "Style gallery and empty windows";
+    let name = "Show rounded window frame";
     let mut value = false;
     let mut draw = |enabled: bool, events| {
         ctx.test_ui(
@@ -376,7 +376,7 @@ fn compact_switch_wraps_and_reports_keyboard_changes_and_disabled_state() {
             },
             |ui| {
                 crate::dialog::apply(ui);
-                ui.set_width(150.);
+                ui.set_width(130.);
                 if !enabled {
                     ui.disable();
                 }
@@ -399,7 +399,7 @@ fn compact_switch_wraps_and_reports_keyboard_changes_and_disabled_state() {
     let text = label(&initial, name);
     assert!(text.height() > 30.);
     assert!(initial.shapes.iter().any(|s| matches!(&s.shape, egui::Shape::Rect(r)
-        if r.rect.size() == vec2(32., 19.) && r.rect.left() > text.right() && r.rect.right() <= 150.)));
+        if r.rect.size() == vec2(32., 19.) && r.rect.left() > text.right() && r.rect.right() <= 130.)));
     check(&initial, Toggled::False, false);
     draw(true, key(Key::Tab, Modifiers::NONE));
     let focused = draw(true, vec![]);
@@ -1444,7 +1444,7 @@ fn window_settings_are_staged_until_saved() {
             "Window",
             "Gallery size",
             "Fit window to image",
-            "Style gallery and empty windows",
+            "Show rounded window frame",
             "Gallery and empty tabs",
             "Always",
         ] {

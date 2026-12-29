@@ -525,9 +525,10 @@ PureViewer opens borderless windows on both platforms. On macOS, the
 renderer uses the current OpenGL view to set the native shadow on the
 window being drawn, even when Finder windows overlap. Windows start
 shadowless. Outside fullscreen, gallery and empty windows follow their
-frame setting. Image view keeps square corners and uses its own
-[shadow preference](usage.md#preferences) and the window’s selected
-background, including any `--background` override. macOS can report
+frame setting. Image view uses its own [shadow preference](usage.md#preferences)
+and the window’s selected background, including any `--background` override.
+Both platforms draw the same rounded frame over opaque image backgrounds.
+Only the controls fade, so the image viewport and corner clipping stay fixed. macOS can report
 the unbundled executable as `pureviewer` through NSWorkspace while the
 app menu uses PureViewer. On Wayland, the app requests an undecorated
 window and uses the app ID `pureviewer` for each viewer.
