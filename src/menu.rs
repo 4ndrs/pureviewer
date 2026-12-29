@@ -378,14 +378,6 @@ impl Menu {
         background: crate::background::Settings,
     ) -> Option<Action> {
         #[cfg(target_os = "macos")]
-        if self.pending_secondary_release {
-            if ctx.input(|i| i.pointer.secondary_pressed()) {
-                self.pending_secondary_release = false;
-            } else {
-                self.clear_menu_press(ctx);
-            }
-        }
-        #[cfg(target_os = "macos")]
         if let Some(pending) = &self.native {
             ctx.input_mut(|i| i.events.retain(pointer_tracking));
             let action = pending.poll(ctx)?;
@@ -952,23 +944,23 @@ impl Menu {
         self.position = None;
         self.submenu = None;
         #[cfg(target_os = "macos")]
-        self.clear_menu_press(ctx);
+        {
+            self.pending_secondary_release = ctx.input(|i| i.pointer.secondary_down());
+        }
         ctx.request_repaint();
     }
 
     #[cfg(target_os = "macos")]
-    fn clear_menu_press(&mut self, ctx: &Context) {
+    pub(crate) fn finish_pointer_input(&mut self, ctx: &Context) {
         // AppKit can consume rightMouseUp while tracking the menu. A leftover
         // press looks like a drag to egui, even after a dialog has closed.
-        if ctx.input(|i| i.pointer.secondary_down() && i.pointer.any_released()) {
-            // Let the viewer handle the other button's release this frame.
-            self.pending_secondary_release = true;
-            ctx.request_repaint();
+        if !self.pending_secondary_release {
             return;
         }
+        // Run after the viewer handles releases, before the next pointer move.
         self.pending_secondary_release = ctx.input_mut(|i| {
             use egui::PointerButton::{Extra1, Extra2, Middle, Primary};
-            if !i.pointer.secondary_down() {
+            if !i.pointer.secondary_down() || i.pointer.secondary_pressed() {
                 return false;
             }
             // egui only exposes a whole-pointer reset. Wait out any other drag.
@@ -1186,6 +1178,7 @@ mod tests {
             modifiers: Modifiers::NONE,
         };
         let mut draw = |events| {
+            let mut released = false;
             let _ = ctx.test_pass(
                 RawInput {
                     events,
@@ -1193,15 +1186,16 @@ mod tests {
                 },
                 |ctx| {
                     menu.show(ctx, false);
+                    released |= ctx.input(|i| i.pointer.button_released(PointerButton::Middle));
+                    menu.finish_pointer_input(ctx);
                 },
             );
-            menu.is_open()
+            (menu.is_open(), released)
         };
-        assert!(draw(vec![open()]));
-        assert!(!draw(vec![middle(true), press(Key::Escape)]));
+        assert_eq!(draw(vec![open()]), (true, false));
+        assert_eq!(draw(vec![middle(true), press(Key::Escape)]), (false, false));
         assert!(ctx.input(|i| i.pointer.button_down(PointerButton::Middle)));
-        draw(vec![middle(false)]);
-        assert!(ctx.input(|i| i.pointer.button_released(PointerButton::Middle)));
+        assert_eq!(draw(vec![middle(false)]), (false, true));
         draw(vec![Event::PointerMoved(pos2(20., 200.))]);
         assert!(!ctx.input(|i| i.pointer.any_down()));
     }

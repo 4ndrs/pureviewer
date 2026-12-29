@@ -847,7 +847,12 @@ fn settings_apply_to_focused_and_new_windows_and_cancel_obsolete_neighbors() {
 #[cfg(target_os = "macos")]
 #[test]
 fn tab_hover_returns_when_the_context_menu_consumes_the_right_button_release() {
-    for button in [Some("Cancel"), Some("Save"), None] {
+    for (button, held) in [
+        (Some("Cancel"), false),
+        (Some("Save"), false),
+        (None, false),
+        (None, true),
+    ] {
         let dir = tempfile::tempdir().unwrap();
         let store = Store::new(dir.path().join("preferences.toml"));
         let ctx = egui::Context::default();
@@ -868,7 +873,17 @@ fn tab_hover_returns_when_the_context_menu_consumes_the_right_button_release() {
         // AppKit tracks the menu and can consume the corresponding mouse-up.
         draw(vec![]);
         let menu = draw(vec![]);
-        draw(click(label(&menu, "Settings…").center()));
+        let middle = |pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Middle,
+            modifiers: Modifiers::NONE,
+        };
+        let mut choose = click(label(&menu, "Settings…").center());
+        if held {
+            choose.push(middle(true));
+        }
+        draw(choose);
         draw(vec![]);
         let settings = draw(vec![]);
         if let Some(button) = button {
@@ -880,7 +895,12 @@ fn tab_hover_returns_when_the_context_menu_consumes_the_right_button_release() {
         } else {
             draw(key(Key::Escape, Modifiers::NONE));
         }
-        let gallery = draw(vec![Event::PointerMoved(pos)]);
+        let gallery = if held {
+            assert!(ctx.input(|i| i.pointer.button_down(egui::PointerButton::Middle)));
+            draw(vec![middle(false)])
+        } else {
+            draw(vec![Event::PointerMoved(pos)])
+        };
         let dot = super::tabs::dots(&gallery)[0].center;
         draw(vec![Event::PointerMoved(dot)]);
         label(&draw(vec![]), "New tab");
