@@ -226,8 +226,15 @@ impl Arrivals {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum LoadTiming {
+    Now,
+    OnSelection,
+}
+
 #[derive(Default)]
 pub struct Opening {
+    unloaded: bool,
     pub inputs: Option<OpenPaths>,
     pub inputs_are_utf8: bool,
     pub restored: Option<u64>,
@@ -360,8 +367,16 @@ impl Opening {
         }
     }
 
+    pub fn unloaded(&self) -> bool {
+        self.unloaded
+    }
+
     pub fn resume(&mut self, ctx: &egui::Context) {
         self.inactive = false;
+        if self.unloaded {
+            self.prepare_discovery(LoadTiming::Now);
+            self.start_latest(crate::window::Repaint::current(ctx));
+        }
         for arrivals in &self.arrivals {
             arrivals.pause(false);
         }
@@ -491,7 +506,7 @@ impl Opening {
     }
 
     pub fn submit_to(&mut self, paths: OpenPaths, repaint: crate::window::Repaint) {
-        self.queue(paths, None, None);
+        self.queue(paths, None, None, LoadTiming::Now);
         self.start_latest(repaint);
     }
 
@@ -500,14 +515,15 @@ impl Opening {
         paths: OpenPaths,
         id: u64,
         selection: Option<(usize, std::path::PathBuf)>,
+        timing: LoadTiming,
     ) {
-        self.queue(paths, Some(id), selection);
+        self.queue(paths, Some(id), selection, timing);
     }
 
-    pub fn remember_inputs(&mut self, paths: &OpenPaths) {
+    pub fn remember_inputs(&mut self, paths: OpenPaths) {
         // Check a large selection once for menu availability.
         self.inputs_are_utf8 = paths.utf8_paths();
-        self.inputs = Some(paths.clone());
+        self.inputs = Some(paths);
     }
 
     fn queue(
@@ -515,8 +531,8 @@ impl Opening {
         paths: OpenPaths,
         restored: Option<u64>,
         selection: Option<(usize, std::path::PathBuf)>,
+        timing: LoadTiming,
     ) {
-        self.remember_inputs(&paths);
         #[cfg(target_os = "macos")]
         self.watch_workers.new_collection();
         self.current_addition_offset = None;
@@ -525,7 +541,6 @@ impl Opening {
         self.selection = selection;
         self.path_match = None;
         self.resume_at = None;
-        self.started_at = Some(Instant::now());
         self.arrivals.clear();
         self.status = FolderStatus::default();
         self.empty = None;
@@ -536,13 +551,26 @@ impl Opening {
         self.active = None;
         // Each request owns its count so cancelled walks cannot affect a replacement.
         self.buffered_images = Arc::default();
-        self.name = paths.single_path().map(|(path, _)| {
+        self.name = paths.initial_path().map(|path| {
             path.file_name()
                 .unwrap_or(path.as_os_str())
                 .to_string_lossy()
                 .into_owned()
         });
-        self.latest = Some(paths);
+        self.remember_inputs(paths);
+        self.prepare_discovery(timing);
+    }
+
+    fn prepare_discovery(&mut self, timing: LoadTiming) {
+        // An unloaded tab owns only the saved inputs. No work is queued for
+        // the inactive-tab updater until the first switch to this tab.
+        self.unloaded = timing == LoadTiming::OnSelection;
+        self.started_at = (!self.unloaded).then(Instant::now);
+        self.latest = if self.unloaded {
+            None
+        } else {
+            self.inputs.clone()
+        };
     }
 
     pub fn start_latest(&mut self, repaint: crate::window::Repaint) {
@@ -559,6 +587,7 @@ impl Opening {
         let first = paths.first.clone();
         let addition = self.current_addition_offset;
         let selection = self.selection.clone();
+        let restored = self.restored.is_some();
         let open_gallery = (selection.is_none() && !self.restore_image_view) || paths.gallery;
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
@@ -639,6 +668,7 @@ impl Opening {
             }
             let mut opened = add::discover(
                 paths,
+                restored,
                 &worker_cancelled,
                 store.as_ref(),
                 if open_gallery { Some(&mut batch) } else { None },

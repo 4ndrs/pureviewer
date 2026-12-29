@@ -552,7 +552,12 @@ impl Viewer {
             // There is room only for the active dot. On reveal the
             // full list can use the viewport above the other controls.
             tabs.panel.single_dot = Some((tabs.active, strip));
-            dot(painter, strip.center(), tabs.color(tabs.active), true);
+            dot(
+                painter,
+                strip.center(),
+                tabs.marker_color(tabs.active),
+                true,
+            );
             return;
         }
         for (slot, index) in (first..first + layout.rows)
@@ -571,7 +576,12 @@ impl Viewer {
             if index == layout.count {
                 plus(painter, center);
             } else {
-                dot(painter, center, tabs.color(index), index == tabs.active);
+                dot(
+                    painter,
+                    center,
+                    tabs.marker_color(index),
+                    index == tabs.active,
+                );
             }
         }
     }
@@ -642,7 +652,12 @@ fn row_button(
     let active = tab.is_some_and(|tab| tab.active);
     let name = tab.map_or("New tab", |tab| tab.name.as_str());
     response.widget_info(|| {
-        egui::WidgetInfo::selected(egui::accesskit::Role::Button, true, active, name)
+        let label = if tab.is_some_and(|t| t.count.is_none()) {
+            format!("{name}, unloaded")
+        } else {
+            name.to_owned()
+        };
+        egui::WidgetInfo::selected(egui::accesskit::Role::Button, true, active, label)
     });
     let mut action = response.clicked().then_some(Action::Activate(index));
     if response.hovered() || active {
@@ -698,8 +713,8 @@ fn row_button(
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text("Tab actions");
         }
-        dot(painter, center, tab.color, active);
-        if row.width() >= 216. && row.height() >= 30. {
+        dot(painter, center, tab.marker, active);
+        if tab.count.is_some() && row.width() >= 216. && row.height() >= 30. {
             let slots = if row.width() >= 306. { 3 } else { 1 };
             let width = slots as f32 * 32. - 2.;
             right -= width;
@@ -732,7 +747,7 @@ fn row_button(
                 .text(
                     egui::pos2(right, center.y),
                     egui::Align2::RIGHT_CENTER,
-                    &tab.count,
+                    tab.count_label(),
                     egui::FontId::proportional(11.),
                     visuals.weak_text_color(),
                 )

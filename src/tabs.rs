@@ -60,8 +60,15 @@ pub fn command(event: &Event) -> Option<Command> {
 
 #[derive(Default)]
 struct Appearance {
+    single_image_title: Option<String>,
     name: Option<String>,
     color: Option<egui::Color32>,
+}
+
+impl Appearance {
+    fn color(&self) -> egui::Color32 {
+        self.color.unwrap_or(editor::COLORS[0].1)
+    }
 }
 
 struct Tab {
@@ -90,13 +97,17 @@ pub struct Tabs {
 }
 
 impl Tabs {
-    fn color(&self, index: usize) -> egui::Color32 {
+    fn marker_color(&self, index: usize) -> egui::Color32 {
         let appearance = if index == self.active {
             &self.appearance
         } else {
-            &self.inactive[self.inactive_slot(index)].appearance
+            let tab = &self.inactive[self.inactive_slot(index)];
+            if tab.opening.unloaded() {
+                return egui::Color32::GRAY;
+            }
+            &tab.appearance
         };
-        appearance.color.unwrap_or(editor::COLORS[0].1)
+        appearance.color()
     }
 
     // The active tab is the gap in the inactive list.
@@ -116,31 +127,70 @@ struct TabDetails<'a> {
 }
 
 impl TabDetails<'_> {
+    fn explicit_title(&self) -> Option<&String> {
+        self.appearance.name.as_ref().or(self.opening.name.as_ref())
+    }
+
+    fn single_image_title(&self) -> Option<String> {
+        if self.explicit_title().is_some() {
+            return None;
+        }
+        if self.opening.unloaded() {
+            return self.appearance.single_image_title.clone();
+        }
+        let session = self.session.filter(|s| s.len() == 1)?;
+        Some(
+            session
+                .current()
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+        )
+    }
+
     fn title(&self) -> String {
-        self.appearance
-            .name
-            .as_ref()
-            .or(self.opening.name.as_ref())
+        if let Some(name) = self
+            .explicit_title()
             .cloned()
-            .unwrap_or_else(|| match self.session {
-                None => "Untitled".into(),
-                Some(s) if s.len() == 1 => s
-                    .current()
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                Some(_) => "Selection".into(),
-            })
+            .or_else(|| self.single_image_title())
+        {
+            return name;
+        }
+        if self.session.is_some() || self.opening.unloaded() {
+            "Selection".into()
+        } else {
+            "Untitled".into()
+        }
     }
 }
 
 struct Row {
     previews: Vec<egui::TextureId>,
     name: String,
-    count: String,
+    // None until selection starts discovery. An opened tab can have zero images.
+    count: Option<usize>,
+    marker: egui::Color32,
     color: egui::Color32,
     active: bool,
+}
+
+impl Row {
+    fn count_label(&self) -> String {
+        match self.count {
+            None => "Unloaded".into(),
+            Some(0) => "Empty".into(),
+            Some(n) => gallery::grouped_count(n),
+        }
+    }
+
+    fn contents(&self) -> String {
+        match self.count {
+            Some(1) => "1 image".into(),
+            Some(n) if n > 1 => format!("{} images", self.count_label()),
+            _ => self.count_label(),
+        }
+    }
 }
 
 impl Viewer {
@@ -187,17 +237,14 @@ impl Viewer {
         let tab = self.tab_details(index);
         let session = tab.session;
         let name = tab.title();
-        let count = match session.map_or(0, Session::discovered_len) {
-            0 => "Empty".into(),
-            images => gallery::grouped_count(images),
-        };
         Row {
             previews: session
                 .map(|s| self.gallery.filmstrip(s))
                 .unwrap_or_default(),
             name,
-            count,
-            color: self.tabs.color(index),
+            count: (!tab.opening.unloaded()).then(|| session.map_or(0, Session::discovered_len)),
+            marker: self.tabs.marker_color(index),
+            color: tab.appearance.color(),
             active,
         }
     }
@@ -381,6 +428,7 @@ impl Viewer {
                 sound: false,
                 volume: 65,
                 appearance: Appearance {
+                    single_image_title: None,
                     name: None,
                     color: Some(editor::COLORS[count % editor::COLORS.len()].1),
                 },
@@ -446,6 +494,7 @@ impl Viewer {
 
 #[cfg(test)]
 mod recovery_tests {
+    mod unloaded;
     mod update;
     use super::*;
     use crate::{Depth, OpenPaths, Sort, ViewerConfig, memory, test_ui::TestContext};
@@ -926,6 +975,7 @@ mod recovery_tests {
                     active: 0,
                     skipped: 0,
                     tabs: vec![recovery::Collection {
+                        single_image_title: None,
                         inputs,
                         selected: Some((300, path)),
                         image_view: false,

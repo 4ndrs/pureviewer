@@ -62,7 +62,7 @@ fn file_menu_enables_add_only_for_reusable_inputs() {
         if reusable {
             viewer
                 .opening
-                .remember_inputs(&OpenPaths::new(path.clone(), vec![], Depth::Shallow));
+                .remember_inputs(OpenPaths::new(path.clone(), vec![], Depth::Shallow));
         }
         let entries = menus::items(viewer, &ctx);
         for title in ["Add Files…", "Add Folders…"] {

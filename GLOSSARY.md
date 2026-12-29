@@ -42,6 +42,11 @@ One place in a window for a collection or an empty prompt. Each tab
 keeps its own selection, order, gallery search, scroll position and
 image view. Only the active tab is visible. Tabs last until closed.
 
+**Unloaded tab**:
+A restored **collection tab** whose sources have not been opened yet.
+Switching to it starts loading. A tab that has already loaded stays
+loaded when another tab becomes active.
+
 **Gallery**:
 A grid of thumbnails for the images already in a viewing session.
 Thumbnails are still by default. GIF previews can animate in the grid.

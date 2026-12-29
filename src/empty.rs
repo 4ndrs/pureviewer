@@ -1141,7 +1141,7 @@ mod tests {
     fn install_file(viewer: &mut crate::Viewer, path: &std::path::Path) {
         viewer
             .opening
-            .remember_inputs(&crate::OpenPaths::new(path.into(), vec![], Depth::Shallow));
+            .remember_inputs(crate::OpenPaths::new(path.into(), vec![], Depth::Shallow));
         viewer.session = Ok(Some(crate::session::Session::single_file(path.into())));
     }
 

@@ -47,6 +47,7 @@ fn saved_group(group: &PreviousTabs, remember: bool) -> PreviousTabs {
     if !remember {
         for tab in &mut group.tabs {
             tab.selected = None;
+            tab.single_image_title = None;
         }
     }
     group
@@ -135,6 +136,7 @@ mod tests {
             active: 0,
             skipped: 0,
             tabs: vec![Collection {
+                single_image_title: Some("a.png".into()),
                 image_view: false,
                 updates_paused: false,
                 inputs: crate::OpenPaths::new("/album".into(), vec![], crate::Depth::Shallow),
@@ -154,6 +156,7 @@ mod tests {
         let library = load();
         assert_eq!(library.items[0].name, "Favorites");
         assert_eq!(library.items[0].group.tabs[0].selected, None);
+        assert_eq!(library.items[0].group.tabs[0].single_image_title, None);
         assert!(
             library
                 .apply(&store, Change::Rename(1, "favorites"))

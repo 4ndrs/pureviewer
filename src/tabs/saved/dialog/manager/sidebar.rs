@@ -224,14 +224,14 @@ impl Manager {
                             (g.name.clone(), tab_count(g.group.tabs.len()), None)
                         } else {
                             let row = v.tab_row(i);
-                            let mut n = contents(&row.count);
+                            let mut n = row.contents();
                             if row.active {
                                 n.push_str("  ·  Current");
                             }
                             if selected && let Some(e) = &self.edit {
                                 (e.name.clone(), n, Some(e.color))
                             } else {
-                                (row.name, n, Some(row.color))
+                                (row.name, n, Some(row.marker))
                             }
                         };
                         if selected || res.hovered() {

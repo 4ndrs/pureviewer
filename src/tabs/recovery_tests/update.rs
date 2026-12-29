@@ -1,7 +1,7 @@
 use super::*;
 use crate::test_ui::TestOutput;
 
-fn frame(ctx: &egui::Context, v: &mut Viewer, events: Vec<Event>) -> TestOutput {
+pub(super) fn frame(ctx: &egui::Context, v: &mut Viewer, events: Vec<Event>) -> TestOutput {
     ctx.test_ui(
         egui::RawInput {
             events,
@@ -11,7 +11,7 @@ fn frame(ctx: &egui::Context, v: &mut Viewer, events: Vec<Event>) -> TestOutput 
     )
 }
 
-fn key(ctx: &egui::Context, v: &mut Viewer, key: Key) {
+pub(super) fn key(ctx: &egui::Context, v: &mut Viewer, key: Key) {
     modified_key(ctx, v, key, Modifiers::NONE);
 }
 
@@ -31,7 +31,7 @@ fn modified_key(ctx: &egui::Context, v: &mut Viewer, key: Key, modifiers: Modifi
     );
 }
 
-fn label(out: &TestOutput, text: &str) -> egui::Pos2 {
+pub(super) fn label(out: &TestOutput, text: &str) -> egui::Pos2 {
     out.shapes
         .iter()
         .find_map(|s| match &s.shape {
@@ -46,7 +46,7 @@ fn label(out: &TestOutput, text: &str) -> egui::Pos2 {
         .unwrap_or_else(|| panic!("missing visible label {text}"))
 }
 
-fn click(ctx: &egui::Context, v: &mut Viewer, text: &str) -> TestOutput {
+pub(super) fn click(ctx: &egui::Context, v: &mut Viewer, text: &str) -> TestOutput {
     frame(ctx, v, vec![]);
     let pos = label(&frame(ctx, v, vec![]), text);
     let mut events = vec![Event::PointerMoved(pos)];
@@ -61,7 +61,7 @@ fn click(ctx: &egui::Context, v: &mut Viewer, text: &str) -> TestOutput {
     frame(ctx, v, vec![])
 }
 
-fn save(ctx: &egui::Context, v: &mut Viewer, name: &str) {
+pub(super) fn save(ctx: &egui::Context, v: &mut Viewer, name: &str) {
     v.apply_tab_command(ctx, Command::SaveAll);
     frame(ctx, v, vec![]);
     frame(ctx, v, vec![Event::Text(name.into())]);

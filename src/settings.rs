@@ -486,6 +486,7 @@ struct Draft {
     remember_picker_locations: bool,
     clear_picker_locations: bool,
     restore_previous_tabs: bool,
+    load_restored_tabs_on_selection: bool,
     fit_window_to_image: bool,
     gallery_frame: bool,
     #[cfg(target_os = "macos")]
@@ -521,6 +522,7 @@ impl Draft {
             remember_picker_locations: original.remember_picker_locations,
             clear_picker_locations: false,
             restore_previous_tabs: original.restore_previous_tabs,
+            load_restored_tabs_on_selection: original.load_restored_tabs_on_selection,
             fit_window_to_image: original.fit_window_to_image,
             gallery_frame: original.gallery_frame,
             #[cfg(target_os = "macos")]
@@ -555,6 +557,7 @@ impl Draft {
         [
             saved.appearance != edits.appearance,
             saved.restore_previous_tabs != edits.restore_previous_tabs,
+            saved.load_restored_tabs_on_selection != edits.load_restored_tabs_on_selection,
             saved.remember_picker_locations != edits.remember_picker_locations,
             saved.picker_generation != edits.picker_generation,
             saved.fit_window_to_image != edits.fit_window_to_image,
@@ -589,6 +592,7 @@ impl Draft {
         Ok(Settings {
             appearance: self.appearance,
             restore_previous_tabs: self.restore_previous_tabs,
+            load_restored_tabs_on_selection: self.load_restored_tabs_on_selection,
             remember_picker_locations: self.remember_picker_locations,
             picker_generation: self
                 .original
@@ -937,6 +941,14 @@ impl Draft {
         if let Err(message) = self.edits() {
             ui.colored_label(ui.visuals().error_fg_color, message);
         }
+        ui.add_space(6.);
+        ui.separator();
+        style::switch(
+            ui,
+            &mut self.load_restored_tabs_on_selection,
+            "Load restored tabs on selection",
+        );
+        note(ui, "Only the active tab loads when you restore a window.");
     }
 }
 

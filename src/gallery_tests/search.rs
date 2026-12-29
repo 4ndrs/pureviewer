@@ -1777,8 +1777,12 @@ fn reopened_image_view_uses_the_first_match_without_a_surviving_selection() {
             ..Default::default()
         }));
         let inputs = OpenPaths::new(folder.into(), vec![], Depth::Shallow).sorted(Some(Sort::Name));
-        v.opening
-            .reopen(inputs, 1, selected.map(|name| (2, folder.join(name))));
+        v.opening.reopen(
+            inputs,
+            1,
+            selected.map(|name| (2, folder.join(name))),
+            crate::opening::LoadTiming::Now,
+        );
         v.opening.restore_image_view = true;
         v.opening
             .start_latest(crate::window::Repaint::current(&ctx));

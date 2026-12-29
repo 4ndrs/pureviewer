@@ -420,6 +420,17 @@ Use an isolated preferences directory and disposable images.
    recently focused eligible window, even if a single file had focus last.
 5. Rename a folder and remove a selected file before reopening. Check
    errors or fallback selection and switch tabs while a share is slow.
+6. In both themes restore three folders with the middle tab active. Keep
+   a background folder offline. Check for gray dots and **Unloaded** in
+   the expanded strip and Tab Manager. Hover, rename and reorder without
+   opening the folders. Save all tabs, quit and relaunch. Check that the
+   edits remain and the other tabs still show **Unloaded**.
+7. Switch by click, Ctrl+Tab and **Switch to Tab**. Check that the first
+   visit restores the selection, search, sort and color or reports the
+   offline path. Revisit a loaded tab and check it keeps its position.
+   Restore again, close an unloaded tab and check it never starts loading.
+8. Reconnect the folder. Open the saved gallery and check all tabs load. Turn off **Load restored
+   tabs on selection**, save and restore again. Check all tabs load together.
    Disable recovery and save. Check the record is gone and the next
    launch without paths is empty.
 
