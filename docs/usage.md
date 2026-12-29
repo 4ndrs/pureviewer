@@ -484,6 +484,17 @@ the previous tabs alongside it, open a new tab and click **Restore previous
 tabs**. The first collection uses that empty tab and the rest go at the end.
 The button stays hidden while a tab from that restore remains open.
 
+By default, only the last active tab loads when you restore a window.
+Other tabs show a gray dot and **Unloaded** in the expanded tab strip and
+Tab Manager. Hovering, editing, reordering or saving them leaves their
+files untouched. Switch to a tab to read its folders and start live updates
+if enabled. You’ll see any errors for unavailable paths then. You can quit
+and restore again without visiting every tab.
+
+To load all tabs together on the next restore, turn off **Settings → Loading
+→ Load restored tabs on selection** and choose **Save**. Opening a saved
+gallery explicitly always loads all its tabs.
+
 PureViewer remembers tab order, active tab, names, colors, searches, sort
 order, folder depth, the original paths and the current image. Folder
 contents are read again and Shuffle creates a fresh order. When paths
@@ -497,7 +508,8 @@ with paths that cannot be represented as UTF-8.
 
 These details stay in a private local file alongside
 [preferences.toml](#preferences-file). They can include sensitive filenames
-and search text. Turn the setting off and **Save** to remove the record.
+and search text. Turn off **Settings → Window → Restore previous tabs**
+and choose **Save** to remove the record.
 Recent images have [separate controls](#open-files-and-directories).
 See [recovery storage](technical-notes.md#recovery-storage) for limits.
 
@@ -1154,6 +1166,7 @@ or press Escape to cancel.
 - **Loading → Image memory (MiB)** sets the budget for the next process
   launch. Windows in the same process share it. Separate launches have
   independent budgets. Quit and reopen PureViewer to apply a change.
+- **Loading → Load restored tabs on selection** controls when [restored tabs](#restore-previous-tabs) open their files.
 - **Gallery** sets the preferred [thumbnail size, spacing and GIF previews](#thumbnail-gallery).
 - **Folders** sets the [sort order](#sort-a-collection) for the next single
   folder. Your current collection keeps its order. An explicit `--sort`
@@ -1244,6 +1257,7 @@ limit_video_resolution = true
 memory_budget_mib = 512
 prefetch_backward = 0
 prefetch_forward = 0
+load_restored_tabs_on_selection = true
 tab_dots = "gallery-and-empty"
 ```
 

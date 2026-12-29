@@ -548,6 +548,11 @@ impl OpenPaths {
         self.input_paths().all(|path| path.is_absolute())
     }
 
+    // Adding more inputs leaves the original tab title in place.
+    pub fn initial_path(&self) -> Option<&Path> {
+        self.remaining.is_empty().then_some(&self.first)
+    }
+
     pub fn single_path(&self) -> Option<(&Path, Depth)> {
         (self.remaining.is_empty() && self.additions.is_empty())
             .then_some((&self.first, self.options.depth))
@@ -602,7 +607,7 @@ impl OpenPaths {
         publish: Option<&mut dyn FnMut(SelectionBatch)>,
         mut progress: impl FnMut(DiscoveryProgress),
     ) -> Result<Option<Session>, LoadError> {
-        self.discover_watched(cancelled, store, publish, |p| {
+        self.discover_watched(cancelled, store, false, publish, |p| {
             progress(p);
             None
         })
@@ -612,10 +617,11 @@ impl OpenPaths {
         self,
         cancelled: &AtomicBool,
         store: Option<&Store>,
+        restored: bool,
         publish: Option<&mut dyn FnMut(SelectionBatch)>,
         progress: impl FnMut(DiscoveryProgress) -> Option<crate::watch::recursive::Client>,
     ) -> Result<Option<Session>, LoadError> {
-        self.discover_group(0, cancelled, store, publish, progress)
+        self.discover_group(0, cancelled, store, restored, publish, progress)
     }
 
     pub fn discover_addition(
@@ -626,7 +632,7 @@ impl OpenPaths {
         progress: impl FnMut(DiscoveryProgress) -> Option<crate::watch::recursive::Client>,
     ) -> Result<(), LoadError> {
         self.sorted(None)
-            .discover_group(offset, cancelled, None, Some(publish), progress)
+            .discover_group(offset, cancelled, None, false, Some(publish), progress)
             .map(|_| ())
     }
 
@@ -635,6 +641,7 @@ impl OpenPaths {
         offset: usize,
         cancelled: &AtomicBool,
         store: Option<&Store>,
+        restored: bool,
         mut publish: Option<&mut dyn FnMut(SelectionBatch)>,
         mut progress: impl FnMut(DiscoveryProgress) -> Option<crate::watch::recursive::Client>,
     ) -> Result<Option<Session>, LoadError> {
@@ -650,10 +657,23 @@ impl OpenPaths {
         let mut inputs = (offset..).zip(std::iter::once(&self.first).chain(&self.remaining));
         while let Some((index, path)) = inputs.next() {
             check_discovery(path, cancelled)?;
-            let identity = roots
-                .is_none()
-                .then(|| crate::watch::directory_identity(path))
-                .flatten();
+            let identity = if restored && !selection {
+                // A missing root would otherwise become a file entry which a
+                // restored search could hide. Reuse the normal metadata probe.
+                crate::watch::try_directory_identity(path).map_err(|error| {
+                    let reason = match error.kind() {
+                        std::io::ErrorKind::NotFound => "File not found",
+                        std::io::ErrorKind::PermissionDenied => "Permission denied",
+                        _ => "Could not open path",
+                    };
+                    LoadError::new(path, reason)
+                })?
+            } else {
+                roots
+                    .is_none()
+                    .then(|| crate::watch::directory_identity(path))
+                    .flatten()
+            };
             let directory = roots
                 .as_ref()
                 .map_or(identity.is_some(), |r| r.folders.contains_key(&index));

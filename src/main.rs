@@ -538,6 +538,7 @@ impl ViewerConfig {
         #[cfg(target_os = "macos")]
         let mut image_shadow = true;
         let mut recovery_generation = None;
+        let mut load_restored_tabs_on_selection = true;
         let opening = opening::Opening::new(self.store.clone());
         let (show_file_info, tab_dots, background, custom, gallery_size, directory_sort) = self
             .store
@@ -546,6 +547,7 @@ impl ViewerConfig {
             .map(|p| {
                 appearance::set_preference(ctx, p.appearance);
                 recovery_generation = p.restore_previous_tabs.then_some(p.recovery_generation);
+                load_restored_tabs_on_selection = p.load_restored_tabs_on_selection;
                 prefetch = [p.prefetch_backward, p.prefetch_forward];
                 #[cfg(target_os = "macos")]
                 {
@@ -589,6 +591,7 @@ impl ViewerConfig {
             preference_notice: None,
             copy: clipboard::CopyImage::new(self.budget.clone()),
             recovery_generation,
+            load_restored_tabs_on_selection,
             tabs: Default::default(),
             session: Ok(None),
             startup: None,
@@ -633,6 +636,7 @@ struct Viewer {
     filter: Option<downscale::Filter>,
     idle_pointer: idle_pointer::IdlePointer,
     recovery_generation: Option<i64>,
+    load_restored_tabs_on_selection: bool,
     tabs: tabs::Tabs,
     copy: clipboard::CopyImage,
     startup: Option<OpenPaths>,
@@ -754,6 +758,7 @@ impl Viewer {
             .restore_previous_tabs
             .then_some(prefs.recovery_generation);
         self.tabs.recovery_available = None;
+        self.load_restored_tabs_on_selection = prefs.load_restored_tabs_on_selection;
         appearance::apply_during_frame(ctx, prefs.appearance);
         if self.tab_dots != prefs.tab_dots {
             self.tab_dots = prefs.tab_dots;
@@ -1538,8 +1543,8 @@ impl Viewer {
                     .inner;
                 if let Some(paths) = choice {
                     if !paths.gallery && paths.single_path().is_some() {
-                        self.opening.remember_inputs(&paths);
-                        self.session = Ok(Some(session::Session::single_file(paths.first)));
+                        self.session = Ok(Some(session::Session::single_file(paths.first.clone())));
+                        self.opening.remember_inputs(paths);
                     } else {
                         self.replace_collection(ui.ctx(), paths);
                     }

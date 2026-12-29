@@ -678,10 +678,14 @@ impl WatchWorkers {
 }
 
 pub fn directory_identity(path: &Path) -> Option<(u64, u64)> {
-    let metadata = path.metadata().ok()?;
-    metadata
+    try_directory_identity(path).ok().flatten()
+}
+
+pub fn try_directory_identity(path: &Path) -> std::io::Result<Option<(u64, u64)>> {
+    let metadata = path.metadata()?;
+    Ok(metadata
         .is_dir()
-        .then_some((metadata.dev(), metadata.ino()))
+        .then_some((metadata.dev(), metadata.ino())))
 }
 
 // On case-insensitive macOS volumes both spellings can still stat after

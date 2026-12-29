@@ -178,7 +178,7 @@ impl Manager {
                     ui.painter().circle_filled(
                         r.center(),
                         6.,
-                        editor::marker(t.color, ui.visuals()),
+                        editor::marker(t.marker, ui.visuals()),
                     );
                 }
                 ui.add_sized(
@@ -236,7 +236,7 @@ impl Manager {
                         v.tab_count(),
                         if row.active { "  ·  Current tab" } else { "" }
                     );
-                    let count = contents(&row.count);
+                    let count = row.contents();
                     egui::Frame::new()
                         .fill(colors.surface)
                         .stroke((1., colors.line))

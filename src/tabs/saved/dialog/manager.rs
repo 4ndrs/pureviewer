@@ -80,14 +80,6 @@ fn tab_label(t: &crate::tabs::recovery::Collection) -> String {
         .into_owned()
 }
 
-fn contents(count: &str) -> String {
-    match count {
-        "Empty" => "Empty".into(),
-        "1" => "1 image".into(),
-        n => format!("{n} images"),
-    }
-}
-
 impl Manager {
     pub(super) fn new(viewer: &Viewer, c: &Command) -> Self {
         let i = match *c {

@@ -1,5 +1,5 @@
 use super::{Appearance, Command, TabDetails, Viewer};
-use crate::OpenPaths;
+use crate::{OpenPaths, opening::LoadTiming};
 use eframe::egui;
 use pureviewer::preferences::Store;
 use serde::{Deserialize, Serialize};
@@ -225,7 +225,12 @@ impl Viewer {
         if record.skipped > 0 {
             self.tabs.skipped = Some((ctx.input(|i| i.time) + 4., record.skipped));
         }
-        self.reopen_tabs(ctx, record);
+        let background = if self.load_restored_tabs_on_selection {
+            LoadTiming::OnSelection
+        } else {
+            LoadTiming::Now
+        };
+        self.reopen_tabs(ctx, record, background);
     }
 
     pub(super) fn add_saved(&mut self, ctx: &egui::Context, mut record: PreviousTabs) {
@@ -234,10 +239,10 @@ impl Viewer {
         if !self.empty_prompt() || self.startup.is_some() {
             self.apply_tab_command(ctx, Command::New);
         }
-        self.reopen_tabs(ctx, record);
+        self.reopen_tabs(ctx, record, LoadTiming::Now);
     }
 
-    fn reopen_tabs(&mut self, ctx: &egui::Context, record: PreviousTabs) {
+    fn reopen_tabs(&mut self, ctx: &egui::Context, record: PreviousTabs, background: LoadTiming) {
         let first = self.tabs.active;
         let append = self.tabs.inactive.len() + 1;
         for (i, item) in record.tabs.into_iter().enumerate() {
@@ -253,7 +258,13 @@ impl Viewer {
             if item.selected.is_some() && !item.inputs.streams_gallery() {
                 self.gallery.preserve_selection();
             }
-            self.opening.reopen(item.inputs, record.id, item.selected);
+            let timing = if i == record.active {
+                LoadTiming::Now
+            } else {
+                background
+            };
+            self.opening
+                .reopen(item.inputs, record.id, item.selected, timing);
             self.opening.updates_paused = item.updates_paused;
             self.opening.restore_image_view = item.image_view;
         }

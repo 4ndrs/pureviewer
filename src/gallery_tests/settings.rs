@@ -2634,3 +2634,27 @@ fn compact_settings_thumb_expands_and_drags_without_moving_the_footer() {
     let released = draw(vec![press(false, end)]);
     assert_eq!(label(&released, "Save"), footer);
 }
+
+#[test]
+fn restored_tab_loading_is_on_by_default_and_changes_only_on_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    for action in ["Cancel", "Save"] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(store.clone()));
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        draw(shortcut());
+        draw(vec![]);
+        let out = draw(vec![]);
+        draw(click(label(&out, "Loading").center()));
+        let out = draw(vec![]);
+        draw(click(
+            label(&out, "Load restored tabs on selection").center(),
+        ));
+        assert!(store.read().unwrap().load_restored_tabs_on_selection);
+        draw(click(label(&out, action).center()));
+        let prefs = store.read().unwrap();
+        assert_eq!(prefs.load_restored_tabs_on_selection, action == "Cancel");
+        assert!(!prefs.restore_previous_tabs);
+    }
+}

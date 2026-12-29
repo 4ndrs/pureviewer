@@ -64,6 +64,12 @@ struct Appearance {
     color: Option<egui::Color32>,
 }
 
+impl Appearance {
+    fn color(&self) -> egui::Color32 {
+        self.color.unwrap_or(editor::COLORS[0].1)
+    }
+}
+
 struct Tab {
     sound: bool,
     volume: u8,
@@ -90,13 +96,17 @@ pub struct Tabs {
 }
 
 impl Tabs {
-    fn color(&self, index: usize) -> egui::Color32 {
+    fn marker_color(&self, index: usize) -> egui::Color32 {
         let appearance = if index == self.active {
             &self.appearance
         } else {
-            &self.inactive[self.inactive_slot(index)].appearance
+            let tab = &self.inactive[self.inactive_slot(index)];
+            if tab.opening.unloaded() {
+                return egui::Color32::GRAY;
+            }
+            &tab.appearance
         };
-        appearance.color.unwrap_or(editor::COLORS[0].1)
+        appearance.color()
     }
 
     // The active tab is the gap in the inactive list.
@@ -123,6 +133,7 @@ impl TabDetails<'_> {
             .or(self.opening.name.as_ref())
             .cloned()
             .unwrap_or_else(|| match self.session {
+                None if self.opening.unloaded() => "Selection".into(),
                 None => "Untitled".into(),
                 Some(s) if s.len() == 1 => s
                     .current()
@@ -138,9 +149,29 @@ impl TabDetails<'_> {
 struct Row {
     previews: Vec<egui::TextureId>,
     name: String,
-    count: String,
+    // None until selection starts discovery. An opened tab can have zero images.
+    count: Option<usize>,
+    marker: egui::Color32,
     color: egui::Color32,
     active: bool,
+}
+
+impl Row {
+    fn count_label(&self) -> String {
+        match self.count {
+            None => "Unloaded".into(),
+            Some(0) => "Empty".into(),
+            Some(n) => gallery::grouped_count(n),
+        }
+    }
+
+    fn contents(&self) -> String {
+        match self.count {
+            Some(1) => "1 image".into(),
+            Some(n) if n > 1 => format!("{} images", self.count_label()),
+            _ => self.count_label(),
+        }
+    }
 }
 
 impl Viewer {
@@ -187,17 +218,14 @@ impl Viewer {
         let tab = self.tab_details(index);
         let session = tab.session;
         let name = tab.title();
-        let count = match session.map_or(0, Session::discovered_len) {
-            0 => "Empty".into(),
-            images => gallery::grouped_count(images),
-        };
         Row {
             previews: session
                 .map(|s| self.gallery.filmstrip(s))
                 .unwrap_or_default(),
             name,
-            count,
-            color: self.tabs.color(index),
+            count: (!tab.opening.unloaded()).then(|| session.map_or(0, Session::discovered_len)),
+            marker: self.tabs.marker_color(index),
+            color: tab.appearance.color(),
             active,
         }
     }
@@ -446,6 +474,7 @@ impl Viewer {
 
 #[cfg(test)]
 mod recovery_tests {
+    mod unloaded;
     mod update;
     use super::*;
     use crate::{Depth, OpenPaths, Sort, ViewerConfig, memory, test_ui::TestContext};

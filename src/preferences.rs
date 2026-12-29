@@ -108,6 +108,7 @@ pub struct Preferences {
     pub remember_picker_locations: bool,
     pub picker_generation: i64,
     pub restore_previous_tabs: bool,
+    pub load_restored_tabs_on_selection: bool,
     pub recovery_generation: i64,
     pub fit_window_to_image: bool,
     pub gallery_frame: bool,
@@ -146,6 +147,7 @@ pub struct Settings {
     pub remember_picker_locations: bool,
     pub picker_generation: i64,
     pub restore_previous_tabs: bool,
+    pub load_restored_tabs_on_selection: bool,
     pub recovery_generation: i64,
     pub fit_window_to_image: bool,
     pub gallery_frame: bool,
@@ -191,6 +193,7 @@ impl Preferences {
             remember_picker_locations: self.remember_picker_locations,
             picker_generation: self.picker_generation,
             restore_previous_tabs: self.restore_previous_tabs,
+            load_restored_tabs_on_selection: self.load_restored_tabs_on_selection,
             recovery_generation: self.recovery_generation,
             fit_window_to_image: self.fit_window_to_image,
             gallery_frame: self.gallery_frame,
@@ -354,6 +357,12 @@ impl Store {
                 .find(|mode| Some(mode.name()) == item.as_str())
                 .ok_or_else(|| io::Error::other("invalid appearance"))?,
         };
+        let load_restored_tabs_on_selection = match doc.get("load_restored_tabs_on_selection") {
+            None => true,
+            Some(item) => item.as_bool().ok_or_else(|| {
+                io::Error::other("expected boolean load_restored_tabs_on_selection")
+            })?,
+        };
         let restore_previous_tabs = match doc.get("restore_previous_tabs") {
             None => false,
             Some(item) => item
@@ -374,6 +383,7 @@ impl Store {
                 .and_then(|v| v.as_integer())
                 .unwrap_or_default(),
             restore_previous_tabs,
+            load_restored_tabs_on_selection,
             recovery_generation: doc
                 .get("recovery_generation")
                 .and_then(|v| v.as_integer())
@@ -521,6 +531,12 @@ impl Store {
             replace(
                 "thumbnail_spacing",
                 i64::from(draft.thumbnail_spacing).into(),
+            );
+        }
+        if draft.load_restored_tabs_on_selection != original.load_restored_tabs_on_selection {
+            replace(
+                "load_restored_tabs_on_selection",
+                draft.load_restored_tabs_on_selection.into(),
             );
         }
         if draft.restore_previous_tabs != original.restore_previous_tabs {

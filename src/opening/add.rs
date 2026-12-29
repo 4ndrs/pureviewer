@@ -55,6 +55,7 @@ impl Opening {
 // shuffled collection must resolve its order and selection before display.
 pub(super) fn discover(
     mut paths: OpenPaths,
+    restored: bool,
     cancelled: &AtomicBool,
     store: Option<&pureviewer::preferences::Store>,
     mut publish: Option<&mut dyn FnMut(SelectionBatch)>,
@@ -72,6 +73,7 @@ pub(super) fn discover(
     let mut opened = paths.discover_watched(
         cancelled,
         store,
+        restored && additions.is_empty(),
         publish.as_mut().map(|f| &mut **f as &mut dyn FnMut(_)),
         |event| match event {
             DiscoveryProgress::Watch(roots) => {
