@@ -334,7 +334,8 @@ Click **…** or right-click a row for **Edit Tab…**, **Manage Tabs…** and
 closing an inactive tab keeps your current view.
 
 In **Edit Tab**, choose a preset or the multicolor circle for a custom
-color. Enter a hex value or use the picker, then choose **Apply** to preview
+color. Enter a hex value, use the picker or [pick a screen color](#change-the-background).
+Choose **Apply** to preview
 it in the editor. Choose **Save** or press Enter in the name field to keep
 the changes. **Cancel** discards the draft. The background stays unchanged.
 
@@ -1264,6 +1265,12 @@ For a custom color, use the color picker or enter a hex value such as
 `#2659BE` and choose **Apply**. Drag the **Custom Color** title to move
 the panel. Clicking outside or switching windows keeps your draft open.
 Choose **Cancel** or press Escape to discard it.
+
+In the eyedropper prototype, **Pick** starts the desktop color sampler.
+Click a pixel in the viewer or another app to update the swatch and hex
+field. Press Escape while picking to keep the draft. You can still enter
+a color manually if the desktop declines or cannot start the request.
+Picking leaves the clipboard unchanged.
 
 ![The Background submenu showing Black, White, Checkerboard, Transparent, and Custom Color](../assets/Background.webp)
 

@@ -32,6 +32,11 @@ fn main() {
                 .file("src/edit_menu.m")
                 .flag("-fobjc-arc")
                 .compile("edit_menu");
+            println!("cargo:rerun-if-changed=src/color_editor/sampler.m");
+            cc::Build::new()
+                .file("src/color_editor/sampler.m")
+                .flag("-fobjc-arc")
+                .compile("color_sampler");
             println!("cargo:rerun-if-changed=src/file_drag.m");
             cc::Build::new()
                 .file("src/file_drag.m")

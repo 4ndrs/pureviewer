@@ -1500,13 +1500,19 @@ closes both menus.
    short window. Check that the panel opens near the pointer and stays
    within the window as you drag its title. Scroll to the picker and drag
    across it. Only the color should change. Check that the swatch, picker
-   and hue strip line up. Tab through Hex, the picker and both buttons.
+   and hue strip line up. Tab through Hex, the picker and the action buttons.
    Check that focus stays visible. Enter an invalid hex value and check
    that the format hint appears and neither Enter nor Apply commits it.
    Click outside and switch windows. The draft should remain open and
    the image and window should stay put. Try Escape, **Cancel** and Enter
    with Cancel focused on separate edits. Each should discard the draft.
    Apply a valid color and focus a second viewer to check the saved choice.
+   In the [screen eyedropper prototype](research/screen-eyedropper.md),
+   choose **Pick** and click an opaque sRGB patch in a second window. Compare
+   its hex code before applying. Repeat on each display at different scales.
+   Try cancelling the pick, closing the editor during a pick and picking again.
+   Confirm that the clipboard stays unchanged. In Edit Tab, apply the sample
+   and cancel the tab edit. Check that the tab and background keep their colors.
 3. In **Transparent** mode, check secondary click and dragging over
    margins, edge and corner resizing, shadows, and fullscreen entry
    and exit. Confirm that the window restores its bounds and clipping.
