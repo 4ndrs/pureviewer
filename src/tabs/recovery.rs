@@ -1,5 +1,5 @@
-use super::{Appearance, Command, Viewer};
-use crate::{OpenPaths, opening::Opening, session::Session};
+use super::{Appearance, Command, TabDetails, Viewer};
+use crate::OpenPaths;
 use eframe::egui;
 use pureviewer::preferences::Store;
 use serde::{Deserialize, Serialize};
@@ -45,57 +45,71 @@ impl PreviousTabs {
     }
 }
 
-fn describe(
-    base: &Path,
-    opening: &Opening,
-    session: Option<&Session>,
-    appearance: &Appearance,
-    gallery: bool,
-    filter: Option<crate::session::Filter>,
-) -> Option<Collection> {
-    let inputs = opening.inputs.as_ref()?.absolute(base).for_gallery(gallery);
-    let (inputs, selected) = if let Some(session) = session {
-        (
-            inputs.sorted(Some(session.sort())),
-            opening
-                .selection
-                .clone()
-                .or_else(|| Some((session.current_occurrence().1, base.join(session.current())))),
-        )
-    } else {
-        if opening.started_at().is_none() && opening.restored.is_none() {
+impl TabDetails<'_> {
+    fn selection(&self) -> Option<(usize, &Path)> {
+        self.opening
+            .selection
+            .as_ref()
+            .map(|(i, path)| (*i, path.as_path()))
+            .or_else(|| {
+                self.session
+                    .map(|s| (s.current_occurrence().1, s.current()))
+            })
+    }
+
+    fn reusable_inputs(&self, base: &Path) -> Option<&OpenPaths> {
+        let opening = self.opening;
+        let inputs = opening.inputs.as_ref()?;
+        if !opening.inputs_are_utf8
+            || (self.session.is_none()
+                && opening.started_at().is_none()
+                && opening.restored.is_none())
+        {
             return None;
         }
-        (inputs, opening.selection.clone())
-    };
-    Some(Collection {
-        updates_paused: opening.updates_paused,
-        image_view: !gallery && (session.is_some() || opening.restore_image_view),
-        inputs,
-        selected,
-        name: appearance.name.clone(),
-        filter,
-        color: appearance
-            .color
-            .map(|color| color.to_srgba_unmultiplied()[..3].try_into().unwrap()),
-    })
+        // Only relative paths inherit bytes from the working directory.
+        let utf8_base = base.to_str().is_some();
+        if (!utf8_base && !inputs.absolute_paths())
+            || self
+                .selection()
+                .is_some_and(|(_, p)| p.to_str().is_none() || (!utf8_base && p.is_relative()))
+        {
+            return None;
+        }
+        Some(inputs)
+    }
+
+    fn describe(&self, base: &Path) -> Option<Collection> {
+        let mut inputs = self
+            .reusable_inputs(base)?
+            .absolute(base)
+            .for_gallery(self.gallery);
+        if let Some(session) = self.session {
+            inputs = inputs.sorted(Some(session.sort()));
+        }
+        let selected = self
+            .selection()
+            .map(|(index, path)| (index, base.join(path)));
+        Some(Collection {
+            updates_paused: self.opening.updates_paused,
+            image_view: !self.gallery
+                && (self.session.is_some() || self.opening.restore_image_view),
+            inputs,
+            selected,
+            name: self.appearance.name.clone(),
+            filter: self.filter.cloned(),
+            color: self
+                .appearance
+                .color
+                .map(|color| color.to_srgba_unmultiplied()[..3].try_into().unwrap()),
+        })
+    }
 }
 
 impl Viewer {
-    #[cfg(target_os = "macos")]
     pub(crate) fn can_save_tabs(&self) -> bool {
-        (0..self.tab_count()).any(|index| {
-            let (opening, session, _) = self.tab_details(index);
-            opening.reusable_inputs
-                && (session.is_some()
-                    || opening.started_at().is_some()
-                    || opening.restored.is_some())
-                && opening
-                    .selection
-                    .as_ref()
-                    .map(|(_, path)| path.as_path())
-                    .or_else(|| session.map(Session::current))
-                    .is_none_or(|path| path.to_str().is_some())
+        std::env::current_dir().is_ok_and(|base| {
+            (0..self.tab_count()).any(|i| self.tab_details(i).reusable_inputs(&base).is_some())
         })
     }
 
@@ -111,44 +125,17 @@ impl Viewer {
         let mut tabs = vec![];
         let mut active = 0;
         let mut id = None;
-        for i in 0..=self.tabs.inactive.len() {
-            let (opening, session, appearance, gallery, filter) = if i == self.tabs.active {
+        for i in 0..self.tab_count() {
+            if i == self.tabs.active {
                 active = tabs.len();
-                (
-                    &self.opening,
-                    &self.session,
-                    &self.tabs.appearance,
-                    self.gallery.visible,
-                    self.gallery.saved_filter(),
-                )
-            } else {
-                let t = &self.tabs.inactive[self.tabs.inactive_slot(i)];
-                (
-                    &t.opening,
-                    &t.session,
-                    &t.appearance,
-                    t.gallery.visible,
-                    t.gallery.saved_filter(),
-                )
-            };
-            if let Some(item) = describe(
-                &base,
-                opening,
-                session.as_ref().ok().and_then(Option::as_ref),
-                appearance,
-                gallery,
-                filter,
-            ) && item.inputs.utf8_paths()
-                && item
-                    .selected
-                    .as_ref()
-                    .is_none_or(|(_, path)| path.to_str().is_some())
-            {
+            }
+            let tab = self.tab_details(i);
+            if let Some(item) = tab.describe(&base) {
                 // Only retained collections participate in the group identity.
                 // Keep it when another window closes a copy of the same group.
                 if tabs.is_empty() {
-                    id = opening.restored;
-                } else if id != opening.restored {
+                    id = tab.opening.restored;
+                } else if id != tab.opening.restored {
                     id = None;
                 }
                 tabs.push(item);
@@ -160,7 +147,7 @@ impl Viewer {
         Some(PreviousTabs {
             id: id.unwrap_or_else(|| fastrand::u64(..)),
             active: active.min(tabs.len() - 1),
-            skipped: self.tabs.inactive.len() + 1 - tabs.len(),
+            skipped: self.tab_count() - tabs.len(),
             tabs,
         })
     }

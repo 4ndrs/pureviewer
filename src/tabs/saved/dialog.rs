@@ -110,7 +110,7 @@ impl Viewer {
                 None
             },
             library,
-            can_save: self.describe_tabs().is_some(),
+            can_save: self.can_save_tabs(),
             results: Results::default(),
             tab_count: self.tabs.inactive.len() + 1,
             page: Page::Search,

@@ -21,10 +21,7 @@ impl Viewer {
         else {
             return;
         };
-        #[cfg(target_os = "macos")]
-        {
-            opening.reusable_inputs &= paths.utf8_paths();
-        }
+        opening.inputs_are_utf8 &= paths.utf8_paths();
         self.gallery.preserve_selection();
         opening.selection = None;
         opening.current_addition_offset = Some(offset);

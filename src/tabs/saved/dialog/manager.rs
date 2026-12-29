@@ -246,7 +246,7 @@ impl Manager {
             Step::CloseTab(i) => {
                 if v.tab_count() > 1 {
                     v.apply_tab_command(ctx, Command::CloseAt(i));
-                    d.can_save = v.describe_tabs().is_some();
+                    d.can_save = v.can_save_tabs();
                     self.index[0] = v.active_tab();
                     self.detail = false;
                     self.reveal = true;

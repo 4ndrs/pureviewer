@@ -106,6 +106,35 @@ impl Tabs {
     }
 }
 
+// Inspect a collection without copying its input list or switching to it.
+struct TabDetails<'a> {
+    opening: &'a crate::opening::Opening,
+    session: Option<&'a Session>,
+    appearance: &'a Appearance,
+    gallery: bool,
+    filter: Option<&'a crate::session::Filter>,
+}
+
+impl TabDetails<'_> {
+    fn title(&self) -> String {
+        self.appearance
+            .name
+            .as_ref()
+            .or(self.opening.name.as_ref())
+            .cloned()
+            .unwrap_or_else(|| match self.session {
+                None => "Untitled".into(),
+                Some(s) if s.len() == 1 => s
+                    .current()
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy()
+                    .into_owned(),
+                Some(_) => "Selection".into(),
+            })
+    }
+}
+
 struct Row {
     previews: Vec<egui::TextureId>,
     name: String,
@@ -128,44 +157,36 @@ impl Viewer {
         self.tabs.active
     }
 
-    fn tab_details(
-        &self,
-        index: usize,
-    ) -> (&crate::opening::Opening, Option<&Session>, &Appearance) {
-        let active = index == self.tabs.active;
-        let (opening, session, appearance) = if active {
-            (&self.opening, &self.session, &self.tabs.appearance)
+    fn tab_details(&self, index: usize) -> TabDetails<'_> {
+        if index == self.tabs.active {
+            TabDetails {
+                opening: &self.opening,
+                session: self.session.as_ref().ok().and_then(Option::as_ref),
+                appearance: &self.tabs.appearance,
+                gallery: self.gallery.visible,
+                filter: self.gallery.saved_filter(),
+            }
         } else {
             let tab = &self.tabs.inactive[self.tabs.inactive_slot(index)];
-            (&tab.opening, &tab.session, &tab.appearance)
-        };
-        let session = session.as_ref().ok().and_then(Option::as_ref);
-        (opening, session, appearance)
+            TabDetails {
+                opening: &tab.opening,
+                session: tab.session.as_ref().ok().and_then(Option::as_ref),
+                appearance: &tab.appearance,
+                gallery: tab.gallery.visible,
+                filter: tab.gallery.saved_filter(),
+            }
+        }
     }
 
     pub(crate) fn tab_title(&self, index: usize) -> String {
-        let (opening, session, appearance) = self.tab_details(index);
-        appearance
-            .name
-            .as_ref()
-            .or(opening.name.as_ref())
-            .cloned()
-            .unwrap_or_else(|| match session {
-                None => "Untitled".into(),
-                Some(s) if s.len() == 1 => s
-                    .current()
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                Some(_) => "Selection".into(),
-            })
+        self.tab_details(index).title()
     }
 
     fn tab_row(&self, index: usize) -> Row {
         let active = index == self.tabs.active;
-        let (_, session, _) = self.tab_details(index);
-        let name = self.tab_title(index);
+        let tab = self.tab_details(index);
+        let session = tab.session;
+        let name = tab.title();
         let count = match session.map_or(0, Session::discovered_len) {
             0 => "Empty".into(),
             images => gallery::grouped_count(images),
@@ -1355,6 +1376,72 @@ mod recovery_tests {
                 .current(),
             first
         );
+    }
+
+    #[test]
+    fn save_availability_follows_reusable_tabs_across_switches_and_closes() {
+        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+
+        let temp = tempfile::tempdir().unwrap();
+        let config = config(Store::new(temp.path().join("preferences.toml")));
+        let ctx = egui::Context::default();
+        let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+        assert!(!v.can_save_tabs());
+        let image = PathBuf::from("tests/images/red.png");
+        let unsupported = temp
+            .path()
+            .join(OsString::from_vec(b"bad\xff.png".to_vec()));
+        v.replace_collection(
+            &ctx,
+            OpenPaths::new(image.clone(), vec![unsupported], Depth::Shallow),
+        );
+        settle(&ctx, &mut v);
+        assert!(!v.can_save_tabs());
+        assert!(v.describe_tabs().is_none());
+
+        v.apply_tab_command(&ctx, Command::New);
+        v.replace_collection(&ctx, OpenPaths::new(image, vec![], Depth::Shallow));
+        assert!(v.can_save_tabs());
+        settle(&ctx, &mut v);
+        v.apply_tab_command(&ctx, Command::New);
+        assert!(v.can_save_tabs());
+        let group = v.describe_tabs().unwrap();
+        assert_eq!((group.tabs.len(), group.skipped, group.active), (1, 2, 0));
+        assert!(!v.save_recovery());
+        v.apply_tab_command(&ctx, Command::CloseAt(1));
+        assert!(!v.can_save_tabs());
+        assert!(v.describe_tabs().is_none());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn relative_tab_in_non_utf8_directory_cannot_be_saved() {
+        use std::{ffi::OsString, os::unix::ffi::OsStringExt};
+        // Isolate the working directory from tests running in parallel.
+        let temp = tempfile::tempdir().unwrap();
+        if std::env::var_os("PV_TEST_RELATIVE_SAVE").is_none() {
+            let cwd = temp.path().join(OsString::from_vec(b"bad\xff".to_vec()));
+            fs::create_dir(&cwd).unwrap();
+            fs::copy("tests/images/red.png", cwd.join("red.png")).unwrap();
+            let status = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", std::thread::current().name().unwrap()])
+                .env("PV_TEST_RELATIVE_SAVE", "1")
+                .current_dir(cwd)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            return;
+        }
+        let config = config(Store::new(temp.path().join("preferences.toml")));
+        let ctx = egui::Context::default();
+        let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+        v.replace_collection(
+            &ctx,
+            OpenPaths::new("red.png".into(), vec![], Depth::Shallow),
+        );
+        settle(&ctx, &mut v);
+        assert!(v.describe_tabs().is_none());
+        assert!(!v.can_save_tabs());
     }
 
     #[test]
