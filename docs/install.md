@@ -15,7 +15,10 @@ Install Rust 1.95 or newer and a C compiler.
   To follow the desktop [appearance](usage.md#preferences), use a session
   bus and a portal backend that reports the color scheme through Settings.
   Both are optional for viewing images. Cargo builds the bundled D-Bus
-  library on Linux.
+  library on Linux. The optional [screen eyedropper prototype](research/screen-eyedropper.md)
+  needs a session bus and a portal backend providing Screenshot.PickColor.
+  On Hyprland, check that the portal can find `grim` and either `hyprpicker`
+  or `slurp`.
   Install the PangoCairo development files before building for desktop
   context menus that can extend outside the viewer. If pkg-config cannot
   find `pangocairo`, the menu stays inside the viewer. To explicitly build

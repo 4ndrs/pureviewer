@@ -19,6 +19,7 @@ pub(crate) struct ColorEditor {
     pick: fn(sampler::Reply),
     pending: Option<Request>,
     unavailable: bool,
+    sampled: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -41,7 +42,12 @@ impl ColorEditor {
             pick: sampler::start,
             pending: None,
             unavailable: false,
+            sampled: false,
         }
+    }
+
+    pub fn preview(&self) -> Option<[u8; 3]> {
+        self.sampled.then_some(self.custom)
     }
 
     pub fn show(&mut self, ctx: &Context) -> Decision {
@@ -168,6 +174,7 @@ impl ColorEditor {
             self.pending = None;
             match result {
                 Sample::Picked(rgb) => {
+                    self.sampled = true;
                     self.custom = rgb;
                     self.hex = hex_color(rgb);
                 }
@@ -302,6 +309,7 @@ impl ColorEditor {
                     {
                         self.unavailable = false;
                         self.pending = Some(Request::new(ui.ctx(), self.pick));
+                        ui.ctx().request_repaint();
                     }
                 }
                 if cancel.clicked() {
@@ -359,10 +367,10 @@ mod tests {
     }
 
     fn pick_screen(
+        editor: &mut ColorEditor,
         pick: fn(sampler::Reply),
     ) -> impl FnMut(Vec<Event>, Decision) -> crate::test_ui::TestOutput {
         let ctx = Context::default();
-        let mut editor = ColorEditor::new(Pos2::ZERO, [1, 2, 3]);
         editor.pick = pick;
         let mut draw = move |events, expected| {
             ctx.test_ui(
@@ -389,8 +397,26 @@ mod tests {
     }
 
     #[test]
+    fn screen_pick_previews_only_after_a_successful_sample() {
+        let mut editor = ColorEditor::new(Pos2::ZERO, [1, 2, 3]);
+        assert_eq!(editor.preview(), None);
+        pick_screen(&mut editor, |reply| reply.finish(Sample::Cancelled))(
+            vec![],
+            Decision::Pending,
+        );
+        assert_eq!(editor.preview(), None);
+        pick_screen(&mut editor, |reply| {
+            reply.finish(Sample::Picked([38, 89, 190]))
+        })(vec![], Decision::Pending);
+        assert_eq!(editor.preview(), Some([38, 89, 190]));
+    }
+
+    #[test]
     fn screen_pick_updates_the_draft_and_requires_apply() {
-        let mut draw = pick_screen(|reply| reply.finish(Sample::Picked([38, 89, 190])));
+        let mut editor = ColorEditor::new(Pos2::ZERO, [1, 2, 3]);
+        let mut draw = pick_screen(&mut editor, |reply| {
+            reply.finish(Sample::Picked([38, 89, 190]))
+        });
         let picked = draw(vec![], Decision::Pending);
         label(&picked, "#2659BE");
         let apply = label(&picked, "Apply").center();
@@ -404,10 +430,14 @@ mod tests {
     #[test]
     fn screen_pick_cancel_and_unavailable_keep_the_draft_editable() {
         for sample in [Sample::Cancelled, Sample::Unavailable] {
-            let mut draw = pick_screen(match sample {
-                Sample::Cancelled => |reply| reply.finish(Sample::Cancelled),
-                _ => |reply| reply.finish(Sample::Unavailable),
-            });
+            let mut editor = ColorEditor::new(Pos2::ZERO, [1, 2, 3]);
+            let mut draw = pick_screen(
+                &mut editor,
+                match sample {
+                    Sample::Cancelled => |reply| reply.finish(Sample::Cancelled),
+                    _ => |reply| reply.finish(Sample::Unavailable),
+                },
+            );
             draw(vec![], Decision::Pending);
             let after = draw(vec![], Decision::Pending);
             if matches!(sample, Sample::Unavailable) {

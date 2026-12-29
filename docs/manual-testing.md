@@ -1509,8 +1509,13 @@ closes both menus.
    Apply a valid color and focus a second viewer to check the saved choice.
    In the [screen eyedropper prototype](research/screen-eyedropper.md),
    choose **Pick** and click an opaque sRGB patch in a second window. Compare
-   its hex code before applying. Repeat on each display at different scales.
+   its hex code and the live background before applying. Include black, white,
+   primaries, `#2659BE` and `#0A2040`. Verify Cancel restores the old background.
+   Repeat on each display at different scales, including fractional scaling
+   and monitor boundaries. Record profiles, prompts, denials, backend version
+   and the hex values. Check wide-gamut and HDR separately.
    Try cancelling the pick, closing the editor during a pick and picking again.
+   With no service or a missing helper, check that manual entry still works.
    Confirm that the clipboard stays unchanged. In Edit Tab, apply the sample
    and cancel the tab edit. Check that the tab and background keep their colors.
 3. In **Transparent** mode, check secondary click and dragging over

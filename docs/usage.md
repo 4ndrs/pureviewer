@@ -1268,8 +1268,10 @@ Choose **Cancel** or press Escape to discard it.
 
 In the eyedropper prototype, **Pick** starts the desktop color sampler.
 Click a pixel in the viewer or another app to update the swatch and hex
-field. Press Escape while picking to keep the draft. You can still enter
-a color manually if the desktop declines or cannot start the request.
+field. For backgrounds, the viewer previews the sampled color until you
+apply it or cancel the edit. Press Escape while picking to keep the draft.
+You can still enter a color manually if the desktop declines or cannot
+start the request.
 Picking leaves the clipboard unchanged.
 
 ![The Background submenu showing Black, White, Checkerboard, Transparent, and Custom Color](../assets/Background.webp)

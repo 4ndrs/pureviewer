@@ -2,7 +2,8 @@
 
 [#478](https://github.com/4ndrs/pureviewer/issues/478) has a system-picker candidate
 on macOS and a backend-dependent candidate on Wayland. The findings below come
-from API documentation and source inspection. Desktop verification is pending.
+from API documentation, source inspection and isolated tests. Real desktop
+verification is pending.
 
 ## macOS
 
@@ -48,15 +49,14 @@ from API documentation and source inspection. Desktop verification is pending.
   Picking previews the draft, Apply commits it and Cancel restores the prior
   background. Ignore late replies after the draft closes. Leave the clipboard
   alone unless the user selects a separate Copy action.
-- On both platforms sample opaque synthetic patches from a separate app. Compare
-  the hex values for black, white, primaries and mixed values. Test each screen,
-  monitor boundaries, mixed display scales and fractional Wayland scaling.
-  Record configured profiles and treat wide-gamut and HDR separately from
-  baseline sRGB. Helpers normalize captured RGB bytes without an explicit
-  profile conversion in the inspected portal paths.
-- Verify Escape, denial where a prompt exists, missing helpers or service,
-  closing the draft during a pick and retrying. Record OS, backend and version,
-  helper path, scaling and expected versus observed hex. Confirm manual entry
-  still works and that PureViewer creates no capture file.
-- Track AppKit integration and Wayland portal integration as separate follow-up
-  changes after verifying their supported desktop paths.
+- The tested Wayland installation has xdg-desktop-portal 1.20.4, a Hyprland
+  1.5.0 portal configured for Screenshot, `grim` and `slurp`. Its live service
+  and compositor still need a hands-on check. The inspected helpers normalize
+  RGB bytes without an explicit color profile conversion.
+- In private Sway a test service implemented PickColor on an isolated bus.
+  Selecting a synthetic blue patch with `slurp` and reading it with `grim`
+  produced `#2659BE` in the editor and saved preferences. The software cursor
+  could also yield black at that coordinate until removed before reading.
+  The live Hyprland backend remains unverified.
+- Follow the [desktop checks](../manual-testing.md#backgrounds) on macOS and
+  Wayland. Track each platform separately before shipping the prototype.

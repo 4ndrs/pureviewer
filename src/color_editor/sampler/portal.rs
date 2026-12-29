@@ -35,6 +35,15 @@ pub(super) fn pick(reply: &Reply) -> Option<Sample> {
     let handle = bus
         .send_with_reply_and_block(call, Duration::from_secs(5))
         .ok()?;
+    wait_for_response(reply, &bus, &handle, response)
+}
+
+fn wait_for_response(
+    reply: &Reply,
+    bus: &Connection,
+    handle: &Message,
+    response: MatchRule<'_>,
+) -> Option<Sample> {
     let path: Path = handle.read1().ok()?;
     let owner = handle.sender()?;
     let response = response

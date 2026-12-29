@@ -98,7 +98,13 @@ impl Canvas {
     }
 
     pub fn paint(&mut self, ctx: &egui::Context) -> Shape {
-        backdrop(ctx, self.settings.current, self.alpha, &mut self.checker)
+        let choice = self
+            .menu
+            .as_ref()
+            .and_then(ColorEditor::preview)
+            .map(Background::Custom)
+            .unwrap_or(self.settings.current);
+        backdrop(ctx, choice, self.alpha, &mut self.checker)
     }
 }
 
