@@ -1465,6 +1465,42 @@ fn portal_appearance_follows_initial_and_changed_color_scheme() {
 }
 
 #[test]
+fn detached_about_follows_the_viewers_portal_theme() {
+    use egui::Theme::{Dark, Light};
+
+    // The immediate renderer is thread-local. Wayland supplies no theme for
+    // this viewport, and eframe only runs the input hook for the viewer.
+    std::thread::spawn(|| {
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        let mut v = viewer(&ctx, None);
+        v.session = Ok(None);
+        let (send, dialogs) = std::sync::mpsc::channel();
+        egui::Context::set_immediate_viewport_renderer(move |ctx, viewport| {
+            let mut input = egui::RawInput {
+                viewport_id: viewport.ids.this,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, LARGE)),
+                ..Default::default()
+            };
+            input.viewports.entry(viewport.ids.this).or_default();
+            send.send(ctx.test_ui(input, viewport.viewport_ui_cb))
+                .unwrap();
+        });
+
+        v.menu.open_about(&ctx);
+        for (scheme, expected) in [(2, Light), (1, Dark), (2, Light), (0, Dark)] {
+            v.desktop.report(&ctx, scheme);
+            frame(&ctx, &mut v, LARGE, vec![]);
+            let about = dialogs.try_iter().last().expect("About rendered");
+            about.assert_contrast(expected, &["PureViewer"]);
+            assert_eq!(ctx.theme(), expected);
+        }
+    })
+    .join()
+    .unwrap();
+}
+
+#[test]
 fn portal_appearance_only_wakes_auto_for_a_visible_change() {
     use egui::Theme::{Dark, Light};
     let dir = tempfile::tempdir().unwrap();

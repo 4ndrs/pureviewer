@@ -667,8 +667,11 @@ struct Viewer {
 
 impl eframe::App for Viewer {
     #[cfg(any(test, target_os = "linux"))]
-    fn raw_input_hook(&mut self, _: &egui::Context, input: &mut egui::RawInput) {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
         input.system_theme = input.system_theme.or_else(|| self.desktop.theme());
+        // Immediate dialogs bypass this hook and can report no system theme.
+        // Keep their shared fallback in sync, including when the portal goes away.
+        ctx.options_mut(|opt| opt.fallback_theme = input.system_theme.unwrap_or(egui::Theme::Dark));
         #[cfg(target_os = "linux")]
         if let Some(drops) = &self.drops {
             drops.forward(input);
