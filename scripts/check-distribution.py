@@ -33,6 +33,15 @@ class ReleaseTests(unittest.TestCase):
             with self.subTest(key=key), self.assertRaises(ValueError):
                 self.build.check_run({**run, key: value}, "abc")
 
+    def test_non_owner_cannot_create_or_publish_even_an_approved_build(self):
+        for step in ("draft", "publish"):
+            with self.subTest(step=step), patch("distribute.gh", return_value={"login": "other"}) as api, \
+                    patch("subprocess.run") as command:
+                with self.assertRaisesRegex(ValueError, "owner"):
+                    self.build.execute(step, self.root)
+                api.assert_called_once_with("api", "user")
+                command.assert_not_called()
+
     def test_changed_tag_after_download_cannot_publish(self):
         with patch.object(self.build, "verify_downloads", return_value="draft"), \
                 patch.object(self.build, "verify_tag", side_effect=ValueError("Tag changed")), \
@@ -116,7 +125,8 @@ class ReleaseTests(unittest.TestCase):
                 raise ValueError("interrupted")
             path.write_bytes(b"stapled")
 
-        with patch.object(self.build, "inputs", self.inputs), patch.object(distribute.mac, "inspect"), \
+        with patch("distribute.gh", return_value={"login": "4ndrs"}), \
+                patch.object(self.build, "inputs", self.inputs), patch.object(distribute.mac, "inspect"), \
                 patch.object(distribute.mac, "sign", sign), patch.object(distribute.mac, "notarize", notarize), \
                 patch("subprocess.run") as command:
             self.execute("sign")
@@ -139,7 +149,8 @@ class ReleaseTests(unittest.TestCase):
             command.assert_not_called()
 
     def test_draft_contains_only_reviewed_assets_and_changelog(self):
-        with patch.object(self.build, "inputs", self.inputs), patch.object(distribute.mac, "inspect"), \
+        with patch("distribute.gh", return_value={"login": "4ndrs"}), \
+                patch.object(self.build, "inputs", self.inputs), patch.object(distribute.mac, "inspect"), \
                 patch.object(distribute.mac, "sign", lambda src, path, *args: path.write_bytes(b"signed")), \
                 patch.object(distribute.mac, "notarize", lambda path, *args: path.write_bytes(b"stapled")), \
                 patch.object(self.build, "verify_tag", return_value="abc"), \

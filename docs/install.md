@@ -290,8 +290,7 @@ python3 -B scripts/distribute.py notarize "$tag" "$run"
 The tool waits for acceptance, staples and validates each ticket, and
 checks Gatekeeper on each image and mounted app. Rerunning this step
 after an interruption reuses completed, verified images. Inspect
-`target/release-<tag>-<run>/dist/` and complete the
-[Mac release checks](manual-testing.md#signed-macos-release-images).
+`target/release-<tag>-<run>/dist/` and verify the local checksums.
 The source, license and notices stay byte-identical to CI. SHA256SUMS
 covers the final files. Keep this directory until publication is verified.
 
@@ -299,8 +298,11 @@ covers the final files. Keep this directory until publication is verified.
 python3 -B scripts/distribute.py draft "$tag" "$run"
 ```
 
-Review the draft and the checked changelog section. The tool refuses an
-existing release or draft. Inspect partial uploads before retrying.
+Review the draft and the checked changelog section. Download the draft
+images with a browser and complete the
+[Mac release checks](manual-testing.md#signed-macos-release-images).
+The tool refuses an existing release or draft. Inspect partial uploads
+before retrying.
 Only with publication approval, run the following command.
 
 ```sh

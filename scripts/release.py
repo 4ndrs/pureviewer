@@ -61,10 +61,17 @@ def checksum(path):
     return f"{sha(path)}  {path.name}\n"
 
 
+def images(prefix):
+    return {arch: f"{prefix}-{arch}.dmg" for arch in ("arm64", "x86_64")}
+
+
+def files(prefix):
+    return [*images(prefix).values(), f"{prefix}-source.tar.gz", "LICENSE",
+            "THIRD-PARTY-NOTICES.txt"]
+
+
 def manifest(directory, prefix):
-    names = [f"{prefix}-{arch}.dmg" for arch in ("arm64", "x86_64")]
-    names.extend([f"{prefix}-source.tar.gz", "LICENSE", "THIRD-PARTY-NOTICES.txt"])
-    return "".join(checksum(directory / name) for name in names)
+    return "".join(checksum(directory / name) for name in files(prefix))
 
 
 def prepare(directory):
@@ -74,8 +81,8 @@ def prepare(directory):
     assets = directory / "assets"
     assets.mkdir()
     notices = []
-    for arch in ("arm64", "x86_64"):
-        image = directory / f"{prefix}-{arch}.dmg"
+    for arch, name in images(prefix).items():
+        image = directory / name
         require(checksum(image) == image.with_suffix(".dmg.sha256").read_text(),
                 f"Checksum mismatch: {image}")
         image.rename(assets / image.name)

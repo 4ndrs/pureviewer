@@ -1,5 +1,8 @@
 """Offline checks for the local Mac release steps. No credentials or network."""
 import os
+import plistlib
+import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -29,6 +32,39 @@ class Signing(unittest.TestCase):
                 run.return_value = info.replace(field, "other")
                 with self.subTest(field=field), self.assertRaises(ValueError):
                     mac.verify_signature(app, mac.BUNDLE)
+
+
+    def test_only_the_expected_bundle_can_be_signed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = root / "PureViewer.app"
+            contents = app / "Contents"
+            (contents / "Resources").mkdir(parents=True)
+            (contents / "Resources/PureViewer.icns").write_bytes(b"icon")
+            info = dict(CFBundleVersion="1", CFBundleShortVersionString="1",
+                        CFBundleIconFile="PureViewer.icns", CFBundleIdentifier=mac.BUNDLE,
+                        CFBundleExecutable="pureviewer")
+            shortcut = root / "Applications"
+            shortcut.symlink_to("/Applications")
+
+            def inspect(stage="adhoc", arch="arm64", **override):
+                (contents / "Info.plist").write_bytes(plistlib.dumps({**info, **override}))
+                with patch.object(mac, "mounted", return_value=nullcontext(app)), \
+                        patch.object(mac, "run", return_value="arm64"), \
+                        patch.object(mac, "verify_signature"), patch.object(mac, "assess"):
+                    mac.inspect(root / "test.dmg", arch, "1", stage)
+
+            inspect()
+            for field in info:
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    inspect(**{field: "other"})
+            for bad in [dict(arch="x86_64"), dict(stage="unknown")]:
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    inspect(**bad)
+            shortcut.unlink()
+            shortcut.symlink_to("/elsewhere")
+            with self.assertRaises(ValueError):
+                inspect()
 
 
 if __name__ == "__main__":

@@ -54,11 +54,9 @@ class Build:
                 "Expected vMAJOR.MINOR.PATCH and a positive workflow run ID")
         self.tag, self.run, self.root = tag, run, root
         self.version = tag[1:]
-        prefix = f"PureViewer-{self.version}"
-        self.images = {"arm64": f"{prefix}-arm64.dmg", "x86_64": f"{prefix}-x86_64.dmg"}
-        self.prefix = prefix
-        self.files = [*self.images.values(), f"{prefix}-source.tar.gz", "LICENSE",
-                      "THIRD-PARTY-NOTICES.txt"]
+        self.prefix = f"PureViewer-{self.version}"
+        self.images = release.images(self.prefix)
+        self.files = release.files(self.prefix)
         self.dist = root / "dist"
 
     def verify_tag(self):
@@ -186,6 +184,8 @@ class Build:
         stage.rename(self.dist)
 
     def execute(self, step, tmp):
+        if step in ("draft", "publish"):
+            require(gh("api", "user")["login"] == "4ndrs", "Expected the repository owner")
         original = self.inputs(tmp)
         if step in ("verify", "sign"):
             for arch, name in self.images.items():

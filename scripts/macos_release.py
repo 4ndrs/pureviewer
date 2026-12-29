@@ -82,6 +82,8 @@ def assess(path, kind, *options):
 
 
 def inspect(image, arch, version, stage):
+    if stage not in ("adhoc", "signed", "stapled"):
+        raise ValueError("Unknown verification stage")
     if stage != "adhoc":
         verify_signature(image, BUNDLE + ".dmg")
     if stage == "stapled":

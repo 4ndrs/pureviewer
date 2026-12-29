@@ -2261,8 +2261,10 @@ Record the build SHA, OS and compositor version for each run. Follow
    Run `shasum -a 256 -c SHA256SUMS` in the final directory. Expect five
    successes. Check that the release tool verified both architectures,
    the stapled tickets and Gatekeeper for the mounted apps and DMGs.
-2. On each available architecture, use a fresh, quarantined download.
-   Copy the app to a temporary folder. Open it from Finder and verify the
+2. On each available architecture, download the matching DMG from
+   the draft in a browser. Keep quarantine and compare the download’s
+   SHA-256 with the verified local manifest before opening it. Copy the
+   app to a temporary folder. Open it from Finder and verify the
    icon, version and a local image. Keep the installed version and
    quarantine intact. Record missing hardware separately.
 3. With a private profile, enable experimental playback, choose a trusted
