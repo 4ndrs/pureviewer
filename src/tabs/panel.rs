@@ -220,7 +220,7 @@ impl Panel {
                     index,
                     row.name,
                     row.color,
-                    viewer.describe_tabs().is_some(),
+                    viewer.can_save_tabs(),
                 ));
                 ctx.request_repaint();
             }

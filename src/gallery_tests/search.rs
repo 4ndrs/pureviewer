@@ -347,7 +347,7 @@ fn gallery_search_video_types_stay_saved_but_inactive_without_video() {
             .any(|s| matches!(&s.shape, egui::Shape::Text(t)
         if matches!(t.galley.text(), "WebM" | "MP4" | "MOV" | "MKV" | "Clear types")))
     );
-    assert!(v.gallery.saved_filter() == Some(filter));
+    assert!(v.gallery.saved_filter() == Some(&filter));
 }
 
 #[test]

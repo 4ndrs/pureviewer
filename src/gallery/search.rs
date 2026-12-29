@@ -729,14 +729,14 @@ impl Gallery {
 }
 
 impl Position {
-    pub fn saved_filter(&self) -> Option<Filter> {
-        self.search.as_ref().map(|bar| bar.filter.clone())
+    pub fn saved_filter(&self) -> Option<&Filter> {
+        self.search.as_ref().map(|bar| &bar.filter)
     }
 }
 
 impl Gallery {
-    pub fn saved_filter(&self) -> Option<Filter> {
-        self.search.as_ref().map(|bar| bar.filter.clone())
+    pub fn saved_filter(&self) -> Option<&Filter> {
+        self.search.as_ref().map(|bar| &bar.filter)
     }
 
     pub fn restoring_image(&self) -> bool {
