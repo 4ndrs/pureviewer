@@ -2254,3 +2254,20 @@ Record the build SHA, OS and compositor version for each run. Follow
    menu can still extend past the viewer edge after the collection changes.
    On Wayland repeat with the [embedded fallback](install.md#build-from-source)
    and verify all commands remain reachable by scrolling.
+
+## Signed macOS release images
+
+1. Use the final images from [owner publication](install.md#owner-publication).
+   Run `shasum -a 256 -c SHA256SUMS` in the final directory. Expect five
+   successes. Check that the release tool verified both architectures,
+   the stapled tickets and Gatekeeper for the mounted apps and DMGs.
+2. On each available architecture, download the matching DMG from
+   the draft in a browser. Keep quarantine and compare the download’s
+   SHA-256 with the verified local manifest before opening it. Copy the
+   app to a temporary folder. Open it from Finder and verify the
+   icon, version and a local image. Keep the installed version and
+   quarantine intact. Record missing hardware separately.
+3. With a private profile, enable experimental playback, choose a trusted
+   external libmpv of the same architecture and restart. Play a synthetic
+   video and verify frames advance. Check that disabling playback and
+   restarting restores image-only behavior.
