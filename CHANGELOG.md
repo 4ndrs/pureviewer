@@ -4,6 +4,21 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.27.0]
+
+- Image view now keeps the gallery’s rounded frame. The drag handle and
+  close button fade with the pointer after two seconds of inactivity.
+  Move the pointer to bring them back.
+- On macOS, image windows now cast a shadow by default. Turn it off in
+  **Settings → Window → Show shadow in image view**. Fullscreen and the
+  **Transparent** background hide both the frame and the shadow.
+- PureViewer has a new app icon, Paper Swift.
+- Fixed a Wayland issue where opening About or another dialog could
+  switch the viewer to dark mode on a light desktop when appearance
+  was set to **Auto**.
+- The official macOS disk images for Apple silicon and Intel are now
+  signed with Developer ID and notarized by Apple.
+
 ## [0.26.1]
 
 - Use the eyedropper in **Custom Color** to pick a screen color for the
