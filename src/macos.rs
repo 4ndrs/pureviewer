@@ -5,13 +5,33 @@ use crate::{Viewer, ViewerConfig, finder};
 use eframe::egui::{self, ViewportCommand, ViewportId};
 use std::sync::{Arc, Mutex};
 
-pub fn gallery_shadow(enabled: bool) {
+impl Viewer {
+    pub(super) fn window_shadow(&self, ctx: &egui::Context, framed: bool) -> bool {
+        if !self.in_image_view() {
+            return framed;
+        }
+        self.image_shadow
+            && self.background.settings().current != crate::Background::Transparent
+            && !ctx.input(|i| i.viewport().fullscreen.unwrap_or(false))
+    }
+}
+
+pub fn paint_shadow(ctx: &egui::Context, enabled: bool) {
+    let callback = eframe::egui_glow::CallbackFn::new(move |_, _| set_window_shadow(enabled));
+    ctx.layer_painter(egui::LayerId::background())
+        .add(egui::PaintCallback {
+            rect: ctx.viewport_rect(),
+            callback: Arc::new(callback),
+        });
+}
+
+fn set_window_shadow(enabled: bool) {
     unsafe extern "C" {
-        fn pureviewer_gallery_shadow(enabled: bool);
+        fn pureviewer_window_shadow(enabled: bool);
     }
     // SAFETY: the paint callback supplies a current drawable. The bridge
     // checks the AppKit thread and never retains the associated window.
-    unsafe { pureviewer_gallery_shadow(enabled) }
+    unsafe { pureviewer_window_shadow(enabled) }
 }
 
 pub fn reduce_motion() -> bool {

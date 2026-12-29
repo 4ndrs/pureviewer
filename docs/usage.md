@@ -749,8 +749,9 @@ empty window also opens at gallery size. Resizing an empty window or an
 image view leaves the gallery preference alone. See
 [window sizing](technical-notes.md#loading-and-window-sizing) for platform limits.
 
-By default, the gallery and the empty prompt share rounded corners and a
-thin white outline. This includes new windows and blank tabs. If the empty
+By default, the gallery, empty prompt and images on opaque backgrounds
+share rounded corners and a thin white outline. This includes new windows
+and blank tabs. If the empty
 prompt is too short to show all actions, scroll below the grip to reach
 them. Gallery thumbnails sit flush with the edges. The selection outline appears
 only along thumbnail sides away from the window edge, and the window outline
@@ -758,10 +759,15 @@ remains visible. Drag the grip at the top center to
 move a floating window. In short windows, the grip can move beside the
 search field. Click the top-right × to close the window. Both controls
 use the tab strip’s colors and follow the current [appearance](#preferences),
-including system changes in **Auto**. The frame and controls disappear in
-fullscreen and image view. Turn off
-**Settings → Window → Style gallery and empty windows** to hide the frame and
-controls in both views and restore the gallery inset.
+including system changes in **Auto**.
+
+In image view, the grip and × fade with the idle pointer after two seconds.
+The rounded outline stays in place. Move the pointer to bring the controls
+back or hover over either control to keep them visible. Navigating with the
+keyboard leaves hidden controls hidden. The **Transparent** background in
+image view and fullscreen in either view hide the whole frame. Turn off
+**Settings → Window → Show rounded window frame** to hide the outline and
+controls throughout the viewer and restore the gallery inset.
 
 Press `g` to switch views without changing the window size. In windowed
 image view, Escape also opens the gallery, even for a single file or an
@@ -1152,8 +1158,13 @@ or press Escape to cancel.
 - **Folders** sets the [sort order](#sort-a-collection) for the next single
   folder. Your current collection keeps its order. An explicit `--sort`
   still takes priority.
-- **Window → Style gallery and empty windows** is on by default. See the
+- **Window → Show rounded window frame** is on by default. See the
   [thumbnail gallery](#thumbnail-gallery) for its controls.
+- **Window → Show shadow in image view** (macOS) is on by default and
+  works independently of the rounded frame. The window casts a shadow on
+  **Black**, **White**, **Checkerboard** and **Custom Color**, even for a
+  PNG with transparent pixels. Select [**Transparent**](#change-the-background)
+  or enter fullscreen to hide the shadow.
 - **Window → Restore previous tabs** enables [recovery](#restore-previous-tabs).
 - **Window → Tab dots** controls the [collection tab strip](#collection-tabs).
   **Gallery and empty tabs** is the default. Choose **Always** to keep

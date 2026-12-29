@@ -20,6 +20,11 @@ fn pointer_activity(input: &egui::InputState) -> bool {
 }
 
 impl IdlePointer {
+    pub fn is_idle(&self, ctx: &Context) -> bool {
+        self.deadline
+            .is_some_and(|until| ctx.input(|i| i.time >= until))
+    }
+
     pub fn controls_alpha(&self, ctx: &Context) -> f32 {
         if ctx.input(|i| i.pointer.any_down() || pointer_activity(i)) {
             return 1.;

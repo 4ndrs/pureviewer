@@ -9,29 +9,21 @@ pub fn contains(window: Rect, pos: Pos2) -> bool {
 
 /// Finish the window after its contents, including edge-to-edge tiles or sidebars.
 pub fn paint(ctx: &Context, framed: bool) {
-    if !framed && !cfg!(target_os = "macos") {
+    if !framed {
         return;
     }
     let painter = ctx.layer_painter(egui::LayerId::background());
-    let finish = eframe::egui_glow::CallbackFn::new(move |info, painter| {
-        #[cfg(target_os = "macos")]
-        crate::macos::gallery_shadow(framed);
-        if framed {
-            clip_corners(info, painter);
-        }
-    });
+    let finish = eframe::egui_glow::CallbackFn::new(clip_corners);
     painter.add(egui::PaintCallback {
         rect: ctx.viewport_rect(),
         callback: std::sync::Arc::new(finish),
     });
-    if framed {
-        painter.rect_stroke(
-            ctx.content_rect(),
-            RADIUS,
-            (1., egui::Color32::from_white_alpha(107)),
-            egui::StrokeKind::Inside,
-        );
-    }
+    painter.rect_stroke(
+        ctx.content_rect(),
+        RADIUS,
+        (1., egui::Color32::from_white_alpha(107)),
+        egui::StrokeKind::Inside,
+    );
 }
 
 // Egui clips to rectangles. Clear the pixels outside each arc in the current viewport.

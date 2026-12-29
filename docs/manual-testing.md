@@ -940,17 +940,22 @@ scroll. See [gallery controls](usage.md#thumbnail-gallery).
    the window closes in the same way as the Close Window command. Reopen
    the gallery and try the grip and × with a menu or Settings open. Check
    that the open menu or dialog retains control of the interaction.
-3. Switch between the gallery and a transparent image. Check that the
-   frame and controls disappear in image view and that the window keeps
-   its size and position. Enter fullscreen from the gallery and check that
-   the frame and controls return only after leaving fullscreen.
-4. Turn off **Settings → Window → Style gallery and empty windows** and choose
+3. Switch between the gallery and an image on Black, White, Checkerboard
+   and Custom Color. Check that the corners, outline, size and position
+   stay fixed. In image view, leave the pointer over the image for two
+   seconds. The grip and × should fade. Navigate by keyboard and check
+   that they stay hidden. Move the pointer, hover each control and try
+   dragging and closing. Select **Transparent** and check that the entire
+   frame disappears only in image view. Try fullscreen in both views and
+   check that the frame returns only where expected on exit.
+4. Turn off **Settings → Window → Show rounded window frame** and choose
    **Cancel**. Check that styling remains. Then turn it off and choose
    **Save**. Check for the outside inset without the frame, grip or ×.
    Focus a second window and relaunch to verify the preference. Save it on
    again and verify the frame returns.
-5. On macOS, check the system shadow over a light desktop and switch to
-   a transparent image to check that the gallery shadow clears. On
+5. On macOS, check the system shadow over a light desktop. Open a PNG
+   with the **Transparent** background and check that switching between
+   gallery and image view clears and restores the shadow with the frame. On
    Hyprland, switch between floating and tiled layouts. Check that the grip
    leaves a tiled window in place and works again when floating.
 6. Launch without paths, open a new window and add a blank tab. Check
@@ -1325,12 +1330,28 @@ fullscreen and, on Wayland, a tiled window.
    Move the pointer, wait one second and press Right. Expect it to hide
    about one second later.
 
+## Image window shadows on macOS
+
+1. Over a light desktop, open the same PNG with transparent margins in
+   two windows, one with `--background white` and one with
+   `--background transparent`. Expect a shadow only around the white
+   window, even as the windows overlap and you switch focus.
+2. In the first window, try Black, Checkerboard and Custom Color. Check
+   that the shadow stays around the window. Switch to Transparent,
+   enter and leave the gallery, then return to White. Watch for a lingering
+   or flashing shadow around transparent content.
+3. Enter and leave fullscreen. The shadow should return only in windowed
+   view with an opaque background. In **Settings → Window**, turn off
+   **Show shadow in image view**. Try Cancel, then Save and relaunch.
+   Only Save should disable the image shadow. Check that the gallery and
+   empty window still follow their own frame switch.
+
 ## Window, zoom, and context menu
 
 1. Open a bright, opaque image against a dark desktop. Compare initial
    size to the saved opening preference. Check that the window
-   has no title bar, gallery controls or rounded gallery outline.
-   On macOS, check that the image reaches square corners without a shadow.
+   has no title bar. With the rounded frame enabled, check that only
+   the controls fade and the image stays at the same scale.
    Check edge and corner resizing. On Wayland, try floating and tiled
    launches. Once the image is still,
    sample idle CPU in a system monitor and record the result.

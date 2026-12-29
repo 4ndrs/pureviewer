@@ -102,7 +102,7 @@ bool pureviewer_reduce_motion(void) {
 
 // Glutin attaches this viewport's view before running its paint callbacks.
 // Key-window and frame comparisons are ambiguous for overlapping Finder windows.
-void pureviewer_gallery_shadow(bool enabled) {
+void pureviewer_window_shadow(bool enabled) {
     if (!NSThread.isMainThread) return;
     // Use the same deprecated OpenGL API as the active glutin backend.
 #pragma clang diagnostic push

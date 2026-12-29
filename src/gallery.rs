@@ -436,14 +436,12 @@ impl Gallery {
     }
 
     fn status_offset(&self, ctx: &egui::Context, bounds: Rect) -> Vec2 {
-        if !self.visible {
-            return Vec2::ZERO;
-        }
         let search = self.search_bounds();
-        let bottom = if search.expand(8.).x_range().intersects(bounds.x_range()) {
+        let bottom = if self.visible && search.expand(8.).x_range().intersects(bounds.x_range()) {
             search.bottom()
         } else if let Some(bottom) = self
-            .frame(ctx)
+            // Keep the status in place when the image controls fade or the background changes.
+            .frame_layout(ctx)
             .and_then(|frame| frame.overlapping_controls(bounds))
         {
             bottom

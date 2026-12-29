@@ -1900,6 +1900,10 @@ fn narrow_image_sort_stays_inside_status_and_scrolling_details_keeps_zoom() {
         "Input 1 · Snapshot · Folder limit reached"
     ));
     let panel = super::refresh::panel_rect(&frame);
+    assert!(
+        panel.top() >= 40.,
+        "status overlaps the frame controls: {panel:?}"
+    );
     assert!(frame.shapes.iter().any(|s|matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()=="Reading dates… 1 / 2" && panel.contains_rect(t.visual_bounding_rect()))));
     let after = ctx.test_ui(
         egui::RawInput {

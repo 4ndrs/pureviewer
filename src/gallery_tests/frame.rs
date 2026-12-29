@@ -55,7 +55,7 @@ fn gallery_grip_requests_window_movement_only_when_floating() {
 }
 
 #[test]
-fn gallery_frame_overlays_the_grid_and_leaves_image_window_geometry_alone() {
+fn switching_views_keeps_the_frame_without_resizing_an_opaque_window() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
     let framed = |out: &crate::test_ui::TestOutput| {
@@ -95,7 +95,22 @@ fn gallery_frame_overlays_the_grid_and_leaves_image_window_geometry_alone() {
         .fullscreen = Some(true);
     assert!(!framed(&ctx.test_ui(fullscreen, |ui| v.draw(ui, None))));
     assert!(framed(&draw_at(&ctx, &mut v, &[], size)));
+    assert!(framed(&draw_at(&ctx, &mut v, &[Key::Enter], size)));
+    for background in [
+        Background::White,
+        Background::Checkerboard,
+        Background::Custom([7, 42, 63]),
+    ] {
+        v.background.for_window(background);
+        assert!(framed(&draw_at(&ctx, &mut v, &[], size)));
+    }
+    v.background.for_window(Background::Transparent);
+    assert!(!framed(&draw_at(&ctx, &mut v, &[], size)));
+    assert!(framed(&draw_at(&ctx, &mut v, &[Key::G], size)));
     assert!(!framed(&draw_at(&ctx, &mut v, &[Key::Enter], size)));
+    v.background.for_window(Background::Black);
+    v.gallery.frame_enabled = false;
+    assert!(!framed(&draw_at(&ctx, &mut v, &[], size)));
 }
 
 #[test]
@@ -132,6 +147,54 @@ fn closing_the_gallery_requires_an_active_click_released_on_the_button() {
         );
         assert!(v.gallery.visible);
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_shadow_follows_view_background_and_fullscreen_per_window() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let mut other = viewer(&ctx, None);
+    other.background.for_window(Background::Transparent);
+    let shadow = |v: &Viewer, fullscreen| {
+        let mut input = egui::RawInput::default();
+        input
+            .viewports
+            .get_mut(&egui::ViewportId::ROOT)
+            .unwrap()
+            .fullscreen = Some(fullscreen);
+        let mut enabled = false;
+        ctx.test_ui(input, |ui| {
+            let frame = v.window_frame(ui.ctx());
+            enabled = v.window_shadow(ui.ctx(), frame.is_some());
+        });
+        enabled
+    };
+    for choice in [
+        Background::Black,
+        Background::White,
+        Background::Checkerboard,
+        Background::Custom([10, 20, 30]),
+    ] {
+        v.background.for_window(choice);
+        assert!(shadow(&v, false));
+        assert!(!shadow(&v, true));
+        assert!(!shadow(&other, false));
+    }
+    v.background.for_window(Background::Transparent);
+    assert!(!shadow(&v, false));
+    draw(&ctx, &mut v, &[Key::G]);
+    assert!(shadow(&v, false));
+    assert!(!shadow(&v, true));
+    v.gallery.frame_enabled = false;
+    v.background.for_window(Background::White);
+    assert!(!shadow(&v, false));
+    draw(&ctx, &mut v, &[Key::Enter]);
+    assert!(shadow(&v, false));
+    v.session = Ok(None);
+    assert!(!shadow(&v, false));
+    v.gallery.frame_enabled = true;
+    assert!(shadow(&v, false));
 }
 
 #[cfg(target_os = "macos")]
