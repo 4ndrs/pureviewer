@@ -147,12 +147,11 @@ artifact and run `shasum -a 256 -c *.dmg.sha256` in the extracted directory
 before opening the image. Drag PureViewer.app to Applications and eject
 the image before launching the installed app.
 
-Ad-hoc signatures seal app resources, including `LICENSE` and
-`THIRD-PARTY-NOTICES.txt` under `Contents/Resources`. They provide no
-Developer ID identity or notarization. macOS may block downloaded builds.
-The checksum detects corruption but cannot authenticate the publisher.
-These artifacts are for testing. Review licenses and corresponding source
-before any redistribution.
+CI and local development builds use ad hoc signatures. These seal the
+resources but do not identify a developer. macOS may block them. Keep
+quarantine in place. The owner signs and notarizes the two release DMGs
+[on a Mac](#owner-publication). Use the checksums attached to the release
+for those images. Signing and stapling change the original CI checksums.
 
 ## Register with a Linux file manager
 
@@ -249,24 +248,70 @@ include them in a new candidate and verify it again.
 
 ### Owner publication
 
-Only after separate authorization and verification, the owner can select
-**Actions → Publish PureViewer → Run workflow** on `main`. Supply the
-reviewed Rust CI run ID, full commit SHA and existing `v<version>` tag.
-This action publishes immediately. It takes the matching Markdown section
-from the checked commit, omits its heading and appends a full history link
-for the tag. A missing, empty or duplicate entry stops publication.
-The publisher checks the successful owner run, Cargo version, files,
-checksums and current tag commit. It refuses existing releases, including
-drafts. The workflow downloads the six retained files into a fresh runner
-temporary directory, separate from the documentation images in `assets/`.
-It publishes without rebuilding. Keep the tag fixed throughout publication.
-GitHub uploads and publication happen in stages. Inspect any partial draft
-after failure before considering a retry. If artifacts expire, prepare and
-review a new run.
+Keep Apple credentials on a trusted Mac. CI ends after assembling the
+review bundle. Use a reviewed checkout, Python 3.11+, Git with GnuPG,
+GitHub CLI authenticated as the owner, and Xcode with `notarytool` and
+`stapler`. Keep the Mac online for secure timestamps and notarization.
 
-Run `python3 scripts/check-release.py` from the checkout with Python 3.11+
-for local fixture checks. The test substitutes a fake GitHub CLI and
-creates no tags or releases.
+Set these environment variables locally. Keep the private key in Keychain.
+Never put passwords, certificates or private configuration in the repository.
+
+| Variable | Local value |
+| --- | --- |
+| `PUREVIEWER_TAG_SIGNER` | Trusted primary GPG fingerprint, confirmed independently of the release tag |
+| `PUREVIEWER_IDENTITY` | Developer ID Application certificate fingerprint from `security find-identity -v -p codesigning` |
+| `PUREVIEWER_TEAM_ID` | Expected ten-character Apple team ID |
+| `PUREVIEWER_NOTARY_PROFILE` | Existing Keychain profile for `xcrun notarytool` |
+
+After release authorization, use a signed annotated tag matching the
+Cargo version. Set `tag` to that tag and `run` to the reviewed Rust CI run
+ID. Use the tag push or a manual build of the exact same commit on main
+or the tag. Work within the 14-day artifact retention period.
+
+```sh
+python3 -B scripts/distribute.py verify "$tag" "$run"
+python3 -B scripts/distribute.py sign "$tag" "$run"
+```
+
+Each step verifies the tag signature, remote tag object, successful owner
+run, artifact digest and exact six files. The signing step checks the
+mounted apps, signs each app with hardened runtime, rebuilds both disk
+images and signs them with secure timestamps. It never runs the downloaded
+executables. The app uses one [library validation exception](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.cs.disable-library-validation)
+so experimental video can load an external libmpv. This exception applies
+to the whole app even when playback is off. Only choose libraries you trust.
+
+With approval to submit both DMGs to Apple, run the following command.
+
+```sh
+python3 -B scripts/distribute.py notarize "$tag" "$run"
+```
+
+The tool waits for acceptance, staples and validates each ticket, and
+checks Gatekeeper on each image and mounted app. Rerunning this step
+after an interruption reuses completed, verified images. Inspect
+`target/release-<tag>-<run>/dist/` and complete the
+[Mac release checks](manual-testing.md#signed-macos-release-images).
+The source, license and notices stay byte-identical to CI. SHA256SUMS
+covers the final files. Keep this directory until publication is verified.
+
+```sh
+python3 -B scripts/distribute.py draft "$tag" "$run"
+```
+
+Review the draft and the checked changelog section. The tool refuses an
+existing release or draft. Inspect partial uploads before retrying.
+Only with publication approval, run the following command.
+
+```sh
+python3 -B scripts/distribute.py publish "$tag" "$run"
+```
+
+The tool checks the notes and downloads every asset before and after
+publication. Use `verify-public` with the same tag and run to repeat the
+public download check. Pin the final DMG digests in the Homebrew cask.
+Run `python3 -B scripts/check-release.py`, `python3 -B scripts/check-signing.py`
+and `python3 -B scripts/check-distribution.py` for offline fixture checks.
 
 ## Text fonts
 
