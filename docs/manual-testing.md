@@ -1700,7 +1700,10 @@ Use a disposable profile and a folder with enough images to scroll.
    that Auto uses Dark when the portal is unavailable. In an isolated
    session, stop the portal while it reports Light and bring it back.
    Expect Dark while it is absent and Light again without restarting
-   the viewer.
+   the viewer. With Auto and a light desktop, open **About PureViewer**.
+   Check that both the viewer and About stay light. Change the desktop
+   to Dark and back to Light with About open. Both windows should follow.
+   Close About and repeat with **Open Folder**.
 2. Select Light or Dark and try Cancel and Escape. Check that the old
    appearance remains. Save the choice, focus a second window, change
    the system appearance and restart. Expect the saved choice throughout.
