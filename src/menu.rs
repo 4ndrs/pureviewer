@@ -93,6 +93,8 @@ pub struct Menu {
     folders: Option<folder::Options>,
     #[cfg(target_os = "macos")]
     native: Option<appkit::Pending>,
+    #[cfg(target_os = "macos")]
+    pending_secondary_release: bool,
     #[cfg(wayland_popup)]
     popup: Option<popup::Bridge>,
 }
@@ -375,6 +377,14 @@ impl Menu {
         mode: Mode,
         background: crate::background::Settings,
     ) -> Option<Action> {
+        #[cfg(target_os = "macos")]
+        if self.pending_secondary_release {
+            if ctx.input(|i| i.pointer.secondary_pressed()) {
+                self.pending_secondary_release = false;
+            } else {
+                self.clear_menu_press(ctx);
+            }
+        }
         #[cfg(target_os = "macos")]
         if let Some(pending) = &self.native {
             ctx.input_mut(|i| i.events.retain(pointer_tracking));
@@ -941,20 +951,36 @@ impl Menu {
     fn finish_menu(&mut self, ctx: &Context) {
         self.position = None;
         self.submenu = None;
+        #[cfg(target_os = "macos")]
+        self.clear_menu_press(ctx);
+        ctx.request_repaint();
+    }
+
+    #[cfg(target_os = "macos")]
+    fn clear_menu_press(&mut self, ctx: &Context) {
         // AppKit can consume rightMouseUp while tracking the menu. A leftover
         // press looks like a drag to egui, even after a dialog has closed.
-        #[cfg(target_os = "macos")]
-        ctx.input_mut(|i| {
+        if ctx.input(|i| i.pointer.secondary_down() && i.pointer.any_released()) {
+            // Let the viewer handle the other button's release this frame.
+            self.pending_secondary_release = true;
+            ctx.request_repaint();
+            return;
+        }
+        self.pending_secondary_release = ctx.input_mut(|i| {
             use egui::PointerButton::{Extra1, Extra2, Middle, Primary};
-            if i.pointer.secondary_down()
-                && ![Primary, Middle, Extra1, Extra2]
-                    .into_iter()
-                    .any(|b| i.pointer.button_down(b))
-            {
-                i.pointer = Default::default();
+            if !i.pointer.secondary_down() {
+                return false;
             }
+            // egui only exposes a whole-pointer reset. Wait out any other drag.
+            if [Primary, Middle, Extra1, Extra2]
+                .into_iter()
+                .any(|b| i.pointer.button_down(b))
+            {
+                return true;
+            }
+            i.pointer = Default::default();
+            false
         });
-        ctx.request_repaint();
     }
 }
 
@@ -1146,6 +1172,38 @@ mod tests {
             repeat: false,
             modifiers: Modifiers::NONE,
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn closing_menu_keeps_other_buttons_until_release_then_allows_hover() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        let middle = |pressed| Event::PointerButton {
+            pos: pos2(100., 100.),
+            button: PointerButton::Middle,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let mut draw = |events| {
+            let _ = ctx.test_pass(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    menu.show(ctx, false);
+                },
+            );
+            menu.is_open()
+        };
+        assert!(draw(vec![open()]));
+        assert!(!draw(vec![middle(true), press(Key::Escape)]));
+        assert!(ctx.input(|i| i.pointer.button_down(PointerButton::Middle)));
+        draw(vec![middle(false)]);
+        assert!(ctx.input(|i| i.pointer.button_released(PointerButton::Middle)));
+        draw(vec![Event::PointerMoved(pos2(20., 200.))]);
+        assert!(!ctx.input(|i| i.pointer.any_down()));
     }
 
     #[test]
