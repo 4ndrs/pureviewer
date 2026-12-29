@@ -488,8 +488,9 @@ By default, only the last active tab loads when you restore a window.
 Other tabs show a gray dot and **Unloaded** in the expanded tab strip and
 Tab Manager. Hovering, editing, reordering or saving them leaves their
 files untouched. Switch to a tab to read its folders and start live updates
-if enabled. You’ll see any errors for unavailable paths then. You can quit
-and restore again without visiting every tab.
+if enabled. If a tab points to one unavailable folder, the error appears
+when you switch to it. In a mixed selection, a saved search can hide
+unavailable entries. You can quit and restore again without visiting every tab.
 
 To load all tabs together on the next restore, turn off **Settings → Loading
 → Load restored tabs on selection** and choose **Save**. Opening a saved

@@ -617,11 +617,11 @@ impl OpenPaths {
         self,
         cancelled: &AtomicBool,
         store: Option<&Store>,
-        restored: bool,
+        report_missing_root: bool,
         publish: Option<&mut dyn FnMut(SelectionBatch)>,
         progress: impl FnMut(DiscoveryProgress) -> Option<crate::watch::recursive::Client>,
     ) -> Result<Option<Session>, LoadError> {
-        self.discover_group(0, cancelled, store, restored, publish, progress)
+        self.discover_group(0, cancelled, store, report_missing_root, publish, progress)
     }
 
     pub fn discover_addition(
@@ -641,7 +641,7 @@ impl OpenPaths {
         offset: usize,
         cancelled: &AtomicBool,
         store: Option<&Store>,
-        restored: bool,
+        report_missing_root: bool,
         mut publish: Option<&mut dyn FnMut(SelectionBatch)>,
         mut progress: impl FnMut(DiscoveryProgress) -> Option<crate::watch::recursive::Client>,
     ) -> Result<Option<Session>, LoadError> {
@@ -657,7 +657,7 @@ impl OpenPaths {
         let mut inputs = (offset..).zip(std::iter::once(&self.first).chain(&self.remaining));
         while let Some((index, path)) = inputs.next() {
             check_discovery(path, cancelled)?;
-            let identity = if restored && !selection {
+            let identity = if report_missing_root && !selection {
                 // A missing root would otherwise become a file entry which a
                 // restored search could hide. Reuse the normal metadata probe.
                 crate::watch::try_directory_identity(path).map_err(|error| {

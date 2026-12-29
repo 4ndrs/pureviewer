@@ -135,6 +135,7 @@ mod tests {
             active: 0,
             skipped: 0,
             tabs: vec![Collection {
+                single_image_title: false,
                 image_view: false,
                 updates_paused: false,
                 inputs: crate::OpenPaths::new("/album".into(), vec![], crate::Depth::Shallow),

@@ -216,3 +216,39 @@ fn restored_tab_keeps_its_original_folder_title_after_adding_another_folder() {
     assert_eq!(reopened.tab_title(1), "Second");
     assert_eq!(reopened.tab_row(1).count, Some(2));
 }
+
+#[test]
+fn single_image_selection_title_survives_until_the_first_visit() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let config = previous_window(&ctx, dir.path());
+    let empty = dir.path().join("Empty");
+    fs::create_dir(&empty).unwrap();
+    let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+    v.restore_previous_tabs(&ctx);
+    settle(&ctx, &mut v);
+    v.replace_collection(
+        &ctx,
+        OpenPaths::new(
+            dir.path().join("Second"),
+            vec![empty.clone()],
+            Depth::Shallow,
+        ),
+    );
+    settle(&ctx, &mut v);
+    assert_eq!(v.tab_title(1), "red.png");
+    v.apply_tab_command(&ctx, Command::Previous);
+    settle(&ctx, &mut v);
+    assert!(v.save_recovery());
+    fs::copy("tests/images/red.png", empty.join("second.png")).unwrap();
+    for _ in 0..2 {
+        v = config.viewer(&ctx, egui::ViewportId::ROOT);
+        v.restore_previous_tabs(&ctx);
+        settle(&ctx, &mut v);
+        assert_eq!(v.tab_title(1), "red.png");
+        assert!(v.save_recovery());
+    }
+    v.apply_tab_command(&ctx, Command::Next);
+    settle(&ctx, &mut v);
+    assert_eq!(v.tab_title(1), "Selection");
+}

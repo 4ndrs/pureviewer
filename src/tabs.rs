@@ -60,6 +60,7 @@ pub fn command(event: &Event) -> Option<Command> {
 
 #[derive(Default)]
 struct Appearance {
+    single_image_title: bool,
     name: Option<String>,
     color: Option<egui::Color32>,
 }
@@ -126,23 +127,33 @@ struct TabDetails<'a> {
 }
 
 impl TabDetails<'_> {
+    fn single_image_title(&self) -> Option<&std::path::Path> {
+        if self.opening.unloaded() && self.appearance.single_image_title {
+            return self
+                .opening
+                .selection
+                .as_ref()
+                .map(|(_, path)| path.as_path());
+        }
+        self.session.filter(|s| s.len() == 1).map(Session::current)
+    }
+
     fn title(&self) -> String {
-        self.appearance
-            .name
-            .as_ref()
-            .or(self.opening.name.as_ref())
-            .cloned()
-            .unwrap_or_else(|| match self.session {
-                None if self.opening.unloaded() => "Selection".into(),
-                None => "Untitled".into(),
-                Some(s) if s.len() == 1 => s
-                    .current()
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned(),
-                Some(_) => "Selection".into(),
-            })
+        if let Some(name) = self.appearance.name.as_ref().or(self.opening.name.as_ref()) {
+            return name.clone();
+        }
+        if let Some(path) = self.single_image_title() {
+            return path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+        }
+        if self.session.is_some() || self.opening.unloaded() {
+            "Selection".into()
+        } else {
+            "Untitled".into()
+        }
     }
 }
 
@@ -409,6 +420,7 @@ impl Viewer {
                 sound: false,
                 volume: 65,
                 appearance: Appearance {
+                    single_image_title: false,
                     name: None,
                     color: Some(editor::COLORS[count % editor::COLORS.len()].1),
                 },
@@ -955,6 +967,7 @@ mod recovery_tests {
                     active: 0,
                     skipped: 0,
                     tabs: vec![recovery::Collection {
+                        single_image_title: false,
                         inputs,
                         selected: Some((300, path)),
                         image_view: false,

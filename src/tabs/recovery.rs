@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 #[derive(Clone, Serialize, Deserialize)]
 pub(super) struct Collection {
     pub(super) inputs: OpenPaths,
+    // Preserve a derived filename without storing it as a permanent custom name.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) single_image_title: bool,
     #[serde(default)]
     pub(super) image_view: bool,
     #[serde(default)]
@@ -91,6 +94,9 @@ impl TabDetails<'_> {
             .selection()
             .map(|(index, path)| (index, base.join(path)));
         Some(Collection {
+            single_image_title: self.appearance.name.is_none()
+                && self.opening.name.is_none()
+                && self.single_image_title().is_some(),
             updates_paused: self.opening.updates_paused,
             image_view: !self.gallery
                 && (self.session.is_some() || self.opening.restore_image_view),
@@ -250,6 +256,7 @@ impl Viewer {
                 self.apply_tab_command(ctx, Command::New);
             }
             self.tabs.appearance = Appearance {
+                single_image_title: item.single_image_title,
                 name: item.name,
                 color: item.color.map(|[r, g, b]| egui::Color32::from_rgb(r, g, b)),
             };
