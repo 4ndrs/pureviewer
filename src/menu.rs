@@ -380,8 +380,7 @@ impl Menu {
             ctx.input_mut(|i| i.events.retain(pointer_tracking));
             let action = pending.poll(ctx)?;
             self.native = None;
-            self.position = None;
-            ctx.request_repaint();
+            self.finish_menu(ctx);
             return action;
         }
         #[cfg(wayland_popup)]
@@ -390,8 +389,7 @@ impl Menu {
             if bridge.active() {
                 ctx.input_mut(|i| i.events.retain(pointer_tracking));
                 let action = bridge.poll(ctx, self.pin)?;
-                self.position = None;
-                ctx.request_repaint();
+                self.finish_menu(ctx);
                 return action;
             }
         }
@@ -935,11 +933,28 @@ impl Menu {
             action = None;
         }
         if dismiss || action.is_some() {
-            self.position = None;
-            self.submenu = None;
-            ctx.request_repaint();
+            self.finish_menu(ctx);
         }
         action
+    }
+
+    fn finish_menu(&mut self, ctx: &Context) {
+        self.position = None;
+        self.submenu = None;
+        // AppKit can consume rightMouseUp while tracking the menu. A leftover
+        // press looks like a drag to egui, even after a dialog has closed.
+        #[cfg(target_os = "macos")]
+        ctx.input_mut(|i| {
+            use egui::PointerButton::{Extra1, Extra2, Middle, Primary};
+            if i.pointer.secondary_down()
+                && ![Primary, Middle, Extra1, Extra2]
+                    .into_iter()
+                    .any(|b| i.pointer.button_down(b))
+            {
+                i.pointer = Default::default();
+            }
+        });
+        ctx.request_repaint();
     }
 }
 

@@ -334,8 +334,12 @@ Wayland. Check both a floating window and a tiled window where available.
     dot stays visible in a short window and the colors remain legible on
     light and dark images. Confirm the image and gallery keep their size
     and position. Pan and drag across the dots, then open Settings and the
-    context menu. The list should stay collapsed throughout. With many
-    tabs, toggle File Info. Check the dots and **+** stay centered both
+    context menu. The list should stay collapsed throughout. On macOS,
+    right-click a thumbnail and choose **Settings…**. Change a setting,
+    save, then hover over the dots without clicking the viewer. Check that
+    the list expands. Repeat with Cancel, the red close button and Escape.
+    Also dismiss the context menu without choosing an item and try hovering.
+    With many tabs, toggle File Info. Check the dots and **+** stay centered both
     at rest and when expanded. Check the strip leaves room for the gallery
     count, folder status and image path, including wrapped paths. Turn
     File Info off and open and dismiss search in a narrow gallery. Check
