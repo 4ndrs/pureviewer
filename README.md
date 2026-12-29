@@ -4,9 +4,9 @@ PureViewer is a lightweight viewer for local images on macOS and Linux
 with native Wayland. Open a single image or browse a directory, zoom and pan
 to inspect details, and switch between fit, actual size, and fullscreen.
 
-![PureViewer adds rows of thumbnails as a stream of image paths arrives](assets/gallery.webp)
+![PureViewer loads thumbnails as it opens a folder of 2,090 images over SMB](assets/gallery.webp)
 
-_The gallery fills as `pview -g -` receives 178 image paths in timed batches._ [View still](assets/gallery-still.webp) · [Watch the full gallery demo](assets/gallery-full.webp)
+_Opening 2,090 images on a Samba share, recorded at real speed on a MacBook._ [View still](assets/gallery-still.png)
 
 ## Get started
 
@@ -35,11 +35,11 @@ HEIC/HEIF photos with an HEVC decoder. It plays
 [Experimental video playback](docs/usage.md#experimental-video-playback)
 uses a separate libmpv installation and starts disabled.
 
-## Zoom and pan
+## Switch between collections
 
-![PureViewer zooms in on the guidebook, pans up to the reader on the right and returns to the full autumn scene](assets/zoom-pan.webp)
+![The tab strip expands, switches to Portraits and moves that tab to the bottom of the list](assets/tabs.webp)
 
-_Drag to pan when the image extends beyond the window._ [Zoom controls](docs/usage.md#inspect-an-image) · [View still](assets/autumn-still.webp)
+_Hover over the dots to preview your tabs. Click a tab to switch collections or drag it to reorder the list._ [More about tabs](docs/usage.md#collection-tabs)
 
 ## Choose the order
 

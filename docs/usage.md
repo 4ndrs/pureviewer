@@ -60,6 +60,8 @@ press Tab until the button turns blue and press Enter.
 - Press Command+Shift+O on macOS or Ctrl+Shift+O on Linux to open the
   native folder picker directly at depth 1 with hidden items excluded.
 
+![Open Folder with Max depth set to 1 and hidden files and folders excluded](../assets/Open-Folder.png)
+
 Select one or more folders to open their images in a single gallery.
 One folder uses the saved directory sort order. Multiple folders start
 in Original order, grouped by folder in the order the picker returns them.
@@ -378,8 +380,11 @@ Choose **Manage Tabs…** on a tab or **File → Tab Manager…** on macOS.
 If you assigned the shortcut to another command, your assignment takes
 priority. Each manager belongs to one viewer window.
 
+![Tab Manager showing four open tabs and a preview of the current tab beside the list](../assets/Tab-Manager.png)
+
 - In **Open Tabs**, select a row to inspect it. Double-click or choose
-  **Switch to Tab** to visit it. Clear the search before dragging rows to
+  **Switch to Tab** to visit it. For the current tab, choose **Show Tab**.
+  Clear the search before dragging rows to
   reorder them. Previews use images already available in memory.
 - In **Saved Galleries**, select a set to inspect its tabs. Choose **Open
   Gallery** to add it to this window or **Update…** to replace the saved
@@ -627,6 +632,8 @@ Explicitly opened files join their parent folder’s group.
 This sort compares the collection’s paths without consulting the filesystem
 to resolve symlinks.
 
+![The macOS Sort by submenu with Original order selected and Folder, then Name among the six choices](../assets/Sort.png)
+
 For example, `pview -rg --sort folder collection/` gives this order in a
 collection with a cover and two numbered albums.
 
@@ -800,7 +807,7 @@ appears automatically when the grid is ready.
 Press `i` after discovery in the gallery or in image view to toggle the
 same saved [Show File Info setting](#file-information).
 
-![A translucent loading count floats over the first of eight thumbnails](../assets/Loading.webp)
+![A translucent loading count floats over the first of eight thumbnails](../assets/Loading.png)
 
 _The gallery can display thumbnails while discovery continues._
 
@@ -1005,14 +1012,6 @@ Each Escape press takes one step, even if held. Escape leaves a windowed
 gallery or empty window in place once any menus, dialogs and
 [gallery search](#search-the-gallery) are closed.
 
-![The full image fitted to the viewer window](../assets/Fit.webp)
-
-_Fit to Window shows the full image._
-
-![A zoomed view of the same image, with the edges outside the window](../assets/Zoom.webp)
-
-_Zoom in to inspect details and drag to pan._
-
 Right-click to open the context menu in image view, the gallery or an empty
 window. **Open** comes first, **Options** sits directly above **Settings…**,
 and **About PureViewer** and **Close** are at the bottom. Image view also
@@ -1028,9 +1027,9 @@ Use Right or Enter to open a submenu and Left or Escape to return. In a
 short window, scroll to see more items. Dismiss the menu with Escape or
 a click outside.
 
-![The image context menu with Fit to Window highlighted](../assets/Controls.webp)
+![The image context menu with Fit to Window highlighted](../assets/Controls.png)
 
-_The image context menu includes Fit to Window, Actual Size and Fullscreen._
+_The macOS image menu includes Fit to Window, Actual Size and Fullscreen._
 
 ## Loading and errors
 
@@ -1093,7 +1092,7 @@ When available, **Modified** shows the filesystem modification time used by
 your local time zone, down to the second (for example, **Modified
 2026-04-18 17:42:09**). It can differ from the date the photo was taken.
 
-![File Info at the lower left showing the path, dimensions, size and PNG format](../assets/File-info.webp)
+![File Info showing the path, dimensions, size, PNG format and modification time](../assets/File-info.png)
 
 If an image fails to open, the panel shows only its requested absolute
 path, even for a missing file. Press `i` on the error placeholder to
@@ -1115,6 +1114,8 @@ is visible, the footer shows the number of edited settings. If **Check
 Loading** appears, correct the values in **Loading** before saving.
 If the window is too small for Settings, enlarge it to continue editing
 or press Escape to cancel.
+
+![The Loading page in Settings with controls for nearby images and the image memory budget](../assets/Settings.png)
 
 - **Experimental → Skip automatic folder rescans** is off by default on
   macOS. Try it if a network folder requests a full rescan on every save.
@@ -1274,7 +1275,7 @@ You can still enter a color manually if the desktop declines or cannot
 start the request.
 Picking leaves the clipboard unchanged.
 
-![The Background submenu showing Black, White, Checkerboard, Transparent, and Custom Color](../assets/Background.webp)
+![The Background submenu showing Black, White, Checkerboard, Transparent, and Custom Color](../assets/Background.png)
 
 _Choose a background from the image context menu._
 
