@@ -4,6 +4,15 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.26.1]
+
+- Use the eyedropper in **Custom Color** to pick a screen color for the
+  background or a tab. Choose **Pick**, sample a color, then **Apply**.
+  For a tab, choose **Save** in Edit Tab to keep the change. On Linux,
+  screen sampling requires a desktop portal with color picker support.
+- Fixed a macOS issue that could stop tabs from expanding on hover after
+  opening Settings from the context menu and returning to the viewer.
+
 ## [0.26.0]
 
 - Open **Tab Manager** with Command+Shift+K on macOS or Ctrl+Shift+K
