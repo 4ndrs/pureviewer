@@ -864,6 +864,8 @@ impl Viewer {
             self.session.as_ref().ok().and_then(Option::as_ref),
             self.gallery.visible,
         );
+        #[cfg(target_os = "macos")]
+        self.menu.finish_pointer_input(ui.ctx());
     }
 
     fn draw_with_window(

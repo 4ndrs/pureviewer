@@ -844,6 +844,69 @@ fn settings_apply_to_focused_and_new_windows_and_cancel_obsolete_neighbors() {
     }
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn tab_hover_returns_when_the_context_menu_consumes_the_right_button_release() {
+    for (button, held) in [
+        (Some("Cancel"), false),
+        (Some("Save"), false),
+        (None, false),
+        (None, true),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(dir.path().join("preferences.toml"));
+        let ctx = egui::Context::default();
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut v = viewer(&ctx, Some(store));
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        draw(key(Key::G, Modifiers::NONE));
+        let pos = egui::pos2(350., 200.);
+        draw(vec![
+            Event::PointerMoved(pos),
+            Event::PointerButton {
+                pos,
+                pressed: true,
+                button: egui::PointerButton::Secondary,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+        // AppKit tracks the menu and can consume the corresponding mouse-up.
+        draw(vec![]);
+        let menu = draw(vec![]);
+        let middle = |pressed| Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Middle,
+            modifiers: Modifiers::NONE,
+        };
+        let mut choose = click(label(&menu, "Settings…").center());
+        if held {
+            choose.push(middle(true));
+        }
+        draw(choose);
+        draw(vec![]);
+        let settings = draw(vec![]);
+        if let Some(button) = button {
+            if button == "Save" {
+                draw(click(button_in_row(&settings, "Forward", "+")));
+            }
+            let ready = draw(vec![]);
+            draw(click(label(&ready, button).center()));
+        } else {
+            draw(key(Key::Escape, Modifiers::NONE));
+        }
+        let gallery = if held {
+            assert!(ctx.input(|i| i.pointer.button_down(egui::PointerButton::Middle)));
+            draw(vec![middle(false)])
+        } else {
+            draw(vec![Event::PointerMoved(pos)])
+        };
+        let dot = super::tabs::dots(&gallery)[0].center;
+        draw(vec![Event::PointerMoved(dot)]);
+        label(&draw(vec![]), "New tab");
+    }
+}
+
 #[test]
 fn settings_returns_focus_to_gallery_search_and_consumes_dismissal_input() {
     for from_menu in [false, true] {

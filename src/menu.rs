@@ -93,6 +93,8 @@ pub struct Menu {
     folders: Option<folder::Options>,
     #[cfg(target_os = "macos")]
     native: Option<appkit::Pending>,
+    #[cfg(target_os = "macos")]
+    pending_secondary_release: bool,
     #[cfg(wayland_popup)]
     popup: Option<popup::Bridge>,
 }
@@ -380,8 +382,7 @@ impl Menu {
             ctx.input_mut(|i| i.events.retain(pointer_tracking));
             let action = pending.poll(ctx)?;
             self.native = None;
-            self.position = None;
-            ctx.request_repaint();
+            self.finish_menu(ctx);
             return action;
         }
         #[cfg(wayland_popup)]
@@ -390,8 +391,7 @@ impl Menu {
             if bridge.active() {
                 ctx.input_mut(|i| i.events.retain(pointer_tracking));
                 let action = bridge.poll(ctx, self.pin)?;
-                self.position = None;
-                ctx.request_repaint();
+                self.finish_menu(ctx);
                 return action;
             }
         }
@@ -935,11 +935,44 @@ impl Menu {
             action = None;
         }
         if dismiss || action.is_some() {
-            self.position = None;
-            self.submenu = None;
-            ctx.request_repaint();
+            self.finish_menu(ctx);
         }
         action
+    }
+
+    fn finish_menu(&mut self, ctx: &Context) {
+        self.position = None;
+        self.submenu = None;
+        #[cfg(target_os = "macos")]
+        {
+            self.pending_secondary_release = ctx.input(|i| i.pointer.secondary_down());
+        }
+        ctx.request_repaint();
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn finish_pointer_input(&mut self, ctx: &Context) {
+        // AppKit can consume rightMouseUp while tracking the menu. A leftover
+        // press looks like a drag to egui, even after a dialog has closed.
+        if !self.pending_secondary_release {
+            return;
+        }
+        // Run after the viewer handles releases, before the next pointer move.
+        self.pending_secondary_release = ctx.input_mut(|i| {
+            use egui::PointerButton::{Extra1, Extra2, Middle, Primary};
+            if !i.pointer.secondary_down() || i.pointer.secondary_pressed() {
+                return false;
+            }
+            // egui only exposes a whole-pointer reset. Wait out any other drag.
+            if [Primary, Middle, Extra1, Extra2]
+                .into_iter()
+                .any(|b| i.pointer.button_down(b))
+            {
+                return true;
+            }
+            i.pointer = Default::default();
+            false
+        });
     }
 }
 
@@ -1131,6 +1164,40 @@ mod tests {
             repeat: false,
             modifiers: Modifiers::NONE,
         }
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn closing_menu_keeps_other_buttons_until_release_then_allows_hover() {
+        let ctx = Context::default();
+        let mut menu = Menu::default();
+        let middle = |pressed| Event::PointerButton {
+            pos: pos2(100., 100.),
+            button: PointerButton::Middle,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let mut draw = |events| {
+            let mut released = false;
+            let _ = ctx.test_pass(
+                RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    menu.show(ctx, false);
+                    released |= ctx.input(|i| i.pointer.button_released(PointerButton::Middle));
+                    menu.finish_pointer_input(ctx);
+                },
+            );
+            (menu.is_open(), released)
+        };
+        assert_eq!(draw(vec![open()]), (true, false));
+        assert_eq!(draw(vec![middle(true), press(Key::Escape)]), (false, false));
+        assert!(ctx.input(|i| i.pointer.button_down(PointerButton::Middle)));
+        assert_eq!(draw(vec![middle(false)]), (false, true));
+        draw(vec![Event::PointerMoved(pos2(20., 200.))]);
+        assert!(!ctx.input(|i| i.pointer.any_down()));
     }
 
     #[test]
