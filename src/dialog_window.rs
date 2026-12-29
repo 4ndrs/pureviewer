@@ -428,7 +428,7 @@ mod tests {
                     if dialog {
                         linux_header(ui, 40., false);
                     } else {
-                        crate::gallery_frame::paint(&ctx, gallery.window_frame(&ctx));
+                        crate::gallery_frame::paint(&ctx, gallery.frame_layout(&ctx));
                     }
                 });
                 out.shapes

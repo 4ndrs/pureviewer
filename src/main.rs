@@ -1481,7 +1481,7 @@ impl Viewer {
                     || self.prompt_press_blocked;
                 self.prompt_press_blocked = blocked && ui.input(|i| i.pointer.any_down());
                 let mut bounds = ui.available_rect_before_wrap();
-                if let Some(frame) = self.gallery.window_frame(ui.ctx()) {
+                if let Some(frame) = self.gallery.frame_layout(ui.ctx()) {
                     bounds = frame.content_area(bounds);
                 }
                 let restore = self.recovery_available(ui.ctx());

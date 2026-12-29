@@ -309,3 +309,62 @@ fn image_controls_fade_with_the_cursor_but_the_outline_and_image_stay_put() {
     assert_eq!(hover.platform_output.cursor_icon, CursorIcon::Default);
     assert!(closed(&draw(16.1, click())));
 }
+
+#[test]
+fn file_info_takes_priority_over_the_image_grip_in_short_windows() {
+    let _guard = crate::clipboard::COPY_TEST.lock().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = image(&ctx);
+    v.show_file_info = true;
+    let size = egui::vec2(210., 74.);
+    draw_at(&ctx, &mut v, &[], size);
+    let out = draw_at(&ctx, &mut v, &[], size);
+    let path = out
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text().ends_with("red.png") => {
+                Some(t.visual_bounding_rect())
+            }
+            _ => None,
+        })
+        .unwrap();
+    let pos = path.intersect(egui::Rect::from_center_size(
+        pos2(105., 21.),
+        egui::vec2(112., 26.),
+    ));
+    assert!(
+        pos.is_positive(),
+        "expected path over the grip, got {path:?}"
+    );
+    let pos = pos.center();
+    let mut press = |pressed| {
+        frame(
+            &ctx,
+            &mut v,
+            if pressed { 20. } else { 20.1 },
+            vec![
+                Event::PointerMoved(pos),
+                Event::PointerButton {
+                    pos,
+                    pressed,
+                    button: egui::PointerButton::Primary,
+                    modifiers: Default::default(),
+                },
+            ],
+        )
+    };
+    let down = press(true);
+    assert!(
+        !down.viewport_output[&ViewportId::ROOT]
+            .commands
+            .contains(&ViewportCommand::StartDrag)
+    );
+    assert!(
+        press(false)
+            .platform_output
+            .commands
+            .iter()
+            .any(|c| matches!(c,egui::OutputCommand::CopyText(path) if path.ends_with("red.png")))
+    );
+}

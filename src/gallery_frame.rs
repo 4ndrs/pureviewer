@@ -15,9 +15,13 @@ pub struct Frame {
 }
 
 impl Viewer {
+    pub(super) fn in_image_view(&self) -> bool {
+        !self.gallery.visible && !self.empty_prompt()
+    }
+
     pub(super) fn window_frame(&self, ctx: &Context) -> Option<Frame> {
-        let mut frame = self.gallery.window_frame(ctx)?;
-        if !self.gallery.visible && !self.empty_prompt() {
+        let mut frame = self.gallery.frame_layout(ctx)?;
+        if self.in_image_view() {
             if self.background.settings().current == Background::Transparent {
                 return None;
             }
@@ -35,8 +39,7 @@ impl Viewer {
         #[cfg(target_os = "macos")]
         crate::macos::paint_shadow(ctx, self.window_shadow(ctx, frame.is_some()));
         if let Some(frame) = &mut frame
-            && !self.gallery.visible
-            && !self.empty_prompt()
+            && self.in_image_view()
         {
             if ctx.input(|i| {
                 i.pointer
@@ -58,10 +61,10 @@ impl Gallery {
         if !self.visible {
             return None;
         }
-        self.window_frame(ctx)
+        self.frame_layout(ctx)
     }
 
-    pub fn window_frame(&self, ctx: &Context) -> Option<Frame> {
+    pub fn frame_layout(&self, ctx: &Context) -> Option<Frame> {
         if !self.frame_enabled || ctx.input(|i| i.viewport().fullscreen.unwrap_or(false)) {
             return None;
         }
@@ -123,9 +126,16 @@ impl Frame {
     ) -> FrameInput {
         let window = ctx.content_rect();
         let mut result = FrameInput::default();
+        // File Info can cover either control in a short window. Let the
+        // overlay handle its own press instead of starting a window action.
+        let covered = ctx
+            .input(|i| i.pointer.interact_pos())
+            .and_then(|pos| ctx.layer_id_at(pos))
+            .is_some_and(|id| id.order > egui::Order::Background);
         let mut drag = false;
         ctx.input_mut(|input| {
             let active = !blocked
+                && !covered
                 && input.focused
                 && input.viewport().focused != Some(false)
                 && !input
@@ -154,8 +164,8 @@ impl Frame {
                     }
                     return true;
                 }
-                let on_close = self.alpha > 0. && self.close.contains(pos);
-                let on_grip = self.alpha > 0. && self.grip.contains(pos);
+                let on_close = !covered && self.alpha > 0. && self.close.contains(pos);
+                let on_grip = !covered && self.alpha > 0. && self.grip.contains(pos);
                 if primary {
                     *close_pressed = active && on_close;
                     drag = active && on_grip;

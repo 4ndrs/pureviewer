@@ -506,7 +506,7 @@ impl Viewer {
             };
             // Scrolling can move the prompt completely above the viewport.
             // Keep the remaining space beside the grip available for tabs.
-            if let Some(frame) = self.gallery.window_frame(ctx) {
+            if let Some(frame) = self.gallery.frame_layout(ctx) {
                 let top = frame.content_area(window).top();
                 column.max.y = column.max.y.max(top).min(window.bottom());
                 if frame.overlaps_grip(column) {

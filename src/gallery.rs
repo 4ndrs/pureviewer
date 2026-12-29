@@ -441,7 +441,7 @@ impl Gallery {
             search.bottom()
         } else if let Some(bottom) = self
             // Keep the status in place when the image controls fade or the background changes.
-            .window_frame(ctx)
+            .frame_layout(ctx)
             .and_then(|frame| frame.overlapping_controls(bounds))
         {
             bottom

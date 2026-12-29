@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 
 impl Viewer {
     pub(super) fn window_shadow(&self, ctx: &egui::Context, framed: bool) -> bool {
-        if self.gallery.visible || self.empty_prompt() {
+        if !self.in_image_view() {
             return framed;
         }
         self.image_shadow
