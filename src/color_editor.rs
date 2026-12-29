@@ -299,13 +299,15 @@ impl ColorEditor {
                 let cancel = ui.add(Secondary.button(button("Cancel")));
                 if ui.available_width() >= width {
                     ui.add_space(ui.available_width() - width);
-                    let label = if self.pending.is_some() {
-                        "Picking…"
+                    let pick = if self.pending.is_some() {
+                        button("Picking…")
                     } else {
-                        "Pick"
+                        egui::Button::new((eyedropper(), "Pick"))
+                            .gap(4.)
+                            .min_size(egui::vec2(width, height))
                     };
                     if ui
-                        .add_enabled(self.pending.is_none(), Secondary.button(button(label)))
+                        .add_enabled(self.pending.is_none(), Secondary.button(pick))
                         .on_hover_text("Pick a color from the screen")
                         .clicked()
                     {
@@ -325,6 +327,27 @@ impl ColorEditor {
         )
         .inner
     }
+}
+
+fn eyedropper() -> egui::Atom<'static> {
+    egui::Atom::paint(egui::Vec2::splat(14.), |ui, icon| {
+        let p = |x, y| icon.rect.center() + egui::vec2(x, y);
+        let ink = icon.fallback_text_color;
+        let painter = ui.painter();
+        painter.add(egui::Shape::closed_line(
+            vec![
+                p(-6., 6.),
+                p(-5.4, 3.),
+                p(0., -2.4),
+                p(2.4, 0.),
+                p(-3., 5.4),
+            ],
+            (1.4, ink),
+        ));
+        painter.line_segment([p(-1.5, -3.9), p(3.9, 1.5)], (1.6, ink));
+        painter.line_segment([p(1.3, -1.3), p(4.7, -4.7)], (4.2, ink));
+        painter.circle_filled(p(4.7, -4.7), 2.1, ink);
+    })
 }
 
 #[cfg(test)]
@@ -368,12 +391,12 @@ mod tests {
             .unwrap()
     }
 
-    fn pick_screen(
+    fn color_panel(
         editor: &mut ColorEditor,
-        pick: fn(sampler::Reply),
+        theme: Theme,
     ) -> impl FnMut(Vec<Event>, Decision) -> crate::test_ui::TestOutput {
         let ctx = Context::default();
-        editor.pick = pick;
+        ctx.set_theme(theme);
         let mut draw = move |events, expected| {
             ctx.test_ui(
                 egui::RawInput {
@@ -388,6 +411,15 @@ mod tests {
             )
         };
         draw(vec![], Decision::Pending);
+        draw
+    }
+
+    fn pick_screen(
+        editor: &mut ColorEditor,
+        pick: fn(sampler::Reply),
+    ) -> impl FnMut(Vec<Event>, Decision) -> crate::test_ui::TestOutput {
+        editor.pick = pick;
+        let mut draw = color_panel(editor, Theme::Dark);
         let before = draw(vec![], Decision::Pending);
         let point = label(&before, "Pick").center();
         draw(
@@ -396,6 +428,48 @@ mod tests {
         );
         draw(vec![pointer(point, false)], Decision::Pending);
         draw
+    }
+
+    #[test]
+    fn pick_icon_is_visible_and_clickable_in_both_themes() {
+        for theme in [Theme::Light, Theme::Dark] {
+            let mut editor = ColorEditor::new(Pos2::ZERO, [1, 2, 3]);
+            editor.pick = |reply| reply.finish(Sample::Picked([38, 89, 190]));
+            let mut draw = color_panel(&mut editor, theme);
+            let out = draw(vec![], Decision::Pending);
+            let text = label(&out, "Pick");
+            let button = out
+                .shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    Shape::Rect(r) if r.rect.contains_rect(text) && r.rect.width() < 100. => {
+                        Some(r.rect)
+                    }
+                    _ => None,
+                })
+                .expect("Pick button");
+            assert!((button.width() - 65.).abs() < 1., "{button:?}");
+            let icon = out
+                .shapes
+                .iter()
+                .find_map(|s| {
+                    let r = s.shape.visual_bounding_rect();
+                    (button.contains_rect(r)
+                        && s.clip_rect.contains_rect(r)
+                        && r.width() >= 8.
+                        && r.height() >= 8.
+                        && r.right() < text.left())
+                    .then_some(r)
+                })
+                .expect("visible icon left of Pick");
+            let pos = icon.center();
+            draw(
+                vec![Event::PointerMoved(pos), pointer(pos, true)],
+                Decision::Pending,
+            );
+            draw(vec![pointer(pos, false)], Decision::Pending);
+            label(&draw(vec![], Decision::Pending), "#2659BE");
+        }
     }
 
     #[test]
