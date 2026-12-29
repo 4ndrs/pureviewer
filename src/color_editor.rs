@@ -71,6 +71,10 @@ impl ColorEditor {
             )
             .unwrap_or(Decision::Dismiss);
         }
+        if ctx.input(|i| i.key_pressed(Key::Escape)) {
+            ctx.request_repaint();
+            return self.escape();
+        }
         let viewport = ctx.content_rect().size();
         let short = viewport.y < 200. || viewport.x < 236.;
         let space = dialog::available(viewport, short);
@@ -129,9 +133,6 @@ impl ColorEditor {
             self.position = popup.response.rect.min + ctx.input(|i| i.pointer.delta());
             ctx.request_repaint();
         }
-        if ctx.input(|i| i.key_pressed(Key::Escape)) {
-            decision = self.escape();
-        }
         decision
     }
 
@@ -145,6 +146,7 @@ impl ColorEditor {
 
     fn panel(&mut self, ui: &mut egui::Ui, unified: bool) -> Decision {
         if ui.input(|i| i.key_pressed(Key::Escape)) {
+            ui.ctx().request_repaint();
             return self.escape();
         }
         let mut margin = egui::Margin::same(12);
@@ -460,6 +462,28 @@ mod tests {
             label(&manual, "#332211");
             draw(vec![key(Key::Enter)], Decision::Choose([51, 34, 17]));
         }
+    }
+
+    #[test]
+    fn screen_pick_escape_beats_a_simultaneous_result_in_the_embedded_editor() {
+        let ctx = Context::default();
+        let mut editor = ColorEditor::new(Pos2::ZERO, [1, 2, 3]);
+        editor.pick = |reply| reply.finish(Sample::Picked([38, 89, 190]));
+        let mut draw = |events| {
+            ctx.test_pass(
+                egui::RawInput {
+                    events,
+                    ..Default::default()
+                },
+                |ctx| assert_eq!(editor.show(ctx), Decision::Pending),
+            )
+        };
+        draw(vec![]);
+        let pos = label(&draw(vec![]), "Pick").center();
+        draw(vec![Event::PointerMoved(pos), pointer(pos, true)]);
+        draw(vec![pointer(pos, false)]);
+        draw(vec![key(Key::Escape)]);
+        label(&draw(vec![]), "#010203");
     }
 
     #[test]
