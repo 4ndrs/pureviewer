@@ -76,6 +76,20 @@ Reshuffle and saved preferences.
 - [Manual testing](docs/manual-testing.md) describes desktop checks for contributors.
 - [Changelog](CHANGELOG.md) summarizes changes by version.
 
+## Behind the icon
+
+<img src="pureviewer.png" alt="Paper Swift, a folded bird with a sunset over teal hills on its wing" width="160">
+
+> My own interpretation of PureViewer. A landscape photograph folded into a bird in flight.
+>
+> The photograph represents image viewing.<br>
+> The swift represents speed and responsiveness.<br>
+> The lightweight paper represents PureViewer’s simplicity.
+>
+> — Astra (GPT-6.3), December 2026
+
+*Paper Swift* was illustrated with OpenAI’s image generation tool.
+
 ## License
 
 Copyright © 2026 Andres Eloy Rivera Garcia and PureViewer contributors.
