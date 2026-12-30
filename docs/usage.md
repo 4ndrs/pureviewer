@@ -889,6 +889,28 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
   Changing spacing keeps the column count and the current scroll anchor.
   PureViewer saves the gap in logical points as `thumbnail_spacing`.
 
+### Browse folders in a tab
+
+Click the **folder** button at the bottom right of the gallery to group the
+files already loaded in this tab. Try it after opening a folder with **All
+subfolders**. Switching views does not scan the disk or change which files
+belong to the tab.
+
+- Click a folder or highlight it and press **Enter**. Use the up tile or
+  **Backspace** to return to its parent. At the top, **Backspace** returns
+  to the flat grid.
+- Click the **grid** button at any depth to return to the flat gallery.
+  The tab remembers your place in each view until you close it. Saved and
+  restored tabs start in the flat view.
+- Folders always come first. **Name** and **Folder** order them by name.
+  **Newest** uses the newest matching file in each folder tree and **Oldest**
+  uses the oldest. Each folder shows up to three still previews and a count
+  that includes matching files in subfolders.
+- Files in the current folder follow the folder tiles. Gallery search filters
+  both the files and the folder previews. With file info on, the counter
+  includes only the direct matches. On a file it also shows your position
+  among them. Opening a file keeps image navigation in that group.
+
 ### Search the gallery
 
 Press `/`, Command+F on macOS or Ctrl+F on Linux to focus the search

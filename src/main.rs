@@ -1585,7 +1585,7 @@ impl Viewer {
             return;
         }
         let mut changed = std::mem::take(&mut self.initial_load);
-        if session.handle_navigation(ctx) {
+        if session.handle_navigation_in(ctx, self.gallery.image_files(session)) {
             self.gallery.navigated(ctx, session);
             self.gallery.clear_preview(ctx);
             changed = true;
@@ -1647,7 +1647,7 @@ impl Viewer {
                 ctx,
                 session.order_id,
                 session.current().to_owned(),
-                session.neighbors(backward, forward),
+                session.neighbors_in(self.gallery.image_files(session), backward, forward),
                 requested_at.unwrap_or_else(Instant::now),
             );
         } else if neighbors_may_have_changed || self.prefetch != previous_prefetch {
@@ -1655,7 +1655,7 @@ impl Viewer {
             self.loader.update_neighbors(
                 session.order_id,
                 session.current(),
-                session.neighbors(backward, forward),
+                session.neighbors_in(self.gallery.image_files(session), backward, forward),
             );
         }
         let playable = !self.loader.showing_error();

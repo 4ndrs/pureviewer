@@ -202,6 +202,7 @@ impl Gallery {
             self.gif_thumbnails == GifThumbnails::Hover
                 && grid.window.contains(pos)
                 && !bar.contains(pos)
+                && !folders::button(grid.window).contains(pos)
                 && !search.contains(pos)
                 && !self.frame(ctx).is_some_and(|frame| {
                     frame
@@ -216,8 +217,25 @@ impl Gallery {
         let mut wanted = HashSet::new();
         let mut next = None;
         let mut count = 0;
-        for n in self.tiles.visible.clone() {
-            let index = hits.session_index(n);
+        let (visible, offset, selected) = if self.folders.active {
+            let (visible, offset) = self.folders.visible(grid);
+            (visible, offset, self.folders.selected_file())
+        } else {
+            (
+                self.tiles.visible.clone(),
+                self.offset,
+                Some(session.index()),
+            )
+        };
+        for n in visible {
+            let index = if self.folders.active {
+                let Some(index) = self.folders.file(n) else {
+                    continue;
+                };
+                index
+            } else {
+                hits.session_index(n)
+            };
             let occurrence = session.occurrence(index);
             let Some(Tile::Image(still)) = self.tiles.loaded.get(&occurrence) else {
                 continue;
@@ -225,11 +243,11 @@ impl Gallery {
             let (Some(Format::Gif), Some(version)) = (still.animation, still.version) else {
                 continue;
             };
-            let tile = grid.tile(n, self.offset);
+            let tile = grid.tile(n, offset);
             let eligible = match self.gif_thumbnails {
                 GifThumbnails::Still => false,
                 GifThumbnails::Hover => pointer.is_some_and(|pos| tile.contains(pos)),
-                GifThumbnails::Selected => index == session.index(),
+                GifThumbnails::Selected => selected == Some(index),
                 GifThumbnails::Visible => true,
             };
             if !eligible

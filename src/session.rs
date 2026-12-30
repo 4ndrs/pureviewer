@@ -1446,9 +1446,25 @@ impl Session {
         });
     }
 
-    /// Return nearest neighbors first, with forward winning a distance tie.
+    pub fn opened_folders(&self) -> impl Iterator<Item = &Path> {
+        self.live
+            .iter()
+            .flat_map(|live| live.roots.folder_inputs().map(|(_, root)| root))
+    }
+
+    #[cfg(test)]
     pub fn neighbors(&self, backward: usize, forward: usize) -> Vec<PathBuf> {
-        let matches = self.matches();
+        self.neighbors_in(None, backward, forward)
+    }
+
+    /// Return nearest neighbors first, with forward winning a distance tie.
+    pub fn neighbors_in(
+        &self,
+        files: Option<&[usize]>,
+        backward: usize,
+        forward: usize,
+    ) -> Vec<PathBuf> {
+        let matches = self.navigation_matches(files);
         let count = matches.len();
         let Some(mut indices) = matches.adjacent(self.index) else {
             return Vec::new();
@@ -1480,7 +1496,12 @@ impl Session {
         paths
     }
 
+    #[cfg(test)]
     pub fn handle_navigation(&mut self, ctx: &egui::Context) -> bool {
+        self.handle_navigation_in(ctx, None)
+    }
+
+    pub fn handle_navigation_in(&mut self, ctx: &egui::Context, files: Option<&[usize]>) -> bool {
         if ctx.egui_wants_keyboard_input()
             || egui::Popup::is_any_open(ctx)
             || ctx.memory(|m| m.top_modal_layer().is_some())
@@ -1488,7 +1509,7 @@ impl Session {
             return false;
         }
         let pending = self.search.as_mut().and_then(|s| s.pending_step.take());
-        let mut changed = pending.is_some_and(|key| self.navigate(key));
+        let mut changed = pending.is_some_and(|key| self.navigate_in(key, files));
         ctx.input(|input| {
             for event in &input.events {
                 if let egui::Event::Key {
@@ -1499,13 +1520,18 @@ impl Session {
                 } = event
                     && modifiers.is_none()
                 {
-                    changed |= self.navigate(*key);
+                    changed |= self.navigate_in(*key, files);
                 }
             }
         });
         changed
     }
+    #[cfg(test)]
     fn navigate(&mut self, key: Key) -> bool {
+        self.navigate_in(key, None)
+    }
+
+    fn navigate_in(&mut self, key: Key, files: Option<&[usize]>) -> bool {
         // A selected occurrence beyond the scanned prefix has provisional
         // neighbors. Keep the latest request until its true neighbors are known.
         if matches!(key, Key::ArrowRight | Key::ArrowLeft | Key::Enter) && self.reordering_matches()
@@ -1515,7 +1541,7 @@ impl Session {
             }
             return false;
         }
-        let matches = self.matches();
+        let matches = self.navigation_matches(files);
         let Some([next, previous]) = matches.adjacent(self.index) else {
             return false;
         };

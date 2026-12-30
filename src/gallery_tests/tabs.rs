@@ -960,7 +960,7 @@ fn panel_frame(
     )
 }
 
-fn expect_glyphs(ctx: &egui::Context, v: &mut Viewer, text: &str) {
+pub(super) fn expect_glyphs(ctx: &egui::Context, v: &mut Viewer, text: &str) {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
     loop {
         let frame = draw_at(ctx, v, &[], egui::vec2(512., 256.));

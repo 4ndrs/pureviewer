@@ -219,3 +219,19 @@ fn gif_thumbnail_cancellation_allows_a_full_budget_ordinary_thumbnail_to_retry()
     gallery_page(&ctx, &mut v, -1.);
     assert_ne!(wait_for_gallery_texture(&ctx, &mut v, 256), still);
 }
+
+#[test]
+fn folder_view_animates_direct_gifs_and_keeps_covers_still() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = grid(&ctx, dir.path(), "gif_thumbnails = 'visible'");
+    let nested = dir.path().join("child");
+    std::fs::create_dir(&nested).unwrap();
+    let cover = nested.join("cover.gif");
+    write_gif(&cover, 2);
+    v.session = OpenPaths::new(cover, vec![dir.path().join("loop.gif")], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    folders::click_at(&ctx, &mut v, SIZE, egui::pos2(484., 740.));
+    wait_for_previews(&ctx, &mut v, 1);
+}

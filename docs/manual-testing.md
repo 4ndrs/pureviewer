@@ -981,6 +981,24 @@ scroll. See [gallery controls](usage.md#thumbnail-gallery).
    Neither should activate the button below. Try the grip and × with
    Settings, a folder dialog and a native picker open.
 
+### Folder view
+
+1. Open a directory recursively with two direct images and two subfolders.
+   Put the oldest and newest images at different depths in one subfolder.
+   Enable file info and switch using the bottom-right folder button.
+2. Expect folders first, each with a recursive count. The counter shows two
+   images on a folder tile and a position out of two on either direct file.
+   The folder containing both date extremes leads in Newest and Oldest.
+3. Enter a folder, search for a filename and press Enter. Step through its
+   direct matches and check that navigation wraps within the folder. Return
+   to the gallery, clear the search and use Backspace or the up tile.
+4. Check that dragging a file offers that file and dragging a folder does
+   not offer a cover. With Live Updates enabled add a matching image and
+   refresh with F5. Check the count changes just once.
+5. Scroll, switch tabs and come back. Toggle the grid button and then the
+   folder button. Verify both views keep their place. Repeat in a small
+   window and check that clicking the button never opens the tile behind it.
+
 ### Gallery search
 
 Use synthetic files on macOS and native Wayland. Include mixed scripts,

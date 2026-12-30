@@ -52,6 +52,7 @@ pub(super) struct Bar {
     bounds: Rect,
     pub(super) filter_bounds: Rect,
     previous: Option<Place>,
+    folder_place: Option<folders::Place>,
     session: Option<u64>,
     filter: Filter,
     focused: bool,
@@ -156,6 +157,7 @@ impl Bar {
             bounds: Rect::NOTHING,
             filter_bounds: Rect::NOTHING,
             previous: None,
+            folder_place: None,
             session: None,
             filter: Default::default(),
             focused: false,
@@ -473,6 +475,7 @@ impl Gallery {
         {
             bar.session = None;
             bar.previous = None;
+            bar.folder_place = None;
         }
         if !self.visible {
             return;
@@ -532,6 +535,7 @@ impl Gallery {
                     .map_or(now, |bar| now - OPEN_TIME * bar.progress(now, true)),
                 bounds: Rect::NOTHING,
                 filter_bounds: Rect::NOTHING,
+                folder_place: self.folders.active.then(|| self.folders.place()),
                 previous: session.as_deref().filter(|s| s.len() > 0).map(|session| {
                     Place::Initial {
                         occurrence: session.current_occurrence(),
@@ -555,6 +559,7 @@ impl Gallery {
             consume_dialog_input(ctx);
             let mut bar = self.search.take().unwrap();
             let previous = bar.previous.take();
+            let folder_place = bar.folder_place.take();
             bar.started_at = now - CLOSE_TIME * (1. - bar.progress(now, false));
             self.closing_search = Some(Box::new(bar));
             self.dismiss_search(ctx, now);
@@ -566,6 +571,9 @@ impl Gallery {
             self.pressed_cell = None;
             self.scrollbar.grab = None;
             self.tiles.visible = 0..0;
+            if let Some(place) = folder_place {
+                self.folders.restore(place);
+            }
             if let Some(Place::Initial {
                 occurrence,
                 follow_top,
@@ -652,6 +660,10 @@ impl Gallery {
     pub fn navigated(&mut self, ctx: &egui::Context, session: &Session) {
         if let Some(bar) = &mut self.search {
             bar.moved(session.current_occurrence());
+            if self.folders.opened {
+                self.folders.follow_image(session);
+            }
+            bar.folder_place = self.folders.active.then(|| self.folders.place());
             bar.focused = false;
             let field = field_id(ctx);
             ctx.memory_mut(|m| m.surrender_focus(field));
@@ -661,7 +673,7 @@ impl Gallery {
     pub(super) fn take_activation(&mut self, session: &Session) -> bool {
         self.search.as_mut().and_then(|bar| bar.activate.take())
             == Some(session.current_occurrence())
-            && self.can_activate(session)
+            && self.available(session)
     }
 
     pub fn update_search(
@@ -679,6 +691,7 @@ impl Gallery {
         if first {
             bar.session = Some(session.session_id);
             bar.previous = None;
+            bar.folder_place = None;
             bar.dirty = true;
         }
         if hold && !first {
@@ -690,6 +703,7 @@ impl Gallery {
         let changed = std::mem::take(&mut bar.dirty);
         if changed {
             bar.pending_move = None;
+            self.folders.new_search = self.folders.active && !first;
             session.set_filter(bar.filter.clone());
             self.anchor = None;
             self.offset = 0.;
