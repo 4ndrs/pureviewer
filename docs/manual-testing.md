@@ -1025,7 +1025,8 @@ scroll. See [gallery controls](usage.md#thumbnail-gallery).
    Confirm that the other tab has independent history.
 3. Go Up twice from a direct child to reach the flat grid. Go Back, enter
    another folder and check that Forward no longer changes the view.
-   Repeat with Backspace and the up tile.
+   Repeat with Backspace and the up tile. On macOS, verify that Command+Up
+   goes up and Option+Up leaves the folder unchanged with default shortcuts.
 4. Try the shortcuts while editing text, with a menu or dialog open and in
    image view. Expect no gallery traversal. Reassign Back in Settings,
    save, restart and verify the new shortcut on a fresh series of visits.

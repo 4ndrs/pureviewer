@@ -918,7 +918,7 @@ press Down to focus the grid before using the shortcut.
 
 ### Go back, forward or up
 
-In the gallery, use **Alt** on Linux or **Option** on macOS with these
+In the gallery, use **Command** on macOS or **Alt** on Linux with these
 arrow keys. Change the bindings in **Settings → Shortcuts**. If you already
 use one of these combinations in the gallery, your shortcut takes priority.
 You can assign another key to the new action.

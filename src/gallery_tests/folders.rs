@@ -765,6 +765,15 @@ fn returning_to_folder_search_restores_scrolling_independent_of_selection() {
 }
 
 fn history_key(ctx: &egui::Context, v: &mut Viewer, key: Key) {
+    let modifiers = if cfg!(target_os = "macos") {
+        egui::Modifiers::MAC_CMD | egui::Modifiers::COMMAND
+    } else {
+        egui::Modifiers::ALT
+    };
+    modified_arrow(ctx, v, key, modifiers);
+}
+
+fn modified_arrow(ctx: &egui::Context, v: &mut Viewer, key: Key, modifiers: egui::Modifiers) {
     pointer(
         ctx,
         v,
@@ -775,7 +784,7 @@ fn history_key(ctx: &egui::Context, v: &mut Viewer, key: Key) {
                 pressed,
                 physical_key: None,
                 repeat: false,
-                modifiers: egui::Modifiers::ALT,
+                modifiers,
             })
             .into(),
     );
@@ -855,6 +864,11 @@ fn gallery_history_up_visits_parent_and_replaces_the_forward_branch() {
     draw(&ctx, &mut v, &[Key::Enter]);
     draw(&ctx, &mut v, &[Key::ArrowRight, Key::Enter]);
     assert_eq!(direct_files(&mut v), Some(&[0][..]));
+    #[cfg(target_os = "macos")]
+    {
+        modified_arrow(&ctx, &mut v, Key::ArrowUp, egui::Modifiers::ALT);
+        assert_eq!(direct_files(&mut v), Some(&[0][..]));
+    }
     history_key(&ctx, &mut v, Key::ArrowUp);
     assert_eq!(direct_files(&mut v), Some(&[1][..]));
     history_key(&ctx, &mut v, Key::ArrowLeft);
