@@ -32,6 +32,12 @@ See `docs/agents/domain.md`.
 - Keep Linux and macOS Rust checks on eligible PRs. Run both DMG builds for [packaging changes and full release checks](docs/install.md). Never merge before all applicable CI checks pass for the current head.
 - The owner applies tested after manual verification or changes-requested for revisions. The approval workflow records the tested SHA and clears tested on updates. Match the current SHA to the owner event and workflow record before merging on explicit instruction. Reapply tested after retesting a new revision.
 
+## Releases
+
+- Before preparing, tagging or resuming a release, follow [Release assets](docs/install.md#release-assets) and [Owner publication](docs/install.md#owner-publication). CI produces ad hoc review builds. Never publish those DMGs directly.
+- On a trusted Mac, use [scripts/distribute.py](scripts/distribute.py) to verify the signed tag and Rust CI inputs. Sign the apps and DMGs for both architectures with Developer ID. With approval for Apple submission, notarize and staple both DMGs. Stop if Gatekeeper rejects either image or its app.
+- Complete the [macOS release checks](docs/manual-testing.md#signed-macos-release-images) on the verified draft before publication. Verify all public downloads against the final manifest before updating packages. Keep signing configuration and credentials outside the repository.
+
 ## Documentation conventions
 
 - Keep `README.md` focused on what PureViewer does, supported platforms, a quick start, and links to detailed guides.
