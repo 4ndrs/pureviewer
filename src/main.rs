@@ -947,15 +947,28 @@ impl Viewer {
         if self.gallery.panel_input(ctx, self.opening.refreshing()) {
             self.opening.request_refresh(ctx);
         }
-        self.route_shortcuts(ctx);
+        // Filter overlay and frame gestures before ordering Find against grid
+        // input. Leave open dialogs their events and defer window actions until
+        // we know whether this batch opens a dialog or switches tabs.
+        self.gallery.begin_frame(ctx);
+        let gallery_input = self
+            .gallery
+            .frame(ctx)
+            .filter(|_| !saved_was_open && !self.viewer_input_blocked(ctx))
+            .map(|frame| frame.input(ctx, false, self.close_pressed));
+        #[cfg(not(target_os = "macos"))]
+        let find_requests = self.route_shortcuts(ctx, None);
+        #[cfg(target_os = "macos")]
+        let mut find_requests = Vec::new();
         #[cfg(target_os = "macos")]
         let mut native_action = None;
         #[cfg(target_os = "macos")]
-        if macos::menus::dispatch(self, ctx, &mut native_action) {
+        if macos::menus::route_input(self, ctx, &mut native_action, &mut find_requests) {
             return;
         }
         let saved_active = saved_was_open || self.saved_open();
-        self.gallery.begin_frame(ctx);
+        // Native menu validation still needs the previous frame's held cells.
+        self.gallery.begin_tiles(ctx);
         if let Some(paths) = self.startup.take() {
             self.opening
                 .submit(paths.for_gallery(self.gallery.visible), ctx);
@@ -1027,18 +1040,18 @@ impl Viewer {
                 eprintln!("Cannot save PureViewer file path preference: {error}");
             }
         }
-        let frame_input = self
-            .window_frame(ctx)
-            .map(|frame| {
-                let blocked = menu_was_open
-                    || self.background.editing()
-                    || self.picker.is_open()
-                    || egui::Popup::is_any_open(ctx)
-                    || ctx.memory(|m| m.top_modal_layer().is_some());
-                frame.input(ctx, managed, blocked, &mut self.close_pressed)
+        let blocked = menu_was_open || self.viewer_input_blocked(ctx);
+        let frame_input = gallery_input
+            .or_else(|| {
+                self.window_frame(ctx)
+                    .map(|frame| frame.input(ctx, blocked, self.close_pressed))
             })
             .unwrap_or_default();
-        let mut close = frame_input.close;
+        self.close_pressed = !blocked && frame_input.close_pressed;
+        if !blocked && frame_input.drag && !managed {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        }
+        let mut close = frame_input.close && !blocked;
         let image_menu_active = !self.initial_load && self.loader.showing_image();
         if let Ok(Some(session)) = &self.session
             && let Some(pos) = menu::secondary_press(ctx)
@@ -1238,11 +1251,12 @@ impl Viewer {
             && self.gallery.visible
             && !menu_was_open
             && !self.menu.is_open()
-            && self.gallery.interacting_with_results(ctx);
+            && (!find_requests.is_empty() || self.gallery.interacting_with_results(ctx));
         self.gallery.search_input(
             ctx,
             self.session.as_mut().ok().and_then(Option::as_mut),
             menu_was_open || self.menu.is_open(),
+            &find_requests,
         );
         let shortcuts = !menu_was_open && !self.menu.is_open();
         if let Some(pin) = pin

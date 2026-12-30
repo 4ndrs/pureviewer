@@ -1,22 +1,32 @@
-use crate::Viewer;
+use crate::{Viewer, gallery::Find};
 use egui::{Context, Event, Key, Modifiers};
 use pureviewer::shortcuts::{Action, Chord, Scope};
 
+// egui-winit falls back to the physical key when the layout produces
+// a character without an egui key. Its text immediately follows the press.
+fn printable_physical_key(key: Key) -> bool {
+    matches!(key, Key::Quote | Key::Minus | Key::IntlBackslash) || key.symbol_or_name().len() == 1
+}
+
 impl Viewer {
-    // Translate hardware input once. Native commands inject their canonical
-    // events afterwards, so menu clicks work even for unassigned actions.
-    pub(super) fn route_shortcuts(&mut self, ctx: &Context) {
-        if self.shortcuts.is_default()
-            || self.settings.is_some()
+    pub(super) fn viewer_input_blocked(&self, ctx: &Context) -> bool {
+        self.settings.is_some()
             || self.menu.is_open()
             || self.background.editing()
             || self.saved_open()
             || self.picker.is_open()
             || egui::Popup::is_any_open(ctx)
             || ctx.memory(|m| m.top_modal_layer().is_some())
-        {
-            return;
+    }
+
+    // Resolve Find before translating other hardware shortcuts. The menu
+    // can request the same action independently of the current bindings.
+    pub(super) fn route_shortcuts(&mut self, ctx: &Context, menu_find: Option<Find>) -> Vec<Find> {
+        let defaults = self.shortcuts.is_default();
+        if (defaults && !self.gallery.visible) || self.viewer_input_blocked(ctx) {
+            return Vec::new();
         }
+        let mut requests: Vec<_> = menu_find.into_iter().collect();
         let empty = self.empty_prompt();
         let scope = if self.gallery.visible {
             Scope::Gallery
@@ -27,18 +37,36 @@ impl Viewer {
         };
         let mut frame_key = self.loader.clip.as_mut().map(|clip| &mut clip.frame_key);
         let mut opening_thumbnail = false;
-        let mut editing = ctx.text_edit_focused();
-        let mut swallow_text = false;
+        let editor_focused = ctx.text_edit_focused();
+        let mut physical_fallback = false;
+        let mut opening_key: Option<Chord> = None;
         let slash = Chord::new(Key::Slash, Modifiers::NONE);
         ctx.input_mut(|input| {
-            input.events.retain_mut(|event| {
+            let mut route = |event: &mut Event, position| {
+                let adjacent_fallback = std::mem::take(&mut physical_fallback);
+                let editing = editor_focused || !requests.is_empty();
                 if let Event::Text(text) = event {
-                    if std::mem::take(&mut swallow_text) {
-                        return false;
+                    // The opening key may have no text event. Keep a batched
+                    // query even when it immediately follows that key.
+                    if let Some(chord) = opening_key.take()
+                        && text.chars().count() == 1
+                    {
+                        let labeled = chord.with_punctuation(text);
+                        let logical = Key::from_name(text);
+                        if logical == Some(chord.key)
+                            || (adjacent_fallback && logical.is_none())
+                            || (labeled != chord
+                                && self.shortcuts.keys(Action::Search).contains(&labeled))
+                        {
+                            return false;
+                        }
                     }
                     // A keyboard layout may produce '/' only as text.
                     if scope == Scope::Gallery && !editing && text == "/" {
-                        return self.shortcuts.resolve(scope, slash) == Some(Action::Search);
+                        if self.shortcuts.resolve(scope, slash) == Some(Action::Search) {
+                            requests.push(position);
+                        }
+                        return false;
                     }
                 }
                 // Release the original step even if Shift was released first.
@@ -62,6 +90,7 @@ impl Viewer {
                 let Event::Key {
                     key,
                     modifiers,
+                    physical_key,
                     pressed: true,
                     repeat,
                     ..
@@ -69,7 +98,7 @@ impl Viewer {
                 else {
                     return true;
                 };
-                swallow_text = false;
+                opening_key = None;
                 let chord = Chord::new(*key, *modifiers);
                 let binding = self
                     .shortcuts
@@ -94,14 +123,28 @@ impl Viewer {
                             | Key::PageUp
                             | Key::PageDown
                     );
+                if binding == Some(Action::Search) && (!editing || editor_command) {
+                    // Linux folds Ctrl into the primary modifier. Never let
+                    // that turn Cmd+Ctrl into a primary-only Find binding.
+                    if modifiers.mac_cmd && modifiers.ctrl && !chord.modifiers.ctrl {
+                        return true;
+                    }
+                    if !*repeat {
+                        requests.push(position);
+                    }
+                    // egui-winit emits no text for Control or Command presses.
+                    opening_key = (!(modifiers.ctrl || modifiers.command || modifiers.mac_cmd))
+                        .then_some(chord);
+                    physical_fallback = *physical_key == Some(*key) && printable_physical_key(*key);
+                    return false;
+                }
+                if defaults {
+                    return true;
+                }
                 if editing && !editor_command {
-                    // The default Settings and Find chords can act even while
-                    // typing. Suppress them if the user removed those bindings.
-                    return [Action::Settings, Action::Search]
-                        .into_iter()
-                        .all(|action| {
-                            !action.defaults().contains(&chord) || binding == Some(action)
-                        });
+                    // Settings still reads its default chord later in the frame.
+                    return !Action::Settings.defaults().contains(&chord)
+                        || binding == Some(Action::Settings);
                 }
                 let Some(action) = binding else {
                     if empty {
@@ -131,10 +174,6 @@ impl Viewer {
                         scope.accepts(action.scope()) && action.defaults().contains(&chord)
                     });
                 };
-                if action == Action::Search {
-                    editing = !*repeat;
-                    swallow_text = !chord.modifiers.command;
-                }
                 opening_thumbnail |= action == Action::OpenThumbnail;
                 if matches!(action, Action::VideoPreviousFrame | Action::VideoNextFrame)
                     && !*repeat
@@ -145,13 +184,7 @@ impl Viewer {
                 if action.defaults().contains(&chord) {
                     return true;
                 }
-                // Find uses the primary-modifier shortcut even with the field
-                // focused. A literal slash there belongs to the query.
-                let canonical = if action == Action::Search && chord.modifiers.command {
-                    action.defaults()[1]
-                } else {
-                    action.defaults()[0]
-                };
+                let canonical = action.defaults()[0];
                 *key = canonical.key;
                 *modifiers = canonical.modifiers;
                 if modifiers.command {
@@ -159,6 +192,14 @@ impl Viewer {
                     modifiers.ctrl = !modifiers.mac_cmd;
                 }
                 true
+            };
+            let mut position = Find::default();
+            input.events.retain_mut(|event| {
+                let keep = route(event, position);
+                if keep {
+                    position.observe(event);
+                }
+                keep
             })
         });
         // egui also treats Enter as a click when painting a focused button.
@@ -166,5 +207,8 @@ impl Viewer {
         if opening_thumbnail && crate::gallery::status_focused(ctx) {
             ctx.memory_mut(|m| m.stop_text_input());
         }
+        // Find is idempotent until a click or navigation key intervenes.
+        requests.dedup();
+        requests
     }
 }

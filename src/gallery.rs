@@ -74,6 +74,7 @@ pub fn grouped_count(count: usize) -> String {
 mod folders;
 mod gif_previews;
 mod search;
+pub use search::Find;
 mod status;
 pub use status::status_focused;
 
@@ -340,6 +341,9 @@ impl Gallery {
                 });
             });
         }
+    }
+
+    pub fn begin_tiles(&mut self, ctx: &egui::Context) {
         self.held_cells.clear();
         self.all_cells_held = false;
         let before = self.tiles.retiring();
@@ -1312,14 +1316,7 @@ impl Gallery {
                 return;
             }
             self.follow_top = false;
-            if let Some(search) = &mut self.search
-                && search.refocus_after_click
-            {
-                // The later shortcut already restored focus in search_input.
-                search.moved(session.current_occurrence());
-            } else {
-                self.navigated(ctx, session);
-            }
+            self.highlighted_by_click(ctx, session);
             selected = position;
             if let Some(search) = &mut self.search
                 && !search.after_click.is_empty()

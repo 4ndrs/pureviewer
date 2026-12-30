@@ -466,3 +466,192 @@ fn video_shortcuts_follow_experimental_switch_and_commit_only_on_save() {
         );
     }
 }
+
+#[test]
+fn gallery_find_consumes_only_the_opening_key_and_keeps_a_batched_slash() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "[shortcuts]\nsearch_gallery = ['N', 'Mod+L']").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(path)));
+    draw(&ctx, &mut v, &[Key::G]);
+    let mut events = key(Key::N, Modifiers::NONE);
+    events.push(Event::Text("n".into()));
+    events.extend(key(Key::Slash, Modifiers::NONE));
+    events.push(Event::Text("/".into()));
+    events.push(Event::Text("two".into()));
+    frame(&ctx, &mut v, LARGE, events);
+    assert!(ctx.text_edit_focused());
+    label(&frame(&ctx, &mut v, LARGE, vec![]), "/two");
+}
+
+#[test]
+fn gallery_find_does_not_eat_query_text_when_slash_has_no_text_event() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    let mut events = key(Key::Slash, Modifiers::NONE);
+    events.push(Event::Text("two".into()));
+    frame(&ctx, &mut v, LARGE, events);
+    label(&frame(&ctx, &mut v, LARGE, vec![]), "two");
+}
+
+#[test]
+fn gallery_find_respects_settings_focus_and_removed_defaults() {
+    for keys in ["[]", "['Mod+L']"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.toml");
+        std::fs::write(&path, format!("[shortcuts]\nsearch_gallery = {keys}")).unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(Store::new(path)));
+        draw(&ctx, &mut v, &[Key::G]);
+        let mut render = |events| frame(&ctx, &mut v, LARGE, events);
+        render(key(Key::F, Modifiers::COMMAND));
+        render(key(Key::Slash, Modifiers::NONE));
+        render(vec![Event::Text("/".into())]);
+        assert!(!ctx.text_edit_focused());
+        render(shortcut());
+        render(vec![]);
+        label(&render(key(Key::L, Modifiers::COMMAND)), "Settings");
+        render(key(Key::Escape, Modifiers::NONE));
+        render(vec![]);
+        render(vec![]);
+        assert!(!ctx.text_edit_focused());
+        render(key(Key::L, Modifiers::COMMAND));
+        assert_eq!(ctx.text_edit_focused(), keys != "[]");
+    }
+}
+
+#[test]
+fn gallery_find_preserves_unrelated_single_characters_after_the_shortcut() {
+    for (binding, code, generated, query) in [
+        ("F8", Key::F8, None, "/"),
+        ("F8", Key::F8, None, "x"),
+        ("N", Key::N, None, "x"),
+        ("N", Key::N, Some("n"), "/"),
+        ("Backtick:>", Key::Backtick, Some(">"), "x"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.toml");
+        std::fs::write(
+            &path,
+            format!("[shortcuts]\nsearch_gallery = ['{binding}']"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(Store::new(path)));
+        draw(&ctx, &mut v, &[Key::G]);
+        let mut events = key(code, Modifiers::NONE);
+        if let Some(text) = generated {
+            events.push(Event::Text(text.into()));
+        }
+        events.push(Event::Text(query.into()));
+        frame(&ctx, &mut v, LARGE, events);
+        label(&frame(&ctx, &mut v, LARGE, vec![]), query);
+    }
+}
+
+#[test]
+fn gallery_find_requires_the_exact_primary_modifier_even_when_remapped() {
+    for (binding, code) in [("Mod+F", Key::F), ("Mod+L", Key::L)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.toml");
+        std::fs::write(
+            &path,
+            format!("[shortcuts]\nsearch_gallery = ['{binding}']"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(Store::new(path)));
+        draw(&ctx, &mut v, &[Key::G]);
+        let primary = Modifiers::COMMAND
+            | if cfg!(target_os = "macos") {
+                Modifiers::MAC_CMD
+            } else {
+                Modifiers::CTRL
+            };
+        let mixed = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::MAC_CMD;
+        frame(&ctx, &mut v, LARGE, key(code, mixed));
+        assert!(!ctx.text_edit_focused());
+        frame(&ctx, &mut v, LARGE, key(code, primary));
+        assert!(ctx.text_edit_focused());
+    }
+}
+
+#[test]
+fn gallery_find_consumes_only_adjacent_text_from_a_printable_physical_fallback() {
+    for (binding, code, modifiers, text, expected) in [
+        ("Shift+2", Key::Num2, Modifiers::SHIFT, "@", "x"),
+        ("F8", Key::F8, Modifiers::NONE, "@", "@x"),
+        ("N", Key::N, Modifiers::NONE, "x", "xx"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.toml");
+        std::fs::write(
+            &path,
+            format!("[shortcuts]\nsearch_gallery = ['{binding}']"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(Store::new(path)));
+        draw(&ctx, &mut v, &[Key::G]);
+        let mut events = key(code, modifiers);
+        if let Event::Key { physical_key, .. } = &mut events[0] {
+            *physical_key = Some(code);
+        }
+        events.insert(1, Event::Text(text.into()));
+        events.push(Event::Text("x".into()));
+        frame(&ctx, &mut v, LARGE, events);
+        label(&frame(&ctx, &mut v, LARGE, vec![]), expected);
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn gallery_find_with_physical_control_preserves_the_next_typed_slash() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "[shortcuts]\nsearch_gallery = ['Ctrl+Slash']").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(path)));
+    draw(&ctx, &mut v, &[Key::G]);
+    let mut events = key(Key::Slash, Modifiers::CTRL);
+    events.push(Event::Text("/".into()));
+    frame(&ctx, &mut v, LARGE, events);
+    assert!(ctx.text_edit_focused());
+    label(&frame(&ctx, &mut v, LARGE, vec![]), "/");
+}
+
+#[test]
+fn gallery_search_focus_follows_the_last_of_down_and_find() {
+    use pureviewer::shortcuts::{Action, Chord};
+
+    for code in [Key::F, Key::L] {
+        for find_last in [true, false] {
+            let ctx = egui::Context::default();
+            let mut v = viewer(&ctx, None);
+            if code == Key::L {
+                v.shortcuts
+                    .edit(
+                        Action::Search,
+                        Some(1),
+                        Some(Chord::new(code, Modifiers::COMMAND)),
+                    )
+                    .unwrap();
+            }
+            draw(&ctx, &mut v, &[Key::G]);
+            draw(&ctx, &mut v, &[Key::Slash]);
+            assert!(ctx.text_edit_focused());
+            let find = key(code, Modifiers::COMMAND);
+            let down = key(Key::ArrowDown, Modifiers::NONE);
+            let batch = if find_last {
+                [down, find]
+            } else {
+                [find, down]
+            };
+            frame(&ctx, &mut v, LARGE, batch.concat());
+            assert_eq!(ctx.text_edit_focused(), find_last);
+            assert_eq!(gallery_session(&v).index(), 0);
+        }
+    }
+}

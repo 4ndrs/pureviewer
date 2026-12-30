@@ -9,6 +9,7 @@ use std::{borrow::Cow, cell::RefCell};
 enum Command {
     Recent(std::sync::Arc<pureviewer::preferences::History>, usize),
     ShowTabs,
+    Find,
     Tab(tabs::Command),
     Viewer(Action),
     Key(Key, Modifiers),
@@ -241,7 +242,7 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
     edit.add(
         "Find in Gallery…",
         hint(Shortcut::Search),
-        Command::Key(Key::F, Modifiers::MAC_CMD | Modifiers::COMMAND),
+        Command::Find,
         gallery,
         false,
     );
@@ -581,7 +582,12 @@ pub(super) extern "C" fn pureviewer_menu_clicked(index: usize) {
     })
 }
 
-pub fn dispatch(viewer: &mut Viewer, ctx: &Context, action: &mut Option<Action>) -> bool {
+pub fn route_input(
+    viewer: &mut Viewer,
+    ctx: &Context,
+    action: &mut Option<Action>,
+    find_requests: &mut Vec<crate::gallery::Find>,
+) -> bool {
     let command = MENU.with_borrow_mut(|current| {
         let menu = current.as_mut()?;
         if menu.owner != ctx.viewport_id() {
@@ -618,6 +624,11 @@ pub fn dispatch(viewer: &mut Viewer, ctx: &Context, action: &mut Option<Action>)
         }
         item.command
     });
+    // Find owns text from the start of this batch. Translate hardware
+    // shortcuts before any other menu command injects a synthetic key.
+    let menu_find =
+        matches!(command, Some(Command::Find)).then_some(crate::gallery::Find::default());
+    *find_requests = viewer.route_shortcuts(ctx, menu_find);
     match command {
         Some(Command::ShowTabs) => {
             viewer.show_tabs(ctx);
@@ -669,7 +680,7 @@ pub fn dispatch(viewer: &mut Viewer, ctx: &Context, action: &mut Option<Action>)
             });
             false
         }
-        None => false,
+        Some(Command::Find) | None => false,
     }
 }
 

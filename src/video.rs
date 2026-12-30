@@ -1165,7 +1165,7 @@ video_next_frame = ['Shift+N']
                 ..Default::default()
             },
             |_| {
-                viewer.route_shortcuts(&ctx);
+                viewer.route_shortcuts(&ctx, None);
                 let clip = viewer.loader.clip.as_mut().unwrap();
                 clip.controls(&ctx, false, &mut sound, &mut volume);
                 clip.overlay(
