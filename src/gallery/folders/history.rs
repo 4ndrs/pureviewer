@@ -141,14 +141,21 @@ impl Gallery {
                 let resume = session.searching().then(|| place.clone());
                 self.folders.restore(place);
                 self.folders.resume = resume;
-                if session.matches().len() == session.len() {
-                    // With every occurrence visible, a lone Up tile means the
-                    // folder disappeared. A filter can legitimately hide it.
-                    self.folders.refresh(session, self.saved_filter().cloned());
-                    if self.folders.len() == 1 && self.folders.here != self.folders.root {
-                        self.folders.here.clone_from(&self.folders.root);
-                        self.folders.restore(Place::default());
-                    }
+                self.folders.refresh(session, self.saved_filter().cloned());
+                // A lone Up tile can mean a missing folder or just a filter
+                // with no hits yet. Only consult already loaded paths.
+                let folder = &mut self.folders;
+                if folder.here != folder.root
+                    && folder.cells.len() == 1
+                    && (session.matches().len() == session.len()
+                        || !(0..session.len()).any(|i| {
+                            listing::resolved(folder.base(), session.image(i))
+                                .parent()
+                                .is_some_and(|parent| parent.starts_with(&folder.here))
+                        }))
+                {
+                    folder.here.clone_from(&folder.root);
+                    folder.restore(Place::default());
                 }
             }
         }

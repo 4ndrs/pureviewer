@@ -920,25 +920,38 @@ fn gallery_history_mouse_buttons_respect_editing_image_view_and_tabs() {
 
 #[test]
 fn gallery_history_returns_to_the_collection_when_a_folder_disappears() {
-    let ctx = egui::Context::default();
-    let mut v = in_folders(
-        &ctx,
-        ["Pics/A/a.png", "Pics/root.png", "Pics/B/b.png"]
-            .into_iter()
-            .map(Into::into),
-    );
-    draw(&ctx, &mut v, &[Key::Enter]);
-    assert_eq!(direct_files(&mut v), Some(&[0][..]));
-    draw(&ctx, &mut v, &[Key::Backspace]);
-    let session = v.session.as_mut().unwrap().as_mut().unwrap();
-    session.enable_arrivals();
-    let removal = session
-        .remove(std::path::Path::new("Pics/A/a.png"))
-        .unwrap();
-    v.gallery.removed(&ctx, session, removal);
-    draw(&ctx, &mut v, &[]);
-    history_key(&ctx, &mut v, Key::ArrowLeft);
-    assert_eq!(direct_files(&mut v), Some(&[0][..]));
+    for filtered in [false, true] {
+        let ctx = egui::Context::default();
+        let mut v = in_folders(
+            &ctx,
+            ["Pics/A/a.png", "Pics/root.png", "Pics/B/b.jpg"]
+                .into_iter()
+                .map(Into::into),
+        );
+        draw(&ctx, &mut v, &[Key::Enter]);
+        assert_eq!(direct_files(&mut v), Some(&[0][..]));
+        if filtered {
+            v.gallery.restore_filter(Some(session::Filter {
+                types: vec![session::FileType::Png],
+                ..Default::default()
+            }));
+            draw(&ctx, &mut v, &[]);
+        }
+        draw(&ctx, &mut v, &[Key::Backspace]);
+        let session = v.session.as_mut().unwrap().as_mut().unwrap();
+        session.enable_arrivals();
+        let removal = session
+            .remove(std::path::Path::new("Pics/A/a.png"))
+            .unwrap();
+        v.gallery.removed(&ctx, session, removal);
+        draw(&ctx, &mut v, &[]);
+        if filtered {
+            draw(&ctx, &mut v, &[Key::Escape]);
+        }
+        history_key(&ctx, &mut v, Key::ArrowLeft);
+        assert_eq!(v.gallery.saved_filter().is_some(), filtered);
+        assert_eq!(direct_files(&mut v), Some(&[0][..]));
+    }
 }
 
 #[test]
@@ -974,4 +987,55 @@ fn gallery_history_back_to_an_up_tile_keeps_it_highlighted() {
     draw(&ctx, &mut v, &[Key::Enter]);
     assert!(v.gallery.visible);
     assert_eq!(direct_files(&mut v), Some(&[1][..]));
+}
+
+#[test]
+fn gallery_history_waits_for_the_native_picker() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(&ctx, ["A/a.png", "root.png"].into_iter().map(Into::into));
+    draw(&ctx, &mut v, &[Key::Enter]);
+    let (finish, result) = std::sync::mpsc::channel();
+    v.picker.update(&ctx, Some(empty::Action::File), |_| {
+        std::future::poll_fn(move |_| match result.try_recv() {
+            Ok(paths) => std::task::Poll::Ready(paths),
+            Err(_) => std::task::Poll::Pending,
+        })
+    });
+    history_key(&ctx, &mut v, Key::ArrowLeft);
+    assert_eq!(direct_files(&mut v), Some(&[0][..]));
+    pointer(
+        &ctx,
+        &mut v,
+        egui::vec2(512., 256.),
+        vec![Event::PointerButton {
+            pos: egui::pos2(100., 100.),
+            pressed: true,
+            button: egui::PointerButton::Extra1,
+            modifiers: Default::default(),
+        }],
+    );
+    assert_eq!(direct_files(&mut v), Some(&[0][..]));
+    finish.send(None).unwrap();
+    draw(&ctx, &mut v, &[]);
+    history_key(&ctx, &mut v, Key::ArrowLeft);
+    assert_eq!(direct_files(&mut v), Some(&[1][..]));
+}
+
+#[test]
+fn gallery_history_keeps_a_folder_hidden_by_its_filter() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(&ctx, ["A/a.jpg", "root.png"].into_iter().map(Into::into));
+    draw(&ctx, &mut v, &[Key::Enter]);
+    v.gallery.restore_filter(Some(session::Filter {
+        types: vec![session::FileType::Png],
+        ..Default::default()
+    }));
+    draw(&ctx, &mut v, &[]);
+    assert_eq!(direct_files(&mut v), Some(&[][..]));
+    history_key(&ctx, &mut v, Key::ArrowUp);
+    assert_eq!(direct_files(&mut v), Some(&[1][..]));
+    history_key(&ctx, &mut v, Key::ArrowLeft);
+    assert_eq!(direct_files(&mut v), Some(&[][..]));
+    draw(&ctx, &mut v, &[Key::Escape]);
+    assert_eq!(direct_files(&mut v), Some(&[0][..]));
 }

@@ -209,6 +209,22 @@ impl Bindings {
         if result.is_default() {
             return result;
         }
+        // A valid older gallery or shared binding can already own Alt+Arrow.
+        // Leave only that new default unassigned, preserving the user's keys.
+        for action in [
+            Action::GalleryBack,
+            Action::GalleryForward,
+            Action::GalleryUp,
+        ] {
+            if doc["shortcuts"].get(action.id()).is_none()
+                && result.0.iter().any(|(other, keys)| {
+                    Scope::Gallery.accepts(other.scope())
+                        && keys.iter().any(|key| key.same_input(action.defaults()[0]))
+                })
+            {
+                Arc::make_mut(&mut result.0).insert(action, Vec::new());
+            }
+        }
         for &action in Action::ALL {
             let keys = result.keys(action);
             for (index, &key) in keys.iter().enumerate() {
@@ -555,4 +571,36 @@ fn video_keys_overlap_image_and_shared_actions_but_can_be_reused_in_the_gallery(
     assert_eq!(restored.resolve(Scope::Gallery, k), None);
     assert_eq!(restored.resolve(Scope::Video, k), Some(Action::VideoMute));
     assert!(restored.restored(true).is_default());
+}
+
+#[test]
+fn older_shortcuts_take_priority_over_new_gallery_history_defaults() {
+    let doc = r#"
+[shortcuts]
+move_left = ["Alt+ArrowLeft"]
+file_info = ["Alt+ArrowUp"]
+rotate_right = ["Alt+ArrowRight"]
+rotate_left = ["B"]
+"#
+    .parse()
+    .unwrap();
+    let keys = Bindings::read(&doc);
+    assert_eq!(
+        keys.resolve(Scope::Gallery, alt(Key::ArrowLeft)),
+        Some(Action::Left)
+    );
+    assert_eq!(
+        keys.resolve(Scope::Gallery, alt(Key::ArrowUp)),
+        Some(Action::FileInfo)
+    );
+    assert!(keys.keys(Action::GalleryBack).is_empty());
+    assert!(keys.keys(Action::GalleryUp).is_empty());
+    assert_eq!(
+        keys.resolve(Scope::Gallery, alt(Key::ArrowRight)),
+        Some(Action::GalleryForward)
+    );
+    assert_eq!(
+        keys.resolve(Scope::Image, plain(Key::B)),
+        Some(Action::RotateLeft)
+    );
 }

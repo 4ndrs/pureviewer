@@ -1575,14 +1575,13 @@ impl Viewer {
                 );
             }
             self.loader.poll(ctx, Instant::now());
-            let menu_active = menu_was_open || self.menu.is_open();
             self.gallery.draw(
                 ctx,
                 tiled,
                 session,
                 self.loader.draining(),
                 receiving,
-                menu_active,
+                blocked || self.menu.is_open() || self.picker.is_open(),
             );
             if self.gallery.visible {
                 if !discovering {
