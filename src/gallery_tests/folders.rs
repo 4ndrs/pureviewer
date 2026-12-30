@@ -1,0 +1,238 @@
+use super::*;
+
+fn primary(pos: egui::Pos2, pressed: bool) -> Event {
+    Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Primary,
+        modifiers: Default::default(),
+    }
+}
+
+fn pointer(ctx: &egui::Context, v: &mut Viewer, size: egui::Vec2, events: Vec<Event>) {
+    ctx.test_ui(
+        egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events,
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+}
+
+pub(super) fn click_at(ctx: &egui::Context, v: &mut Viewer, size: egui::Vec2, pos: egui::Pos2) {
+    pointer(ctx, v, size, vec![primary(pos, true), primary(pos, false)]);
+}
+
+#[test]
+fn folder_button_drills_down_steps_within_direct_files_and_returns_to_grid() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(crate::session::Session::synthetic_paths(
+        [
+            "Set/Kyoto/one.png",
+            "root.png",
+            "Set/a.png",
+            "other.png",
+            "Set/b.png",
+        ]
+        .into_iter()
+        .map(Into::into),
+    )));
+    let size = egui::vec2(512., 256.);
+    let press = |v: &mut Viewer, x, y| click_at(&ctx, v, size, egui::pos2(x, y));
+    let shows = |v: &mut Viewer, text: &str| {
+        draw_at(&ctx, v, &[], size)
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==text))
+    };
+    v.show_file_info = true;
+    let flat = draw_at(&ctx, &mut v, &[Key::G, Key::End], size);
+    let previous = outline(&flat);
+    press(&mut v, 484., 228.);
+    assert!(shows(&mut v, "Set"));
+    assert!(shows(&mut v, "2 images"));
+    draw(&ctx, &mut v, &[Key::G]);
+    assert!(v.gallery.visible, "a selected folder has no image to open");
+    press(&mut v, 160., 120.);
+    assert!(shows(&mut v, "Kyoto"));
+    assert!(shows(&mut v, "2 images"));
+    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    assert!(shows(&mut v, "2 images"));
+    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    assert!(shows(&mut v, "1 of 2"));
+    draw(&ctx, &mut v, &[Key::End, Key::Enter]);
+    assert!(shows(&mut v, "2 of 2"));
+    assert!(!v.gallery.visible);
+    assert!(
+        v.session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .current()
+            .ends_with("b.png")
+    );
+    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    assert!(shows(&mut v, "1 of 2"));
+    assert!(
+        v.session
+            .as_ref()
+            .unwrap()
+            .as_ref()
+            .unwrap()
+            .current()
+            .ends_with("a.png")
+    );
+    draw(&ctx, &mut v, &[Key::G, Key::Backspace]);
+    assert!(shows(&mut v, "Set"));
+    press(&mut v, 484., 228.);
+    assert!(v.gallery.visible);
+    assert!(!shows(&mut v, "Set"));
+    assert!(shows(&mut v, "5 of 5"));
+    assert_eq!(outline(&draw_at(&ctx, &mut v, &[], size)), previous);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 4);
+}
+
+#[test]
+fn dragging_a_folder_never_offers_its_cover_and_direct_files_drag_normally() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(crate::session::Session::synthetic_paths(
+        ["Pics/day.png", "Pics/Set/night.png"]
+            .into_iter()
+            .map(Into::into),
+    )));
+    let size = egui::vec2(512., 256.);
+    draw(&ctx, &mut v, &[Key::G]);
+    click_at(&ctx, &mut v, size, egui::pos2(484., 228.));
+    for x in [100., 350.] {
+        let start = egui::pos2(x, 100.);
+        pointer(
+            &ctx,
+            &mut v,
+            size,
+            vec![
+                primary(start, true),
+                Event::PointerMoved(start + egui::vec2(40., 0.)),
+            ],
+        );
+        pointer(&ctx, &mut v, size, vec![primary(start, false)]);
+    }
+    assert_eq!(
+        v.gallery.drag.offered,
+        [std::path::absolute("Pics/day.png").unwrap()]
+    );
+    assert!(v.gallery.visible);
+}
+
+#[test]
+fn sorting_keeps_the_highlight_on_the_same_repeated_picture() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(crate::session::Session::synthetic_paths(
+        [
+            "Pics/z.png",
+            "Pics/Set/nested.png",
+            "Pics/z.png",
+            "Pics/a.png",
+        ]
+        .into_iter()
+        .map(Into::into),
+    )));
+    draw(&ctx, &mut v, &[Key::G]);
+    click_at(&ctx, &mut v, egui::vec2(512., 256.), egui::pos2(484., 228.));
+    draw(&ctx, &mut v, &[Key::ArrowRight, Key::ArrowRight]);
+    let selected = gallery_session(&v).current_occurrence();
+    assert_eq!(gallery_session(&v).index(), 2);
+    gallery_sort(&ctx, &mut v, Sort::Name);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    assert!(!v.gallery.visible);
+    assert_eq!(gallery_session(&v).current_occurrence(), selected);
+}
+
+#[test]
+fn large_mixed_collection_groups_relative_and_absolute_inputs_without_a_second_walk() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
+    let absolute = std::env::current_dir().unwrap().join("album");
+    let paths = (0..80_000)
+        .map(|i| absolute.join(format!("Japan/Kyoto/Evening/{i}.png")))
+        .chain([
+            "album/Japan/Osaka/Evening/blue.png".into(),
+            "album/front.png".into(),
+            absolute.join("front.png"),
+        ]);
+    v.session = Ok(Some(crate::session::Session::synthetic_paths(paths)));
+    draw(&ctx, &mut v, &[Key::G]);
+    click_at(&ctx, &mut v, egui::vec2(512., 256.), egui::pos2(484., 228.));
+    let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    for label in ["Japan", "80,001", "2 images"] {
+        assert!(
+            frame
+                .shapes
+                .iter()
+                .any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text()==label)),
+            "missing {label}"
+        );
+    }
+}
+
+#[test]
+fn nested_search_enter_opens_the_first_match_and_tab_switch_keeps_the_folder() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
+    v.session = Ok(Some(crate::session::Session::synthetic_paths(
+        ["Pics/East/a.png", "Pics/East/b.png", "Pics/West/b.png"]
+            .into_iter()
+            .map(Into::into),
+    )));
+    let size = egui::vec2(512., 256.);
+    draw(&ctx, &mut v, &[Key::G]);
+    click_at(&ctx, &mut v, size, egui::pos2(484., 228.));
+    draw(&ctx, &mut v, &[Key::Enter]);
+    tabs::shortcut(&ctx, &mut v, tabs::command(), Key::T);
+    tabs::shortcut(&ctx, &mut v, egui::Modifiers::CTRL, Key::Tab);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    pointer(&ctx, &mut v, size, vec![Event::Text("b.png".into())]);
+    draw(&ctx, &mut v, &[]);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    assert!(!v.gallery.visible);
+    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    assert_eq!(
+        gallery_session(&v).current(),
+        std::path::Path::new("Pics/East/b.png")
+    );
+}
+
+#[test]
+fn returning_after_a_sort_highlights_the_visited_folder_and_shows_arrivals() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let mut session = crate::session::Session::synthetic_paths(
+        ["Pics/West/a.png", "Pics/East/b.png"]
+            .into_iter()
+            .map(Into::into),
+    );
+    session.enable_arrivals();
+    v.session = Ok(Some(session));
+    draw(&ctx, &mut v, &[Key::G]);
+    click_at(&ctx, &mut v, egui::vec2(512., 256.), egui::pos2(484., 228.));
+    draw(&ctx, &mut v, &[Key::Enter]);
+    v.session
+        .as_mut()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .arrive("Pics/West/new.png".into());
+    gallery_sort(&ctx, &mut v, Sort::Name);
+    draw(&ctx, &mut v, &[Key::Backspace]);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    draw(&ctx, &mut v, &[Key::End, Key::Enter]);
+    assert!(gallery_session(&v).current().ends_with("West/new.png"));
+    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    assert!(gallery_session(&v).current().ends_with("West/a.png"));
+}

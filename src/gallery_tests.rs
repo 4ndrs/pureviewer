@@ -3074,3 +3074,5 @@ fn video_controls_require_an_unclaimed_press_and_release_on_mute() {
 }
 
 pub(crate) mod performance;
+
+mod folders;

@@ -690,6 +690,7 @@ impl Gallery {
         let changed = std::mem::take(&mut bar.dirty);
         if changed {
             bar.pending_move = None;
+            self.folders.new_search = self.folders.active && !first;
             session.set_filter(bar.filter.clone());
             self.anchor = None;
             self.offset = 0.;

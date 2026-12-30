@@ -53,6 +53,11 @@ Thumbnails are still by default. GIF previews can animate in the grid.
 Each occurrence has its own cell. Opening the highlighted cell shows the
 **current image** in image view.
 
+**Folder view**:
+A per-tab view of the **gallery** that groups matching occurrences by path.
+A folder tile counts all matches below that folder. A file tile represents
+one occurrence directly in the current folder.
+
 **Gallery search** filters the **gallery** to matching occurrences in the
 current order. Opening a match keeps the same results for navigation
 in image view.

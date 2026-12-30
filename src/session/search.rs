@@ -147,6 +147,18 @@ impl Session {
             count: self.len(),
         }
     }
+    // A folder listing already contains just the direct search matches,
+    // in session order. Reuse it for stepping and prefetch, including wrap.
+    pub(super) fn navigation_matches<'a>(&'a self, files: Option<&'a [usize]>) -> Matches<'a> {
+        match files {
+            None => self.matches(),
+            Some(files) => Matches {
+                positions: Some(files),
+                count: files.len(),
+            },
+        }
+    }
+
     pub fn set_filter(&mut self, mut filter: Filter) {
         // Keep unavailable choices in the saved tab, but never hide results behind an invisible filter.
         filter.types.retain(FileType::available);
