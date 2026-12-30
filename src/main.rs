@@ -947,11 +947,13 @@ impl Viewer {
         if self.gallery.panel_input(ctx, self.opening.refreshing()) {
             self.opening.request_refresh(ctx);
         }
-        self.route_shortcuts(ctx);
+        let find = self.route_shortcuts(ctx);
+        #[cfg(target_os = "macos")]
+        let mut find = find;
         #[cfg(target_os = "macos")]
         let mut native_action = None;
         #[cfg(target_os = "macos")]
-        if macos::menus::dispatch(self, ctx, &mut native_action) {
+        if macos::menus::dispatch(self, ctx, &mut native_action, &mut find) {
             return;
         }
         let saved_active = saved_was_open || self.saved_open();
@@ -1238,11 +1240,12 @@ impl Viewer {
             && self.gallery.visible
             && !menu_was_open
             && !self.menu.is_open()
-            && self.gallery.interacting_with_results(ctx);
+            && (find.is_some() || self.gallery.interacting_with_results(ctx));
         self.gallery.search_input(
             ctx,
             self.session.as_mut().ok().and_then(Option::as_mut),
             menu_was_open || self.menu.is_open(),
+            find,
         );
         let shortcuts = !menu_was_open && !self.menu.is_open();
         if let Some(pin) = pin

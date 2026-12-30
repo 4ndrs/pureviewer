@@ -557,3 +557,57 @@ fn customized_hints_do_not_remap_native_menu_commands() {
         1
     );
 }
+
+#[test]
+fn gallery_find_menu_works_once_with_changed_or_cleared_shortcuts() {
+    use pureviewer::shortcuts::{Action, Chord};
+    for binding in [
+        Some(Chord::new(egui::Key::L, egui::Modifiers::COMMAND)),
+        None,
+    ] {
+        let ctx = egui::Context::default();
+        let mut windows = app(
+            &ctx,
+            Some(Session::single_file("tests/images/red.png".into())),
+            None,
+        );
+        let viewer = windows.root.as_mut().unwrap();
+        viewer.gallery.visible = true;
+        viewer
+            .shortcuts
+            .edit(Action::Search, Some(1), None)
+            .unwrap();
+        viewer
+            .shortcuts
+            .edit(Action::Search, Some(0), binding)
+            .unwrap();
+        let frame = |windows: &mut Windows, events| {
+            let mut input = focused(ViewportId::ROOT);
+            input.events = events;
+            ctx.test_ui(input, |ui| run(windows, ui))
+        };
+        frame(&mut windows, vec![]);
+        let viewer = windows.root.as_ref().unwrap();
+        let rows = menus::items(viewer, &ctx);
+        let find = rows
+            .iter()
+            .find(|row| row.title == "Find in Gallery…")
+            .unwrap();
+        assert_eq!(find.hint, if binding.is_some() { "⌘L" } else { "" });
+        click(&ctx, viewer, "Find in Gallery…");
+        frame(&mut windows, vec![]);
+        assert!(ctx.text_edit_focused());
+        frame(
+            &mut windows,
+            vec![egui::Event::Key {
+                key: egui::Key::ArrowDown,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        frame(&mut windows, vec![]);
+        assert!(!ctx.text_edit_focused());
+    }
+}

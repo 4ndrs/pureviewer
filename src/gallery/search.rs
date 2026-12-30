@@ -4,6 +4,14 @@ use egui::{Align2, FontId, Stroke, vec2};
 
 mod filters;
 
+// Keep the focus change ordered with clicks and arrows in the same frame.
+#[derive(Clone, Copy)]
+pub enum Find {
+    BeforeEvent(usize),
+    #[cfg(target_os = "macos")]
+    Menu,
+}
+
 enum Place {
     Selected(Occurrence),
     Initial {
@@ -310,22 +318,27 @@ impl Bar {
 
     // The editor runs before the grid validates the click. Remember focus at
     // press time and reserve later keys for a successful handoff on release.
-    fn prepare_click(&mut self, input: &mut egui::InputState) {
+    fn prepare_click(&mut self, input: &mut egui::InputState, find: Option<Find>) {
         use egui::Modifiers;
         self.editing_at_press = self.focused;
         self.refocus_after_click = false;
         self.after_click.clear();
         let mut pressed = false;
         let mut released = false;
+        let mut at = 0;
         input.events.retain(|event| {
+            if matches!(find, Some(Find::BeforeEvent(i)) if i == at) {
+                if !pressed && !released {
+                    self.editing_at_press = true;
+                }
+                self.refocus_after_click = released;
+            }
+            at += 1;
             if let Event::PointerButton {
                 button: egui::PointerButton::Primary, pressed: down, pos, ..
             } = event && !self.bounds.contains(*pos) {
                 pressed |= *down;
                 released |= !down;
-            }
-            if released && is_press(event, Modifiers::COMMAND, Key::F) {
-                self.refocus_after_click = true;
             }
             if released && self.editing_at_press && let Event::Key {
                 key: Key::Enter | Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight,
@@ -338,18 +351,14 @@ impl Bar {
                 self.after_click.push(event.clone());
                 return false;
             }
-            if !pressed && !released {
-                if is_press(event, Modifiers::NONE, Key::ArrowDown) {
-                    self.editing_at_press = false;
-                } else if is_press(event, Modifiers::COMMAND, Key::F)
-                    || is_press(event, Modifiers::NONE, Key::Slash)
-                    || matches!(event, Event::Text(text) if text == "/")
-                {
-                    self.editing_at_press = true;
-                }
+            if !pressed && !released && is_press(event, Modifiers::NONE, Key::ArrowDown) {
+                self.editing_at_press = false;
             }
             true
         });
+        if released && matches!(find, Some(Find::BeforeEvent(i)) if i == at) {
+            self.refocus_after_click = true;
+        }
     }
 
     pub(super) fn moved(&mut self, occurrence: Occurrence) {
@@ -436,13 +445,7 @@ impl Gallery {
                 Event::MouseWheel {
                     modifiers, delta, ..
                 } => !modifiers.command && delta.y != 0.,
-                Event::Text(text) => editing || text == "/",
-                Event::Key {
-                    key: Key::F,
-                    pressed: true,
-                    modifiers,
-                    ..
-                } => modifiers.matches_exact(egui::Modifiers::COMMAND),
+                Event::Text(_) => editing,
                 Event::Key {
                     key,
                     pressed: true,
@@ -461,7 +464,6 @@ impl Gallery {
                             | Key::ArrowRight
                             | Key::G
                             | Key::Enter
-                            | Key::Slash
                     ) || (*key == Key::Escape && self.search.is_some())
                 }
                 _ => false,
@@ -469,7 +471,13 @@ impl Gallery {
         })
     }
 
-    pub fn search_input(&mut self, ctx: &egui::Context, session: Option<&mut Session>, menu: bool) {
+    pub fn search_input(
+        &mut self,
+        ctx: &egui::Context,
+        session: Option<&mut Session>,
+        menu: bool,
+        find: Option<Find>,
+    ) {
         if let Some(bar) = &mut self.search
             && session.is_none()
         {
@@ -488,28 +496,9 @@ impl Gallery {
             && !menu
             && !popup
         {
-            ctx.input_mut(|input| bar.prepare_click(input));
+            ctx.input_mut(|input| bar.prepare_click(input, find));
         }
-        let open = !menu
-            && !popup
-            && ctx.input_mut(|input| {
-                if take_press(input, egui::Modifiers::COMMAND, Key::F) {
-                    return true;
-                }
-                if editing {
-                    return false;
-                }
-                let slash = take_press(input, egui::Modifiers::NONE, Key::Slash);
-                if let Some(i) = input
-                    .events
-                    .iter()
-                    .position(|e| matches!(e,Event::Text(t) if t=="/"))
-                {
-                    input.events.remove(i);
-                    return true;
-                }
-                slash
-            });
+        let open = !menu && !popup && find.is_some();
         if open {
             if self.search.is_none() {
                 // A gesture begun before opening search belongs to the old view.

@@ -74,6 +74,7 @@ pub fn grouped_count(count: usize) -> String {
 mod folders;
 mod gif_previews;
 mod search;
+pub use search::Find;
 mod status;
 pub use status::status_focused;
 

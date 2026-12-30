@@ -1330,12 +1330,15 @@ fn gallery_filter_panel_stops_requesting_immediate_repaints_when_settled() {
         // Drawing the grid would let thumbnail completions wake this viewport.
         let mut gallery = gallery::Gallery::new(None, memory::Budget::new(32 << 20));
         gallery.visible = true;
+        let mut find = Some(gallery::Find::BeforeEvent(0));
         let mut frame = |time, events| {
             let mut input = search_input(events);
             input.time = Some(time);
-            ctx.test_ui(input, |ui| gallery.search_input(ui.ctx(), None, false))
+            ctx.test_ui(input, |ui| {
+                gallery.search_input(ui.ctx(), None, false, find.take())
+            })
         };
-        frame(0., vec![press(Key::Slash)]);
+        frame(0., vec![]);
         frame(0.3, vec![]);
         frame(0.4, vec![press(Key::Tab)]);
         frame(0.5, vec![press(Key::Enter)]);

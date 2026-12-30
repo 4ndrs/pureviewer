@@ -914,7 +914,11 @@ belong to the tab.
 ### Search the gallery
 
 Press `/`, Command+F on macOS or Ctrl+F on Linux to focus the search
-field. The bar floats over the top of the gallery and leaves the grid
+field. Once the field has focus, typing `/` adds it to the query.
+On macOS, **Edit → Find in Gallery…** remains available from the grid
+even if you change or remove the **Search Gallery** shortcuts.
+
+The bar floats over the top of the gallery and leaves the grid
 in place. Type part of a filename, including its extension if useful.
 The grid updates as you type. Repeated paths keep their separate cells in the
 [current order](#sort-a-collection). Search uses paths already in the

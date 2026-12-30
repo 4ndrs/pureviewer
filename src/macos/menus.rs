@@ -9,6 +9,7 @@ use std::{borrow::Cow, cell::RefCell};
 enum Command {
     Recent(std::sync::Arc<pureviewer::preferences::History>, usize),
     ShowTabs,
+    Find,
     Tab(tabs::Command),
     Viewer(Action),
     Key(Key, Modifiers),
@@ -241,7 +242,7 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
     edit.add(
         "Find in Gallery…",
         hint(Shortcut::Search),
-        Command::Key(Key::F, Modifiers::MAC_CMD | Modifiers::COMMAND),
+        Command::Find,
         gallery,
         false,
     );
@@ -581,7 +582,12 @@ pub(super) extern "C" fn pureviewer_menu_clicked(index: usize) {
     })
 }
 
-pub fn dispatch(viewer: &mut Viewer, ctx: &Context, action: &mut Option<Action>) -> bool {
+pub fn dispatch(
+    viewer: &mut Viewer,
+    ctx: &Context,
+    action: &mut Option<Action>,
+    find: &mut Option<crate::gallery::Find>,
+) -> bool {
     let command = MENU.with_borrow_mut(|current| {
         let menu = current.as_mut()?;
         if menu.owner != ctx.viewport_id() {
@@ -619,6 +625,10 @@ pub fn dispatch(viewer: &mut Viewer, ctx: &Context, action: &mut Option<Action>)
         item.command
     });
     match command {
+        Some(Command::Find) => {
+            find.get_or_insert(crate::gallery::Find::Menu);
+            false
+        }
         Some(Command::ShowTabs) => {
             viewer.show_tabs(ctx);
             false

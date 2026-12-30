@@ -466,3 +466,58 @@ fn video_shortcuts_follow_experimental_switch_and_commit_only_on_save() {
         );
     }
 }
+
+#[test]
+fn gallery_find_consumes_only_the_opening_key_and_keeps_a_batched_slash() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "[shortcuts]\nsearch_gallery = ['N', 'Mod+L']").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(path)));
+    draw(&ctx, &mut v, &[Key::G]);
+    let mut events = key(Key::N, Modifiers::NONE);
+    events.push(Event::Text("n".into()));
+    events.extend(key(Key::Slash, Modifiers::NONE));
+    events.push(Event::Text("/".into()));
+    events.push(Event::Text("two".into()));
+    frame(&ctx, &mut v, LARGE, events);
+    assert!(ctx.text_edit_focused());
+    label(&frame(&ctx, &mut v, LARGE, vec![]), "/two");
+}
+
+#[test]
+fn gallery_find_does_not_eat_query_text_when_slash_has_no_text_event() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G]);
+    let mut events = key(Key::Slash, Modifiers::NONE);
+    events.push(Event::Text("two".into()));
+    frame(&ctx, &mut v, LARGE, events);
+    label(&frame(&ctx, &mut v, LARGE, vec![]), "two");
+}
+
+#[test]
+fn gallery_find_respects_settings_focus_and_removed_defaults() {
+    for keys in ["[]", "['Mod+L']"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.toml");
+        std::fs::write(&path, format!("[shortcuts]\nsearch_gallery = {keys}")).unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(Store::new(path)));
+        draw(&ctx, &mut v, &[Key::G]);
+        let mut render = |events| frame(&ctx, &mut v, LARGE, events);
+        render(key(Key::F, Modifiers::COMMAND));
+        render(key(Key::Slash, Modifiers::NONE));
+        render(vec![Event::Text("/".into())]);
+        assert!(!ctx.text_edit_focused());
+        render(shortcut());
+        render(vec![]);
+        label(&render(key(Key::L, Modifiers::COMMAND)), "Settings");
+        render(key(Key::Escape, Modifiers::NONE));
+        render(vec![]);
+        render(vec![]);
+        assert!(!ctx.text_edit_focused());
+        render(key(Key::L, Modifiers::COMMAND));
+        assert_eq!(ctx.text_edit_focused(), keys != "[]");
+    }
+}
