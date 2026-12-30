@@ -1339,12 +1339,12 @@ impl Viewer {
         // Input queued while loading still belongs to discovery on its final frame.
         let was_discovering = self.discovering(ctx);
         let mut requested_at = self.opening.started_at().filter(|_| self.initial_load);
-        let mut appended = false;
+        let mut neighbors_may_have_changed = false;
         if let Some(stdin) = &mut self.stdin {
             if self.initial_load {
                 requested_at = Some(stdin.started_at());
             }
-            appended = stdin.update(
+            neighbors_may_have_changed = stdin.update(
                 ctx,
                 &mut self.session,
                 &self.sort_workers,
@@ -1359,7 +1359,7 @@ impl Viewer {
             self.opening.selection = None;
         }
         self.gallery.snapshot = self.show_file_info && self.opening.folder_status().is_some();
-        appended |= update.appended;
+        neighbors_may_have_changed |= update.appended;
         if update.folder {
             self.gallery.visible = true;
             self.gallery.reveal();
@@ -1401,7 +1401,7 @@ impl Viewer {
         let hold = menu_was_open || self.menu.is_open() || self.gallery.hold_order(ctx);
         match self.update_collection(ctx, hold) {
             collection::Update::Unchanged => {}
-            collection::Update::Changed => appended = true,
+            collection::Update::Changed => neighbors_may_have_changed = true,
             collection::Update::ImageRemoved => {
                 // Input for the removed image must not activate its neighbor.
                 ctx.request_repaint();
@@ -1650,7 +1650,7 @@ impl Viewer {
                 session.neighbors(backward, forward),
                 requested_at.unwrap_or_else(Instant::now),
             );
-        } else if appended || self.prefetch != previous_prefetch {
+        } else if neighbors_may_have_changed || self.prefetch != previous_prefetch {
             let [backward, forward] = self.prefetch;
             self.loader.update_neighbors(
                 session.order_id,
