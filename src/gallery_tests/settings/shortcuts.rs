@@ -521,3 +521,59 @@ fn gallery_find_respects_settings_focus_and_removed_defaults() {
         assert_eq!(ctx.text_edit_focused(), keys != "[]");
     }
 }
+
+#[test]
+fn gallery_find_preserves_unrelated_single_characters_after_the_shortcut() {
+    for (binding, code, generated, query) in [
+        ("F8", Key::F8, None, "/"),
+        ("F8", Key::F8, None, "x"),
+        ("N", Key::N, None, "x"),
+        ("N", Key::N, Some("n"), "/"),
+        ("Backtick:>", Key::Backtick, Some(">"), "x"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.toml");
+        std::fs::write(
+            &path,
+            format!("[shortcuts]\nsearch_gallery = ['{binding}']"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(Store::new(path)));
+        draw(&ctx, &mut v, &[Key::G]);
+        let mut events = key(code, Modifiers::NONE);
+        if let Some(text) = generated {
+            events.push(Event::Text(text.into()));
+        }
+        events.push(Event::Text(query.into()));
+        frame(&ctx, &mut v, LARGE, events);
+        label(&frame(&ctx, &mut v, LARGE, vec![]), query);
+    }
+}
+
+#[test]
+fn gallery_find_requires_the_exact_primary_modifier_even_when_remapped() {
+    for (binding, code) in [("Mod+F", Key::F), ("Mod+L", Key::L)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.toml");
+        std::fs::write(
+            &path,
+            format!("[shortcuts]\nsearch_gallery = ['{binding}']"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(Store::new(path)));
+        draw(&ctx, &mut v, &[Key::G]);
+        let primary = Modifiers::COMMAND
+            | if cfg!(target_os = "macos") {
+                Modifiers::MAC_CMD
+            } else {
+                Modifiers::CTRL
+            };
+        let mixed = Modifiers::COMMAND | Modifiers::CTRL | Modifiers::MAC_CMD;
+        frame(&ctx, &mut v, LARGE, key(code, mixed));
+        assert!(!ctx.text_edit_focused());
+        frame(&ctx, &mut v, LARGE, key(code, primary));
+        assert!(ctx.text_edit_focused());
+    }
+}

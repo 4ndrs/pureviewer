@@ -28,26 +28,31 @@ impl Viewer {
         };
         let mut frame_key = self.loader.clip.as_mut().map(|clip| &mut clip.frame_key);
         let mut opening_thumbnail = false;
-        let mut editing = ctx.text_edit_focused();
-        let mut opening_key = None;
+        let editor_focused = ctx.text_edit_focused();
+        let mut opening_key: Option<Chord> = None;
         let slash = Chord::new(Key::Slash, Modifiers::NONE);
         let mut find = None;
         ctx.input_mut(|input| {
-            let mut route = |event: &mut Event, at| {
+            let mut route = |event: &mut Event, retained| {
+                let editing = editor_focused || find.is_some();
                 if let Event::Text(text) = event {
                     // The opening key may have no text event. Keep a batched
                     // query even when it immediately follows that key.
-                    if let Some(key) = opening_key.take()
+                    if let Some(chord) = opening_key.take()
                         && text.chars().count() == 1
-                        && (key != Key::Slash || text == "/")
                     {
-                        return false;
+                        let labeled = chord.with_punctuation(text);
+                        if Key::from_name(text) == Some(chord.key)
+                            || (labeled != chord
+                                && self.shortcuts.keys(Action::Search).contains(&labeled))
+                        {
+                            return false;
+                        }
                     }
                     // A keyboard layout may produce '/' only as text.
                     if scope == Scope::Gallery && !editing && text == "/" {
                         if self.shortcuts.resolve(scope, slash) == Some(Action::Search) {
-                            find.get_or_insert(Find::BeforeEvent(at));
-                            editing = true;
+                            find.get_or_insert(Find::BeforeEvent(retained));
                         }
                         return false;
                     }
@@ -106,11 +111,15 @@ impl Viewer {
                             | Key::PageDown
                     );
                 if binding == Some(Action::Search) && (!editing || editor_command) {
-                    if !*repeat {
-                        find.get_or_insert(Find::BeforeEvent(at));
-                        editing = true;
+                    // Linux folds Ctrl into the primary modifier. Never let
+                    // that turn Cmd+Ctrl into a primary-only Find binding.
+                    if modifiers.mac_cmd && modifiers.ctrl && !chord.modifiers.ctrl {
+                        return true;
                     }
-                    opening_key = (!chord.modifiers.command).then_some(*key);
+                    if !*repeat {
+                        find.get_or_insert(Find::BeforeEvent(retained));
+                    }
+                    opening_key = (!chord.modifiers.command).then_some(chord);
                     return false;
                 }
                 if defaults {
@@ -168,10 +177,10 @@ impl Viewer {
                 }
                 true
             };
-            let mut at = 0;
+            let mut retained = 0;
             input.events.retain_mut(|event| {
-                let keep = route(event, at);
-                at += usize::from(keep);
+                let keep = route(event, retained);
+                retained += usize::from(keep);
                 keep
             })
         });
