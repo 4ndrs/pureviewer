@@ -4,6 +4,18 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.29.0]
+
+- Go back and forward through the folders and grids you visited in each
+  gallery tab. Use Command on macOS or Alt on Linux with Left for Back,
+  Right for Forward and Up for the parent folder. Back and Forward
+  restore your search, highlighted item and scroll position.
+- Press Escape to collapse an active gallery search and keep the results
+  visible. Click the filter pill to edit the search, or press Escape
+  again to clear it.
+- Press **D** to switch between the flat grid and folder view. You can
+  change this shortcut and the navigation keys in **Settings → Shortcuts**.
+
 ## [0.28.0]
 
 - Browse folders within a collection tab. Click the folder button at
