@@ -60,19 +60,25 @@ pub struct Filter {
 }
 
 impl Filter {
-    fn accepts(&self, path: &Path) -> bool {
+    pub fn searches_names(&self) -> bool {
+        !self.path && !self.text.is_empty()
+    }
+
+    fn accepts(&self, path: &Path, folder_match: &impl Fn(&Path, &Filter) -> bool) -> bool {
         if !self.types.is_empty() && !self.types.contains(&FileType::of(path)) {
             return false;
         }
         if self.text.is_empty() {
             return true;
         }
-        let name = if self.path {
-            path.as_os_str()
-        } else {
-            path.file_name().unwrap_or_default()
+        if self.path {
+            return self.matches_name(path.as_os_str());
         }
-        .to_string_lossy();
+        self.matches_name(path.file_name().unwrap_or_default()) || folder_match(path, self)
+    }
+
+    pub fn matches_name(&self, name: &std::ffi::OsStr) -> bool {
+        let name = name.to_string_lossy();
         if self.case {
             name.contains(&self.text)
         } else {
@@ -198,6 +204,10 @@ impl Session {
     }
 
     pub fn advance_search(&mut self) {
+        self.advance_search_with_folders(|_, _| false);
+    }
+
+    pub fn advance_search_with_folders(&mut self, folder_match: impl Fn(&Path, &Filter) -> bool) {
         use std::time::{Duration, Instant};
         let Some(mut search) = self.search.take() else {
             return;
@@ -219,7 +229,7 @@ impl Session {
             let source = self.source(index);
             *search.by_source[source].get_or_insert_with(|| {
                 self.directory_error(source).is_none()
-                    && search.filter.accepts(&self.images[source])
+                    && search.filter.accepts(&self.images[source], &folder_match)
             })
         };
         while search.scanned < end {

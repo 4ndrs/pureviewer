@@ -602,3 +602,154 @@ fn find_after_highlighting_a_folder_or_parent_keeps_the_current_directory() {
         );
     }
 }
+
+#[test]
+fn folder_search_matches_the_tile_name_and_keeps_its_contents_accessible() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(
+        &ctx,
+        ["Series/SUNFLOWERS/01.png", "Series/Roses/02.png"]
+            .into_iter()
+            .map(Into::into),
+    );
+    let size = egui::vec2(512., 256.);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    pointer(&ctx, &mut v, size, vec![Event::Text("sun".into())]);
+    let frame = draw_at(&ctx, &mut v, &[], size);
+    let shows = |name| {
+        frame
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == name))
+    };
+    assert!(shows("SUNFLOWERS"), "missing matching folder tile");
+    assert!(!shows("Roses"));
+    draw(&ctx, &mut v, &[Key::ArrowDown, Key::Enter]);
+    assert_eq!(
+        v.gallery
+            .image_files(v.session.as_ref().unwrap().as_ref().unwrap())
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+fn finish_search(ctx: &egui::Context, v: &mut Viewer) {
+    let deadline = Instant::now() + std::time::Duration::from_secs(8);
+    while gallery_session(v).searching() {
+        draw(ctx, v, &[]);
+        assert!(Instant::now() < deadline);
+    }
+}
+
+fn switch_views_and_back(ctx: &egui::Context, v: &mut Viewer, size: egui::Vec2) {
+    for _ in 0..2 {
+        click_at(ctx, v, size, size.to_pos2() - egui::vec2(28., 28.));
+        finish_search(ctx, v);
+    }
+}
+
+#[test]
+fn returning_from_folder_matches_restores_the_highlight_in_filename_results() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        (0..66_000)
+            .map(|_| "Blue/01.png".into())
+            .chain(["blue2.png".into(), "blue3.png".into()]),
+    )));
+    let size = egui::vec2(512., 256.);
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    pointer(&ctx, &mut v, size, vec![Event::Text("blue".into())]);
+    finish_search(&ctx, &mut v);
+    draw(&ctx, &mut v, &[Key::ArrowDown]);
+    draw(&ctx, &mut v, &[Key::End]);
+    assert_eq!(gallery_session(&v).index(), 66_001);
+    switch_views_and_back(&ctx, &mut v, size);
+    assert_eq!(gallery_session(&v).index(), 66_001);
+}
+
+#[test]
+fn returning_to_a_searched_folder_keeps_its_selected_file() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(
+        &ctx,
+        [
+            "Series/SUNFLOWERS/01.png",
+            "Series/SUNFLOWERS/02.png",
+            "Series/sun.png",
+        ]
+        .into_iter()
+        .map(Into::into),
+    );
+    let size = egui::vec2(512., 256.);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    pointer(&ctx, &mut v, size, vec![Event::Text("sun".into())]);
+    draw(&ctx, &mut v, &[Key::ArrowDown, Key::Enter]);
+    draw(&ctx, &mut v, &[Key::End]);
+    assert_eq!(gallery_session(&v).index(), 1);
+    click_at(&ctx, &mut v, size, egui::pos2(484., 228.));
+    assert_eq!(gallery_session(&v).index(), 2);
+    click_at(&ctx, &mut v, size, egui::pos2(484., 228.));
+    assert_eq!(gallery_session(&v).index(), 1);
+}
+
+fn check_folder_return(selection: Key, wheel: f32, expected: &str) {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(
+        &ctx,
+        (0..66_000)
+            .map(|_| "Sun00/01.png".into())
+            .chain((1..24).map(|n| format!("Sun{n:02}/01.png").into())),
+    );
+    let size = egui::vec2(512., 256.);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    pointer(&ctx, &mut v, size, vec![Event::Text("sun".into())]);
+    finish_search(&ctx, &mut v);
+    draw(&ctx, &mut v, &[Key::ArrowDown]);
+    draw(&ctx, &mut v, &[selection]);
+    if wheel != 0. {
+        pointer(
+            &ctx,
+            &mut v,
+            size,
+            vec![Event::MouseWheel {
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                unit: egui::MouseWheelUnit::Page,
+                delta: egui::vec2(0., wheel),
+                modifiers: Default::default(),
+            }],
+        );
+    }
+    let visible = |v: &mut Viewer| {
+        draw_at(&ctx, v, &[], size)
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == expected))
+    };
+    assert!(visible(&mut v), "before switching");
+    switch_views_and_back(&ctx, &mut v, size);
+    assert!(visible(&mut v), "after switching");
+    if selection == Key::End {
+        draw(&ctx, &mut v, &[Key::Enter]);
+        assert_eq!(
+            v.gallery
+                .image_files(v.session.as_ref().unwrap().as_ref().unwrap())
+                .unwrap(),
+            &[66_022]
+        );
+    }
+}
+
+#[test]
+fn returning_to_folder_search_restores_a_late_folder_tile() {
+    check_folder_return(Key::End, 0., "Sun23");
+}
+
+#[test]
+fn returning_to_folder_search_restores_scrolling_independent_of_selection() {
+    check_folder_return(Key::Home, -50., "Sun23");
+    check_folder_return(Key::End, 50., "Sun00");
+}

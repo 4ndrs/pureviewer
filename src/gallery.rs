@@ -720,7 +720,7 @@ impl Gallery {
     }
 
     fn invalidate(&mut self, ctx: &egui::Context, occurrence: Occurrence) {
-        self.folders.version = None;
+        self.folders.invalidate();
         self.tiles.filmstrips.remove(ctx, |id| id == occurrence);
         if self
             .preview
@@ -800,7 +800,7 @@ impl Gallery {
     }
 
     pub fn order_extended(&mut self, session: &mut Session, grew: bool) {
-        self.folders.version = None;
+        self.folders.invalidate();
         if !self.visible {
             return;
         }

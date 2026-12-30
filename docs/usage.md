@@ -924,6 +924,11 @@ The grid updates as you type. Repeated paths keep their separate cells in the
 [current order](#sort-a-collection). Search uses paths already in the
 session and picks up new matches as images arrive.
 
+In folder view, search also matches folder names. For example, type
+`sun` to find `Sunflowers` and open it to see its contents, even if the
+files have names like `01.png`. Type filters still apply. Switch back to
+the flat grid to search filenames alone with the same query.
+
 Use the sliders button on the right to adjust filters. The panel stays
 open while you make changes. Use Tab or Shift+Tab to move between
 controls and Space to toggle one. From a nonempty field, the first Tab
@@ -931,7 +936,8 @@ reaches **Clear text** and the next reaches the sliders. When space is
 tight, the field hides **Clear text** and Tab reaches the sliders directly.
 Select all the text and press Backspace to clear it.
 
-- **Path** includes the folder names in the stored path.
+- **Path** searches the full stored path in either view. Use it to match
+  multiple path components or folders above the collection.
 - **Match Case** makes capitalization matter.
 - **Type** keeps files with any of the checked extensions. Leave the
   field blank to filter by type alone. JPEG includes `.jpg`, `.jpeg`
