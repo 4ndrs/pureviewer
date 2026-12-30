@@ -2120,3 +2120,46 @@ fn gallery_search_refocus_after_a_cancelled_close_or_grip_click_precedes_the_thu
         assert_eq!(gallery_session(&v).index(), 1);
     }
 }
+
+#[test]
+fn switching_gallery_views_reapplies_the_query_without_enabling_path() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        [
+            "Sunrise/SUNFLOWERS/01.png",
+            "Sunrise/SUNFLOWERS/deep/02.jpg",
+            "Sunrise/sun.png",
+            "Sunrise/other.png",
+        ]
+        .into_iter()
+        .map(Into::into),
+    )));
+    draw(&ctx, &mut v, &[Key::G]);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    let toggle = |v: &mut Viewer| click_at(&ctx, v, egui::pos2(484., 272.));
+    toggle(&mut v);
+    label_rect(&frame(&ctx, &mut v, vec![]), "Search files and folders");
+    toggle(&mut v);
+    label_rect(&frame(&ctx, &mut v, vec![]), "Search filenames");
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text("sun".into())]);
+    let count = |v: &Viewer| gallery_session(v).matches().len();
+    assert_eq!(count(&v), 1);
+    toggle(&mut v);
+    assert_eq!(count(&v), 3);
+    toggle(&mut v);
+    assert_eq!(count(&v), 1);
+    toggle(&mut v);
+    assert_eq!(count(&v), 3);
+    click_control(&ctx, &mut v, "Filters");
+    click_control(&ctx, &mut v, "Match Case");
+    assert_eq!(count(&v), 1);
+    click_control(&ctx, &mut v, "Match Case");
+    click_control(&ctx, &mut v, "PNG");
+    assert_eq!(count(&v), 2);
+    click_control(&ctx, &mut v, "Path");
+    assert_eq!(count(&v), 3);
+    click_control(&ctx, &mut v, "Path");
+    assert_eq!(count(&v), 2);
+}

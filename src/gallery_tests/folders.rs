@@ -602,3 +602,65 @@ fn find_after_highlighting_a_folder_or_parent_keeps_the_current_directory() {
         );
     }
 }
+
+#[test]
+fn folder_search_matches_the_tile_name_and_keeps_its_contents_accessible() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(
+        &ctx,
+        ["Series/SUNFLOWERS/01.png", "Series/Roses/02.png"]
+            .into_iter()
+            .map(Into::into),
+    );
+    let size = egui::vec2(512., 256.);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    pointer(&ctx, &mut v, size, vec![Event::Text("sun".into())]);
+    let frame = draw_at(&ctx, &mut v, &[], size);
+    let shows = |name| {
+        frame
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == name))
+    };
+    assert!(shows("SUNFLOWERS"), "missing matching folder tile");
+    assert!(!shows("Roses"));
+    draw(&ctx, &mut v, &[Key::ArrowDown, Key::Enter]);
+    assert_eq!(
+        v.gallery
+            .image_files(v.session.as_ref().unwrap().as_ref().unwrap())
+            .unwrap()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn returning_from_folder_matches_restores_the_highlight_in_filename_results() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        (0..66_000)
+            .map(|_| "Blue/01.png".into())
+            .chain(["blue2.png".into(), "blue3.png".into()]),
+    )));
+    let size = egui::vec2(512., 256.);
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    pointer(&ctx, &mut v, size, vec![Event::Text("blue".into())]);
+    let settle = |v: &mut Viewer| {
+        let deadline = Instant::now() + std::time::Duration::from_secs(8);
+        while gallery_session(v).searching() {
+            draw(&ctx, v, &[]);
+            assert!(Instant::now() < deadline);
+        }
+    };
+    settle(&mut v);
+    draw(&ctx, &mut v, &[Key::ArrowDown]);
+    draw(&ctx, &mut v, &[Key::End]);
+    assert_eq!(gallery_session(&v).index(), 66_001);
+    for _ in 0..2 {
+        click_at(&ctx, &mut v, size, egui::pos2(484., 228.));
+        settle(&mut v);
+    }
+    assert_eq!(gallery_session(&v).index(), 66_001);
+}

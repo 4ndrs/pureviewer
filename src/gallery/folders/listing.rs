@@ -23,7 +23,7 @@ pub(super) struct Listing {
     pub files: Vec<usize>,
 }
 
-fn resolved<'a>(base: &Path, path: &'a Path) -> Cow<'a, Path> {
+pub(super) fn resolved<'a>(base: &Path, path: &'a Path) -> Cow<'a, Path> {
     if path.is_absolute() {
         Cow::Borrowed(path)
     } else {

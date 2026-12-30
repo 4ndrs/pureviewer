@@ -79,6 +79,7 @@ pub(super) struct Bar {
     pub(super) filter_bounds: Rect,
     previous: Option<Place>,
     folder_place: Option<folders::Place>,
+    folder_root: Option<std::path::PathBuf>,
     session: Option<u64>,
     filter: Filter,
     focused: bool,
@@ -184,6 +185,7 @@ impl Bar {
             filter_bounds: Rect::NOTHING,
             previous: None,
             folder_place: None,
+            folder_root: None,
             session: None,
             filter: Default::default(),
             focused: false,
@@ -213,6 +215,7 @@ impl Bar {
         now: f64,
         menu: bool,
         closing: bool,
+        folders: bool,
         frame: Option<crate::gallery_frame::Frame>,
     ) {
         let progress = if crate::placeholder::reduced_motion(ctx) {
@@ -254,7 +257,7 @@ impl Bar {
                     .show(ui, |ui| {
                         let (rect, _) =
                             ui.allocate_exact_size(vec2(width, 30.), egui::Sense::hover());
-                        self.field(ui, rect);
+                        self.field(ui, rect, folders);
                         self.controls(
                             ui,
                             Rect::from_min_size(rect.right_top() - vec2(34., 0.), vec2(34., 30.)),
@@ -281,7 +284,7 @@ impl Bar {
         self.focused = true;
     }
 
-    fn field(&mut self, ui: &mut egui::Ui, rect: Rect) {
+    fn field(&mut self, ui: &mut egui::Ui, rect: Rect, folders: bool) {
         let mut field = rect;
         let clear_button = rect.width() >= 105.;
         field.max.x -= if clear_button { 65. } else { 34. };
@@ -306,6 +309,8 @@ impl Bar {
                 .desired_width(field.width())
                 .hint_text(if self.filter.path {
                     "Search paths"
+                } else if folders {
+                    "Search files and folders"
                 } else {
                     "Search filenames"
                 }),
@@ -632,7 +637,7 @@ impl Gallery {
                 enter && !self.was_empty && s.len() > 0 && s.matches().position(s.index()).is_some()
             })
             .map(Session::current_occurrence);
-        bar.show(ctx, now, menu, false, frame);
+        bar.show(ctx, now, menu, false, self.folders.active, frame);
         // egui also processes the release as an outside click. It still
         // belongs to the grid that was visible before the shortcut.
         let released = bar.opening_press && ctx.input(|i| !i.pointer.primary_down());
@@ -663,7 +668,7 @@ impl Gallery {
         let frame = self.frame(ctx);
         if let Some(bar) = &mut self.closing_search {
             if !crate::placeholder::reduced_motion(ctx) && bar.progress(now, true) > 0. {
-                bar.show(ctx, now, false, true, frame);
+                bar.show(ctx, now, false, true, self.folders.active, frame);
             } else {
                 self.closing_search = None;
             }
@@ -732,6 +737,15 @@ impl Gallery {
             }
             return false;
         }
+        let root = (self.folders.active
+            && !bar.filter.path
+            && !bar.filter.text.is_empty()
+            && session.len() > 0)
+            .then(|| self.folders.collection_root(session));
+        if root != bar.folder_root.as_deref() {
+            bar.folder_root = root.map(std::path::Path::to_owned);
+            bar.dirty = true;
+        }
         let changed = std::mem::take(&mut bar.dirty);
         if changed {
             bar.pending_move = None;
@@ -739,7 +753,15 @@ impl Gallery {
             session.set_filter(bar.filter.clone());
             self.anchor = None;
             self.offset = 0.;
-            if first && !self.follow_top {
+            // The old flat highlight can be beyond the first batch of filename matches.
+            if let Some(index) = self
+                .folders
+                .returning_to_flat()
+                .and_then(|file| session.position_of(file))
+            {
+                session.select(index);
+                session.keep_search_selection();
+            } else if first && !self.follow_top {
                 session.keep_search_selection();
             } else {
                 self.follow_top = true;
@@ -748,7 +770,13 @@ impl Gallery {
         if !changed && !session.searching() {
             return false;
         }
-        session.advance_search();
+        if self.folders.active {
+            session.advance_search_with_folders(|path, filter| {
+                self.folders.matches_folder(path, filter)
+            });
+        } else {
+            session.advance_search();
+        }
         if session.searching() {
             ctx.request_repaint();
         }

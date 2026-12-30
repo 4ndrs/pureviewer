@@ -9,10 +9,25 @@ use listing::{Cell, Folder, Listing, common_root};
 use pureviewer::discovery::Sort;
 
 #[derive(PartialEq)]
-pub(super) struct Version {
+struct Contents {
     session: u64,
     order: u64,
     loaded: usize,
+}
+
+impl Contents {
+    fn of(session: &Session) -> Self {
+        Self {
+            session: session.session_id,
+            order: session.order_id,
+            loaded: session.len(),
+        }
+    }
+}
+
+#[derive(PartialEq)]
+struct Version {
+    contents: Contents,
     matches: usize,
     sort: Sort,
     filter: Option<Filter>,
@@ -41,9 +56,10 @@ pub(super) struct Browser {
     pub(super) new_search: bool,
     root: PathBuf,
     here: PathBuf,
-    pub(super) version: Option<Version>,
+    version: Option<Version>,
+    root_contents: Option<Contents>,
     cells: Listing,
-    base: Option<PathBuf>,
+    base: std::sync::OnceLock<PathBuf>,
     selected: usize,
     selection_visible: bool,
     focus: Option<Occurrence>,
@@ -61,6 +77,38 @@ struct Navigation {
 }
 
 impl Browser {
+    pub(super) fn returning_to_flat(&self) -> Option<Occurrence> {
+        self.flat.as_ref().filter(|_| !self.active).map(|p| p.file)
+    }
+
+    pub(super) fn invalidate(&mut self) {
+        self.version = None;
+        self.root_contents = None;
+    }
+
+    fn base(&self) -> &Path {
+        self.base
+            .get_or_init(|| std::env::current_dir().unwrap_or_default())
+    }
+
+    // Search needs the same root as the tiles before publishing its first batch.
+    pub(super) fn collection_root(&mut self, session: &Session) -> &Path {
+        let contents = Contents::of(session);
+        if self.root_contents.as_ref() != Some(&contents) {
+            self.root = common_root(session, self.base());
+            self.root_contents = Some(contents);
+        }
+        &self.root
+    }
+
+    pub(super) fn matches_folder(&self, path: &Path, filter: &Filter) -> bool {
+        listing::resolved(self.base(), path)
+            .strip_prefix(&self.root)
+            .ok()
+            .and_then(Path::parent)
+            .is_some_and(|folders| folders.iter().any(|name| filter.matches_name(name)))
+    }
+
     fn navigate(
         &mut self,
         ctx: &egui::Context,
@@ -145,9 +193,7 @@ impl Browser {
 
     pub(super) fn refresh(&mut self, session: &Session, filter: Option<Filter>) {
         let version = Version {
-            session: session.session_id,
-            order: session.order_id,
-            loaded: session.len(),
+            contents: Contents::of(session),
             matches: session.matches().len(),
             sort: session.sort(),
             filter,
@@ -161,15 +207,11 @@ impl Browser {
             return;
         }
         let focus = self.restoring.take().or_else(|| self.selected_folder());
-        let base = self
-            .base
-            .get_or_insert_with(|| std::env::current_dir().unwrap_or_default());
-        let root = common_root(session, base);
-        if self.here.as_os_str().is_empty() || !self.here.starts_with(&root) {
-            self.here = root.clone();
+        self.collection_root(session);
+        if self.here.as_os_str().is_empty() || !self.here.starts_with(&self.root) {
+            self.here.clone_from(&self.root);
         }
-        self.root = root;
-        self.cells = Listing::new(session, base, &self.root, &self.here);
+        self.cells = Listing::new(session, self.base(), &self.root, &self.here);
         if self.new_search {
             self.selected = usize::from(self.here != self.root);
             self.offset = 0.;
@@ -336,16 +378,22 @@ impl Gallery {
                     });
                 }
                 self.folders.version = None;
-            } else {
-                if let Some(flat) = self.folders.flat.take()
-                    && let Some(index) = session.position_of(flat.file)
-                    && session.matches().position(index).is_some()
-                {
-                    self.offset = flat.offset;
-                    self.anchor = flat.anchor;
-                    self.follow_top = flat.follow_top;
-                    session.select(index);
-                }
+            }
+            if self
+                .saved_filter()
+                .is_some_and(|filter| !filter.path && !filter.text.is_empty())
+            {
+                self.update_search(ctx, session, false);
+            }
+            if !self.folders.active
+                && let Some(flat) = self.folders.flat.take()
+                && let Some(index) = session.position_of(flat.file)
+                && session.matches().position(index).is_some()
+            {
+                self.offset = flat.offset;
+                self.anchor = flat.anchor;
+                self.follow_top = flat.follow_top;
+                session.select(index);
             }
             ctx.request_repaint();
         }

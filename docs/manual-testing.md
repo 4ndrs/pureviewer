@@ -1002,6 +1002,11 @@ scroll. See [gallery controls](usage.md#thumbnail-gallery).
 5. Scroll, switch tabs and come back. Toggle the grid button and then the
    folder button. Verify both views keep their place. Repeat in a small
    window and check that clicking the button never opens the tile behind it.
+6. In folder view with Path off, search for `sun` in a collection with
+   `SUNFLOWERS/01.png` and `SUNFLOWERS/Extras/02.jpg`. Expect a folder
+   count of two. Open it and check that both the file and Extras appear.
+   Filter by PNG and expect only the direct file. Switch to the flat grid
+   and check that neither filename matches. Enable Path to find the PNG again.
 
 ### Gallery search
 
