@@ -4,6 +4,23 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+## [0.28.0]
+
+- Browse folders within a collection tab. Click the folder button at
+  the bottom right to group files already in the tab without rescanning the
+  disk. Folders appear first, with previews and file counts. Switch back
+  to the grid to pick up where you left off.
+- In folder view, search finds folder names as well as filenames, even
+  with **Path** off. Open a matching folder to browse its contents.
+  The flat grid still searches filenames by default.
+- Restoring a window now loads only the active tab at first. Other tabs
+  show **Unloaded** until you select them. To load all tabs at once,
+  turn off **Settings → Loading → Load restored tabs on selection**.
+  Opening a saved gallery still loads all its tabs.
+- Gallery search keeps text you type immediately after opening it,
+  including when you use a custom shortcut or **Edit → Find in Gallery…**
+  on macOS.
+
 ## [0.27.0]
 
 - Image view now keeps the gallery’s rounded frame. The drag handle and
