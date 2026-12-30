@@ -642,6 +642,13 @@ fn finish_search(ctx: &egui::Context, v: &mut Viewer) {
     }
 }
 
+fn switch_views_and_back(ctx: &egui::Context, v: &mut Viewer, size: egui::Vec2) {
+    for _ in 0..2 {
+        click_at(ctx, v, size, size.to_pos2() - egui::vec2(28., 28.));
+        finish_search(ctx, v);
+    }
+}
+
 #[test]
 fn returning_from_folder_matches_restores_the_highlight_in_filename_results() {
     let ctx = egui::Context::default();
@@ -659,10 +666,7 @@ fn returning_from_folder_matches_restores_the_highlight_in_filename_results() {
     draw(&ctx, &mut v, &[Key::ArrowDown]);
     draw(&ctx, &mut v, &[Key::End]);
     assert_eq!(gallery_session(&v).index(), 66_001);
-    for _ in 0..2 {
-        click_at(&ctx, &mut v, size, egui::pos2(484., 228.));
-        finish_search(&ctx, &mut v);
-    }
+    switch_views_and_back(&ctx, &mut v, size);
     assert_eq!(gallery_session(&v).index(), 66_001);
 }
 
@@ -691,7 +695,7 @@ fn returning_to_a_searched_folder_keeps_its_selected_file() {
     assert_eq!(gallery_session(&v).index(), 1);
 }
 
-fn return_to_last_folder(scroll: bool) {
+fn check_folder_return(selection: Key, wheel: f32, expected: &str) {
     let ctx = egui::Context::default();
     let mut v = in_folders(
         &ctx,
@@ -704,7 +708,8 @@ fn return_to_last_folder(scroll: bool) {
     pointer(&ctx, &mut v, size, vec![Event::Text("sun".into())]);
     finish_search(&ctx, &mut v);
     draw(&ctx, &mut v, &[Key::ArrowDown]);
-    if scroll {
+    draw(&ctx, &mut v, &[selection]);
+    if wheel != 0. {
         pointer(
             &ctx,
             &mut v,
@@ -713,26 +718,21 @@ fn return_to_last_folder(scroll: bool) {
                 phase: egui::TouchPhase::Move,
                 source: egui::MouseWheelSource::Unknown,
                 unit: egui::MouseWheelUnit::Page,
-                delta: egui::vec2(0., -50.),
+                delta: egui::vec2(0., wheel),
                 modifiers: Default::default(),
             }],
         );
-    } else {
-        draw(&ctx, &mut v, &[Key::End]);
     }
-    let last_visible = |v: &mut Viewer| {
+    let visible = |v: &mut Viewer| {
         draw_at(&ctx, v, &[], size)
             .shapes
             .iter()
-            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Sun23"))
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == expected))
     };
-    assert!(last_visible(&mut v), "before switching");
-    for _ in 0..2 {
-        click_at(&ctx, &mut v, size, egui::pos2(484., 228.));
-        finish_search(&ctx, &mut v);
-    }
-    assert!(last_visible(&mut v), "after switching");
-    if !scroll {
+    assert!(visible(&mut v), "before switching");
+    switch_views_and_back(&ctx, &mut v, size);
+    assert!(visible(&mut v), "after switching");
+    if selection == Key::End {
         draw(&ctx, &mut v, &[Key::Enter]);
         assert_eq!(
             v.gallery
@@ -745,10 +745,11 @@ fn return_to_last_folder(scroll: bool) {
 
 #[test]
 fn returning_to_folder_search_restores_a_late_folder_tile() {
-    return_to_last_folder(false);
+    check_folder_return(Key::End, 0., "Sun23");
 }
 
 #[test]
 fn returning_to_folder_search_restores_scrolling_independent_of_selection() {
-    return_to_last_folder(true);
+    check_folder_return(Key::Home, -50., "Sun23");
+    check_folder_return(Key::End, 50., "Sun00");
 }

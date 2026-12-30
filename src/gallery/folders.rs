@@ -431,8 +431,9 @@ impl Gallery {
         let filter = self.saved_filter().cloned();
         let returning = self.folders.cells.len() == 0;
         let previous = self.folders.selected;
-        let was_visible = self.folders.selection_visible;
         self.folders.refresh(session, filter.clone());
+        // Refresh can restore a saved viewport where the selection was offscreen.
+        let was_visible = self.folders.selection_visible;
         let count = self.folders.len();
         let activate = self.take_activation(session);
         let mut action = self.folders.navigate(ctx, grid, session, menu, activate);
