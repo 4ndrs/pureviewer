@@ -60,6 +60,10 @@ pub struct Filter {
 }
 
 impl Filter {
+    pub fn searches_names(&self) -> bool {
+        !self.path && !self.text.is_empty()
+    }
+
     fn accepts(&self, path: &Path, folder_match: &impl Fn(&Path, &Filter) -> bool) -> bool {
         if !self.types.is_empty() && !self.types.contains(&FileType::of(path)) {
             return false;

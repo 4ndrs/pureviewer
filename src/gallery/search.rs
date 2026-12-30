@@ -737,27 +737,24 @@ impl Gallery {
             }
             return false;
         }
-        let root = (self.folders.active
-            && !bar.filter.path
-            && !bar.filter.text.is_empty()
-            && session.len() > 0)
+        let root = (self.folders.active && bar.filter.searches_names() && session.len() > 0)
             .then(|| self.folders.collection_root(session));
-        if root != bar.folder_root.as_deref() {
-            bar.folder_root = root.map(std::path::Path::to_owned);
-            bar.dirty = true;
-        }
-        let changed = std::mem::take(&mut bar.dirty);
+        let edited = std::mem::take(&mut bar.dirty);
+        let changed = edited || root != bar.folder_root.as_deref();
         if changed {
+            bar.folder_root = root.map(std::path::Path::to_owned);
             bar.pending_move = None;
-            self.folders.new_search = self.folders.active && !first;
+            self.folders.new_search = edited && self.folders.active && !first;
             session.set_filter(bar.filter.clone());
             self.anchor = None;
             self.offset = 0.;
-            // The old flat highlight can be beyond the first batch of filename matches.
-            if let Some(index) = self
-                .folders
-                .returning_to_flat()
-                .and_then(|file| session.position_of(file))
+            // Switching views reruns the same query. Its saved selection may be
+            // beyond the first batch of matches in the destination view.
+            if !edited
+                && let Some(index) = self
+                    .folders
+                    .saved_selection()
+                    .and_then(|file| session.position_of(file))
             {
                 session.select(index);
                 session.keep_search_selection();

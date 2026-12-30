@@ -77,8 +77,12 @@ struct Navigation {
 }
 
 impl Browser {
-    pub(super) fn returning_to_flat(&self) -> Option<Occurrence> {
-        self.flat.as_ref().filter(|_| !self.active).map(|p| p.file)
+    pub(super) fn saved_selection(&self) -> Option<Occurrence> {
+        if self.active {
+            self.focus
+        } else {
+            self.flat.as_ref().map(|p| p.file)
+        }
     }
 
     pub(super) fn invalidate(&mut self) {
@@ -379,10 +383,7 @@ impl Gallery {
                 }
                 self.folders.version = None;
             }
-            if self
-                .saved_filter()
-                .is_some_and(|filter| !filter.path && !filter.text.is_empty())
-            {
+            if self.saved_filter().is_some_and(Filter::searches_names) {
                 self.update_search(ctx, session, false);
             }
             if !self.folders.active

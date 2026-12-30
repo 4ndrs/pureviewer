@@ -664,3 +664,28 @@ fn returning_from_folder_matches_restores_the_highlight_in_filename_results() {
     }
     assert_eq!(gallery_session(&v).index(), 66_001);
 }
+
+#[test]
+fn returning_to_a_searched_folder_keeps_its_selected_file() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(
+        &ctx,
+        [
+            "Series/SUNFLOWERS/01.png",
+            "Series/SUNFLOWERS/02.png",
+            "Series/sun.png",
+        ]
+        .into_iter()
+        .map(Into::into),
+    );
+    let size = egui::vec2(512., 256.);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    pointer(&ctx, &mut v, size, vec![Event::Text("sun".into())]);
+    draw(&ctx, &mut v, &[Key::ArrowDown, Key::Enter]);
+    draw(&ctx, &mut v, &[Key::End]);
+    assert_eq!(gallery_session(&v).index(), 1);
+    click_at(&ctx, &mut v, size, egui::pos2(484., 228.));
+    assert_eq!(gallery_session(&v).index(), 2);
+    click_at(&ctx, &mut v, size, egui::pos2(484., 228.));
+    assert_eq!(gallery_session(&v).index(), 1);
+}
