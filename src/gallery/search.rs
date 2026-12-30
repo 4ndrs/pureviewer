@@ -3,6 +3,8 @@ use crate::session::{FileType, Filter};
 use egui::{Align2, FontId, Stroke, vec2};
 
 mod filters;
+mod pill;
+use pill::{Hit, Pill};
 
 // A menu request starts the batch. Keyboard Find follows only the gestures
 // and navigation keys that can affect focus, independent of other input.
@@ -75,6 +77,7 @@ pub(super) fn switch_editor(
 }
 
 pub(super) struct Bar {
+    pub(super) pill: Pill,
     started_at: f64,
     bounds: Rect,
     pub(super) filter_bounds: Rect,
@@ -182,6 +185,7 @@ impl Bar {
     fn new() -> Self {
         Self {
             started_at: 0.,
+            pill: Pill::default(),
             bounds: Rect::NOTHING,
             filter_bounds: Rect::NOTHING,
             previous: None,
@@ -258,11 +262,23 @@ impl Bar {
                     .show(ui, |ui| {
                         let (rect, _) =
                             ui.allocate_exact_size(vec2(width, 30.), egui::Sense::hover());
-                        self.field(ui, rect, folders);
+                        let show_fold = rect.width() >= 170.;
+                        let content = if show_fold {
+                            rect.with_max_x(rect.right() - 36.)
+                        } else {
+                            rect
+                        };
+                        self.field(ui, content, folders);
                         self.controls(
                             ui,
-                            Rect::from_min_size(rect.right_top() - vec2(34., 0.), vec2(34., 30.)),
+                            Rect::from_min_size(
+                                content.right_top() - vec2(34., 0.),
+                                vec2(34., 30.),
+                            ),
                         );
+                        if show_fold {
+                            self.fold_control(ui, rect.with_min_x(rect.right() - 30.));
+                        }
                     });
             })
             .response
@@ -537,7 +553,20 @@ impl Gallery {
         {
             ctx.input_mut(|input| bar.prepare_click(input, find_requests));
         }
-        let open = !menu && !popup && !find_requests.is_empty();
+        let hit = if !menu && !popup {
+            if let Some(bar) = &mut self.search {
+                bar.pill.input(ctx)
+            } else {
+                // A double-click on Clear must not open the thumbnail behind it.
+                if let Some(bar) = &mut self.closing_search {
+                    bar.pill.input(ctx);
+                }
+                None
+            }
+        } else {
+            None
+        };
+        let open = !menu && !popup && (!find_requests.is_empty() || hit == Some(Hit::Edit));
         if open {
             if self.search.is_none() {
                 // A gesture begun before opening search belongs to the old view.
@@ -556,39 +585,61 @@ impl Gallery {
                     })
                 });
             }
-            self.search.get_or_insert_with(|| Bar {
-                started_at: self
-                    .closing_search
-                    .take()
-                    .map_or(now, |bar| now - OPEN_TIME * bar.progress(now, true)),
-                bounds: Rect::NOTHING,
-                filter_bounds: Rect::NOTHING,
-                folder_place: self.folders.active.then(|| self.folders.place()),
-                previous: session.as_deref().filter(|s| s.len() > 0).map(|session| {
-                    Place::Initial {
-                        occurrence: session.current_occurrence(),
-                        anchor: self.anchor,
-                        offset: self.offset,
-                        follow_top: self.follow_top,
-                    }
-                }),
-                session: session.as_ref().map(|s| s.session_id),
-                filter: Default::default(),
-                opening_press: ctx.input(|i| i.pointer.primary_down()),
-                ..Bar::new()
-            });
+            self.search
+                .get_or_insert_with(|| Bar {
+                    started_at: self
+                        .closing_search
+                        .take()
+                        .filter(|bar| !bar.pill.folded())
+                        .map_or(now, |bar| now - OPEN_TIME * bar.progress(now, true)),
+                    bounds: Rect::NOTHING,
+                    filter_bounds: Rect::NOTHING,
+                    folder_place: self.folders.active.then(|| self.folders.place()),
+                    previous: session.as_deref().filter(|s| s.len() > 0).map(|session| {
+                        Place::Initial {
+                            occurrence: session.current_occurrence(),
+                            anchor: self.anchor,
+                            offset: self.offset,
+                            follow_top: self.follow_top,
+                        }
+                    }),
+                    session: session.as_ref().map(|s| s.session_id),
+                    filter: Default::default(),
+                    opening_press: ctx.input(|i| i.pointer.primary_down()),
+                    ..Bar::new()
+                })
+                .unfold(now);
             ctx.memory_mut(|m| m.request_focus(field));
         }
-        if !menu
+        let escape = !menu
             && !popup
             && self.search.is_some()
-            && ctx.input_mut(|i| take_press(i, egui::Modifiers::NONE, Key::Escape))
+            && (self
+                .search
+                .as_mut()
+                .is_some_and(|b| std::mem::take(&mut b.pill.hide_requested))
+                || ctx.input_mut(|i| take_press(i, egui::Modifiers::NONE, Key::Escape)));
+        if escape
+            && let Some(bar) = &mut self.search
+            && !bar.pill.folded()
+            && bar.can_fold()
         {
+            consume_dialog_input(ctx);
+            bar.fold(ctx, now);
+            self.pressed_cell = None;
+            self.scrollbar.grab = None;
+        } else if escape || hit == Some(Hit::Clear) {
             consume_dialog_input(ctx);
             let mut bar = self.search.take().unwrap();
             let previous = bar.previous.take();
             let folder_place = bar.folder_place.take();
-            bar.started_at = now - CLOSE_TIME * (1. - bar.progress(now, false));
+            bar.started_at = if bar.pill.folded() {
+                // A second Escape can arrive before the pill is fully visible.
+                let visible = bar.pill_progress(now);
+                now - CLOSE_TIME * (1. - visible)
+            } else {
+                now - CLOSE_TIME * (1. - bar.progress(now, false))
+            };
             self.closing_search = Some(Box::new(bar));
             self.dismiss_search(ctx, now);
             ctx.memory_mut(|m| m.surrender_focus(field));
@@ -633,6 +684,15 @@ impl Gallery {
             self.dismiss_search(ctx, now);
             return;
         };
+        if bar.pill.folded() {
+            if !crate::placeholder::reduced_motion(ctx) && bar.progress(now, true) > 0. {
+                bar.show(ctx, now, true, true, self.folders.active, frame);
+            } else {
+                bar.bounds = Rect::NOTHING;
+                bar.filter_bounds = Rect::NOTHING;
+            }
+            return;
+        }
         let down = editing
             && !popup
             && ctx.input_mut(|i| take_press(i, egui::Modifiers::NONE, Key::ArrowDown));
@@ -648,6 +708,11 @@ impl Gallery {
             })
             .map(Session::current_occurrence);
         bar.show(ctx, now, menu, false, self.folders.active, frame);
+        if bar.pill.hide_requested {
+            ctx.request_repaint();
+            consume_dialog_input(ctx);
+            return;
+        }
         // egui also processes the release as an outside click. It still
         // belongs to the grid that was visible before the shortcut.
         let released = bar.opening_press && ctx.input(|i| !i.pointer.primary_down());
@@ -678,7 +743,11 @@ impl Gallery {
         let frame = self.frame(ctx);
         if let Some(bar) = &mut self.closing_search {
             if !crate::placeholder::reduced_motion(ctx) && bar.progress(now, true) > 0. {
-                bar.show(ctx, now, false, true, self.folders.active, frame);
+                if bar.pill.folded() {
+                    ctx.request_repaint();
+                } else {
+                    bar.show(ctx, now, false, true, self.folders.active, frame);
+                }
             } else {
                 self.closing_search = None;
             }
@@ -840,6 +909,7 @@ impl Gallery {
 // Keep the query and Escape destination, leaving focus, animation and editor
 // undo buffers with the live UI.
 pub(super) struct SavedSearch {
+    folded: bool,
     filter: Filter,
     previous: Option<Place>,
     folder_place: Option<folders::Place>,
@@ -848,6 +918,7 @@ pub(super) struct SavedSearch {
 impl Gallery {
     pub(super) fn save_search(&self) -> Option<SavedSearch> {
         self.search.as_ref().map(|bar| SavedSearch {
+            folded: bar.pill.folded(),
             filter: bar.filter.clone(),
             previous: bar.previous.clone(),
             folder_place: bar.folder_place.clone(),
@@ -877,6 +948,7 @@ impl Gallery {
         }
         self.update_search(ctx, session, false);
         let bar = self.search.as_mut().unwrap();
+        bar.restore_presentation(ctx.input(|i| i.time), saved.folded);
         bar.previous = saved.previous;
         bar.folder_place = saved.folder_place;
         bar.pending_move = None;

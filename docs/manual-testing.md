@@ -1012,10 +1012,11 @@ scroll. See [gallery controls](usage.md#thumbnail-gallery).
 
 1. Open a recursive collection in two tabs. In one, scroll down in folder
    view, search for a folder, select a file type and enable Match Case.
-   Enter a matching folder and clear the search with Escape.
+   Collapse search, enter a matching folder and clear the pill with Escape.
 2. Use [Back and Forward](usage.md#go-back-forward-or-up) by keyboard and,
    if available, with mouse side buttons. Expect the original filtered list,
-   highlight and scroll position on Back and the unfiltered child on Forward.
+   collapsed pill, highlight and scroll position on Back and the unfiltered
+   child on Forward.
    Confirm that the other tab has independent history.
 3. Go Up twice from a direct child to reach the flat grid. Go Back, enter
    another folder and check that Forward no longer changes the view.
@@ -1040,8 +1041,9 @@ no extension. See [search controls](usage.md#search-the-gallery).
    legible in narrow windows. Type `qfig+-` immediately. The window,
    thumbnail size and Info setting should stay unchanged. Enter on
    **No matches** should keep the gallery open. Escape should slide the
-   bar up, fade it out and restore the earlier position. In a wide
-   window reopen search and click an exposed thumbnail beside the bar.
+   bar up and fade in the query pill while keeping **No matches** visible.
+   Press Escape again to clear the filter and restore the earlier position.
+   In a wide window reopen search and click an exposed thumbnail beside the bar.
    Check that the outline moves to that occurrence without scrolling
    or opening it. Click another thumbnail to open it, then return to
    the gallery.
@@ -1058,7 +1060,7 @@ no extension. See [search controls](usage.md#search-the-gallery).
    should leave the old outline in place and the next click should open.
 3. Refocus search with Command+F or Ctrl+F. Press Down, move the highlight
    and open a match. Browse across both ends of the results. Return to the
-   grid, refocus search and edit the query. Clear search with Escape and
+   grid, refocus search and edit the query. Press Escape twice and
    check that the occurrence you browsed to stays highlighted. Apply a
    filter again, drop a new collection and check that all filters clear.
 4. Repeat while [streaming](#progressive-stdin-selections) and during
@@ -1080,6 +1082,12 @@ no extension. See [search controls](usage.md#search-the-gallery).
    Escape, reopen immediately and check that **Path** is visible again.
    With reduced motion enabled, both bar and panel should appear and
    disappear without sliding or fading.
+7. With File Info off, select only PNG and collapse with the up chevron.
+   Check that the PNG pill, filtered results, selection and scroll stay in
+   place. Click the pill to edit. Repeat with a long query and several
+   types, then with no matches. Try reopening halfway through the slide.
+   Verify the pill stays clear of the grip and tabs in narrow windows.
+   Click its × and check that all files return and no thumbnail opens.
 
 ### Live changes in one folder
 

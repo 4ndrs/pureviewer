@@ -928,9 +928,10 @@ Mouse Back and Forward buttons also work when the desktop delivers them.
 While typing in search, press Down to return focus to the results first.
 
 Each tab remembers its own visits. Back and Forward restore the search
-text, options, file types, highlight and scroll position. For example,
-search for a folder, enter it and press Escape to clear search. Go Back
-to see the filtered list again.
+text, options, file types, highlight and scroll position. They also remember
+whether the search bar was collapsed. For example, search for a folder,
+collapse the bar and enter the folder. Clear the filter there, then go
+Back to see the filtered list with the bar still collapsed.
 
 Entering a folder, going up or switching grids after Back replaces the
 forward history. Scrolling, moving the highlight, editing a search and
@@ -992,11 +993,23 @@ Left and Right then browse matches, wrapping at either end.
 Returning to the gallery keeps the search. If a tracked rename takes
 the current image out of the results, it stays open until you navigate.
 
-In the gallery, Escape dismisses an open menu or filter panel first.
-With both closed, Escape clears all filters and closes search. If you
-only typed, the gallery returns to your earlier position. If you navigated,
-the gallery keeps the occurrence you selected when possible. A replacement
-collection starts with search closed.
+#### Keep results while hiding the bar
+
+Press Escape or click the up chevron to collapse a search with text or
+a file type selected. The results, highlight and scroll position stay
+in place. A small pill near the top left shows the query or first file
+type. Its badge counts additional filters. It stays visible with File
+Info off. In narrow windows where the chevron is hidden, use Escape.
+
+- Click the pill or use a search shortcut to edit the same search.
+- Click the × on the pill or press Escape while collapsed to clear all
+  filters. The × inside the expanded field clears only the text.
+
+Escape dismisses an open menu or filter panel first. An empty search
+without type filters closes in one step. Clearing a search returns you
+to your earlier position if you only typed. If you navigated, the gallery
+keeps the occurrence you selected when possible. A replacement collection
+starts with search closed.
 
 ## Copy an image
 
