@@ -28,6 +28,7 @@ struct FlatPlace {
 #[derive(Default)]
 pub(super) struct Place {
     selected: usize,
+    selection_visible: bool,
     offset: f32,
     file: Option<Occurrence>,
     folder: Option<PathBuf>,
@@ -44,6 +45,7 @@ pub(super) struct Browser {
     cells: Listing,
     base: Option<PathBuf>,
     selected: usize,
+    selection_visible: bool,
     focus: Option<Occurrence>,
     pub(super) offset: f32,
     places: HashMap<PathBuf, Place>,
@@ -188,6 +190,7 @@ impl Browser {
     pub(super) fn place(&self) -> Place {
         Place {
             selected: self.selected,
+            selection_visible: self.selection_visible,
             offset: self.offset,
             file: self.focus,
             folder: self.selected_folder(),
@@ -196,6 +199,7 @@ impl Browser {
 
     pub(super) fn restore(&mut self, place: Place) {
         self.selected = place.selected;
+        self.selection_visible = place.selection_visible;
         self.offset = place.offset;
         self.focus = place.file;
         self.restoring = place.folder;
@@ -302,6 +306,9 @@ impl Gallery {
                 && let Some(parent) = self.folders.here.parent()
             {
                 self.folders.visit(parent.to_owned());
+                self.folders.refresh(session, self.saved_filter().cloned());
+                self.reveal();
+                self.navigated(ctx, session);
             } else {
                 toggle = true;
             }
@@ -345,14 +352,17 @@ impl Gallery {
         menu: bool,
     ) {
         let filter = self.saved_filter().cloned();
+        let returning = self.folders.cells.len() == 0;
         let previous = self.folders.selected;
-        let was_visible = self.folders.visible(grid).0.contains(&previous);
+        let was_visible = self.folders.selection_visible;
         self.folders.refresh(session, filter.clone());
         let count = self.folders.len();
         let activate = self.take_activation(session);
         let mut action = self.folders.navigate(ctx, grid, session, menu, activate);
         action.reveal |= was_visible
-            && (previous != self.folders.selected || self.viewport != grid.window.size());
+            && (previous != self.folders.selected
+                || self.viewport != grid.window.size()
+                || returning);
         let mut bar = Scrollbar::new(ctx, grid, count);
         let before = self.folders.offset;
         grid.clamp_offset(
@@ -379,13 +389,13 @@ impl Gallery {
         }
         self.start_file_drag(ctx, session);
         if action.open && self.folders.enter_folder() {
-            self.navigated(ctx, session);
             self.folders.refresh(session, filter);
+            self.navigated(ctx, session);
             bar = Scrollbar::new(ctx, grid, self.folders.len());
             grid.clamp_offset(
                 self.folders.selected,
                 &mut self.folders.offset,
-                false,
+                self.folders.selection_visible,
                 bar.max_offset,
             );
             ctx.request_repaint();
@@ -399,8 +409,9 @@ impl Gallery {
                 return;
             }
         }
+        let visible = self.folders.visible(grid).0;
+        self.folders.selection_visible = visible.contains(&self.folders.selected);
         let b = &self.folders;
-        let visible = grid.rows(b.cells.len(), b.offset);
         let mut covers = Vec::new();
         for n in visible.clone() {
             match b.cells.get(n).unwrap() {

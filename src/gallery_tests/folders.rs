@@ -407,3 +407,77 @@ fn same_named_folders_keep_independent_selections() {
     assert!(!v.gallery.visible);
     assert!(gallery_session(&v).current().ends_with("East/Day/two.png"));
 }
+
+#[test]
+fn returning_to_a_reordered_parent_reveals_its_highlight() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(
+        &ctx,
+        (0..20).rev().map(|i| format!("Pics/Set{i}/a.png").into()),
+    );
+    draw(&ctx, &mut v, &[Key::End]);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    gallery_sort(&ctx, &mut v, Sort::Name);
+    draw(&ctx, &mut v, &[Key::Backspace]);
+    let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert!(outline(&frame).contains(egui::pos2(100., 100.)));
+}
+
+#[test]
+fn a_narrower_folder_grid_keeps_the_highlight_visible() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(&ctx, (0..8).map(|i| format!("Pics/{i}.png").into()));
+    draw(&ctx, &mut v, &[Key::ArrowRight]);
+    let frame = draw_at(&ctx, &mut v, &[], egui::vec2(256., 256.));
+    assert!(outline(&frame).contains(egui::pos2(100., 100.)));
+}
+
+#[test]
+fn backspace_during_search_keeps_the_parent_selection_on_escape() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(
+        &ctx,
+        ["A/a.png", "A/b.png", "B/c.png"]
+            .into_iter()
+            .map(Into::into),
+    );
+    for key in [
+        Key::Enter,
+        Key::End,
+        Key::Slash,
+        Key::ArrowDown,
+        Key::Backspace,
+        Key::Escape,
+        Key::Enter,
+        Key::End,
+        Key::Enter,
+    ] {
+        draw(&ctx, &mut v, &[key]);
+    }
+    assert!(gallery_session(&v).current().ends_with("A/b.png"));
+}
+
+#[test]
+fn escape_restores_the_last_navigated_file_after_refining_search() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(
+        &ctx,
+        ["A/a.png", "A/b.png", "B/c.png"]
+            .into_iter()
+            .map(Into::into),
+    );
+    for key in [Key::Enter, Key::Slash, Key::ArrowDown, Key::End, Key::Slash] {
+        draw(&ctx, &mut v, &[key]);
+    }
+    assert!(gallery_session(&v).current().ends_with("A/b.png"));
+    pointer(
+        &ctx,
+        &mut v,
+        egui::vec2(512., 256.),
+        vec![Event::Text("a.png".into())],
+    );
+    draw(&ctx, &mut v, &[]);
+    assert!(gallery_session(&v).current().ends_with("A/a.png"));
+    draw(&ctx, &mut v, &[Key::Escape]);
+    assert!(gallery_session(&v).current().ends_with("A/b.png"));
+}
