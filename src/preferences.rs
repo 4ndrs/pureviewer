@@ -843,9 +843,12 @@ fn previous_tabs_are_private_opt_in_atomic_and_cleared_on_disable() {
     fs::write(&named, "named").unwrap();
     let off = store.read().unwrap().settings();
     assert!(!off.restore_previous_tabs);
-    store
-        .save_previous_tabs(off.recovery_generation, b"ignored")
-        .unwrap();
+    assert_eq!(
+        store
+            .save_previous_tabs(off.recovery_generation, b"ignored")
+            .unwrap(),
+        PreviousTabsWrite::Disabled
+    );
     assert!(!saved.exists());
     let on = store
         .save_settings(
@@ -870,16 +873,31 @@ fn previous_tabs_are_private_opt_in_atomic_and_cleared_on_disable() {
     );
     assert_eq!(store.previous_tabs().unwrap().unwrap(), b"good");
     store.save_settings(on, off).unwrap();
-    store
-        .save_previous_tabs(on.recovery_generation, b"late exit")
-        .unwrap();
+    assert_eq!(
+        store
+            .save_previous_tabs(on.recovery_generation, b"late exit")
+            .unwrap(),
+        PreviousTabsWrite::Disabled
+    );
     assert!(!saved.exists());
-    store.save_settings(off, on).unwrap();
-    store
+    let current = store.save_settings(off, on).unwrap();
+    let written = store
+        .save_previous_tabs(current.recovery_generation, b"current")
+        .unwrap();
+    let stale = store
         .save_previous_tabs(on.recovery_generation, b"stale")
         .unwrap();
-    assert!(store.previous_tabs().unwrap().is_none());
+    assert_eq!(written, PreviousTabsWrite::Saved);
+    assert_eq!(stale, PreviousTabsWrite::StaleGeneration);
+    assert_eq!(store.previous_tabs().unwrap().unwrap(), b"current");
     assert_eq!(fs::read(named).unwrap(), b"named");
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum PreviousTabsWrite {
+    Saved,
+    Disabled,
+    StaleGeneration,
 }
 
 const MAX_GALLERIES_BYTES: usize = 8 << 20;
@@ -939,7 +957,11 @@ impl Store {
         Ok(Some(bytes))
     }
 
-    pub fn save_previous_tabs(&self, generation: i64, bytes: &[u8]) -> io::Result<()> {
+    pub fn save_previous_tabs(
+        &self,
+        generation: i64,
+        bytes: &[u8],
+    ) -> io::Result<PreviousTabsWrite> {
         use std::io::Write;
         if bytes.len() > MAX_PREVIOUS_TABS_BYTES {
             return Err(io::Error::other("Recovery file too large"));
@@ -961,14 +983,17 @@ impl Store {
             }
         }
         let current = self.read()?;
-        if !current.restore_previous_tabs || current.recovery_generation != generation {
-            return Ok(());
+        if !current.restore_previous_tabs {
+            return Ok(PreviousTabsWrite::Disabled);
+        }
+        if current.recovery_generation != generation {
+            return Ok(PreviousTabsWrite::StaleGeneration);
         }
         let mut tmp = tempfile::NamedTempFile::new_in(self.0.parent().unwrap())?;
         tmp.write_all(bytes)?;
         tmp.flush()?;
         tmp.persist(self.0.with_file_name("previous-tabs.json"))?;
-        Ok(())
+        Ok(PreviousTabsWrite::Saved)
     }
 }
 

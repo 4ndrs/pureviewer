@@ -697,7 +697,7 @@ impl eframe::App for Viewer {
             filter.destroy(gl);
         }
         #[cfg(target_os = "linux")]
-        self.save_recovery();
+        Viewer::save_recovery_on_exit([&*self]);
         self.recent.flush_on_exit();
     }
 

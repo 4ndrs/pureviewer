@@ -171,7 +171,7 @@ impl eframe::App for Windows {
                 .chain(children.iter().filter_map(|v| v.as_ref()))
                 .collect();
             candidates.sort_by_key(|v| std::cmp::Reverse(v.last_focus));
-            candidates.into_iter().any(Viewer::save_recovery);
+            Viewer::save_recovery_on_exit(candidates);
         }
         if let Some(root) = &mut self.root {
             root.on_exit(None);
@@ -342,7 +342,7 @@ impl eframe::App for Windows {
         // while other viewers are open.
         if ready_to_close(ctx, self.root.as_ref()) {
             if let Some(root) = &mut self.root {
-                root.save_recovery();
+                Viewer::save_recovery_on_exit([&*root]);
                 root.always_on_top.set(ctx, false);
                 // A visible child can keep the hidden root's UI ticking
                 // without Glow painting it. In that case the frees are
@@ -391,7 +391,7 @@ impl eframe::App for Windows {
                     let mut state = state.lock().unwrap();
                     if ready_to_close(ctx, state.as_ref()) {
                         if let Some(mut viewer) = state.take() {
-                            viewer.save_recovery();
+                            Viewer::save_recovery_on_exit([&viewer]);
                             let retired = viewer.loader.close_window(ctx);
                             closing.lock().unwrap().extend(retired);
                         }
