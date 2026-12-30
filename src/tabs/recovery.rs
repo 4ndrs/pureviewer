@@ -1,7 +1,7 @@
 use super::{Appearance, Command, TabDetails, Viewer};
 use crate::{OpenPaths, opening::LoadTiming};
 use eframe::egui;
-use pureviewer::preferences::Store;
+use pureviewer::preferences::{PreviousTabsWrite, Store};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -110,6 +110,13 @@ impl TabDetails<'_> {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum RecoveryOutcome {
+    NoCandidate,
+    Write(PreviousTabsWrite),
+    Failed,
+}
+
 impl Viewer {
     pub(crate) fn can_save_tabs(&self) -> bool {
         std::env::current_dir().is_ok_and(|base| {
@@ -117,11 +124,15 @@ impl Viewer {
         })
     }
 
-    fn previous_tabs(&self) -> Option<PreviousTabs> {
-        if self.tabs.inactive.is_empty() || self.recovery_generation.is_none() {
+    fn recovery_candidate(&self) -> Option<(&Store, i64, PreviousTabs)> {
+        let generation = self.recovery_generation?;
+        if self.tabs.inactive.is_empty() {
             return None;
         }
-        self.describe_tabs().filter(|record| record.tabs.len() >= 2)
+        let record = self
+            .describe_tabs()
+            .filter(|record| record.tabs.len() >= 2)?;
+        Some((self.store.as_ref()?, generation, record))
     }
 
     pub(super) fn describe_tabs(&self) -> Option<PreviousTabs> {
@@ -156,19 +167,31 @@ impl Viewer {
         })
     }
 
-    pub(crate) fn save_recovery(&self) -> bool {
-        let Some(record) = self.previous_tabs() else {
-            return false;
+    // Windows arrive in focus order. Once chosen, even a rejected write
+    // must not let an older window replace the previous record.
+    pub(crate) fn save_recovery_on_exit<'a>(
+        windows: impl IntoIterator<Item = &'a Viewer>,
+    ) -> RecoveryOutcome {
+        let Some((store, generation, record)) =
+            windows.into_iter().find_map(Self::recovery_candidate)
+        else {
+            return RecoveryOutcome::NoCandidate;
         };
-        if let (Some(store), Some(generation)) = (&self.store, self.recovery_generation)
-            && serde_json::to_vec(&record)
-                .map_err(std::io::Error::other)
-                .and_then(|bytes| store.save_previous_tabs(generation, &bytes))
-                .is_err()
+        match serde_json::to_vec(&record)
+            .map_err(std::io::Error::other)
+            .and_then(|bytes| store.save_previous_tabs(generation, &bytes))
         {
-            eprintln!("Cannot save previous tabs");
+            Ok(outcome) => RecoveryOutcome::Write(outcome),
+            Err(_) => {
+                eprintln!("Cannot save previous tabs");
+                RecoveryOutcome::Failed
+            }
         }
-        true
+    }
+
+    #[cfg(test)]
+    pub(crate) fn save_recovery(&self) -> bool {
+        Self::save_recovery_on_exit([self]) == RecoveryOutcome::Write(PreviousTabsWrite::Saved)
     }
 
     pub(crate) fn recovery_available(&mut self, ctx: &egui::Context) -> bool {

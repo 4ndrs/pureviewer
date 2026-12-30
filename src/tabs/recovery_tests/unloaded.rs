@@ -269,3 +269,104 @@ fn single_image_selection_title_survives_until_the_first_visit() {
     settle(&ctx, &mut v);
     assert_eq!(v.tab_title(1), "Selection");
 }
+
+#[test]
+fn a_locked_exit_reports_failure_and_preserves_the_previous_window() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let config = previous_window(&ctx, dir.path());
+    let store = config.store.as_ref().unwrap();
+    let saved = store.previous_tabs().unwrap().unwrap();
+    let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+    v.restore_previous_tabs(&ctx);
+    v.apply_tab_command(&ctx, Command::Move(0, 2));
+    let lock = fs::File::open(dir.path().join(".preferences.lock")).unwrap();
+    lock.lock().unwrap();
+    assert_eq!(
+        Viewer::save_recovery_on_exit([&v]),
+        recovery::RecoveryOutcome::Failed
+    );
+    assert_eq!(store.previous_tabs().unwrap().unwrap(), saved);
+}
+
+#[test]
+fn quit_tries_only_the_first_eligible_window_even_if_its_record_is_too_large() {
+    use pureviewer::preferences::PreviousTabsWrite;
+    use recovery::RecoveryOutcome;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let config = previous_window(&ctx, dir.path());
+    let store = config.store.as_ref().unwrap();
+    let saved = store.previous_tabs().unwrap().unwrap();
+    let empty = config.viewer(&ctx, egui::ViewportId::ROOT);
+    assert_eq!(
+        Viewer::save_recovery_on_exit([&empty]),
+        RecoveryOutcome::NoCandidate
+    );
+    assert_eq!(store.previous_tabs().unwrap().unwrap(), saved);
+
+    let mut latest = config.viewer(&ctx, egui::ViewportId::ROOT);
+    latest.restore_previous_tabs(&ctx);
+    latest.apply_tab_command(
+        &ctx,
+        Command::Customize(0, "x".repeat(1 << 20), egui::Color32::RED),
+    );
+    let mut older = config.viewer(&ctx, egui::ViewportId::ROOT);
+    older.restore_previous_tabs(&ctx);
+    older.apply_tab_command(
+        &ctx,
+        Command::Customize(0, "Older".into(), egui::Color32::RED),
+    );
+
+    assert_eq!(
+        Viewer::save_recovery_on_exit([&empty, &latest, &older]),
+        RecoveryOutcome::Failed
+    );
+    assert_eq!(store.previous_tabs().unwrap().unwrap(), saved);
+    assert_eq!(
+        Viewer::save_recovery_on_exit([&empty, &older]),
+        RecoveryOutcome::Write(PreviousTabsWrite::Saved)
+    );
+    assert_ne!(store.previous_tabs().unwrap().unwrap(), saved);
+}
+
+#[test]
+fn exit_reports_a_settings_change_without_replacing_a_newer_record() {
+    use pureviewer::preferences::PreviousTabsWrite;
+    use recovery::RecoveryOutcome;
+
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let config = previous_window(&ctx, dir.path());
+    let store = config.store.as_ref().unwrap();
+    let saved = store.previous_tabs().unwrap().unwrap();
+    let mut stale = config.viewer(&ctx, egui::ViewportId::ROOT);
+    stale.restore_previous_tabs(&ctx);
+    stale.apply_tab_command(&ctx, Command::Move(0, 2));
+
+    let on = store.read().unwrap().settings();
+    let off = store
+        .save_settings(
+            on,
+            Settings {
+                restore_previous_tabs: false,
+                ..on
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        Viewer::save_recovery_on_exit([&stale]),
+        RecoveryOutcome::Write(PreviousTabsWrite::Disabled)
+    );
+    let current = store.save_settings(off, on).unwrap();
+    assert!(store.previous_tabs().unwrap().is_none());
+    store
+        .save_previous_tabs(current.recovery_generation, &saved)
+        .unwrap();
+    assert_eq!(
+        Viewer::save_recovery_on_exit([&stale]),
+        RecoveryOutcome::Write(PreviousTabsWrite::StaleGeneration)
+    );
+    assert_eq!(store.previous_tabs().unwrap().unwrap(), saved);
+}

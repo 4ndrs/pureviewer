@@ -418,6 +418,10 @@ Use an isolated preferences directory and disposable images.
 4. Close two eligible windows separately. Confirm the last one reopens.
    On macOS quit several windows together with Command+Q. Expect the most
    recently focused eligible window, even if a single file had focus last.
+   Repeat with a known previous record. After Recent finishes saving,
+   have another process hold the isolated `.preferences.lock` during quit.
+   Check that quit finishes promptly and the old record still reopens
+   after releasing the lock.
 5. Rename a folder and remove a selected file before reopening. Check
    errors or fallback selection and switch tabs while a share is slow.
 6. In both themes restore three folders with the middle tab active. Keep

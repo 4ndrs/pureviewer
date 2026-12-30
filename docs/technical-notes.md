@@ -662,8 +662,13 @@ Malformed or oversized records are ignored.
 A private temporary file replaces the record atomically under the same
 lock used by Settings. Separate processes serialize their exits and the
 last successful eligible write wins. The viewer retries a busy lock for
-up to 100 ms. A timeout or failed replacement leaves the old record intact. Disabling recovery removes the file and changes a generation
-value to reject stale exit writes.
+up to 100 ms. A timeout, oversized record or failed replacement leaves
+the old record intact. Disabling recovery removes the file and changes a
+generation value to reject stale exit writes.
+
+When macOS quits several windows together, PureViewer chooses the most
+recently focused eligible window before attempting a single write. If
+that write fails or Settings rejects it, no other window takes its place.
 
 The active restored tab gets the first of two discovery slots. Galleries
 stream through the normal sort and search pipeline except with Shuffle.
