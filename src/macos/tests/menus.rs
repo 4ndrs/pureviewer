@@ -639,3 +639,50 @@ fn gallery_find_menu_works_once_with_changed_or_cleared_shortcuts() {
         assert!(!ctx.text_edit_focused());
     }
 }
+
+#[test]
+fn gallery_find_menu_precedes_a_thumbnail_click_in_the_same_batch() {
+    let ctx = egui::Context::default();
+    let session =
+        Session::synthetic_paths(["a", "b", "c"].map(std::path::PathBuf::from).into_iter());
+    let mut windows = app(&ctx, Some(session), None);
+    windows.root.as_mut().unwrap().gallery.visible = true;
+    let frame = |windows: &mut Windows, events| {
+        let mut input = focused(ViewportId::ROOT);
+        input.screen_rect = Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(512., 300.),
+        ));
+        input.events = events;
+        ctx.test_ui(input, |ui| run(windows, ui))
+    };
+    frame(&mut windows, vec![]);
+    click(&ctx, windows.root.as_ref().unwrap(), "Find in Gallery…");
+    frame(&mut windows, vec![]);
+    frame(
+        &mut windows,
+        vec![egui::Event::Key {
+            key: egui::Key::ArrowDown,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }],
+    );
+    frame(&mut windows, vec![]);
+    assert!(!ctx.text_edit_focused());
+    click(&ctx, windows.root.as_ref().unwrap(), "Find in Gallery…");
+    let thumbnail = [true, false].map(|pressed| egui::Event::PointerButton {
+        pos: egui::pos2(350., 100.),
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    });
+    frame(&mut windows, thumbnail.to_vec());
+    let viewer = windows.root.as_ref().unwrap();
+    assert!(viewer.gallery.visible);
+    assert_eq!(
+        viewer.session.as_ref().unwrap().as_ref().unwrap().index(),
+        1
+    );
+}

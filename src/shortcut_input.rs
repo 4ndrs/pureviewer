@@ -43,7 +43,7 @@ impl Viewer {
         let mut opening_key: Option<Chord> = None;
         let slash = Chord::new(Key::Slash, Modifiers::NONE);
         ctx.input_mut(|input| {
-            let mut route = |event: &mut Event, retained| {
+            let mut route = |event: &mut Event, position| {
                 let adjacent_fallback = std::mem::take(&mut physical_fallback);
                 let editing = editor_focused || find.is_some();
                 if let Event::Text(text) = event {
@@ -65,7 +65,7 @@ impl Viewer {
                     // A keyboard layout may produce '/' only as text.
                     if scope == Scope::Gallery && !editing && text == "/" {
                         if self.shortcuts.resolve(scope, slash) == Some(Action::Search) {
-                            find.get_or_insert(Find::BeforeEvent(retained));
+                            find.get_or_insert(position);
                         }
                         return false;
                     }
@@ -131,7 +131,7 @@ impl Viewer {
                         return true;
                     }
                     if !*repeat {
-                        find.get_or_insert(Find::BeforeEvent(retained));
+                        find.get_or_insert(position);
                     }
                     opening_key = (!chord.modifiers.command).then_some(chord);
                     physical_fallback = *physical_key == Some(*key) && printable_physical_key(*key);
@@ -192,10 +192,12 @@ impl Viewer {
                 }
                 true
             };
-            let mut retained = 0;
+            let mut position = Find::default();
             input.events.retain_mut(|event| {
-                let keep = route(event, retained);
-                retained += usize::from(keep);
+                let keep = route(event, position);
+                if keep {
+                    position.observe(event);
+                }
                 keep
             })
         });

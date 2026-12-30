@@ -1330,7 +1330,7 @@ fn gallery_filter_panel_stops_requesting_immediate_repaints_when_settled() {
         // Drawing the grid would let thumbnail completions wake this viewport.
         let mut gallery = gallery::Gallery::new(None, memory::Budget::new(32 << 20));
         gallery.visible = true;
-        let mut find = Some(gallery::Find::BeforeEvent(0));
+        let mut find = Some(gallery::Find::default());
         let mut frame = |time, events| {
             let mut input = search_input(events);
             input.time = Some(time);
@@ -1590,8 +1590,11 @@ fn gallery_search_arrows_follow_a_click_in_the_same_batch() {
 #[test]
 fn gallery_search_uses_focus_shortcuts_before_a_batched_click() {
     for shortcut_first in [true, false] {
-        for refocus in [true, false] {
+        for (refocus, secondary) in [(true, false), (false, false), (true, true)] {
             let ctx = egui::Context::default();
+            if secondary {
+                ctx.global_style_mut(|s| s.animation_time = 0.);
+            }
             let mut v = viewer(&ctx, None);
             draw(&ctx, &mut v, &[Key::G]);
             frame(&ctx, &mut v, vec![press(Key::Slash)]);
@@ -1609,6 +1612,19 @@ fn gallery_search_uses_focus_shortcuts_before_a_batched_click() {
             };
             let mut events = vec![second_match(true), second_match(false)];
             events.insert(if shortcut_first { 0 } else { 2 }, shortcut);
+            if secondary {
+                let panel = frame(&ctx, &mut v, vec![]);
+                let top = search_panel(&panel).unwrap().0;
+                events.splice(
+                    0..0,
+                    [true, false].map(|pressed| Event::PointerButton {
+                        pos: egui::pos2(256., top + 18.),
+                        button: egui::PointerButton::Secondary,
+                        pressed,
+                        modifiers: Default::default(),
+                    }),
+                );
+            }
             frame(&ctx, &mut v, events);
             assert_eq!(v.gallery.visible, refocus == shortcut_first);
             assert_eq!(

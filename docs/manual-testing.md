@@ -1919,14 +1919,16 @@ rotated. Open a second PureViewer window through Finder.
    Each click or press should change the active view by one step.
 4. Use **Edit → Find in Gallery…**, type a query containing `q`, `r`,
    `+`, `-` and `/`, and use the usual text shortcuts. Press Command+F
-   while editing and check that the query stays intact. Press Down and
-   check that focus stays on the grid. Remap **Search Gallery**, then
-   clear its keys. Each time, check the menu hint and use the menu item
-   to focus the field again. Restore the original bindings. Repeat the
-   typing check in the tab name editor. Check that text reaches the field
-   without closing the window, rotating the image or resizing thumbnails.
-   Open a picker with **File →
-   Open File…** and, if the menu bar is available, check that **New Tab**
+   while editing and check that the query stays intact. Press Down to
+   move focus to the grid. In **Settings → Shortcuts**, set **Search
+   Gallery** to Command+L only and save. Check that **Edit → Find in
+   Gallery…** shows ⌘L and focuses the search field when clicked.
+   Clear the remaining shortcut and save. The menu item should now
+   show no shortcut and still focus the field. Restore the original
+   bindings. Repeat the typing check in the tab name editor. Check that
+   text reaches the field without closing the window, rotating the image
+   or resizing thumbnails. Open a picker with **File → Open File…** and,
+   if the menu bar is available, check that **New Tab**
    and **Close Tab** are dimmed. Also run [Editing paths in macOS
    pickers](#editing-paths-in-macos-pickers) and [Tabs during native file
    and folder selection](#tabs-during-native-file-and-folder-selection).

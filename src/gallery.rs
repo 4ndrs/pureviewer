@@ -341,6 +341,9 @@ impl Gallery {
                 });
             });
         }
+    }
+
+    pub fn begin_tiles(&mut self, ctx: &egui::Context) {
         self.held_cells.clear();
         self.all_cells_held = false;
         let before = self.tiles.retiring();

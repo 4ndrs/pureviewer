@@ -947,6 +947,8 @@ impl Viewer {
         if self.gallery.panel_input(ctx, self.opening.refreshing()) {
             self.opening.request_refresh(ctx);
         }
+        // Filter overlay gestures before ordering Find against grid input.
+        self.gallery.begin_frame(ctx);
         #[cfg(not(target_os = "macos"))]
         let find = self.route_shortcuts(ctx, None);
         #[cfg(target_os = "macos")]
@@ -958,7 +960,8 @@ impl Viewer {
             return;
         }
         let saved_active = saved_was_open || self.saved_open();
-        self.gallery.begin_frame(ctx);
+        // Native menu validation still needs the previous frame's held cells.
+        self.gallery.begin_tiles(ctx);
         if let Some(paths) = self.startup.take() {
             self.opening
                 .submit(paths.for_gallery(self.gallery.visible), ctx);

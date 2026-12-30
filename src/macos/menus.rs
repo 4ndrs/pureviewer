@@ -626,7 +626,8 @@ pub fn route_input(
     });
     // Find owns text from the start of this batch. Translate hardware
     // shortcuts before any other menu command injects a synthetic key.
-    let menu_find = matches!(command, Some(Command::Find)).then_some(crate::gallery::Find::Menu);
+    let menu_find =
+        matches!(command, Some(Command::Find)).then_some(crate::gallery::Find::default());
     *find = viewer.route_shortcuts(ctx, menu_find);
     match command {
         Some(Command::ShowTabs) => {

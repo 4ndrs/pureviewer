@@ -4,12 +4,30 @@ use egui::{Align2, FontId, Stroke, vec2};
 
 mod filters;
 
-// Keep the focus change ordered with clicks and arrows in the same frame.
-#[derive(Clone, Copy)]
-pub enum Find {
-    BeforeEvent(usize),
-    #[cfg(target_os = "macos")]
-    Menu,
+// A menu request starts the batch. Keyboard Find follows only the gestures
+// and navigation keys that can affect focus, independent of other input.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub struct Find {
+    preceding_inputs: usize,
+}
+
+impl Find {
+    pub fn observe(&mut self, event: &Event) {
+        if matches!(
+            event,
+            Event::PointerButton {
+                button: egui::PointerButton::Primary,
+                ..
+            } | Event::Key {
+                key: Key::ArrowUp | Key::ArrowDown | Key::ArrowLeft | Key::ArrowRight | Key::Enter,
+                pressed: true,
+                repeat: false,
+                ..
+            }
+        ) {
+            self.preceding_inputs += 1;
+        }
+    }
 }
 
 enum Place {
@@ -325,15 +343,15 @@ impl Bar {
         self.after_click.clear();
         let mut pressed = false;
         let mut released = false;
-        let mut at = 0;
+        let mut position = Find::default();
         input.events.retain(|event| {
-            if matches!(find, Some(Find::BeforeEvent(i)) if i == at) {
+            if find == Some(position) {
                 if !pressed && !released {
                     self.editing_at_press = true;
                 }
                 self.refocus_after_click = released;
             }
-            at += 1;
+            position.observe(event);
             if let Event::PointerButton {
                 button: egui::PointerButton::Primary, pressed: down, pos, ..
             } = event && !self.bounds.contains(*pos) {
@@ -356,7 +374,7 @@ impl Bar {
             }
             true
         });
-        if released && matches!(find, Some(Find::BeforeEvent(i)) if i == at) {
+        if released && find == Some(position) {
             self.refocus_after_click = true;
         }
     }
