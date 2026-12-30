@@ -6,8 +6,8 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## [0.28.0]
 
-- Browse folders within a gallery tab. Click the folder button at the
-  bottom right to group files already in the tab without rescanning the
+- Browse folders within a collection tab. Click the folder button at
+  the bottom right to group files already in the tab without rescanning the
   disk. Folders appear first, with previews and file counts. Switch back
   to the grid to pick up where you left off.
 - In folder view, search finds folder names as well as filenames, even
@@ -17,11 +17,9 @@ See the [installation guide](docs/install.md) for setup and build instructions.
   show **Unloaded** until you select them. To load all tabs at once,
   turn off **Settings → Loading → Load restored tabs on selection**.
   Opening a saved gallery still loads all its tabs.
-- On macOS, **Edit → Find in Gallery…** works even if you change or
-  remove the search shortcuts. Once the search field has focus, typing
-  `/` adds it to the search text.
-- Fixed a macOS issue where quitting with several windows open could
-  save the wrong window’s tabs if saving the intended window failed.
+- Gallery search keeps text you type immediately after opening it,
+  including when you use a custom shortcut or **Edit → Find in Gallery…**
+  on macOS.
 
 ## [0.27.0]
 
