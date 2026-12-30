@@ -1007,6 +1007,11 @@ scroll. See [gallery controls](usage.md#thumbnail-gallery).
    count of two. Open it and check that both the file and Extras appear.
    Filter by PNG and expect only the direct file. Switch to the flat grid
    and check that neither filename matches. Enable Path to find the PNG again.
+7. Hold D in the gallery and check that the view switches only once. Type
+   `d` into search and verify it edits the query. Collapse the search,
+   press D and check that the filter remains active. Go Back to restore
+   the previous view. Reassign **Toggle Folder View** in Settings, save
+   and restart. Check that the new key works and D no longer toggles.
 
 ### Gallery navigation history
 

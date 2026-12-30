@@ -1097,3 +1097,78 @@ fn gallery_history_restores_collapsed_and_expanded_visits_with_the_same_filter()
     assert_eq!(direct_files(&mut v), Some(&[0][..]));
     assert_eq!(gallery_session(&v).matches().len(), 1);
 }
+
+fn directory_key(pressed: bool) -> Event {
+    Event::Key {
+        key: Key::D,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: Default::default(),
+    }
+}
+
+#[test]
+fn folder_view_shortcut_toggles_the_current_tab_and_records_visits() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        ["Pics/Day/one.png", "Pics/root.png"]
+            .into_iter()
+            .map(Into::into),
+    )));
+    draw(&ctx, &mut v, &[Key::D]);
+    assert!(!v.gallery.visible);
+    draw(&ctx, &mut v, &[Key::G]);
+    assert!(direct_files(&mut v).is_none());
+    // Two presses before release simulate holding the shortcut.
+    for pressed in [true, true, false] {
+        pointer(
+            &ctx,
+            &mut v,
+            egui::vec2(512., 256.),
+            vec![directory_key(pressed)],
+        );
+        assert_eq!(direct_files(&mut v), Some(&[1][..]));
+    }
+    draw(&ctx, &mut v, &[Key::Enter]);
+    assert_eq!(direct_files(&mut v), Some(&[0][..]));
+    draw(&ctx, &mut v, &[Key::D]);
+    assert!(direct_files(&mut v).is_none());
+    history_key(&ctx, &mut v, Key::ArrowLeft);
+    assert_eq!(direct_files(&mut v), Some(&[0][..]));
+    history_key(&ctx, &mut v, Key::ArrowRight);
+    assert!(direct_files(&mut v).is_none());
+}
+
+#[test]
+fn folder_view_shortcut_respects_search_focus_and_keeps_collapsed_results() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(
+        &ctx,
+        ["Pics/Day/one.png", "Pics/root.png"]
+            .into_iter()
+            .map(Into::into),
+    );
+    draw(&ctx, &mut v, &[Key::Slash]);
+    pointer(
+        &ctx,
+        &mut v,
+        egui::vec2(512., 256.),
+        vec![
+            directory_key(true),
+            Event::Text("d".into()),
+            directory_key(false),
+        ],
+    );
+    assert_eq!(v.gallery.saved_filter().unwrap().text, "d");
+    assert_eq!(direct_files(&mut v), Some(&[][..]));
+    assert_eq!(gallery_session(&v).matches().len(), 1);
+    draw(&ctx, &mut v, &[Key::Escape]);
+    draw(&ctx, &mut v, &[Key::D]);
+    assert!(direct_files(&mut v).is_none());
+    assert_eq!(gallery_session(&v).matches().len(), 0);
+    draw(&ctx, &mut v, &[Key::D]);
+    assert_eq!(gallery_session(&v).matches().len(), 1);
+    assert_eq!(v.gallery.saved_filter().unwrap().text, "d");
+}

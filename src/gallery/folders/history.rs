@@ -34,6 +34,13 @@ pub(super) fn command(event: &Event) -> Option<Action> {
         } => Some(Action::GalleryForward),
         // The shortcut router has already translated custom bindings.
         Event::Key {
+            key: Key::D,
+            modifiers,
+            pressed: true,
+            repeat: false,
+            ..
+        } if modifiers.is_none() => Some(Action::ToggleFolderView),
+        Event::Key {
             key,
             modifiers,
             pressed: true,
