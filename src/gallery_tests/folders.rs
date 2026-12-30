@@ -296,6 +296,7 @@ fn escape_restores_the_original_folder_highlight_and_scroll() {
     draw(&ctx, &mut v, &[]);
     assert_eq!(gallery_session(&v).index(), 0);
     draw(&ctx, &mut v, &[Key::Escape]);
+    draw(&ctx, &mut v, &[Key::Escape]);
     assert_eq!(gallery_session(&v).index(), 23);
     assert_eq!(outline(&draw_at(&ctx, &mut v, &[], size)), before);
 }
@@ -350,6 +351,7 @@ fn clearing_empty_results_after_switching_views_allows_copy_again() {
     draw(&ctx, &mut v, &[]);
     assert_eq!(gallery_session(&v).matches().len(), 0);
     click_at(&ctx, &mut v, size, egui::pos2(484., 228.));
+    draw(&ctx, &mut v, &[Key::Escape]);
     draw(&ctx, &mut v, &[Key::Escape]);
     let deadline = Instant::now() + std::time::Duration::from_secs(2);
     loop {
@@ -479,6 +481,7 @@ fn escape_restores_the_last_navigated_file_after_refining_search() {
     draw(&ctx, &mut v, &[]);
     assert!(gallery_session(&v).current().ends_with("A/a.png"));
     draw(&ctx, &mut v, &[Key::Escape]);
+    draw(&ctx, &mut v, &[Key::Escape]);
     assert!(gallery_session(&v).current().ends_with("A/b.png"));
 }
 
@@ -553,6 +556,7 @@ fn folder_file_click_keeps_a_later_find_and_restores_the_selection_on_escape() {
             pointer(&ctx, &mut v, size, vec![Event::Text("a.png".into())]);
             draw(&ctx, &mut v, &[]);
             assert!(gallery_session(&v).current().ends_with("a.png"));
+            draw(&ctx, &mut v, &[Key::Escape]); // Fold the active query.
         }
         draw(&ctx, &mut v, &[Key::Escape]);
         assert!(gallery_session(&v).current().ends_with("b.png"));
@@ -734,6 +738,7 @@ fn check_folder_return(selection: Key, wheel: f32, expected: &str) {
     assert!(visible(&mut v), "after switching");
     click_at(&ctx, &mut v, size, egui::pos2(484., 228.));
     draw(&ctx, &mut v, &[Key::Escape]);
+    draw(&ctx, &mut v, &[Key::Escape]);
     history_key(&ctx, &mut v, Key::ArrowLeft);
     finish_search(&ctx, &mut v);
     assert!(visible(&mut v), "after Back rebuilt a multi-batch search");
@@ -821,6 +826,7 @@ fn gallery_history_restores_filtered_folder_highlight_and_scroll_after_escape() 
     let size = egui::vec2(512., 256.);
     let before = outline(&draw_at(&ctx, &mut v, &[Key::End], size));
     draw(&ctx, &mut v, &[Key::Enter]);
+    draw(&ctx, &mut v, &[Key::Escape]);
     draw(&ctx, &mut v, &[Key::Escape]);
     assert!(v.gallery.saved_filter().is_none());
     history_key(&ctx, &mut v, Key::ArrowLeft);
@@ -1037,6 +1043,7 @@ fn gallery_history_keeps_a_folder_hidden_by_its_filter() {
     history_key(&ctx, &mut v, Key::ArrowLeft);
     assert_eq!(direct_files(&mut v), Some(&[][..]));
     draw(&ctx, &mut v, &[Key::Escape]);
+    draw(&ctx, &mut v, &[Key::Escape]);
     assert_eq!(direct_files(&mut v), Some(&[0][..]));
 }
 
@@ -1052,4 +1059,41 @@ fn gallery_history_reveals_a_visited_folder_moved_by_sorting() {
     history_key(&ctx, &mut v, Key::ArrowLeft);
     let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
     assert!(outline(&frame).contains(egui::pos2(100., 100.)));
+}
+
+#[test]
+fn gallery_history_restores_collapsed_and_expanded_visits_with_the_same_filter() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(&ctx, ["A/a.png", "root.jpg"].into_iter().map(Into::into));
+    v.gallery.restore_filter(Some(session::Filter {
+        types: vec![session::FileType::Png],
+        ..Default::default()
+    }));
+    let shows_pill = |v: &mut Viewer| {
+        for _ in 0..18 {
+            draw(&ctx, v, &[]);
+        }
+        draw_at(&ctx, v, &[], egui::vec2(512., 256.))
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "PNG"))
+    };
+    assert!(!shows_pill(&mut v));
+    draw(&ctx, &mut v, &[Key::Escape]);
+    assert!(shows_pill(&mut v));
+    draw(&ctx, &mut v, &[Key::Enter]);
+    assert_eq!(direct_files(&mut v), Some(&[0][..]));
+    draw(&ctx, &mut v, &[Key::Slash]);
+    draw(&ctx, &mut v, &[Key::ArrowDown]);
+    assert!(!shows_pill(&mut v));
+    history_key(&ctx, &mut v, Key::ArrowLeft);
+    assert!(
+        shows_pill(&mut v),
+        "Back should restore the folded type filter"
+    );
+    assert_eq!(direct_files(&mut v), Some(&[][..]));
+    history_key(&ctx, &mut v, Key::ArrowRight);
+    assert!(!shows_pill(&mut v));
+    assert_eq!(direct_files(&mut v), Some(&[0][..]));
+    assert_eq!(gallery_session(&v).matches().len(), 1);
 }

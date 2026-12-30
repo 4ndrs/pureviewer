@@ -871,6 +871,7 @@ impl Viewer {
         } else {
             self.gallery.hide_snapshot(ui.ctx());
         }
+        self.gallery.paint_search_pill(ui.ctx());
         // The overlays and empty prompt have now measured their content.
         self.paint_tab_dots(ui.ctx());
         self.idle_pointer.update(ui.ctx());

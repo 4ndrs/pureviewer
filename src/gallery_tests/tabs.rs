@@ -2127,6 +2127,8 @@ fn escape_hides_tabs_before_search_and_hidden_rows_do_not_intercept_a_thumbnail(
     assert!(label(&hidden, "New tab").is_none());
     assert_eq!(current(&v).matches().len(), 2);
     draw(&ctx, &mut v, &[Key::Escape]);
+    assert_eq!(current(&v).matches().len(), 2);
+    draw(&ctx, &mut v, &[Key::Escape]);
     assert_eq!(current(&v).matches().len(), 4);
     click_panel(&ctx, &mut v, point);
     assert!(!v.gallery.visible);

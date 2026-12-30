@@ -195,6 +195,7 @@ fn gallery_search_escape_restores_the_original_position_unless_navigated() {
             frame(&ctx, &mut v, vec![press(Key::ArrowDown)]);
             frame(&ctx, &mut v, vec![press(Key::ArrowRight)]);
         }
+        frame(&ctx, &mut v, vec![press(Key::Escape)]);
         let after = frame(&ctx, &mut v, vec![press(Key::Escape)]);
         assert!(!ctx.egui_wants_keyboard_input());
         let session = v.session.as_ref().unwrap().as_ref().unwrap();
@@ -222,8 +223,8 @@ fn click_control(ctx: &egui::Context, v: &mut Viewer, label: &str) {
     }
     let output = frame(ctx, v, vec![]);
     let pos = match label {
-        "Filters" => egui::pos2(480., 69.),
-        "Clear text" => egui::pos2(445., 69.),
+        "Filters" => egui::pos2(444., 69.),
+        "Clear text" => egui::pos2(409., 69.),
         _ => label_rect(&output, label).center(),
     };
     click_at(ctx, v, pos);
@@ -406,7 +407,7 @@ fn gallery_search_dismissal_shields_the_grid_and_allows_immediate_reopening() {
     let after = frame(&ctx, &mut v, vec![]);
     assert_eq!(outline(&after), outline(&before));
     assert!(ctx.text_edit_focused());
-    click_at(&ctx, &mut v, egui::pos2(480., 69.));
+    click_at(&ctx, &mut v, egui::pos2(444., 69.));
     click_control(&ctx, &mut v, "Path");
     frame(&ctx, &mut v, vec![press(Key::Escape)]);
     label_rect(&frame(&ctx, &mut v, vec![]), "Search paths");
@@ -611,6 +612,7 @@ fn gallery_search_survives_an_empty_live_selection_and_can_be_closed_there() {
     assert!(v.gallery.visible);
     label_rect(&out, "first");
     frame(&ctx, &mut v, vec![press(Key::Escape)]);
+    frame(&ctx, &mut v, vec![press(Key::Escape)]);
     assert!(!ctx.egui_wants_keyboard_input());
     frame(&ctx, &mut v, vec![press(Key::Slash)]);
     frame(&ctx, &mut v, vec![Event::Text("next".into())]);
@@ -748,6 +750,7 @@ fn gallery_search_keeps_the_context_menu_over_the_grid_and_off_the_field() {
     }
     let field_y = label_rect(&frame(&ctx, &mut v, vec![]), "one").center().y;
     right_click(&mut v, field_y);
+    frame(&ctx, &mut v, vec![press(Key::Escape)]);
     frame(&ctx, &mut v, vec![press(Key::Escape)]);
     assert_eq!(
         v.session
@@ -994,6 +997,7 @@ fn gallery_search_restores_the_last_deliberate_choice_after_further_edits() {
             vec![press(Key::Backspace), Event::Text("one".into())],
         );
         assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 0);
+        frame(&ctx, &mut v, vec![press(Key::Escape)]);
         frame(&ctx, &mut v, vec![press(Key::Escape)]);
         assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 2);
     }
@@ -1316,7 +1320,7 @@ fn gallery_search_slides_and_fades_both_ways_from_the_first_shortcut() {
         closing.0 < shown.0 && 0 < closing.1 && closing.1 < shown.1,
         "{closing:?} {shown:?}"
     );
-    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
+    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 2);
     assert!(search_panel(&timed_search(&ctx, &mut v, 1.46, vec![])).is_none());
 }
 
@@ -2162,4 +2166,171 @@ fn switching_gallery_views_reapplies_the_query_without_enabling_path() {
     assert_eq!(count(&v), 3);
     click_control(&ctx, &mut v, "Path");
     assert_eq!(count(&v), 2);
+}
+
+#[test]
+fn gallery_search_folds_and_reverses_without_resetting_results() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    timed_search(
+        &ctx,
+        &mut v,
+        1.,
+        vec![Event::Text("/".into()), Event::Text("two".into())],
+    );
+    timed_search(&ctx, &mut v, 1.3, vec![]);
+    assert_eq!(gallery_session(&v).matches().len(), 1);
+    timed_search(
+        &ctx,
+        &mut v,
+        1.4,
+        search_input(vec![press(Key::Escape)]).events,
+    );
+    assert_eq!(gallery_session(&v).matches().len(), 1);
+    let half = search_panel(&timed_search(&ctx, &mut v, 1.475, vec![])).unwrap();
+    let reverse =
+        search_panel(&timed_search(&ctx, &mut v, 1.475, vec![press(Key::Slash)])).unwrap();
+    assert_eq!(half, reverse);
+    timed_search(&ctx, &mut v, 1.8, vec![]);
+    timed_search(
+        &ctx,
+        &mut v,
+        1.9,
+        search_input(vec![press(Key::Escape)]).events,
+    );
+    let folded = timed_search(&ctx, &mut v, 2.2, vec![]);
+    assert!(search_panel(&folded).is_none());
+    assert!(label_rect(&folded, "two").left() < 160.);
+    assert_eq!(gallery_session(&v).matches().len(), 1);
+    timed_search(
+        &ctx,
+        &mut v,
+        2.3,
+        search_input(vec![press(Key::Escape)]).events,
+    );
+    assert_eq!(gallery_session(&v).matches().len(), 4);
+}
+
+#[test]
+fn gallery_search_pill_clicks_reopen_and_clear_without_opening_a_thumbnail() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.show_file_info = true;
+    frame(
+        &ctx,
+        &mut v,
+        vec![Event::Text("/".into()), Event::Text("two".into())],
+    );
+    for _ in 0..18 {
+        frame(&ctx, &mut v, vec![]);
+    }
+    click_at(&ctx, &mut v, egui::pos2(480., 69.));
+    for _ in 0..18 {
+        frame(&ctx, &mut v, vec![]);
+    }
+    let folded = frame(&ctx, &mut v, vec![]);
+    assert!(search_panel(&folded).is_none());
+    let label = label_rect(&folded, "two");
+    click_at(&ctx, &mut v, label.center());
+    for _ in 0..18 {
+        frame(&ctx, &mut v, vec![]);
+    }
+    assert!(search_panel(&frame(&ctx, &mut v, vec![])).is_some());
+    assert!(ctx.egui_wants_keyboard_input());
+    frame(&ctx, &mut v, vec![press(Key::Escape)]);
+    for _ in 0..18 {
+        frame(&ctx, &mut v, vec![]);
+    }
+    click_at(&ctx, &mut v, label.right_center() + egui::vec2(17., 0.));
+    assert!(v.gallery.visible);
+    assert_eq!(gallery_session(&v).matches().len(), 4);
+}
+
+#[test]
+fn collapsed_search_is_visible_without_info_even_with_no_results_and_reduced_motion() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = false;
+    v.gallery.visible = true;
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text("夏日".into())]);
+    let folded = frame(&ctx, &mut v, vec![press(Key::Escape)]);
+    assert!(search_panel(&folded).is_none());
+    assert_eq!(gallery_session(&v).matches().len(), 0);
+    let pill = label_rect(&folded, "夏日");
+    assert!(pill.left() < 100.);
+    assert!(!pill.intersects(label_rect(&folded, "No matches")));
+    click_at(&ctx, &mut v, pill.center());
+    assert!(search_panel(&frame(&ctx, &mut v, vec![])).is_some());
+    assert_eq!(v.gallery.saved_filter().unwrap().text, "夏日");
+    assert!(ctx.text_edit_focused());
+}
+
+#[test]
+fn a_second_click_on_the_fading_clear_button_does_not_open_an_image() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text("two".into())]);
+    frame(&ctx, &mut v, vec![press(Key::Escape)]);
+    for _ in 0..15 {
+        frame(&ctx, &mut v, vec![]);
+    }
+    let clear =
+        label_rect(&frame(&ctx, &mut v, vec![]), "two").right_center() + egui::vec2(17., 0.);
+    click_at(&ctx, &mut v, clear);
+    click_at(&ctx, &mut v, clear);
+    assert!(v.gallery.visible);
+    assert!(v.gallery.saved_filter().is_none());
+}
+
+#[test]
+fn reopening_search_ignores_the_fading_clear_target() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.gallery.frame_enabled = false;
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text("two".into())]);
+    frame(&ctx, &mut v, vec![press(Key::Escape)]);
+    for _ in 0..15 {
+        frame(&ctx, &mut v, vec![]);
+    }
+    let clear =
+        label_rect(&frame(&ctx, &mut v, vec![]), "two").right_center() + egui::vec2(17., 0.);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    click_at(&ctx, &mut v, clear);
+    assert_eq!(gallery_session(&v).matches().len(), 1);
+    assert!(v.gallery.saved_filter().is_some());
+}
+
+#[test]
+fn collapsed_search_leaves_room_for_the_pill_below_snapshot_details() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
+    v.gallery.visible = true;
+    v.opening
+        .silent_folders(std::sync::Arc::new([(0, "input".into())].into()), None);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Notifications unavailable"));
+    let size = egui::vec2(300., 128.);
+    draw_at(&ctx, &mut v, &[], size);
+    draw_at(&ctx, &mut v, &[Key::Tab], size);
+    draw_at(&ctx, &mut v, &[Key::Enter], size);
+    v.gallery.restore_filter(Some(session::Filter {
+        text: "two".into(),
+        ..Default::default()
+    }));
+    draw_at(&ctx, &mut v, &[], size);
+    draw_at(&ctx, &mut v, &[Key::Escape], size);
+    let out = draw_at(&ctx, &mut v, &[], size);
+    let pill = label_rect(&out, "two");
+    assert!(pill.bottom() <= size.y - 8., "{pill:?}");
+    assert!(!refresh::panel_rect(&out).intersects(pill));
 }

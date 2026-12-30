@@ -320,6 +320,7 @@ impl Gallery {
         {
             let bounds = self.search_bounds();
             let filters = bar.filter_bounds;
+            let pill = bar.pill.rect;
             let popup = egui::Popup::is_any_open(ctx);
             ctx.input_mut(|input| {
                 // Keep the fading popup above the grid until its last painted frame.
@@ -336,7 +337,7 @@ impl Gallery {
                         button: egui::PointerButton::Secondary,
                         pos,
                         ..
-                    } => !popup && !bounds.contains(*pos),
+                    } => !popup && !bounds.contains(*pos) && !pill.contains(*pos),
                     _ => true,
                 });
             });
@@ -461,7 +462,13 @@ impl Gallery {
 
     pub fn overlay_bottom(&self, column: Rect) -> f32 {
         let search = self.search_bounds();
-        let bottom = self.panel_bounds.bottom().max(self.overlay_bounds.bottom());
+        let mut bottom = self.panel_bounds.bottom().max(self.overlay_bounds.bottom());
+        if self.visible
+            && let Some(bar) = self.search.as_ref().or(self.closing_search.as_deref())
+            && bar.pill.rect.intersects(column)
+        {
+            bottom = bottom.max(bar.pill.rect.bottom());
+        }
         if self.visible && search.intersects(column) {
             bottom.max(search.bottom())
         } else {

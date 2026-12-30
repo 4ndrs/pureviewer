@@ -174,7 +174,7 @@ impl Gallery {
         let text_color = visuals.strong_text_color();
         let frame = crate::appearance::overlay(visuals).inner_margin(egui::Margin::symmetric(8, 5));
         let window = ui.ctx().content_rect();
-        let available = window.shrink(8.) - frame.total_margin();
+        let mut available = window.shrink(8.) - frame.total_margin();
         let mut painter = ui.painter().clone();
         let width = available.width().max(1.);
         let layout = |text: &str, color, limit| {
@@ -257,6 +257,11 @@ impl Gallery {
         let size = egui::vec2(panel_width, row.y + slot.y);
         let mut rect = Rect::from_min_size(available.min, size);
         rect = rect.translate(self.status_offset(ui.ctx(), rect + frame.total_margin()));
+        // Leave the collapsed filter reachable even with expanded details.
+        let reserve = self.pill_reserve(window, rect + frame.total_margin());
+        if available.bottom() - rect.top() >= action_size.y + reserve {
+            available.max.y -= reserve;
+        }
         // Decide fit at rest. A hidden panel must not restart its
         // entrance on every frame, or it will never stop repainting.
         let remaining = available.bottom() - rect.top();
