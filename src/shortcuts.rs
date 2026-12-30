@@ -165,6 +165,7 @@ actions! {
     Left, Gallery, "move_left", "Move Left", [plain(Key::ArrowLeft)];
     Up, Gallery, "move_up", "Move Up", [plain(Key::ArrowUp)];
     Down, Gallery, "move_down", "Move Down", [plain(Key::ArrowDown)];
+    ToggleFolderView, Gallery, "toggle_folder_view", "Toggle Folder View", [plain(Key::D)];
     GalleryBack, Gallery, "gallery_back", "Back", [alt(Key::ArrowLeft)];
     GalleryForward, Gallery, "gallery_forward", "Forward", [alt(Key::ArrowRight)];
     GalleryUp, Gallery, "gallery_up", "Up", [alt(Key::ArrowUp)];
@@ -209,9 +210,10 @@ impl Bindings {
         if result.is_default() {
             return result;
         }
-        // A valid older gallery or shared binding can already own Alt+Arrow.
+        // A valid older gallery or shared binding can already own a new default.
         // Leave only that new default unassigned, preserving the user's keys.
         for action in [
+            Action::ToggleFolderView,
             Action::GalleryBack,
             Action::GalleryForward,
             Action::GalleryUp,
@@ -621,4 +623,21 @@ fn freeing_an_old_gallery_shortcut_preserves_an_unassigned_history_action() {
     let reloaded = Bindings::read(&doc);
     assert!(reloaded.keys(Action::GalleryBack).is_empty());
     assert!(keys == reloaded);
+}
+
+#[test]
+fn existing_gallery_shortcuts_keep_d_when_folder_view_is_added() {
+    let doc = "[shortcuts]\nfile_info = [\"D\"]\nrotate_left = [\"B\"]"
+        .parse()
+        .unwrap();
+    let keys = Bindings::read(&doc);
+    assert_eq!(
+        keys.resolve(Scope::Gallery, plain(Key::D)),
+        Some(Action::FileInfo)
+    );
+    assert!(keys.keys(Action::ToggleFolderView).is_empty());
+    assert_eq!(
+        keys.resolve(Scope::Image, plain(Key::B)),
+        Some(Action::RotateLeft)
+    );
 }

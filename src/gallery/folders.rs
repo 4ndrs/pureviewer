@@ -392,7 +392,7 @@ impl Gallery {
                 toggle = true;
             }
         }
-        if toggle {
+        if toggle || command == Some(Action::ToggleFolderView) {
             self.record_visit(session);
             self.pressed_cell = None;
             self.scrollbar = ScrollState::default();

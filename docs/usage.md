@@ -891,15 +891,20 @@ find . -type f -iname '*.jpg' -print0 | pview -g -0 -
 
 ### Browse folders in a tab
 
-Click the **folder** button at the bottom right of the gallery to group the
-files already loaded in this tab. Try it after opening a folder with **All
-subfolders**. Switching views does not scan the disk or change which files
-belong to the tab.
+Press **D** or click the **folder** button at the bottom right of the
+gallery to group the files already loaded in this tab. Try it after opening
+a folder with **All subfolders**. Switching views does not scan the disk or
+change which files belong to the tab.
+
+Change **Toggle Folder View** in **Settings → Shortcuts**. If you already
+use D in the gallery, your shortcut keeps it. While typing in search,
+press Down to focus the grid before using the shortcut.
 
 - Click a folder or highlight it and press **Enter**. Use the up tile or
   **Backspace** to return to its parent. At the top, **Backspace** returns
   to the flat grid.
-- Click the **grid** button at any depth to return to the flat gallery.
+- Press **D** again or click the **grid** button at any depth to return
+  to the flat gallery.
   The tab remembers your place in each view until you close it. Saved and
   restored tabs start in the flat view.
 - Folders always come first. **Name** and **Folder** order them by name.

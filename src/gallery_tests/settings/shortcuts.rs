@@ -704,3 +704,39 @@ fn gallery_history_shortcuts_can_be_reassigned_and_reopened() {
             .is_none()
     );
 }
+
+#[test]
+fn folder_view_shortcut_can_be_reassigned_and_reopened() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let page = open(&ctx, &mut v);
+    let mut render = |events| frame(&ctx, &mut v, LARGE, events);
+    render(click(label(&page, "Find action or key").center()));
+    render(vec![Event::Text("folder view".into())]);
+    let page = render(vec![]);
+    render(click(button_in_row(&page, "Toggle Folder View", "D")));
+    render(vec![]);
+    render(key(Key::N, Modifiers::NONE));
+    let capture = render(vec![]);
+    render(click(label(&capture, "Replace").center()));
+    let page = render(vec![]);
+    render(click(label(&page, "Save").center()));
+    render(vec![]);
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store));
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::D]);
+    assert!(
+        v.gallery
+            .image_files(v.session.as_ref().unwrap().as_ref().unwrap())
+            .is_none()
+    );
+    draw(&ctx, &mut v, &[Key::N]);
+    assert!(
+        v.gallery
+            .image_files(v.session.as_ref().unwrap().as_ref().unwrap())
+            .is_some()
+    );
+}
