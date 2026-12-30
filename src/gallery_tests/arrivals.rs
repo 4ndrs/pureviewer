@@ -684,3 +684,23 @@ fn include_hidden_follows_new_cache_entries_and_renames_in_both_directions() {
         assert!((0..2).any(|i| session.image(i) == visible));
     }
 }
+
+#[test]
+fn enter_queued_for_a_removed_image_cannot_open_its_neighbor() {
+    let ctx = egui::Context::default();
+    let first = PathBuf::from("tests/images/red.png");
+    let (mut v, send) = watched_gallery(&ctx, first.clone());
+    send.send("tests/images/corners-rotate.png".into()).unwrap();
+    wait_for(&ctx, &mut v, 2);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    assert!(!v.gallery.visible);
+    assert_eq!(gallery_session(&v).current(), first);
+
+    send.send(crate::watch::Change::Remove(first)).unwrap();
+    draw(&ctx, &mut v, &[Key::Enter]);
+    draw(&ctx, &mut v, &[]);
+    assert!(v.gallery.visible);
+    assert_eq!(gallery_session(&v).len(), 1);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    assert!(!v.gallery.visible);
+}

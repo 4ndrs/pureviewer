@@ -1975,3 +1975,43 @@ fn customized_slash_moves_once_and_replaced_settings_chord_stays_inactive_while_
     frame(&ctx, &mut v, vec![old]);
     assert!(v.settings.is_none());
 }
+
+#[test]
+fn restored_search_finishes_under_live_arrivals_and_keeps_the_selected_duplicate() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let mut session =
+        session::Session::synthetic_paths((0..80_000).map(|_| PathBuf::from("page.png")));
+    session.enable_roots(std::sync::Arc::new([(1, PathBuf::from("album"))].into()));
+    session.select(79_999);
+    let selected = session.current_occurrence();
+    v.session = Ok(Some(session));
+    v.gallery.visible = true;
+    v.gallery.restore_filter(Some(session::Filter {
+        text: "page".into(),
+        ..Default::default()
+    }));
+    v.gallery.preserve_selection();
+    let send = v.opening.synthetic_arrivals();
+
+    v.update_collection(&ctx, false);
+    assert!(gallery_session(&v).searching());
+    let deadline = Instant::now() + std::time::Duration::from_secs(8);
+    let mut added = 0;
+    while gallery_session(&v).searching() {
+        added += 1;
+        send.try_send(PathBuf::from(format!("album/page{added}.png")).into())
+            .unwrap();
+        v.update_collection(&ctx, false);
+        assert_eq!(gallery_session(&v).len(), 80_000);
+        assert_eq!(gallery_session(&v).current_occurrence(), selected);
+        assert!(Instant::now() < deadline);
+    }
+    assert_eq!(gallery_session(&v).matches().len(), 80_000);
+    while gallery_session(&v).searching() || gallery_session(&v).len() < 80_000 + added {
+        v.update_collection(&ctx, false);
+        assert!(Instant::now() < deadline);
+    }
+    assert_eq!(gallery_session(&v).matches().len(), 80_000 + added);
+    assert_eq!(gallery_session(&v).current_occurrence(), selected);
+}
