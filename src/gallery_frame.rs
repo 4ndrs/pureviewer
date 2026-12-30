@@ -142,6 +142,7 @@ impl Frame {
             input.events.retain(|event| {
                 if matches!(event, Event::PointerGone) {
                     close_pressed = false;
+                    drag = false;
                 }
                 let Event::PointerButton {
                     pos,
@@ -158,7 +159,9 @@ impl Frame {
                         result.close |= self.close.contains(pos);
                         return false;
                     }
-                    return true;
+                    // A completed grip click in this batch owns its release.
+                    // A held press still starts a window drag below.
+                    return !(primary && std::mem::take(&mut drag));
                 }
                 let on_close = !covered && self.alpha > 0. && self.close.contains(pos);
                 let on_grip = !covered && self.alpha > 0. && self.grip.contains(pos);

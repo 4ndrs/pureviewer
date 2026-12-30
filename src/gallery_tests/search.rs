@@ -2083,26 +2083,28 @@ fn restored_search_finishes_under_live_arrivals_and_keeps_the_selected_duplicate
 }
 
 #[test]
-fn gallery_search_refocus_after_a_cancelled_close_precedes_the_thumbnail_click() {
-    let ctx = egui::Context::default();
-    ctx.global_style_mut(|s| s.animation_time = 0.);
-    let mut v = viewer(&ctx, None);
-    draw(&ctx, &mut v, &[Key::G]);
-    frame(&ctx, &mut v, vec![press(Key::Slash)]);
-    frame(&ctx, &mut v, vec![press(Key::ArrowDown)]);
-    let button = |pressed, y| Event::PointerButton {
-        pos: egui::pos2(487., y),
-        button: egui::PointerButton::Primary,
-        pressed,
-        modifiers: Default::default(),
-    };
-    frame(&ctx, &mut v, vec![button(true, 25.)]);
-    assert!(!ctx.text_edit_focused());
-    frame(
-        &ctx,
-        &mut v,
-        vec![
-            button(false, 120.),
+fn gallery_search_refocus_after_a_cancelled_close_or_grip_click_precedes_the_thumbnail_click() {
+    for grip in [false, true] {
+        let ctx = egui::Context::default();
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut v = viewer(&ctx, None);
+        draw(&ctx, &mut v, &[Key::G]);
+        frame(&ctx, &mut v, vec![press(Key::Slash)]);
+        frame(&ctx, &mut v, vec![press(Key::ArrowDown)]);
+        let button = |pressed, y| Event::PointerButton {
+            pos: egui::pos2(if grip { 256. } else { 487. }, y),
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        let mut events = if grip {
+            vec![button(true, 25.), button(false, 25.)]
+        } else {
+            frame(&ctx, &mut v, vec![button(true, 25.)]);
+            vec![button(false, 120.)]
+        };
+        assert!(!ctx.text_edit_focused());
+        events.extend([
             Event::Key {
                 key: Key::F,
                 modifiers: egui::Modifiers::COMMAND,
@@ -2112,8 +2114,9 @@ fn gallery_search_refocus_after_a_cancelled_close_precedes_the_thumbnail_click()
             },
             second_match(true),
             second_match(false),
-        ],
-    );
-    assert!(v.gallery.visible);
-    assert_eq!(gallery_session(&v).index(), 1);
+        ]);
+        frame(&ctx, &mut v, events);
+        assert!(v.gallery.visible, "grip={grip}");
+        assert_eq!(gallery_session(&v).index(), 1);
+    }
 }

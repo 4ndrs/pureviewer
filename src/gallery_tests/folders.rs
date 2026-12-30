@@ -558,3 +558,47 @@ fn folder_file_click_keeps_a_later_find_and_restores_the_selection_on_escape() {
         assert!(gallery_session(&v).current().ends_with("b.png"));
     }
 }
+
+#[test]
+fn find_after_highlighting_a_folder_or_parent_keeps_the_current_directory() {
+    for parent in [true, false] {
+        let ctx = egui::Context::default();
+        let mut v = in_folders(&ctx, ["A/a.png", "B/b.png"].into_iter().map(Into::into));
+        if parent {
+            draw(&ctx, &mut v, &[Key::Enter]);
+            draw(&ctx, &mut v, &[Key::End]);
+        }
+        draw(&ctx, &mut v, &[Key::Slash]);
+        draw(&ctx, &mut v, &[Key::ArrowDown]);
+        let find = |pressed| Event::Key {
+            key: Key::F,
+            modifiers: egui::Modifiers::COMMAND,
+            pressed,
+            physical_key: None,
+            repeat: false,
+        };
+        let pos = egui::pos2(if parent { 120. } else { 350. }, 120.);
+        let size = egui::vec2(512., 256.);
+        pointer(
+            &ctx,
+            &mut v,
+            size,
+            vec![
+                find(true),
+                find(false),
+                primary(pos, true),
+                primary(pos, false),
+                find(true),
+                find(false),
+            ],
+        );
+        assert!(v.gallery.visible);
+        assert!(ctx.text_edit_focused(), "parent={parent}");
+        assert!(outline(&draw_at(&ctx, &mut v, &[], size)).contains(pos));
+        let session = v.session.as_ref().unwrap().as_ref().unwrap();
+        assert_eq!(
+            v.gallery.image_files(session).unwrap().len(),
+            usize::from(parent)
+        );
+    }
+}
