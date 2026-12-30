@@ -481,3 +481,30 @@ fn escape_restores_the_last_navigated_file_after_refining_search() {
     draw(&ctx, &mut v, &[Key::Escape]);
     assert!(gallery_session(&v).current().ends_with("A/b.png"));
 }
+
+#[test]
+fn closing_search_after_an_image_step_keeps_the_last_seen_picture() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(
+        &ctx,
+        ["A/a.png", "A/b.png", "B/c.png"]
+            .into_iter()
+            .map(Into::into),
+    );
+    for key in [
+        Key::Enter,
+        Key::Slash,
+        Key::ArrowDown,
+        Key::End,
+        Key::Enter,
+        Key::ArrowRight,
+    ] {
+        draw(&ctx, &mut v, &[key]);
+    }
+    assert!(!v.gallery.visible);
+    assert!(gallery_session(&v).current().ends_with("A/a.png"));
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[]);
+    draw(&ctx, &mut v, &[Key::Escape]);
+    assert!(gallery_session(&v).current().ends_with("A/a.png"));
+}

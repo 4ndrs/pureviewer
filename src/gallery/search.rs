@@ -660,6 +660,9 @@ impl Gallery {
     pub fn navigated(&mut self, ctx: &egui::Context, session: &Session) {
         if let Some(bar) = &mut self.search {
             bar.moved(session.current_occurrence());
+            if self.folders.opened {
+                self.folders.follow_image(session);
+            }
             bar.folder_place = self.folders.active.then(|| self.folders.place());
             bar.focused = false;
             let field = field_id(ctx);

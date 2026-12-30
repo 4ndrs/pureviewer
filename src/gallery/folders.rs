@@ -73,11 +73,8 @@ impl Browser {
         let mut reveal = false;
         let mut navigated = false;
         let mut open = activate && !matches!(self.cells.get(self.selected), Some(Cell::Up));
-        if std::mem::take(&mut self.opened)
-            && let Some(n) = self.cells.position(session.index())
-        {
-            self.selected = n;
-            reveal = true;
+        if std::mem::take(&mut self.opened) {
+            reveal = self.follow_image(session);
         }
         if !menu && count > 0 && !ctx.egui_wants_keyboard_input() {
             ctx.input(|i| {
@@ -124,6 +121,18 @@ impl Browser {
             return false;
         };
         self.visit(path);
+        true
+    }
+
+    // Image steps happen while the grid is hidden. Keep the saved search
+    // position on the occurrence the user last saw, including repeated paths.
+    pub(super) fn follow_image(&mut self, session: &Session) -> bool {
+        let Some(position) = self.cells.position(session.index()) else {
+            return false;
+        };
+        self.selected = position;
+        self.focus = Some(session.current_occurrence());
+        self.selection_visible = true;
         true
     }
 
