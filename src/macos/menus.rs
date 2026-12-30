@@ -586,7 +586,7 @@ pub fn route_input(
     viewer: &mut Viewer,
     ctx: &Context,
     action: &mut Option<Action>,
-    find: &mut Option<crate::gallery::Find>,
+    find_requests: &mut Vec<crate::gallery::Find>,
 ) -> bool {
     let command = MENU.with_borrow_mut(|current| {
         let menu = current.as_mut()?;
@@ -628,7 +628,7 @@ pub fn route_input(
     // shortcuts before any other menu command injects a synthetic key.
     let menu_find =
         matches!(command, Some(Command::Find)).then_some(crate::gallery::Find::default());
-    *find = viewer.route_shortcuts(ctx, menu_find);
+    *find_requests = viewer.route_shortcuts(ctx, menu_find);
     match command {
         Some(Command::ShowTabs) => {
             viewer.show_tabs(ctx);

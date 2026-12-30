@@ -336,16 +336,17 @@ impl Bar {
 
     // The editor runs before the grid validates the click. Remember focus at
     // press time and reserve later keys for a successful handoff on release.
-    fn prepare_click(&mut self, input: &mut egui::InputState, find: Option<Find>) {
+    fn prepare_click(&mut self, input: &mut egui::InputState, find_requests: &[Find]) {
         use egui::Modifiers;
         self.editing_at_press = self.focused;
         self.refocus_after_click = false;
         self.after_click.clear();
         let mut pressed = false;
         let mut released = false;
+        let mut requests = find_requests.iter().copied().peekable();
         let mut position = Find::default();
         input.events.retain(|event| {
-            if find == Some(position) {
+            if requests.next_if_eq(&position).is_some() {
                 if !pressed && !released {
                     self.editing_at_press = true;
                 }
@@ -374,7 +375,7 @@ impl Bar {
             }
             true
         });
-        if released && find == Some(position) {
+        if released && requests.next() == Some(position) {
             self.refocus_after_click = true;
         }
     }
@@ -494,7 +495,7 @@ impl Gallery {
         ctx: &egui::Context,
         session: Option<&mut Session>,
         menu: bool,
-        find: Option<Find>,
+        find_requests: &[Find],
     ) {
         if let Some(bar) = &mut self.search
             && session.is_none()
@@ -514,9 +515,9 @@ impl Gallery {
             && !menu
             && !popup
         {
-            ctx.input_mut(|input| bar.prepare_click(input, find));
+            ctx.input_mut(|input| bar.prepare_click(input, find_requests));
         }
-        let open = !menu && !popup && find.is_some();
+        let open = !menu && !popup && !find_requests.is_empty();
         if open {
             if self.search.is_none() {
                 // A gesture begun before opening search belongs to the old view.

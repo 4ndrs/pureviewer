@@ -957,13 +957,13 @@ impl Viewer {
             .filter(|_| !saved_was_open && !self.viewer_input_blocked(ctx))
             .map(|frame| frame.input(ctx, false, self.close_pressed));
         #[cfg(not(target_os = "macos"))]
-        let find = self.route_shortcuts(ctx, None);
+        let find_requests = self.route_shortcuts(ctx, None);
         #[cfg(target_os = "macos")]
-        let mut find = None;
+        let mut find_requests = Vec::new();
         #[cfg(target_os = "macos")]
         let mut native_action = None;
         #[cfg(target_os = "macos")]
-        if macos::menus::route_input(self, ctx, &mut native_action, &mut find) {
+        if macos::menus::route_input(self, ctx, &mut native_action, &mut find_requests) {
             return;
         }
         let saved_active = saved_was_open || self.saved_open();
@@ -1251,12 +1251,12 @@ impl Viewer {
             && self.gallery.visible
             && !menu_was_open
             && !self.menu.is_open()
-            && (find.is_some() || self.gallery.interacting_with_results(ctx));
+            && (!find_requests.is_empty() || self.gallery.interacting_with_results(ctx));
         self.gallery.search_input(
             ctx,
             self.session.as_mut().ok().and_then(Option::as_mut),
             menu_was_open || self.menu.is_open(),
-            find,
+            &find_requests,
         );
         let shortcuts = !menu_was_open && !self.menu.is_open();
         if let Some(pin) = pin

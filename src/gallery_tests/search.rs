@@ -1335,7 +1335,7 @@ fn gallery_filter_panel_stops_requesting_immediate_repaints_when_settled() {
             let mut input = search_input(events);
             input.time = Some(time);
             ctx.test_ui(input, |ui| {
-                gallery.search_input(ui.ctx(), None, false, find.take())
+                gallery.search_input(ui.ctx(), None, false, find.take().as_slice())
             })
         };
         frame(0., vec![]);
@@ -1657,30 +1657,76 @@ fn gallery_search_enter_after_a_cancelled_click_cannot_open_another_cell() {
 
 #[test]
 fn gallery_search_refocusing_after_a_click_keeps_the_next_click_in_the_grid() {
+    use pureviewer::shortcuts::{Action, Chord};
+
+    for (key, initial_find, grid_focused) in [
+        (Key::F, false, false),
+        (Key::F, true, false),
+        (Key::F, true, true),
+        (Key::L, true, true),
+    ] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        if key != Key::F {
+            v.shortcuts
+                .edit(
+                    Action::Search,
+                    Some(1),
+                    Some(Chord::new(key, egui::Modifiers::COMMAND)),
+                )
+                .unwrap();
+        }
+        draw(&ctx, &mut v, &[Key::G]);
+        frame(&ctx, &mut v, vec![press(Key::Slash)]);
+        if grid_focused {
+            frame(&ctx, &mut v, vec![press(Key::ArrowDown)]);
+        }
+        let find = Event::Key {
+            key,
+            modifiers: egui::Modifiers::COMMAND,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+        };
+        // search_input pairs each press with its release.
+        let mut events = vec![
+            second_match(true),
+            second_match(false),
+            find.clone(),
+            press(Key::ArrowRight),
+        ];
+        if initial_find {
+            events.insert(0, find);
+        }
+        frame(&ctx, &mut v, events);
+        assert!(v.gallery.visible);
+        assert!(ctx.egui_wants_keyboard_input());
+        assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
+        frame(&ctx, &mut v, vec![second_match(true), second_match(false)]);
+        assert!(v.gallery.visible);
+        assert!(!ctx.egui_wants_keyboard_input());
+    }
+}
+
+#[test]
+fn holding_find_does_not_refocus_search_after_a_thumbnail_click() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, None);
     draw(&ctx, &mut v, &[Key::G]);
     frame(&ctx, &mut v, vec![press(Key::Slash)]);
-    frame(
-        &ctx,
-        &mut v,
-        vec![
-            second_match(true),
-            second_match(false),
-            Event::Key {
-                key: Key::F,
-                modifiers: egui::Modifiers::COMMAND,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-            },
-            press(Key::ArrowRight),
-        ],
-    );
-    assert!(ctx.egui_wants_keyboard_input());
-    assert_eq!(v.session.as_ref().unwrap().as_ref().unwrap().index(), 1);
-    frame(&ctx, &mut v, vec![second_match(true), second_match(false)]);
+    let find = Event::Key {
+        key: Key::F,
+        modifiers: egui::Modifiers::COMMAND,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+    };
+    let mut input = search_input(vec![second_match(true), second_match(false), find.clone()]);
+    // No release before the click, so egui marks the second press as a repeat.
+    input.events.insert(0, find);
+    ctx.test_ui(input, |ui| v.draw(ui, None));
     assert!(v.gallery.visible);
+    assert_eq!(gallery_session(&v).index(), 1);
     assert!(!ctx.egui_wants_keyboard_input());
 }
 

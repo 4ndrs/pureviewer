@@ -21,15 +21,12 @@ impl Viewer {
 
     // Resolve Find before translating other hardware shortcuts. The menu
     // can request the same action independently of the current bindings.
-    pub(super) fn route_shortcuts(
-        &mut self,
-        ctx: &Context,
-        mut find: Option<Find>,
-    ) -> Option<Find> {
+    pub(super) fn route_shortcuts(&mut self, ctx: &Context, menu_find: Option<Find>) -> Vec<Find> {
         let defaults = self.shortcuts.is_default();
         if (defaults && !self.gallery.visible) || self.viewer_input_blocked(ctx) {
-            return None;
+            return Vec::new();
         }
+        let mut requests: Vec<_> = menu_find.into_iter().collect();
         let empty = self.empty_prompt();
         let scope = if self.gallery.visible {
             Scope::Gallery
@@ -47,7 +44,7 @@ impl Viewer {
         ctx.input_mut(|input| {
             let mut route = |event: &mut Event, position| {
                 let adjacent_fallback = std::mem::take(&mut physical_fallback);
-                let editing = editor_focused || find.is_some();
+                let editing = editor_focused || !requests.is_empty();
                 if let Event::Text(text) = event {
                     // The opening key may have no text event. Keep a batched
                     // query even when it immediately follows that key.
@@ -67,7 +64,7 @@ impl Viewer {
                     // A keyboard layout may produce '/' only as text.
                     if scope == Scope::Gallery && !editing && text == "/" {
                         if self.shortcuts.resolve(scope, slash) == Some(Action::Search) {
-                            find.get_or_insert(position);
+                            requests.push(position);
                         }
                         return false;
                     }
@@ -133,7 +130,7 @@ impl Viewer {
                         return true;
                     }
                     if !*repeat {
-                        find.get_or_insert(position);
+                        requests.push(position);
                     }
                     // egui-winit emits no text for Control or Command presses.
                     opening_key = (!(modifiers.ctrl || modifiers.command || modifiers.mac_cmd))
@@ -210,6 +207,8 @@ impl Viewer {
         if opening_thumbnail && crate::gallery::status_focused(ctx) {
             ctx.memory_mut(|m| m.stop_text_input());
         }
-        find
+        // Find is idempotent until a click or navigation key intervenes.
+        requests.dedup();
+        requests
     }
 }
