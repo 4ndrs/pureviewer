@@ -809,9 +809,12 @@ work. Matches can appear before the full count is available. The filter
 keeps a match decision per source slot and a list of positions in the
 published order. Reordering reuses those decisions and checks renamed
 paths again. While rebuilding the list, a matching selected occurrence
-can appear at the end until the scan reaches its position. Later order
-changes wait for the rebuild to catch up. During the rebuild, the viewer
-keeps the most recent navigation key until adjacent matches are known.
+can appear at the end until the scan reaches its position. The active tab queues live
+changes and holds new sort results while the rebuild catches up. Search
+still advances, so a stream of arrivals cannot keep restarting the scan.
+A held pointer target or open menu also pauses updates to the displayed
+matches. During the rebuild, the viewer keeps the most recent navigation
+key until adjacent matches are known.
 
 ### Folder notifications
 

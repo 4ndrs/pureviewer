@@ -2,6 +2,7 @@ mod animation;
 mod appearance;
 mod background;
 mod clipboard;
+mod collection;
 mod color_editor;
 #[cfg(any(test, target_os = "linux"))]
 mod desktop;
@@ -737,8 +738,7 @@ impl Viewer {
     }
 
     fn discovering(&self, ctx: &egui::Context) -> bool {
-        self.stdin.is_some()
-            || self.opening.started_at().is_some()
+        self.receiving()
             || matches!(&self.session, Ok(Some(session)) if self.gallery.showing_sort_progress(ctx, session))
     }
 
@@ -1019,14 +1019,14 @@ impl Viewer {
                 input.smooth_scroll_delta = egui::Vec2::ZERO;
             });
         }
-        let toggle_file_info = |visible: &mut bool| {
+        fn toggle_file_info(visible: &mut bool, store: Option<&pureviewer::preferences::Store>) {
             *visible = !*visible;
-            if let Some(store) = &self.store
+            if let Some(store) = store
                 && let Err(error) = store.set_show_file_info(*visible)
             {
                 eprintln!("Cannot save PureViewer file path preference: {error}");
             }
-        };
+        }
         let frame_input = self
             .window_frame(ctx)
             .map(|frame| {
@@ -1175,7 +1175,7 @@ impl Viewer {
                 Some(menu::Action::ToggleHistory) => self.recent.toggle(ctx),
                 Some(menu::Action::ClearHistory) => self.recent.clear(ctx),
                 Some(menu::Action::ToggleFileInfo) => {
-                    toggle_file_info(&mut self.show_file_info);
+                    toggle_file_info(&mut self.show_file_info, self.store.as_ref());
                 }
                 Some(menu::Action::SetBackground(choice)) => self.background.apply(ctx, choice),
                 Some(menu::Action::CustomColor) => self.background.open(ctx),
@@ -1339,12 +1339,12 @@ impl Viewer {
         // Input queued while loading still belongs to discovery on its final frame.
         let was_discovering = self.discovering(ctx);
         let mut requested_at = self.opening.started_at().filter(|_| self.initial_load);
-        let mut appended = false;
+        let mut neighbors_may_have_changed = false;
         if let Some(stdin) = &mut self.stdin {
             if self.initial_load {
                 requested_at = Some(stdin.started_at());
             }
-            appended = stdin.update(
+            neighbors_may_have_changed = stdin.update(
                 ctx,
                 &mut self.session,
                 &self.sort_workers,
@@ -1359,7 +1359,7 @@ impl Viewer {
             self.opening.selection = None;
         }
         self.gallery.snapshot = self.show_file_info && self.opening.folder_status().is_some();
-        appended |= update.appended;
+        neighbors_may_have_changed |= update.appended;
         if update.folder {
             self.gallery.visible = true;
             self.gallery.reveal();
@@ -1399,64 +1399,16 @@ impl Viewer {
         }
 
         let hold = menu_was_open || self.menu.is_open() || self.gallery.hold_order(ctx);
-        let hold_order = hold || matches!(&self.session, Ok(Some(s)) if s.reordering_matches());
-        // Delay only a new backlog of live arrivals. More arrivals must not
-        // restart the delay or hide ongoing discovery progress.
-        let was_extending = matches!(&self.session, Ok(Some(session)) if session.extending());
-        let viewing_image = !self.gallery.visible;
-        self.opening.prepare_refresh(
-            self.session.as_ref().ok().and_then(Option::as_ref),
-            &self.gallery,
-            &self.loader,
-        );
-        if self.opening.refreshing()
-            && let Ok(Some(session)) = &self.session
-        {
-            self.gallery.refresh_filmstrip(ctx, session);
+        match self.update_collection(ctx, hold) {
+            collection::Update::Unchanged => {}
+            collection::Update::Changed => neighbors_may_have_changed = true,
+            collection::Update::ImageRemoved => {
+                // Input for the removed image must not activate its neighbor.
+                ctx.request_repaint();
+                return;
+            }
         }
-        let arrived = self.opening.receive_arrivals(
-            ctx,
-            &mut self.session,
-            hold_order,
-            |update, path, session| {
-                self.copy.invalidate(path);
-                match update {
-                    opening::FileUpdate::Deferred { gone } => {
-                        for index in session.live_indices(path) {
-                            self.copy.invalidate(session.image(index));
-                            if self.gallery.visible {
-                                self.gallery.hold_cell(index, gone);
-                            }
-                        }
-                    }
-                    opening::FileUpdate::Present(occurrence) => {
-                        self.loader.invalidate(path);
-                        self.gallery.arrived(ctx, occurrence);
-                        if session.current_occurrence() == occurrence && !self.gallery.visible {
-                            self.initial_load = true;
-                        }
-                    }
-                    opening::FileUpdate::Removed(removal) => {
-                        self.loader.invalidate(path);
-                        if removal.current && !self.gallery.visible {
-                            self.loader.clear(ctx);
-                            self.recent.no_current_image();
-                            self.initial_load = true;
-                            self.gallery.visible = true;
-                            self.gallery.reveal();
-                        }
-                        self.gallery.removed(ctx, session, removal);
-                    }
-                }
-            },
-        );
-        appended |= arrived;
-        // A full deferred queue may hide a change to the pressed file.
-        // Discard pending file actions until we can check their targets.
-        if self.opening.changes_full() {
-            self.copy.cancel();
-            self.gallery.hold_all_cells();
-        }
+        let receiving = self.receiving();
 
         let has_folder_status = self.opening.folder_status().is_some();
         let toggle_gallery_info = |visible: &mut bool, gallery: &mut gallery::Gallery| {
@@ -1465,7 +1417,7 @@ impl Viewer {
                 && !self.menu.is_open()
                 && menu::shortcut(ctx, egui::Key::I)
             {
-                toggle_file_info(visible);
+                toggle_file_info(visible, self.store.as_ref());
                 gallery.snapshot = *visible && has_folder_status;
             }
         };
@@ -1569,37 +1521,9 @@ impl Viewer {
                 return placeholder::show(ctx, error, self.gallery.notice_rect(ctx), tiled);
             }
         };
-        if viewing_image && self.gallery.visible {
-            // The open image was removed. Its queued input must not
-            // activate the neighboring cell in the newly revealed grid.
-            ctx.request_repaint();
-            return;
-        }
-        let receiving = self.stdin.is_some() || self.opening.started_at().is_some();
-        if arrived && session.sort() == Sort::Original {
-            // Earlier folders can grow above the current viewport.
-            self.gallery.order_extended(session, false);
-        }
-        if !self.opening.settling()
-            && let Some(update) = session.poll_order(ctx, receiving, &self.sort_workers, hold_order)
-        {
-            match update {
-                session::SortUpdate::Changed => self.gallery.order_changed(session),
-                session::SortUpdate::Extended => self.gallery.order_extended(session, true),
-                session::SortUpdate::Reordered => self.gallery.order_extended(session, false),
-            }
-            appended = true;
-        }
-        appended |= self.gallery.update_search(ctx, session, hold);
-        if self.gallery.visible && self.opening.restore_gallery_selection(session) {
-            self.gallery.preserve_selection();
-            self.gallery.reveal();
-        }
         if self.gallery.restoring_image() {
             return placeholder::drag_window(ctx, tiled);
         }
-        self.gallery
-            .update_arrival_progress(ctx, session, arrived && !was_extending);
         let discovering = receiving || self.gallery.showing_sort_progress(ctx, session);
         let switch = !menu_was_open
             && !self.menu.is_open()
@@ -1679,7 +1603,7 @@ impl Viewer {
             && !self.menu.is_open()
             && menu::shortcut(ctx, egui::Key::I)
         {
-            toggle_file_info(&mut self.show_file_info);
+            toggle_file_info(&mut self.show_file_info, self.store.as_ref());
             self.gallery.snapshot = self.show_file_info && self.opening.folder_status().is_some();
         }
         // Keep the position above the image, including while its texture loads.
@@ -1726,7 +1650,7 @@ impl Viewer {
                 session.neighbors(backward, forward),
                 requested_at.unwrap_or_else(Instant::now),
             );
-        } else if appended || self.prefetch != previous_prefetch {
+        } else if neighbors_may_have_changed || self.prefetch != previous_prefetch {
             let [backward, forward] = self.prefetch;
             self.loader.update_neighbors(
                 session.order_id,
