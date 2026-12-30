@@ -4,7 +4,9 @@ use eframe::egui::{self, Context, Event, PointerButton, Rect, vec2};
 #[derive(Default)]
 pub struct FrameInput {
     pub close: bool,
+    pub close_pressed: bool,
     pub consumed_press: bool,
+    pub drag: bool,
 }
 
 pub struct Frame {
@@ -117,13 +119,7 @@ impl Frame {
             .then_some(self.close.bottom())
     }
 
-    pub fn input(
-        &self,
-        ctx: &Context,
-        managed: bool,
-        blocked: bool,
-        close_pressed: &mut bool,
-    ) -> FrameInput {
+    pub fn input(&self, ctx: &Context, blocked: bool, mut close_pressed: bool) -> FrameInput {
         let window = ctx.content_rect();
         let mut result = FrameInput::default();
         // File Info can cover either control in a short window. Let the
@@ -142,10 +138,10 @@ impl Frame {
                     .events
                     .iter()
                     .any(|e| matches!(e, Event::WindowFocused(_)));
-            *close_pressed &= active;
+            close_pressed &= active;
             input.events.retain(|event| {
                 if matches!(event, Event::PointerGone) {
-                    *close_pressed = false;
+                    close_pressed = false;
                 }
                 let Event::PointerButton {
                     pos,
@@ -158,7 +154,7 @@ impl Frame {
                 };
                 let primary = button == PointerButton::Primary;
                 if !pressed {
-                    if primary && std::mem::take(close_pressed) {
+                    if primary && std::mem::take(&mut close_pressed) {
                         result.close |= self.close.contains(pos);
                         return false;
                     }
@@ -167,7 +163,7 @@ impl Frame {
                 let on_close = !covered && self.alpha > 0. && self.close.contains(pos);
                 let on_grip = !covered && self.alpha > 0. && self.grip.contains(pos);
                 if primary {
-                    *close_pressed = active && on_close;
+                    close_pressed = active && on_close;
                     drag = active && on_grip;
                 }
                 let consumed = on_close || on_grip || !crate::window::border::contains(window, pos);
@@ -176,9 +172,8 @@ impl Frame {
             });
             drag &= input.pointer.primary_down();
         });
-        if drag && !managed && !result.close {
-            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
-        }
+        result.close_pressed = close_pressed;
+        result.drag = drag && !result.close;
         result
     }
 

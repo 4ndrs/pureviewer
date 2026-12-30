@@ -605,3 +605,19 @@ fn gallery_find_consumes_only_adjacent_text_from_a_printable_physical_fallback()
         label(&frame(&ctx, &mut v, LARGE, vec![]), expected);
     }
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn gallery_find_with_physical_control_preserves_the_next_typed_slash() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "[shortcuts]\nsearch_gallery = ['Ctrl+Slash']").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(path)));
+    draw(&ctx, &mut v, &[Key::G]);
+    let mut events = key(Key::Slash, Modifiers::CTRL);
+    events.push(Event::Text("/".into()));
+    frame(&ctx, &mut v, LARGE, events);
+    assert!(ctx.text_edit_focused());
+    label(&frame(&ctx, &mut v, LARGE, vec![]), "/");
+}

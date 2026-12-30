@@ -9,6 +9,16 @@ fn printable_physical_key(key: Key) -> bool {
 }
 
 impl Viewer {
+    pub(super) fn viewer_input_blocked(&self, ctx: &Context) -> bool {
+        self.settings.is_some()
+            || self.menu.is_open()
+            || self.background.editing()
+            || self.saved_open()
+            || self.picker.is_open()
+            || egui::Popup::is_any_open(ctx)
+            || ctx.memory(|m| m.top_modal_layer().is_some())
+    }
+
     // Resolve Find before translating other hardware shortcuts. The menu
     // can request the same action independently of the current bindings.
     pub(super) fn route_shortcuts(
@@ -17,15 +27,7 @@ impl Viewer {
         mut find: Option<Find>,
     ) -> Option<Find> {
         let defaults = self.shortcuts.is_default();
-        if (defaults && !self.gallery.visible)
-            || self.settings.is_some()
-            || self.menu.is_open()
-            || self.background.editing()
-            || self.saved_open()
-            || self.picker.is_open()
-            || egui::Popup::is_any_open(ctx)
-            || ctx.memory(|m| m.top_modal_layer().is_some())
-        {
+        if (defaults && !self.gallery.visible) || self.viewer_input_blocked(ctx) {
             return None;
         }
         let empty = self.empty_prompt();
@@ -133,7 +135,9 @@ impl Viewer {
                     if !*repeat {
                         find.get_or_insert(position);
                     }
-                    opening_key = (!chord.modifiers.command).then_some(chord);
+                    // egui-winit emits no text for Control or Command presses.
+                    opening_key = (!(modifiers.ctrl || modifiers.command || modifiers.mac_cmd))
+                        .then_some(chord);
                     physical_fallback = *physical_key == Some(*key) && printable_physical_key(*key);
                     return false;
                 }
