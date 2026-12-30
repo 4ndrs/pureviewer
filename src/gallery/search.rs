@@ -744,7 +744,9 @@ impl Gallery {
         if changed {
             bar.folder_root = root.map(std::path::Path::to_owned);
             bar.pending_move = None;
-            self.folders.new_search = edited && self.folders.active && !first;
+            if edited {
+                self.folders.begin_search(first);
+            }
             session.set_filter(bar.filter.clone());
             self.anchor = None;
             self.offset = 0.;

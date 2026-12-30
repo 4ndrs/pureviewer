@@ -53,7 +53,7 @@ pub(super) struct Place {
 pub(super) struct Browser {
     pub(super) active: bool,
     pub(super) pressed: Option<Pos2>,
-    pub(super) new_search: bool,
+    new_search: bool,
     root: PathBuf,
     here: PathBuf,
     version: Option<Version>,
@@ -67,6 +67,7 @@ pub(super) struct Browser {
     places: HashMap<PathBuf, Place>,
     flat: Option<FlatPlace>,
     restoring: Option<PathBuf>,
+    resume: Option<Place>,
     pub(super) opened: bool,
 }
 
@@ -77,6 +78,11 @@ struct Navigation {
 }
 
 impl Browser {
+    pub(super) fn begin_search(&mut self, first: bool) {
+        self.resume = None;
+        self.new_search = self.active && !first;
+    }
+
     pub(super) fn saved_selection(&self) -> Option<Occurrence> {
         if self.active {
             self.focus
@@ -196,6 +202,13 @@ impl Browser {
     }
 
     pub(super) fn refresh(&mut self, session: &Session, filter: Option<Filter>) {
+        // A partial result can be shorter than the saved scroll range or
+        // omit the selected folder. Restore once the full list is available.
+        if !session.searching()
+            && let Some(place) = self.resume.take()
+        {
+            self.restore(place);
+        }
         let version = Version {
             contents: Contents::of(session),
             matches: session.matches().len(),
@@ -253,6 +266,7 @@ impl Browser {
     }
 
     pub(super) fn restore(&mut self, place: Place) {
+        self.resume = None;
         self.selected = place.selected;
         self.selection_visible = place.selection_visible;
         self.offset = place.offset;
@@ -381,10 +395,17 @@ impl Gallery {
                         anchor: self.anchor,
                     });
                 }
-                self.folders.version = None;
             }
             if self.saved_filter().is_some_and(Filter::searches_names) {
                 self.update_search(ctx, session, false);
+            }
+            if self.folders.active
+                && let Some(previous) = self.folders.version.take()
+                && previous.filter.as_ref() == self.saved_filter()
+                && session.searching()
+                && self.folders.resume.is_none()
+            {
+                self.folders.resume = Some(self.folders.place());
             }
             if !self.folders.active
                 && let Some(flat) = self.folders.flat.take()
@@ -441,11 +462,15 @@ impl Gallery {
             allow_click,
         };
         let mut highlighted = false;
+        let offset_before_input = self.folders.offset;
         if let Some((target, click)) = self.pointer_input(ctx, &bar, grid, session, input) {
             highlighted = matches!(click, CellClick::Highlight);
             self.folders.selected = target.position;
             action.navigated = true;
             action.open = matches!(click, CellClick::Open);
+        }
+        if action.navigated || action.open || self.folders.offset != offset_before_input {
+            self.folders.resume = None;
         }
         self.start_file_drag(ctx, session);
         if action.open && self.folders.enter_folder() {
