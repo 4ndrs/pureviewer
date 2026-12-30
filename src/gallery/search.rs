@@ -30,6 +30,7 @@ impl Find {
     }
 }
 
+#[derive(Clone)]
 enum Place {
     Selected(Occurrence),
     Initial {
@@ -426,8 +427,17 @@ fn consume_dialog_input(ctx: &egui::Context) {
 
 fn consume_typing(ctx: &egui::Context) {
     ctx.input_mut(|i| {
-        i.events
-            .retain(|e| !matches!(e, Event::Key { .. } | Event::Text(_)))
+        i.events.retain(|e| {
+            !matches!(
+                e,
+                Event::Key { .. }
+                    | Event::Text(_)
+                    | Event::PointerButton {
+                        button: egui::PointerButton::Extra1 | egui::PointerButton::Extra2,
+                        ..
+                    }
+            )
+        })
     });
 }
 
@@ -824,5 +834,51 @@ impl Gallery {
         });
         self.follow_top = self.visible;
         self.reveal();
+    }
+}
+
+// Keep the query and Escape destination, leaving focus, animation and editor
+// undo buffers with the live UI.
+pub(super) struct SavedSearch {
+    filter: Filter,
+    previous: Option<Place>,
+    folder_place: Option<folders::Place>,
+}
+
+impl Gallery {
+    pub(super) fn save_search(&self) -> Option<SavedSearch> {
+        self.search.as_ref().map(|bar| SavedSearch {
+            filter: bar.filter.clone(),
+            previous: bar.previous.clone(),
+            folder_place: bar.folder_place.clone(),
+        })
+    }
+
+    pub(super) fn revisit_search(
+        &mut self,
+        ctx: &egui::Context,
+        session: &mut Session,
+        saved: Option<SavedSearch>,
+    ) {
+        self.closing_search = None;
+        let Some(saved) = saved else {
+            if self.search.is_some() {
+                self.reset_search(ctx);
+                session.set_filter(Filter::default());
+            }
+            return;
+        };
+        if self.saved_filter() != Some(&saved.filter) {
+            self.reset_search(ctx);
+            self.search = Some(Bar {
+                filter: saved.filter,
+                ..Bar::new()
+            });
+        }
+        self.update_search(ctx, session, false);
+        let bar = self.search.as_mut().unwrap();
+        bar.previous = saved.previous;
+        bar.folder_place = saved.folder_place;
+        bar.pending_move = None;
     }
 }

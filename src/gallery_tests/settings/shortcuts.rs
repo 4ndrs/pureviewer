@@ -655,3 +655,52 @@ fn gallery_search_focus_follows_the_last_of_down_and_find() {
         }
     }
 }
+
+#[test]
+fn gallery_history_shortcuts_can_be_reassigned_and_reopened() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let page = open(&ctx, &mut v);
+    let mut render = |events| frame(&ctx, &mut v, LARGE, events);
+    render(click(label(&page, "Find action or key").center()));
+    let prefix = if cfg!(target_os = "macos") {
+        "Option+"
+    } else {
+        "Alt+"
+    };
+    render(vec![Event::Text(prefix.into())]);
+    let page = render(vec![]);
+    button_in_row(&page, "Forward", &format!("{prefix}Right"));
+    button_in_row(&page, "Up", &format!("{prefix}Up"));
+    render(click(button_in_row(
+        &page,
+        "Back",
+        &format!("{prefix}Left"),
+    )));
+    render(vec![]);
+    render(key(Key::N, Modifiers::NONE));
+    let capture = render(vec![]);
+    render(click(label(&capture, "Replace").center()));
+    let page = render(vec![]);
+    render(click(label(&page, "Save").center()));
+    render(vec![]);
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store));
+    draw(&ctx, &mut v, &[Key::G]);
+    let size = egui::vec2(512., 256.);
+    super::super::folders::click_at(&ctx, &mut v, size, egui::pos2(484., 228.));
+    frame(&ctx, &mut v, size, key(Key::ArrowLeft, Modifiers::ALT));
+    assert!(
+        v.gallery
+            .image_files(v.session.as_ref().unwrap().as_ref().unwrap())
+            .is_some()
+    );
+    draw(&ctx, &mut v, &[Key::N]);
+    assert!(
+        v.gallery
+            .image_files(v.session.as_ref().unwrap().as_ref().unwrap())
+            .is_none()
+    );
+}

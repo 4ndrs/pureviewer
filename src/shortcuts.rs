@@ -113,6 +113,13 @@ const fn plain(key: Key) -> Chord {
         symbol: None,
     }
 }
+const fn alt(key: Key) -> Chord {
+    Chord {
+        modifiers: Modifiers::ALT,
+        ..plain(key)
+    }
+}
+
 const fn primary(key: Key) -> Chord {
     Chord {
         key,
@@ -158,6 +165,9 @@ actions! {
     Left, Gallery, "move_left", "Move Left", [plain(Key::ArrowLeft)];
     Up, Gallery, "move_up", "Move Up", [plain(Key::ArrowUp)];
     Down, Gallery, "move_down", "Move Down", [plain(Key::ArrowDown)];
+    GalleryBack, Gallery, "gallery_back", "Back", [alt(Key::ArrowLeft)];
+    GalleryForward, Gallery, "gallery_forward", "Forward", [alt(Key::ArrowRight)];
+    GalleryUp, Gallery, "gallery_up", "Up", [alt(Key::ArrowUp)];
     Search, Gallery, "search_gallery", "Search Gallery", [plain(Key::Slash), primary(Key::F)];
     FileInfo, Both, "file_info", "Show File Info", [plain(Key::I)];
     Gallery, Both, "toggle_gallery", "Toggle Gallery", [plain(Key::G)];
@@ -198,6 +208,22 @@ impl Bindings {
         // Check defaults too: an earlier override can shadow a later default.
         if result.is_default() {
             return result;
+        }
+        // A valid older gallery or shared binding can already own Alt+Arrow.
+        // Leave only that new default unassigned, preserving the user's keys.
+        for action in [
+            Action::GalleryBack,
+            Action::GalleryForward,
+            Action::GalleryUp,
+        ] {
+            if doc["shortcuts"].get(action.id()).is_none()
+                && result.0.iter().any(|(other, keys)| {
+                    Scope::Gallery.accepts(other.scope())
+                        && keys.iter().any(|key| key.same_input(action.defaults()[0]))
+                })
+            {
+                Arc::make_mut(&mut result.0).insert(action, Vec::new());
+            }
         }
         for &action in Action::ALL {
             let keys = result.keys(action);
@@ -480,7 +506,10 @@ impl Bindings {
             .as_table_like_mut()
             .ok_or_else(|| std::io::Error::other("expected shortcuts table"))?;
         for &action in Action::ALL {
-            if self.keys(action) == previous.keys(action) {
+            // Persist an implicit migration even if only its former owner
+            // changed. Otherwise the newly freed default returns on reload.
+            let implicit = self.0.contains_key(&action) && !table.contains_key(action.id());
+            if !implicit && self.keys(action) == previous.keys(action) {
                 continue;
             }
             let Some(keys) = self.0.get(&action) else {
@@ -545,4 +574,51 @@ fn video_keys_overlap_image_and_shared_actions_but_can_be_reused_in_the_gallery(
     assert_eq!(restored.resolve(Scope::Gallery, k), None);
     assert_eq!(restored.resolve(Scope::Video, k), Some(Action::VideoMute));
     assert!(restored.restored(true).is_default());
+}
+
+#[test]
+fn older_shortcuts_take_priority_over_new_gallery_history_defaults() {
+    let doc = r#"
+[shortcuts]
+move_left = ["Alt+ArrowLeft"]
+file_info = ["Alt+ArrowUp"]
+rotate_right = ["Alt+ArrowRight"]
+rotate_left = ["B"]
+"#
+    .parse()
+    .unwrap();
+    let keys = Bindings::read(&doc);
+    assert_eq!(
+        keys.resolve(Scope::Gallery, alt(Key::ArrowLeft)),
+        Some(Action::Left)
+    );
+    assert_eq!(
+        keys.resolve(Scope::Gallery, alt(Key::ArrowUp)),
+        Some(Action::FileInfo)
+    );
+    assert!(keys.keys(Action::GalleryBack).is_empty());
+    assert!(keys.keys(Action::GalleryUp).is_empty());
+    assert_eq!(
+        keys.resolve(Scope::Gallery, alt(Key::ArrowRight)),
+        Some(Action::GalleryForward)
+    );
+    assert_eq!(
+        keys.resolve(Scope::Image, plain(Key::B)),
+        Some(Action::RotateLeft)
+    );
+}
+
+#[test]
+fn freeing_an_old_gallery_shortcut_preserves_an_unassigned_history_action() {
+    let mut doc = "[shortcuts]\nmove_left = [\"Alt+ArrowLeft\"]"
+        .parse()
+        .unwrap();
+    let previous = Bindings::read(&doc);
+    let mut keys = previous.clone();
+    keys.edit(Action::Left, Some(0), Some(plain(Key::ArrowLeft)))
+        .unwrap();
+    keys.write(&previous, &mut doc).unwrap();
+    let reloaded = Bindings::read(&doc);
+    assert!(reloaded.keys(Action::GalleryBack).is_empty());
+    assert!(keys == reloaded);
 }

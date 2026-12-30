@@ -1008,6 +1008,25 @@ scroll. See [gallery controls](usage.md#thumbnail-gallery).
    Filter by PNG and expect only the direct file. Switch to the flat grid
    and check that neither filename matches. Enable Path to find the PNG again.
 
+### Gallery navigation history
+
+1. Open a recursive collection in two tabs. In one, scroll down in folder
+   view, search for a folder, select a file type and enable Match Case.
+   Enter a matching folder and clear the search with Escape.
+2. Use [Back and Forward](usage.md#go-back-forward-or-up) by keyboard and,
+   if available, with mouse side buttons. Expect the original filtered list,
+   highlight and scroll position on Back and the unfiltered child on Forward.
+   Confirm that the other tab has independent history.
+3. Go Up twice from a direct child to reach the flat grid. Go Back, enter
+   another folder and check that Forward no longer changes the view.
+   Repeat with Backspace and the up tile.
+4. Try the shortcuts while editing text, with a menu or dialog open and in
+   image view. Expect no gallery traversal. Reassign Back in Settings,
+   save, restart and verify the new shortcut on a fresh series of visits.
+5. Remove a visited folder from the synthetic collection and refresh.
+   Check that Back remains usable and Up stays within the collection.
+   Replace the collection and verify that Back cannot reopen the old one.
+
 ### Gallery search
 
 Use synthetic files on macOS and native Wayland. Include mixed scripts,

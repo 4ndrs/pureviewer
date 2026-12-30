@@ -457,6 +457,12 @@ intact. The icon is released on drop or cancellation, even if the
 destination requests the URI later. The compositor and destination
 determine cursor feedback.
 
+Each tab keeps up to 100 [gallery visits](usage.md#go-back-forward-or-up)
+in memory across Back and Forward. Visits store paths, occurrence identities,
+viewport positions and search settings. The gallery rebuilds listings from
+the loaded collection and reuses incremental search for changed queries.
+History retains no result lists or thumbnails and is omitted from saved tabs.
+
 The gallery rounds the logical window width divided by the preferred
 cell size to the nearest whole column count, with a minimum of one.
 Columns share the full width under the overlay scrollbar. With
