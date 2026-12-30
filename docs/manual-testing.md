@@ -1923,8 +1923,10 @@ rotated. Open a second PureViewer window through Finder.
    move focus to the grid. In **Settings → Shortcuts**, set **Search
    Gallery** to Command+L only and save. Check that **Edit → Find in
    Gallery…** shows ⌘L and focuses the search field when clicked.
-   Clear the remaining shortcut and save. The menu item should now
-   show no shortcut and still focus the field. Restore the original
+   Press Down to return to the grid. Reopen **Settings → Shortcuts**,
+   clear the remaining shortcut and save. Check that the menu item shows
+   no shortcut and still focuses the field. Press Down to return to the
+   grid, then reopen **Settings → Shortcuts** and restore the original
    bindings. Repeat the typing check in the tab name editor. Check that
    text reaches the field without closing the window, rotating the image
    or resizing thumbnails. Open a picker with **File → Open File…** and,

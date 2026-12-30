@@ -621,3 +621,37 @@ fn gallery_find_with_physical_control_preserves_the_next_typed_slash() {
     assert!(ctx.text_edit_focused());
     label(&frame(&ctx, &mut v, LARGE, vec![]), "/");
 }
+
+#[test]
+fn gallery_search_focus_follows_the_last_of_down_and_find() {
+    use pureviewer::shortcuts::{Action, Chord};
+
+    for code in [Key::F, Key::L] {
+        for find_last in [true, false] {
+            let ctx = egui::Context::default();
+            let mut v = viewer(&ctx, None);
+            if code == Key::L {
+                v.shortcuts
+                    .edit(
+                        Action::Search,
+                        Some(1),
+                        Some(Chord::new(code, Modifiers::COMMAND)),
+                    )
+                    .unwrap();
+            }
+            draw(&ctx, &mut v, &[Key::G]);
+            draw(&ctx, &mut v, &[Key::Slash]);
+            assert!(ctx.text_edit_focused());
+            let find = key(code, Modifiers::COMMAND);
+            let down = key(Key::ArrowDown, Modifiers::NONE);
+            let batch = if find_last {
+                [down, find]
+            } else {
+                [find, down]
+            };
+            frame(&ctx, &mut v, LARGE, batch.concat());
+            assert_eq!(ctx.text_edit_focused(), find_last);
+            assert_eq!(gallery_session(&v).index(), 0);
+        }
+    }
+}

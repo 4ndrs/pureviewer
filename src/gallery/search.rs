@@ -372,6 +372,11 @@ impl Bar {
             }
             if !pressed && !released && is_press(event, Modifiers::NONE, Key::ArrowDown) {
                 self.editing_at_press = false;
+                // Down affects any intervening click, but a later Find
+                // supersedes its focus change before the field is drawn.
+                if self.focused && requests.peek().is_some() {
+                    return false;
+                }
             }
             true
         });
@@ -665,13 +670,32 @@ impl Gallery {
         }
     }
 
-    pub fn navigated(&mut self, ctx: &egui::Context, session: &Session) {
+    pub(super) fn highlighted_by_click(&mut self, ctx: &egui::Context, session: &Session) {
+        if self
+            .search
+            .as_ref()
+            .is_some_and(|bar| bar.refocus_after_click)
+        {
+            // Search already handled the later Find. Keep the click for Escape.
+            self.remember_navigation(session);
+        } else {
+            self.navigated(ctx, session);
+        }
+    }
+
+    fn remember_navigation(&mut self, session: &Session) {
         if let Some(bar) = &mut self.search {
             bar.moved(session.current_occurrence());
             if self.folders.opened {
                 self.folders.follow_image(session);
             }
             bar.folder_place = self.folders.active.then(|| self.folders.place());
+        }
+    }
+
+    pub fn navigated(&mut self, ctx: &egui::Context, session: &Session) {
+        self.remember_navigation(session);
+        if let Some(bar) = &mut self.search {
             bar.focused = false;
             let field = field_id(ctx);
             ctx.memory_mut(|m| m.surrender_focus(field));

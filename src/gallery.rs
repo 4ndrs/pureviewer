@@ -1316,14 +1316,7 @@ impl Gallery {
                 return;
             }
             self.follow_top = false;
-            if let Some(search) = &mut self.search
-                && search.refocus_after_click
-            {
-                // The later shortcut already restored focus in search_input.
-                search.moved(session.current_occurrence());
-            } else {
-                self.navigated(ctx, session);
-            }
+            self.highlighted_by_click(ctx, session);
             selected = position;
             if let Some(search) = &mut self.search
                 && !search.after_click.is_empty()

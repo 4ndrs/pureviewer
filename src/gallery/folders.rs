@@ -391,7 +391,9 @@ impl Gallery {
             reveal: action.reveal,
             allow_click,
         };
+        let mut file_highlighted = false;
         if let Some((target, click)) = self.pointer_input(ctx, &bar, grid, session, input) {
+            file_highlighted = target.image.is_some() && matches!(click, CellClick::Highlight);
             self.folders.selected = target.position;
             action.navigated = true;
             action.open = matches!(click, CellClick::Open);
@@ -410,7 +412,9 @@ impl Gallery {
             ctx.request_repaint();
         } else {
             self.folders.select_file(session);
-            if action.navigated {
+            if file_highlighted {
+                self.highlighted_by_click(ctx, session);
+            } else if action.navigated {
                 self.navigated(ctx, session);
             }
             if action.open && self.can_activate(session) {

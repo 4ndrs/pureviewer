@@ -508,3 +508,53 @@ fn closing_search_after_an_image_step_keeps_the_last_seen_picture() {
     draw(&ctx, &mut v, &[Key::Escape]);
     assert!(gallery_session(&v).current().ends_with("A/a.png"));
 }
+
+#[test]
+fn folder_file_click_keeps_a_later_find_and_restores_the_selection_on_escape() {
+    for (key, release, refocus) in [
+        (Key::F, true, true),
+        (Key::L, true, true),
+        (Key::F, true, false),
+        (Key::F, false, true),
+    ] {
+        let ctx = egui::Context::default();
+        let mut v = in_folders(&ctx, ["a.png", "b.png"].into_iter().map(Into::into));
+        let modifiers = egui::Modifiers::COMMAND;
+        if key == Key::L {
+            use pureviewer::shortcuts::{Action, Chord};
+            v.shortcuts
+                .edit(Action::Search, Some(1), Some(Chord::new(key, modifiers)))
+                .unwrap();
+        }
+        draw(&ctx, &mut v, &[Key::Slash]);
+        draw(&ctx, &mut v, &[Key::ArrowDown]);
+        let find = |pressed| Event::Key {
+            key,
+            modifiers,
+            pressed,
+            physical_key: None,
+            repeat: false,
+        };
+        let pos = egui::pos2(350., 120.);
+        let mut events = vec![find(true)];
+        if release {
+            events.push(find(false));
+        }
+        events.extend([primary(pos, true), primary(pos, false)]);
+        if refocus {
+            events.extend([find(true), find(false)]);
+        }
+        let size = egui::vec2(512., 256.);
+        pointer(&ctx, &mut v, size, events);
+        assert!(v.gallery.visible);
+        assert!(gallery_session(&v).current().ends_with("b.png"));
+        assert_eq!(ctx.text_edit_focused(), release && refocus);
+        if release && refocus {
+            pointer(&ctx, &mut v, size, vec![Event::Text("a.png".into())]);
+            draw(&ctx, &mut v, &[]);
+            assert!(gallery_session(&v).current().ends_with("a.png"));
+        }
+        draw(&ctx, &mut v, &[Key::Escape]);
+        assert!(gallery_session(&v).current().ends_with("b.png"));
+    }
+}
