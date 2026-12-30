@@ -2220,7 +2220,7 @@ fn customized_empty_window_keeps_folder_button_navigation_and_quick_open() {
                 ..Default::default()
             },
             |ui| {
-                v.route_shortcuts(ui.ctx());
+                v.route_shortcuts(ui.ctx(), None);
                 let active = v.menu.is_open();
                 v.picker
                     .show(ui, &mut v.menu, active, false, |(action, _)| {

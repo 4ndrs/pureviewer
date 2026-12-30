@@ -581,6 +581,14 @@ fn gallery_find_menu_works_once_with_changed_or_cleared_shortcuts() {
             .shortcuts
             .edit(Action::Search, Some(0), binding)
             .unwrap();
+        viewer
+            .shortcuts
+            .edit(
+                Action::Settings,
+                Some(0),
+                Some(Chord::new(egui::Key::N, egui::Modifiers::NONE)),
+            )
+            .unwrap();
         let frame = |windows: &mut Windows, events| {
             let mut input = focused(ViewportId::ROOT);
             input.events = events;
@@ -595,8 +603,28 @@ fn gallery_find_menu_works_once_with_changed_or_cleared_shortcuts() {
             .unwrap();
         assert_eq!(find.hint, if binding.is_some() { "⌘L" } else { "" });
         click(&ctx, viewer, "Find in Gallery…");
-        frame(&mut windows, vec![]);
+        frame(
+            &mut windows,
+            vec![
+                egui::Event::Text("/".into()),
+                egui::Event::Key {
+                    key: egui::Key::N,
+                    physical_key: Some(egui::Key::N),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::Text("n".into()),
+            ],
+        );
         assert!(ctx.text_edit_focused());
+        let output = frame(&mut windows, vec![]);
+        assert!(
+            output
+                .shapes
+                .iter()
+                .any(|s| { matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "/n") })
+        );
         frame(
             &mut windows,
             vec![egui::Event::Key {

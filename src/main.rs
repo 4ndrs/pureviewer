@@ -947,13 +947,14 @@ impl Viewer {
         if self.gallery.panel_input(ctx, self.opening.refreshing()) {
             self.opening.request_refresh(ctx);
         }
-        let find = self.route_shortcuts(ctx);
+        #[cfg(not(target_os = "macos"))]
+        let find = self.route_shortcuts(ctx, None);
         #[cfg(target_os = "macos")]
-        let mut find = find;
+        let mut find = None;
         #[cfg(target_os = "macos")]
         let mut native_action = None;
         #[cfg(target_os = "macos")]
-        if macos::menus::dispatch(self, ctx, &mut native_action, &mut find) {
+        if macos::menus::route_input(self, ctx, &mut native_action, &mut find) {
             return;
         }
         let saved_active = saved_was_open || self.saved_open();

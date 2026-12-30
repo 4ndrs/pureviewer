@@ -582,7 +582,7 @@ pub(super) extern "C" fn pureviewer_menu_clicked(index: usize) {
     })
 }
 
-pub fn dispatch(
+pub fn route_input(
     viewer: &mut Viewer,
     ctx: &Context,
     action: &mut Option<Action>,
@@ -624,11 +624,11 @@ pub fn dispatch(
         }
         item.command
     });
+    // Find owns text from the start of this batch. Translate hardware
+    // shortcuts before any other menu command injects a synthetic key.
+    let menu_find = matches!(command, Some(Command::Find)).then_some(crate::gallery::Find::Menu);
+    *find = viewer.route_shortcuts(ctx, menu_find);
     match command {
-        Some(Command::Find) => {
-            find.get_or_insert(crate::gallery::Find::Menu);
-            false
-        }
         Some(Command::ShowTabs) => {
             viewer.show_tabs(ctx);
             false
@@ -679,7 +679,7 @@ pub fn dispatch(
             });
             false
         }
-        None => false,
+        Some(Command::Find) | None => false,
     }
 }
 

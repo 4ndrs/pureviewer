@@ -577,3 +577,31 @@ fn gallery_find_requires_the_exact_primary_modifier_even_when_remapped() {
         assert!(ctx.text_edit_focused());
     }
 }
+
+#[test]
+fn gallery_find_consumes_only_adjacent_text_from_a_printable_physical_fallback() {
+    for (binding, code, modifiers, text, expected) in [
+        ("Shift+2", Key::Num2, Modifiers::SHIFT, "@", "x"),
+        ("F8", Key::F8, Modifiers::NONE, "@", "@x"),
+        ("N", Key::N, Modifiers::NONE, "x", "xx"),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.toml");
+        std::fs::write(
+            &path,
+            format!("[shortcuts]\nsearch_gallery = ['{binding}']"),
+        )
+        .unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(Store::new(path)));
+        draw(&ctx, &mut v, &[Key::G]);
+        let mut events = key(code, modifiers);
+        if let Event::Key { physical_key, .. } = &mut events[0] {
+            *physical_key = Some(code);
+        }
+        events.insert(1, Event::Text(text.into()));
+        events.push(Event::Text("x".into()));
+        frame(&ctx, &mut v, LARGE, events);
+        label(&frame(&ctx, &mut v, LARGE, vec![]), expected);
+    }
+}

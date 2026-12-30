@@ -2,10 +2,20 @@ use crate::{Viewer, gallery::Find};
 use egui::{Context, Event, Key, Modifiers};
 use pureviewer::shortcuts::{Action, Chord, Scope};
 
+// egui-winit falls back to the physical key when the layout produces
+// a character without an egui key. Its text immediately follows the press.
+fn printable_physical_key(key: Key) -> bool {
+    matches!(key, Key::Quote | Key::Minus | Key::IntlBackslash) || key.symbol_or_name().len() == 1
+}
+
 impl Viewer {
     // Resolve Find before translating other hardware shortcuts. The menu
     // can request the same action independently of the current bindings.
-    pub(super) fn route_shortcuts(&mut self, ctx: &Context) -> Option<Find> {
+    pub(super) fn route_shortcuts(
+        &mut self,
+        ctx: &Context,
+        mut find: Option<Find>,
+    ) -> Option<Find> {
         let defaults = self.shortcuts.is_default();
         if (defaults && !self.gallery.visible)
             || self.settings.is_some()
@@ -29,11 +39,12 @@ impl Viewer {
         let mut frame_key = self.loader.clip.as_mut().map(|clip| &mut clip.frame_key);
         let mut opening_thumbnail = false;
         let editor_focused = ctx.text_edit_focused();
+        let mut physical_fallback = false;
         let mut opening_key: Option<Chord> = None;
         let slash = Chord::new(Key::Slash, Modifiers::NONE);
-        let mut find = None;
         ctx.input_mut(|input| {
             let mut route = |event: &mut Event, retained| {
+                let adjacent_fallback = std::mem::take(&mut physical_fallback);
                 let editing = editor_focused || find.is_some();
                 if let Event::Text(text) = event {
                     // The opening key may have no text event. Keep a batched
@@ -42,7 +53,9 @@ impl Viewer {
                         && text.chars().count() == 1
                     {
                         let labeled = chord.with_punctuation(text);
-                        if Key::from_name(text) == Some(chord.key)
+                        let logical = Key::from_name(text);
+                        if logical == Some(chord.key)
+                            || (adjacent_fallback && logical.is_none())
                             || (labeled != chord
                                 && self.shortcuts.keys(Action::Search).contains(&labeled))
                         {
@@ -78,6 +91,7 @@ impl Viewer {
                 let Event::Key {
                     key,
                     modifiers,
+                    physical_key,
                     pressed: true,
                     repeat,
                     ..
@@ -120,6 +134,7 @@ impl Viewer {
                         find.get_or_insert(Find::BeforeEvent(retained));
                     }
                     opening_key = (!chord.modifiers.command).then_some(chord);
+                    physical_fallback = *physical_key == Some(*key) && printable_physical_key(*key);
                     return false;
                 }
                 if defaults {
