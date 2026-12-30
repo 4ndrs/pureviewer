@@ -386,15 +386,13 @@ impl Gallery {
             self.pressed_cell = None;
             self.scrollbar = ScrollState::default();
             self.folders.active = !self.folders.active;
-            if self.folders.active {
-                if session.len() > 0 {
-                    self.folders.flat = Some(FlatPlace {
-                        file: session.current_occurrence(),
-                        offset: self.offset,
-                        follow_top: self.follow_top,
-                        anchor: self.anchor,
-                    });
-                }
+            if self.folders.active && session.len() > 0 {
+                self.folders.flat = Some(FlatPlace {
+                    file: session.current_occurrence(),
+                    offset: self.offset,
+                    follow_top: self.follow_top,
+                    anchor: self.anchor,
+                });
             }
             if self.saved_filter().is_some_and(Filter::searches_names) {
                 self.update_search(ctx, session, false);
