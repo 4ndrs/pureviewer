@@ -69,13 +69,18 @@ pub(super) fn save(ctx: &egui::Context, v: &mut Viewer, name: &str) {
     assert!(!v.saved_open());
 }
 
-fn with_saved_image(ctx: &egui::Context, config: &ViewerConfig, name: &str) -> Viewer {
+fn with_open_image(ctx: &egui::Context, config: &ViewerConfig) -> Viewer {
     let mut v = config.viewer(ctx, egui::ViewportId::ROOT);
     v.replace_collection(
         ctx,
         OpenPaths::new("tests/images/red.png".into(), vec![], Depth::Shallow),
     );
     settle(ctx, &mut v);
+    v
+}
+
+fn with_saved_image(ctx: &egui::Context, config: &ViewerConfig, name: &str) -> Viewer {
+    let mut v = with_open_image(ctx, config);
     save(ctx, &mut v, name);
     v
 }
@@ -396,10 +401,9 @@ fn quick_search_highlights_the_keyboard_command_in_both_themes() {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
-        let mut v = with_saved_image(
+        let mut v = with_open_image(
             &ctx,
             &config(Store::new(dir.path().join("preferences.toml"))),
-            "Favorites",
         );
         ctx.set_theme(theme);
         v.apply_tab_command(&ctx, Command::Saved);
@@ -428,10 +432,9 @@ fn tabbing_to_a_command_replaces_the_search_highlight_with_its_focus_ring() {
     for theme in [egui::Theme::Light, egui::Theme::Dark] {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
-        let mut v = with_saved_image(
+        let mut v = with_open_image(
             &ctx,
             &config(Store::new(dir.path().join("preferences.toml"))),
-            "Favorites",
         );
         ctx.set_theme(theme);
         v.apply_tab_command(&ctx, Command::Saved);
