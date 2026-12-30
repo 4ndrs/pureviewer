@@ -1,12 +1,13 @@
 use super::*;
 use std::path::{Path, PathBuf};
 
+mod history;
 mod listing;
 mod paint;
 use crate::session::Filter;
 use egui::{Align2, FontId, Pos2, pos2, vec2};
 use listing::{Cell, Folder, Listing, common_root};
-use pureviewer::discovery::Sort;
+use pureviewer::{discovery::Sort, shortcuts::Action};
 
 #[derive(PartialEq)]
 struct Contents {
@@ -33,6 +34,7 @@ struct Version {
     filter: Option<Filter>,
 }
 
+#[derive(Clone, Copy)]
 struct FlatPlace {
     file: Occurrence,
     offset: f32,
@@ -40,7 +42,7 @@ struct FlatPlace {
     anchor: Option<Anchor>,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub(super) struct Place {
     selected: usize,
     selection_visible: bool,
@@ -64,6 +66,7 @@ pub(super) struct Browser {
     selection_visible: bool,
     focus: Option<Occurrence>,
     pub(super) offset: f32,
+    history: history::History,
     places: HashMap<PathBuf, Place>,
     flat: Option<FlatPlace>,
     restoring: Option<PathBuf>,
@@ -169,17 +172,12 @@ impl Browser {
         }
     }
 
-    fn enter_folder(&mut self) -> bool {
-        let path = match self.cells.get(self.selected) {
+    fn destination(&self) -> Option<PathBuf> {
+        match self.cells.get(self.selected) {
             Some(Cell::Up) => self.here.parent().map(Path::to_owned),
             Some(Cell::Folder(folder)) => Some(folder.path.clone()),
             _ => None,
-        };
-        let Some(path) = path else {
-            return false;
-        };
-        self.visit(path);
-        true
+        }
     }
 
     // Image steps happen while the grid is hidden. Keep the saved search
@@ -367,14 +365,26 @@ impl Gallery {
                 true
             });
         });
+        let command = if ctx.egui_wants_keyboard_input() {
+            None
+        } else {
+            ctx.input(|i| i.events.iter().find_map(history::command))
+        };
+        if let Some(action @ (Action::GalleryBack | Action::GalleryForward)) = command {
+            self.traverse(ctx, session, action);
+            return;
+        }
         if self.folders.active
             && !ctx.egui_wants_keyboard_input()
-            && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Backspace))
+            && (command == Some(Action::GalleryUp)
+                || ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Backspace)))
         {
             if self.folders.here != self.folders.root
                 && let Some(parent) = self.folders.here.parent()
             {
-                self.folders.visit(parent.to_owned());
+                let parent = parent.to_owned();
+                self.record_visit(session);
+                self.folders.visit(parent);
                 self.folders.refresh(session, self.saved_filter().cloned());
                 self.reveal();
                 self.navigated(ctx, session);
@@ -383,16 +393,12 @@ impl Gallery {
             }
         }
         if toggle {
+            self.record_visit(session);
             self.pressed_cell = None;
             self.scrollbar = ScrollState::default();
             self.folders.active = !self.folders.active;
             if self.folders.active && session.len() > 0 {
-                self.folders.flat = Some(FlatPlace {
-                    file: session.current_occurrence(),
-                    offset: self.offset,
-                    follow_top: self.follow_top,
-                    anchor: self.anchor,
-                });
+                self.folders.flat = Some(self.flat_place(session));
             }
             if self.saved_filter().is_some_and(Filter::searches_names) {
                 self.update_search(ctx, session, false);
@@ -472,7 +478,14 @@ impl Gallery {
             self.folders.resume = None;
         }
         self.start_file_drag(ctx, session);
-        if action.open && self.folders.enter_folder() {
+        if action.open
+            && let Some(path) = self.folders.destination()
+        {
+            // The folder or Up tile may have been selected and opened in
+            // the same frame, before select_file cleared the previous file.
+            self.folders.focus = None;
+            self.record_visit(session);
+            self.folders.visit(path);
             self.folders.refresh(session, filter);
             self.navigated(ctx, session);
             bar = Scrollbar::new(ctx, grid, self.folders.len());

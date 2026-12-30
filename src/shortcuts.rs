@@ -113,6 +113,13 @@ const fn plain(key: Key) -> Chord {
         symbol: None,
     }
 }
+const fn alt(key: Key) -> Chord {
+    Chord {
+        modifiers: Modifiers::ALT,
+        ..plain(key)
+    }
+}
+
 const fn primary(key: Key) -> Chord {
     Chord {
         key,
@@ -158,6 +165,9 @@ actions! {
     Left, Gallery, "move_left", "Move Left", [plain(Key::ArrowLeft)];
     Up, Gallery, "move_up", "Move Up", [plain(Key::ArrowUp)];
     Down, Gallery, "move_down", "Move Down", [plain(Key::ArrowDown)];
+    GalleryBack, Gallery, "gallery_back", "Back", [alt(Key::ArrowLeft)];
+    GalleryForward, Gallery, "gallery_forward", "Forward", [alt(Key::ArrowRight)];
+    GalleryUp, Gallery, "gallery_up", "Up", [alt(Key::ArrowUp)];
     Search, Gallery, "search_gallery", "Search Gallery", [plain(Key::Slash), primary(Key::F)];
     FileInfo, Both, "file_info", "Show File Info", [plain(Key::I)];
     Gallery, Both, "toggle_gallery", "Toggle Gallery", [plain(Key::G)];

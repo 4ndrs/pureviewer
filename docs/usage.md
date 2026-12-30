@@ -911,6 +911,30 @@ belong to the tab.
   includes only the direct matches. On a file it also shows your position
   among them. Opening a file keeps image navigation in that group.
 
+### Go back, forward or up
+
+In the gallery, use **Alt** on Linux or **Option** on macOS with these
+arrow keys. Change the bindings in **Settings → Shortcuts**.
+
+| Arrow | Action |
+| --- | --- |
+| Left | **Back** returns to the previous folder or grid. |
+| Right | **Forward** revisits a location you left with Back. |
+| Up | **Up** goes to the parent folder. At the top it returns to the flat grid. |
+
+Mouse Back and Forward buttons also work when the desktop delivers them.
+While typing in search, press Down to return focus to the results first.
+
+Each tab remembers its own visits. Back and Forward restore the search
+text, options, file types, highlight and scroll position. For example,
+search for a folder, enter it and press Escape to clear search. Go Back
+to see the filtered list again.
+
+Entering a folder, going up or switching grids after Back replaces the
+forward history. Scrolling, moving the highlight, editing a search and
+viewing images never add visits. Closing the tab or replacing its
+collection clears its history.
+
 ### Search the gallery
 
 Press `/`, Command+F on macOS or Ctrl+F on Linux to focus the search
