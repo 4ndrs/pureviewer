@@ -111,6 +111,12 @@ struct CellTarget {
     image: Option<usize>,
 }
 
+struct PointerInput {
+    tiled: bool,
+    reveal: bool,
+    allow_click: bool,
+}
+
 struct CellPress {
     tile: Rect,
     file: Option<crate::file_drag::File>,
@@ -366,7 +372,11 @@ impl Gallery {
 
     pub fn can_activate(&self, session: &Session) -> bool {
         (!self.folders.active || self.folders.selected_file() == Some(session.index()))
-            && session.matches().position(session.index()).is_some()
+            && self.available(session)
+    }
+
+    fn available(&self, session: &Session) -> bool {
+        session.matches().position(session.index()).is_some()
             && session.matches().len() > 0
             && !self.all_cells_held
             && self.held_cells.get(&session.index()) != Some(&true)
@@ -739,7 +749,7 @@ impl Gallery {
     ) {
         self.invalidate(ctx, removal.occurrence);
         if session.len() == 0 {
-            self.close(ctx);
+            self.hide_grid(ctx);
             self.visible = true;
             self.reveal();
             return;
@@ -928,15 +938,50 @@ impl Gallery {
         }
     }
 
-    fn pointer_input<'a>(
+    fn pointer_input(
         &mut self,
         ctx: &egui::Context,
         bar: &Scrollbar,
-        tiled: bool,
-        reveal: bool,
-        allow_click: bool,
-        cell_at: impl Fn(egui::Pos2, f32) -> Option<(CellTarget, Rect, Option<&'a std::path::Path>)>,
+        grid: &Grid,
+        session: &Session,
+        PointerInput {
+            tiled,
+            reveal,
+            allow_click,
+        }: PointerInput,
     ) -> Option<(CellTarget, CellClick)> {
+        let search = self.search_bounds();
+        let hits = session.matches();
+        let mut offset = if self.folders.active {
+            self.folders.offset
+        } else {
+            self.offset
+        };
+        let cell_at = |gallery: &Gallery, pos: egui::Pos2, offset: f32| {
+            if search.contains(pos) || !grid.window.contains(pos) {
+                return None;
+            }
+            let count = if gallery.folders.active {
+                gallery.folders.len()
+            } else {
+                hits.len()
+            };
+            grid.rows(count, offset).find_map(|position| {
+                let tile = grid.tile(position, offset);
+                tile.contains(pos).then(|| {
+                    let image = if gallery.folders.active {
+                        gallery.folders.file(position)
+                    } else {
+                        Some(hits.session_index(position))
+                    };
+                    (
+                        CellTarget { position, image },
+                        tile,
+                        image.and_then(|i| session.drag_file(i)),
+                    )
+                })
+            })
+        };
         // A frame can contain several releases. Apply egui's click limits to
         // each gesture since primary_clicked() describes the whole frame.
         let limits = ctx.options(|o| o.input_options);
@@ -988,7 +1033,7 @@ impl Gallery {
                             egui::MouseWheelUnit::Line => 48.,
                             egui::MouseWheelUnit::Page => bar.track.height(),
                         };
-                        self.offset = (self.offset - delta.y * scale).clamp(0., bar.max_offset);
+                        offset = (offset - delta.y * scale).clamp(0., bar.max_offset);
                     }
                     _ if !allow_click => continue,
                     Event::PointerButton {
@@ -1003,7 +1048,7 @@ impl Gallery {
                             start_drag = false;
                             self.follow_top = false;
                             self.anchor = None;
-                            self.offset = self.scrollbar.press(bar, pos.y, self.offset, input.time);
+                            offset = self.scrollbar.press(bar, pos.y, offset, input.time);
                             continue;
                         }
                         if self.all_cells_held {
@@ -1011,7 +1056,7 @@ impl Gallery {
                         }
                         let cancelled = last_wheel.is_some_and(|wheel| index < wheel);
                         let modified = crate::window::drag_modifier(modifiers);
-                        self.pressed_cell = cell_at(pos, self.offset).filter(|_| !modified).map(
+                        self.pressed_cell = cell_at(self, pos, offset).filter(|_| !modified).map(
                             |(target, tile, path)| CellPress {
                                 tile,
                                 file: path
@@ -1057,7 +1102,7 @@ impl Gallery {
                         // Native commands run after the whole input batch.
                         start_drag = false;
                         if let Some(grab) = self.scrollbar.grab.take() {
-                            self.offset = bar.offset(pos.y, grab);
+                            offset = bar.offset(pos.y, grab);
                             continue;
                         }
                         if let Some(press) = self.pressed_cell.take()
@@ -1068,7 +1113,7 @@ impl Gallery {
                                 .is_some_and(|index| self.held_cells.get(&index) == Some(&true))
                             && input.time - press.time <= limits.max_click_duration
                             && press.origin.distance(pos) <= limits.max_click_dist
-                            && cell_at(pos, self.offset)
+                            && cell_at(self, pos, offset)
                                 .is_some_and(|(target, ..)| target == press.target)
                         {
                             editing = false;
@@ -1086,10 +1131,15 @@ impl Gallery {
             }
             if let (Some(grab), Some(pos)) = (self.scrollbar.grab, input.pointer.latest_pos()) {
                 // Recompute even with a stationary pointer as new rows arrive.
-                self.offset = bar.offset(pos.y, grab);
+                offset = bar.offset(pos.y, grab);
             }
             highlight
         });
+        if self.folders.active {
+            self.folders.offset = offset;
+        } else {
+            self.offset = offset;
+        }
         if start_drag {
             ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
         }
@@ -1187,7 +1237,7 @@ impl Gallery {
         let grid = self.grid(window);
         self.mode_input(ctx, session, menu_active);
         if self.folders.active {
-            self.draw_folders(ctx, session, &grid, (tiled, draining, menu_active));
+            self.draw_folders(ctx, session, &grid, tiled, draining, menu_active);
             if self.visible {
                 self.show_progress(ctx, session, receiving);
                 self.paint_mode(ctx);
@@ -1239,32 +1289,23 @@ impl Gallery {
             self.pressed_cell = None;
             self.scrollbar.grab = None;
         }
-        let search = self.search_bounds();
         if let Some((
             CellTarget {
                 position,
                 image: Some(n),
             },
             click,
-        )) = self.pointer_input(ctx, &bar, tiled, reveal, allow_click, |pos, offset| {
-            if !window.contains(pos) || search.contains(pos) {
-                return None;
-            }
-            grid.rows(hits.len(), offset).find_map(|n| {
-                let tile = grid.tile(n, offset);
-                tile.contains(pos).then(|| {
-                    let index = hits.session_index(n);
-                    (
-                        CellTarget {
-                            position: n,
-                            image: Some(index),
-                        },
-                        tile,
-                        session.drag_file(index),
-                    )
-                })
-            })
-        }) {
+        )) = self.pointer_input(
+            ctx,
+            &bar,
+            &grid,
+            session,
+            PointerInput {
+                tiled,
+                reveal,
+                allow_click,
+            },
+        ) {
             session.select(n);
             if matches!(click, CellClick::Open) {
                 self.activate_thumbnail(ctx, session);

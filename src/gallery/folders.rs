@@ -8,10 +8,25 @@ use egui::{Align2, FontId, Pos2, pos2, vec2};
 use listing::{Cell, Folder, Listing, common_root};
 use pureviewer::discovery::Sort;
 
-type Version = (u64, u64, usize, usize, Sort, Option<Filter>);
+#[derive(PartialEq)]
+pub(super) struct Version {
+    session: u64,
+    order: u64,
+    loaded: usize,
+    matches: usize,
+    sort: Sort,
+    filter: Option<Filter>,
+}
+
+struct FlatPlace {
+    file: Occurrence,
+    offset: f32,
+    follow_top: bool,
+    anchor: Option<Anchor>,
+}
 
 #[derive(Default)]
-struct Place {
+pub(super) struct Place {
     selected: usize,
     offset: f32,
     file: Option<Occurrence>,
@@ -30,22 +45,102 @@ pub(super) struct Browser {
     base: Option<PathBuf>,
     selected: usize,
     focus: Option<Occurrence>,
-    offset: f32,
+    pub(super) offset: f32,
     places: HashMap<PathBuf, Place>,
-    flat: Option<(Occurrence, f32, bool, Option<Anchor>)>,
+    flat: Option<FlatPlace>,
+    restoring: Option<PathBuf>,
     pub(super) opened: bool,
 }
 
+struct Navigation {
+    reveal: bool,
+    open: bool,
+    navigated: bool,
+}
+
 impl Browser {
+    fn navigate(
+        &mut self,
+        ctx: &egui::Context,
+        grid: &Grid,
+        session: &Session,
+        menu: bool,
+        activate: bool,
+    ) -> Navigation {
+        let count = self.cells.len();
+        let mut reveal = false;
+        let mut navigated = false;
+        let mut open = activate && !matches!(self.cells.get(self.selected), Some(Cell::Up));
+        if std::mem::take(&mut self.opened)
+            && let Some(n) = self.cells.position(session.index())
+        {
+            self.selected = n;
+            reveal = true;
+        }
+        if !menu && count > 0 && !ctx.egui_wants_keyboard_input() {
+            ctx.input(|i| {
+                for e in &i.events {
+                    let Event::Key {
+                        key,
+                        modifiers,
+                        pressed: true,
+                        ..
+                    } = e
+                    else {
+                        continue;
+                    };
+                    if !modifiers.is_none() {
+                        continue;
+                    }
+                    if *key == Key::Enter {
+                        open = true;
+                        break;
+                    }
+                    let Some(next) = grid.step(*key, self.selected, count) else {
+                        continue;
+                    };
+                    self.selected = next;
+                    navigated = true;
+                    reveal = true;
+                }
+            });
+        }
+        Navigation {
+            reveal,
+            open,
+            navigated,
+        }
+    }
+
+    fn enter_folder(&mut self) -> bool {
+        let path = match self.cells.get(self.selected) {
+            Some(Cell::Up) => self.here.parent().map(Path::to_owned),
+            Some(Cell::Folder(folder)) => Some(folder.path.clone()),
+            _ => None,
+        };
+        let Some(path) = path else {
+            return false;
+        };
+        self.visit(path);
+        true
+    }
+
+    fn select_file(&mut self, session: &mut Session) {
+        self.focus = self.selected_file().map(|index| {
+            session.select(index);
+            session.occurrence(index)
+        });
+    }
+
     pub(super) fn refresh(&mut self, session: &Session, filter: Option<Filter>) {
-        let version = (
-            session.session_id,
-            session.order_id,
-            session.len(),
-            session.matches().len(),
-            session.sort(),
+        let version = Version {
+            session: session.session_id,
+            order: session.order_id,
+            loaded: session.len(),
+            matches: session.matches().len(),
+            sort: session.sort(),
             filter,
-        );
+        };
         if self.version.as_ref() == Some(&version) {
             return;
         }
@@ -54,14 +149,12 @@ impl Browser {
             self.version = None;
             return;
         }
-        let focus = self
-            .selected_folder()
-            .or_else(|| self.places.remove(&self.here)?.folder);
+        let focus = self.restoring.take().or_else(|| self.selected_folder());
         let base = self
             .base
             .get_or_insert_with(|| std::env::current_dir().unwrap_or_default());
         let root = common_root(session, base);
-        if self.here == self.root || !self.here.starts_with(&root) {
+        if self.here.as_os_str().is_empty() || !self.here.starts_with(&root) {
             self.here = root.clone();
         }
         self.root = root;
@@ -92,21 +185,30 @@ impl Browser {
         }
     }
 
-    fn visit(&mut self, path: PathBuf) {
-        let place = Place {
+    pub(super) fn place(&self) -> Place {
+        Place {
             selected: self.selected,
             offset: self.offset,
             file: self.focus,
             folder: self.selected_folder(),
-        };
-        self.places.insert(self.here.clone(), place);
-        self.here = path;
-        let saved = self.places.get(&self.here);
-        self.selected = saved.map_or(0, |p| p.selected);
-        self.offset = saved.map_or(0., |p| p.offset);
-        self.focus = saved.and_then(|p| p.file);
+        }
+    }
+
+    pub(super) fn restore(&mut self, place: Place) {
+        self.selected = place.selected;
+        self.offset = place.offset;
+        self.focus = place.file;
+        self.restoring = place.folder;
+        self.new_search = false;
         self.cells = Listing::default();
         self.version = None;
+    }
+
+    fn visit(&mut self, path: PathBuf) {
+        self.places.insert(self.here.clone(), self.place());
+        self.here = path;
+        let saved = self.places.remove(&self.here).unwrap_or_default();
+        self.restore(saved);
     }
 
     // Parent and folder tiles precede the direct files. The latter retain
@@ -210,22 +312,22 @@ impl Gallery {
             self.folders.active = !self.folders.active;
             if self.folders.active {
                 if session.len() > 0 {
-                    self.folders.flat = Some((
-                        session.current_occurrence(),
-                        self.offset,
-                        self.follow_top,
-                        self.anchor,
-                    ));
+                    self.folders.flat = Some(FlatPlace {
+                        file: session.current_occurrence(),
+                        offset: self.offset,
+                        follow_top: self.follow_top,
+                        anchor: self.anchor,
+                    });
                 }
                 self.folders.version = None;
             } else {
-                if let Some((id, offset, follow, anchor)) = self.folders.flat.take()
-                    && let Some(index) = session.position_of(id)
+                if let Some(flat) = self.folders.flat.take()
+                    && let Some(index) = session.position_of(flat.file)
                     && session.matches().position(index).is_some()
                 {
-                    self.offset = offset;
-                    self.anchor = anchor;
-                    self.follow_top = follow;
+                    self.offset = flat.offset;
+                    self.anchor = flat.anchor;
+                    self.follow_top = flat.follow_top;
                     session.select(index);
                 }
             }
@@ -238,104 +340,66 @@ impl Gallery {
         ctx: &egui::Context,
         session: &mut Session,
         grid: &Grid,
-        (tiled, draining, menu): (bool, bool, bool),
+        tiled: bool,
+        draining: bool,
+        menu: bool,
     ) {
-        let mut b = std::mem::take(&mut self.folders);
-        b.refresh(session, self.saved_filter().cloned());
-        let count = b.cells.len();
-        let mut reveal = b.focus.is_some() && self.viewport != grid.window.size();
-        let mut open =
-            self.take_activation(session) && !matches!(b.cells.get(b.selected), Some(Cell::Up));
-        let mut navigated = false;
-        if std::mem::take(&mut b.opened)
-            && let Some(n) = b.cells.position(session.index())
-        {
-            b.selected = n;
-            reveal = true;
-        }
-        if !menu && count > 0 && !ctx.egui_wants_keyboard_input() {
-            ctx.input(|i| {
-                for e in &i.events {
-                    let Event::Key {
-                        key,
-                        modifiers,
-                        pressed: true,
-                        ..
-                    } = e
-                    else {
-                        continue;
-                    };
-                    if !modifiers.is_none() {
-                        continue;
-                    }
-                    if *key == Key::Enter {
-                        open = true;
-                        break;
-                    }
-                    let Some(next) = grid.step(*key, b.selected, count) else {
-                        continue;
-                    };
-                    b.selected = next;
-                    navigated = true;
-                    reveal = true;
-                }
-            });
-        }
+        let filter = self.saved_filter().cloned();
+        let previous = self.folders.selected;
+        let was_visible = self.folders.visible(grid).0.contains(&previous);
+        self.folders.refresh(session, filter.clone());
+        let count = self.folders.len();
+        let activate = self.take_activation(session);
+        let mut action = self.folders.navigate(ctx, grid, session, menu, activate);
+        action.reveal |= was_visible
+            && (previous != self.folders.selected || self.viewport != grid.window.size());
         let mut bar = Scrollbar::new(ctx, grid, count);
-        let before = b.offset;
-        grid.clamp_offset(b.selected, &mut b.offset, reveal, bar.max_offset);
-        let search = self.search_bounds();
-        std::mem::swap(&mut self.offset, &mut b.offset);
-        if menu {
+        let before = self.folders.offset;
+        grid.clamp_offset(
+            self.folders.selected,
+            &mut self.folders.offset,
+            action.reveal,
+            bar.max_offset,
+        );
+        let allow_click = !menu && !self.was_empty;
+        self.was_empty = count == 0;
+        if !allow_click {
             self.pressed_cell = None;
+            self.scrollbar.grab = None;
         }
-        let hit = self.pointer_input(ctx, &bar, tiled, reveal, !menu, |p, offset| {
-            if search.contains(p) || !grid.window.contains(p) {
-                return None;
-            }
-            grid.rows(count, offset).find_map(|n| {
-                let tile = grid.tile(n, offset);
-                tile.contains(p).then(|| {
-                    let image = b.file(n);
-                    (
-                        CellTarget { position: n, image },
-                        tile,
-                        image.and_then(|i| session.drag_file(i)),
-                    )
-                })
-            })
-        });
-        std::mem::swap(&mut self.offset, &mut b.offset);
+        let input = PointerInput {
+            tiled,
+            reveal: action.reveal,
+            allow_click,
+        };
+        if let Some((target, click)) = self.pointer_input(ctx, &bar, grid, session, input) {
+            self.folders.selected = target.position;
+            action.navigated = true;
+            action.open = matches!(click, CellClick::Open);
+        }
         self.start_file_drag(ctx, session);
-        if let Some((target, click)) = hit {
-            navigated = true;
-            b.selected = target.position;
-            open = matches!(click, CellClick::Open);
-        }
-        b.focus = b.selected_file().map(|index| session.occurrence(index));
-        if let Some(Cell::File(i)) = b.cells.get(b.selected) {
-            session.select(i);
-            if navigated {
+        if action.open && self.folders.enter_folder() {
+            self.navigated(ctx, session);
+            self.folders.refresh(session, filter);
+            bar = Scrollbar::new(ctx, grid, self.folders.len());
+            grid.clamp_offset(
+                self.folders.selected,
+                &mut self.folders.offset,
+                false,
+                bar.max_offset,
+            );
+            ctx.request_repaint();
+        } else {
+            self.folders.select_file(session);
+            if action.navigated {
                 self.navigated(ctx, session);
             }
-            if open && self.can_activate(session) {
-                self.folders = b;
+            if action.open && self.can_activate(session) {
                 self.activate_thumbnail(ctx, session);
                 return;
             }
-        } else if open
-            && let Some(next) = match b.cells.get(b.selected) {
-                Some(Cell::Up) => b.here.parent().map(Path::to_owned),
-                Some(Cell::Folder(folder)) => Some(folder.path.clone()),
-                _ => None,
-            }
-        {
-            b.visit(next);
-            b.refresh(session, self.saved_filter().cloned());
-            bar = Scrollbar::new(ctx, grid, b.cells.len());
-            grid.clamp_offset(b.selected, &mut b.offset, false, bar.max_offset);
-            ctx.request_repaint();
         }
+        let b = &self.folders;
         let visible = grid.rows(b.cells.len(), b.offset);
         let mut covers = Vec::new();
         for n in visible.clone() {
@@ -354,56 +418,10 @@ impl Gallery {
         let scrubbing = self.scrollbar.scrubbing(ctx, moved, now);
         self.tiles
             .update(ctx, session, 0..len, pixels, draining, scrubbing);
-        self.folders = b;
         self.update_gifs(ctx, session, grid, &bar, menu || scrubbing);
-        let b = &self.folders;
-        let painter = ctx.layer_painter(egui::LayerId::background());
-        let style = ctx.global_style();
-        for n in visible {
-            let rect = grid.tile(n, b.offset);
-            let tile_painter = painter.with_clip_rect(rect.intersect(grid.window));
-            let highlight =
-                (n == b.selected).then(|| grid.highlight(rect, painter.pixels_per_point()));
-            match b.cells.get(n).unwrap() {
-                Cell::Up => paint::paint_up(&tile_painter, rect, b.here.parent().unwrap()),
-                Cell::Folder(f) => {
-                    self.paint_folder(&tile_painter, rect, session, f, n % grid.columns == 0)
-                }
-                Cell::File(i) => {
-                    self.tiles.paint(
-                        &tile_painter,
-                        &style.visuals,
-                        rect,
-                        (
-                            session.occurrence(i),
-                            crate::video::format(session.image(i)).is_some(),
-                        ),
-                        highlight,
-                        self.scrollbar.defer_until,
-                    );
-                    continue;
-                }
-            }
-            if let Some(outer) = highlight {
-                tile_painter.rect_stroke(
-                    outer,
-                    0.,
-                    (2., Color32::LIGHT_GRAY),
-                    egui::StrokeKind::Inside,
-                );
-            }
-        }
-        if b.cells.len() <= usize::from(b.here != b.root) {
-            painter.text(
-                grid.window.center(),
-                Align2::CENTER_CENTER,
-                "No matches",
-                FontId::proportional(16.),
-                style.visuals.text_color(),
-            );
-        }
+        let painter = self.paint_listing(ctx, grid, session, visible);
         self.scrollbar
-            .draw(ctx, &bar, &painter, b.offset, moved, now);
+            .draw(ctx, &bar, &painter, self.folders.offset, moved, now);
         self.viewport = grid.window.size();
     }
 }

@@ -217,10 +217,15 @@ impl Gallery {
         let mut wanted = HashSet::new();
         let mut next = None;
         let mut count = 0;
-        let (visible, offset) = if self.folders.active {
-            self.folders.visible(grid)
+        let (visible, offset, selected) = if self.folders.active {
+            let (visible, offset) = self.folders.visible(grid);
+            (visible, offset, self.folders.selected_file())
         } else {
-            (self.tiles.visible.clone(), self.offset)
+            (
+                self.tiles.visible.clone(),
+                self.offset,
+                Some(session.index()),
+            )
         };
         for n in visible {
             let index = if self.folders.active {
@@ -242,10 +247,7 @@ impl Gallery {
             let eligible = match self.gif_thumbnails {
                 GifThumbnails::Still => false,
                 GifThumbnails::Hover => pointer.is_some_and(|pos| tile.contains(pos)),
-                GifThumbnails::Selected if self.folders.active => {
-                    self.folders.selected_file() == Some(index)
-                }
-                GifThumbnails::Selected => index == session.index(),
+                GifThumbnails::Selected => selected == Some(index),
                 GifThumbnails::Visible => true,
             };
             if !eligible

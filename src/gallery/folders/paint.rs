@@ -34,7 +34,63 @@ impl Gallery {
         }
     }
 
-    pub(super) fn paint_folder(
+    pub(super) fn paint_listing(
+        &self,
+        ctx: &egui::Context,
+        grid: &Grid,
+        session: &Session,
+        visible: Range<usize>,
+    ) -> egui::Painter {
+        let browser = &self.folders;
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        let style = ctx.global_style();
+        for n in visible {
+            let rect = grid.tile(n, browser.offset);
+            let tile_painter = painter.with_clip_rect(rect.intersect(grid.window));
+            let highlight =
+                (n == browser.selected).then(|| grid.highlight(rect, painter.pixels_per_point()));
+            match browser.cells.get(n).unwrap() {
+                Cell::Up => paint_up(&tile_painter, rect, browser.here.parent().unwrap()),
+                Cell::Folder(f) => {
+                    self.paint_folder(&tile_painter, rect, session, f, n % grid.columns == 0)
+                }
+                Cell::File(i) => {
+                    self.tiles.paint(
+                        &tile_painter,
+                        &style.visuals,
+                        rect,
+                        (
+                            session.occurrence(i),
+                            crate::video::format(session.image(i)).is_some(),
+                        ),
+                        highlight,
+                        self.scrollbar.defer_until,
+                    );
+                    continue;
+                }
+            }
+            if let Some(outer) = highlight {
+                tile_painter.rect_stroke(
+                    outer,
+                    0.,
+                    (2., Color32::LIGHT_GRAY),
+                    egui::StrokeKind::Inside,
+                );
+            }
+        }
+        if browser.cells.len() <= usize::from(browser.here != browser.root) {
+            painter.text(
+                grid.window.center(),
+                Align2::CENTER_CENTER,
+                "No matches",
+                FontId::proportional(16.),
+                style.visuals.text_color(),
+            );
+        }
+        painter
+    }
+
+    fn paint_folder(
         &self,
         p: &egui::Painter,
         r: Rect,
@@ -79,20 +135,17 @@ impl Gallery {
         let inset = r.width() * 0.065;
         let y = r.bottom() - inset - size * 0.55;
         let mut x = r.left() + if left { 45. } else { inset };
-        let mut end = r.right() - inset;
-        if r.width() > if left { 185. } else { 148. } {
-            end = p
-                .text(
-                    pos2(end, y),
-                    Align2::RIGHT_CENTER,
-                    grouped_count(folder.count),
-                    FontId::proportional(size * 0.83),
-                    Color32::from_white_alpha(225),
-                )
-                .left()
-                - 10.;
-        }
-        if !left || r.width() > 130. {
+        let end = p
+            .text(
+                pos2(r.right() - inset, y),
+                Align2::RIGHT_CENTER,
+                grouped_count(folder.count),
+                FontId::proportional(size * 0.83),
+                Color32::from_white_alpha(225),
+            )
+            .left()
+            - size * 0.5;
+        if end - x > size * 6. {
             folder_icon(
                 p,
                 pos2(x + size * 0.55, y),
@@ -148,7 +201,7 @@ fn folder_icon(p: &egui::Painter, c: Pos2, w: f32, color: Color32, filled: bool)
     }
 }
 
-pub(super) fn paint_up(p: &egui::Painter, r: Rect, parent: &Path) {
+fn paint_up(p: &egui::Painter, r: Rect, parent: &Path) {
     p.rect_filled(r, 0., Color32::from_rgb(39, 40, 46));
     let w = r.width() * 0.081;
     let c = r.center() - vec2(0., w);

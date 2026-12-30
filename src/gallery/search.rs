@@ -7,6 +7,7 @@ mod filters;
 enum Place {
     Selected(Occurrence),
     Initial {
+        folder: Option<Box<folders::Place>>,
         occurrence: Occurrence,
         anchor: Option<Anchor>,
         offset: f32,
@@ -534,6 +535,7 @@ impl Gallery {
                 filter_bounds: Rect::NOTHING,
                 previous: session.as_deref().filter(|s| s.len() > 0).map(|session| {
                     Place::Initial {
+                        folder: self.folders.active.then(|| Box::new(self.folders.place())),
                         occurrence: session.current_occurrence(),
                         anchor: self.anchor,
                         offset: self.offset,
@@ -554,7 +556,7 @@ impl Gallery {
         {
             consume_dialog_input(ctx);
             let mut bar = self.search.take().unwrap();
-            let previous = bar.previous.take();
+            let mut previous = bar.previous.take();
             bar.started_at = now - CLOSE_TIME * (1. - bar.progress(now, false));
             self.closing_search = Some(Box::new(bar));
             self.dismiss_search(ctx, now);
@@ -567,6 +569,7 @@ impl Gallery {
             self.scrollbar.grab = None;
             self.tiles.visible = 0..0;
             if let Some(Place::Initial {
+                ref mut folder,
                 occurrence,
                 follow_top,
                 anchor,
@@ -574,6 +577,9 @@ impl Gallery {
             }) = previous
                 && let Some(index) = session.position_of(occurrence)
             {
+                if let Some(place) = folder.take() {
+                    self.folders.restore(*place);
+                }
                 session.select(index);
                 self.follow_top = follow_top;
                 self.anchor = anchor;
@@ -661,7 +667,7 @@ impl Gallery {
     pub(super) fn take_activation(&mut self, session: &Session) -> bool {
         self.search.as_mut().and_then(|bar| bar.activate.take())
             == Some(session.current_occurrence())
-            && self.can_activate(session)
+            && self.available(session)
     }
 
     pub fn update_search(
