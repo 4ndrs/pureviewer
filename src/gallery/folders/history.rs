@@ -139,6 +139,7 @@ impl Gallery {
                 self.folders.focus = place.file;
                 self.revisit_search(ctx, session, destination.search);
                 let resume = session.searching().then(|| place.clone());
+                let previous = place.selected;
                 self.folders.restore(place);
                 self.folders.resume = resume;
                 self.folders.refresh(session, self.saved_filter().cloned());
@@ -156,6 +157,9 @@ impl Gallery {
                 {
                     folder.here.clone_from(&folder.root);
                     folder.restore(Place::default());
+                } else if folder.selection_visible && previous != folder.selected {
+                    // Sorting or arrivals can move the saved highlight offscreen.
+                    self.reveal();
                 }
             }
         }

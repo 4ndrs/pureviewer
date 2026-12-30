@@ -506,7 +506,10 @@ impl Bindings {
             .as_table_like_mut()
             .ok_or_else(|| std::io::Error::other("expected shortcuts table"))?;
         for &action in Action::ALL {
-            if self.keys(action) == previous.keys(action) {
+            // Persist an implicit migration even if only its former owner
+            // changed. Otherwise the newly freed default returns on reload.
+            let implicit = self.0.contains_key(&action) && !table.contains_key(action.id());
+            if !implicit && self.keys(action) == previous.keys(action) {
                 continue;
             }
             let Some(keys) = self.0.get(&action) else {
@@ -603,4 +606,19 @@ rotate_left = ["B"]
         keys.resolve(Scope::Image, plain(Key::B)),
         Some(Action::RotateLeft)
     );
+}
+
+#[test]
+fn freeing_an_old_gallery_shortcut_preserves_an_unassigned_history_action() {
+    let mut doc = "[shortcuts]\nmove_left = [\"Alt+ArrowLeft\"]"
+        .parse()
+        .unwrap();
+    let previous = Bindings::read(&doc);
+    let mut keys = previous.clone();
+    keys.edit(Action::Left, Some(0), Some(plain(Key::ArrowLeft)))
+        .unwrap();
+    keys.write(&previous, &mut doc).unwrap();
+    let reloaded = Bindings::read(&doc);
+    assert!(reloaded.keys(Action::GalleryBack).is_empty());
+    assert!(keys == reloaded);
 }

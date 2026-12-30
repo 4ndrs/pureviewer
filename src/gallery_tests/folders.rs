@@ -1039,3 +1039,17 @@ fn gallery_history_keeps_a_folder_hidden_by_its_filter() {
     draw(&ctx, &mut v, &[Key::Escape]);
     assert_eq!(direct_files(&mut v), Some(&[0][..]));
 }
+
+#[test]
+fn gallery_history_reveals_a_visited_folder_moved_by_sorting() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(
+        &ctx,
+        (0..20).rev().map(|i| format!("Pics/Set{i}/a.png").into()),
+    );
+    draw(&ctx, &mut v, &[Key::End, Key::Enter]);
+    gallery_sort(&ctx, &mut v, Sort::Name);
+    history_key(&ctx, &mut v, Key::ArrowLeft);
+    let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert!(outline(&frame).contains(egui::pos2(100., 100.)));
+}
