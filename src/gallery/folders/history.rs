@@ -1,6 +1,6 @@
 //! Per-tab visits retain positions and filters, never listings, search results or previews.
 use super::*;
-use pureviewer::shortcuts::Action;
+use pureviewer::shortcuts::{Action, Chord};
 use std::collections::VecDeque;
 
 #[derive(Default)]
@@ -45,12 +45,16 @@ pub(super) fn command(event: &Event) -> Option<Action> {
             modifiers,
             pressed: true,
             ..
-        } if *modifiers == egui::Modifiers::ALT => match key {
-            Key::ArrowLeft => Some(Action::GalleryBack),
-            Key::ArrowRight => Some(Action::GalleryForward),
-            Key::ArrowUp => Some(Action::GalleryUp),
-            _ => None,
-        },
+        } => {
+            let chord = Chord::new(*key, *modifiers);
+            [
+                Action::GalleryBack,
+                Action::GalleryForward,
+                Action::GalleryUp,
+            ]
+            .into_iter()
+            .find(|action| action.defaults().contains(&chord))
+        }
         _ => None,
     }
 }

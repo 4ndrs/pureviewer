@@ -665,10 +665,10 @@ fn gallery_history_shortcuts_can_be_reassigned_and_reopened() {
     let page = open(&ctx, &mut v);
     let mut render = |events| frame(&ctx, &mut v, LARGE, events);
     render(click(label(&page, "Find action or key").center()));
-    let prefix = if cfg!(target_os = "macos") {
-        "Option+"
+    let (prefix, modifiers) = if cfg!(target_os = "macos") {
+        ("⌘", Modifiers::COMMAND | Modifiers::MAC_CMD)
     } else {
-        "Alt+"
+        ("Alt+", Modifiers::ALT)
     };
     render(vec![Event::Text(prefix.into())]);
     let page = render(vec![]);
@@ -691,7 +691,7 @@ fn gallery_history_shortcuts_can_be_reassigned_and_reopened() {
     draw(&ctx, &mut v, &[Key::G]);
     let size = egui::vec2(512., 256.);
     super::super::folders::click_at(&ctx, &mut v, size, egui::pos2(484., 228.));
-    frame(&ctx, &mut v, size, key(Key::ArrowLeft, Modifiers::ALT));
+    frame(&ctx, &mut v, size, key(Key::ArrowLeft, modifiers));
     assert!(
         v.gallery
             .image_files(v.session.as_ref().unwrap().as_ref().unwrap())

@@ -113,10 +113,14 @@ const fn plain(key: Key) -> Chord {
         symbol: None,
     }
 }
-const fn alt(key: Key) -> Chord {
-    Chord {
-        modifiers: Modifiers::ALT,
-        ..plain(key)
+const fn navigation(key: Key) -> Chord {
+    if cfg!(target_os = "macos") {
+        primary(key)
+    } else {
+        Chord {
+            modifiers: Modifiers::ALT,
+            ..plain(key)
+        }
     }
 }
 
@@ -166,9 +170,9 @@ actions! {
     Up, Gallery, "move_up", "Move Up", [plain(Key::ArrowUp)];
     Down, Gallery, "move_down", "Move Down", [plain(Key::ArrowDown)];
     ToggleFolderView, Gallery, "toggle_folder_view", "Toggle Folder View", [plain(Key::D)];
-    GalleryBack, Gallery, "gallery_back", "Back", [alt(Key::ArrowLeft)];
-    GalleryForward, Gallery, "gallery_forward", "Forward", [alt(Key::ArrowRight)];
-    GalleryUp, Gallery, "gallery_up", "Up", [alt(Key::ArrowUp)];
+    GalleryBack, Gallery, "gallery_back", "Back", [navigation(Key::ArrowLeft)];
+    GalleryForward, Gallery, "gallery_forward", "Forward", [navigation(Key::ArrowRight)];
+    GalleryUp, Gallery, "gallery_up", "Up", [navigation(Key::ArrowUp)];
     Search, Gallery, "search_gallery", "Search Gallery", [plain(Key::Slash), primary(Key::F)];
     FileInfo, Both, "file_info", "Show File Info", [plain(Key::I)];
     Gallery, Both, "toggle_gallery", "Toggle Gallery", [plain(Key::G)];
@@ -580,28 +584,35 @@ fn video_keys_overlap_image_and_shared_actions_but_can_be_reused_in_the_gallery(
 
 #[test]
 fn older_shortcuts_take_priority_over_new_gallery_history_defaults() {
-    let doc = r#"
+    let modifier = if cfg!(target_os = "macos") {
+        "Mod"
+    } else {
+        "Alt"
+    };
+    let doc = format!(
+        r#"
 [shortcuts]
-move_left = ["Alt+ArrowLeft"]
-file_info = ["Alt+ArrowUp"]
-rotate_right = ["Alt+ArrowRight"]
+move_left = ["{modifier}+ArrowLeft"]
+file_info = ["{modifier}+ArrowUp"]
+rotate_right = ["{modifier}+ArrowRight"]
 rotate_left = ["B"]
 "#
+    )
     .parse()
     .unwrap();
     let keys = Bindings::read(&doc);
     assert_eq!(
-        keys.resolve(Scope::Gallery, alt(Key::ArrowLeft)),
+        keys.resolve(Scope::Gallery, navigation(Key::ArrowLeft)),
         Some(Action::Left)
     );
     assert_eq!(
-        keys.resolve(Scope::Gallery, alt(Key::ArrowUp)),
+        keys.resolve(Scope::Gallery, navigation(Key::ArrowUp)),
         Some(Action::FileInfo)
     );
     assert!(keys.keys(Action::GalleryBack).is_empty());
     assert!(keys.keys(Action::GalleryUp).is_empty());
     assert_eq!(
-        keys.resolve(Scope::Gallery, alt(Key::ArrowRight)),
+        keys.resolve(Scope::Gallery, navigation(Key::ArrowRight)),
         Some(Action::GalleryForward)
     );
     assert_eq!(
@@ -612,7 +623,8 @@ rotate_left = ["B"]
 
 #[test]
 fn freeing_an_old_gallery_shortcut_preserves_an_unassigned_history_action() {
-    let mut doc = "[shortcuts]\nmove_left = [\"Alt+ArrowLeft\"]"
+    let key = navigation(Key::ArrowLeft).storage();
+    let mut doc = format!("[shortcuts]\nmove_left = ['{key}']")
         .parse()
         .unwrap();
     let previous = Bindings::read(&doc);
