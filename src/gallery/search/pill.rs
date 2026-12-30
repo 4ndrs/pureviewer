@@ -48,6 +48,9 @@ impl Pill {
     }
 
     pub(super) fn input(&mut self, ctx: &egui::Context) -> Option<Hit> {
+        if !self.folded() {
+            return None;
+        }
         let mut clicked = None;
         ctx.input_mut(|input| {
             input.events.retain(|e| {
@@ -147,7 +150,24 @@ impl Bar {
     }
 }
 
+// Keep a gap beside the center grip. Stack beneath the status if the
+// remaining space would hide the query or the clear target.
+fn beside_status(window: Rect, left: f32) -> f32 {
+    window.center().x - 64. - left
+}
+
 impl Gallery {
+    pub(in crate::gallery) fn pill_reserve(&self, window: Rect, status: Rect) -> f32 {
+        if self.visible
+            && self.search.as_ref().is_some_and(|b| b.pill.folded())
+            && beside_status(window, status.right() + 6.) < 125.
+        {
+            36. // 30 points plus the gap below the status
+        } else {
+            0.
+        }
+    }
+
     pub fn paint_search_pill(&mut self, ctx: &egui::Context) {
         if !self.visible {
             return;
@@ -186,10 +206,14 @@ impl Gallery {
         if counter.is_positive() {
             origin.x = counter.right() + 6.;
         }
-        let mut space = win.center().x - 64. - origin.x;
+        let mut space = beside_status(win, origin.x);
         if space < 125. {
             origin = egui::pos2(win.left(), (win.top() + 38.).max(counter.bottom() + 6.));
             space = win.width();
+            // The folder toggle occupies the lower right of very short windows.
+            if origin.y + 30. > folders::button(ctx.content_rect()).top() {
+                space = (folders::button(ctx.content_rect()).left() - origin.x - 6.).max(1.);
+            }
         }
         let v = &ctx.global_style().visuals;
         let ink = v.strong_text_color();
@@ -232,7 +256,7 @@ impl Gallery {
             surface.stroke,
             egui::StrokeKind::Inside,
         );
-        if hover.is_some() && !closing {
+        if hover.is_some() && !closing && bar.pill.folded() {
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
             let area = if hover == Some(Hit::Clear) {
                 rect.with_min_x(rect.right() - 29.)

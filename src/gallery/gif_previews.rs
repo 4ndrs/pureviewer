@@ -198,12 +198,18 @@ impl Gallery {
             return;
         }
         let search = self.search_bounds();
+        let pill = self
+            .search
+            .as_ref()
+            .or(self.closing_search.as_deref())
+            .map_or(Rect::NOTHING, |bar| bar.pill.rect);
         let pointer = pointer.filter(|&pos| {
             self.gif_thumbnails == GifThumbnails::Hover
                 && grid.window.contains(pos)
                 && !bar.contains(pos)
                 && !folders::button(grid.window).contains(pos)
                 && !search.contains(pos)
+                && !pill.contains(pos)
                 && !self.frame(ctx).is_some_and(|frame| {
                     frame
                         .overlapping_controls(Rect::from_center_size(pos, Vec2::splat(1.)))

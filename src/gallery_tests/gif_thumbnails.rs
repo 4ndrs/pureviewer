@@ -235,3 +235,41 @@ fn folder_view_animates_direct_gifs_and_keeps_covers_still() {
     folders::click_at(&ctx, &mut v, SIZE, egui::pos2(484., 740.));
     wait_for_previews(&ctx, &mut v, 1);
 }
+
+#[test]
+fn collapsed_search_pill_stops_hover_preview_under_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = grid(&ctx, dir.path(), "gif_thumbnails='hover'");
+    v.show_file_info = false;
+    v.gallery.restore_filter(Some(session::Filter {
+        text: "loop".into(),
+        ..Default::default()
+    }));
+    draw_at(&ctx, &mut v, &[], SIZE);
+    let out = draw_at(&ctx, &mut v, &[Key::Escape], SIZE);
+    let pill = out
+        .shapes
+        .iter()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == "loop" => {
+                Some(t.visual_bounding_rect().center())
+            }
+            _ => None,
+        })
+        .unwrap();
+    let hover = |v: &mut Viewer, pos| {
+        ctx.test_ui(
+            egui::RawInput {
+                events: vec![Event::PointerMoved(pos)],
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+                ..Default::default()
+            },
+            |ui| v.draw(ui, None),
+        )
+    };
+    hover(&mut v, pill + egui::vec2(0., 80.));
+    let id = *wait_for_previews(&ctx, &mut v, 1).iter().next().unwrap();
+    assert!(hover(&mut v, pill).textures_delta.free.contains(&id));
+}

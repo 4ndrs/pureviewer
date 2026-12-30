@@ -2287,3 +2287,50 @@ fn a_second_click_on_the_fading_clear_button_does_not_open_an_image() {
     assert!(v.gallery.visible);
     assert!(v.gallery.saved_filter().is_none());
 }
+
+#[test]
+fn reopening_search_ignores_the_fading_clear_target() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.gallery.frame_enabled = false;
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text("two".into())]);
+    frame(&ctx, &mut v, vec![press(Key::Escape)]);
+    for _ in 0..15 {
+        frame(&ctx, &mut v, vec![]);
+    }
+    let clear =
+        label_rect(&frame(&ctx, &mut v, vec![]), "two").right_center() + egui::vec2(17., 0.);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    click_at(&ctx, &mut v, clear);
+    assert_eq!(gallery_session(&v).matches().len(), 1);
+    assert!(v.gallery.saved_filter().is_some());
+}
+
+#[test]
+fn collapsed_search_leaves_room_for_the_pill_below_snapshot_details() {
+    let ctx = egui::Context::default();
+    ctx.global_style_mut(|s| s.animation_time = 0.);
+    let mut v = viewer(&ctx, None);
+    v.show_file_info = true;
+    v.gallery.visible = true;
+    v.opening
+        .silent_folders(std::sync::Arc::new([(0, "input".into())].into()), None);
+    v.opening
+        .set_coverage(0, opening::Coverage::Snapshot("Notifications unavailable"));
+    let size = egui::vec2(300., 128.);
+    draw_at(&ctx, &mut v, &[], size);
+    draw_at(&ctx, &mut v, &[Key::Tab], size);
+    draw_at(&ctx, &mut v, &[Key::Enter], size);
+    v.gallery.restore_filter(Some(session::Filter {
+        text: "two".into(),
+        ..Default::default()
+    }));
+    draw_at(&ctx, &mut v, &[], size);
+    draw_at(&ctx, &mut v, &[Key::Escape], size);
+    let out = draw_at(&ctx, &mut v, &[], size);
+    let pill = label_rect(&out, "two");
+    assert!(pill.bottom() <= size.y - 8., "{pill:?}");
+    assert!(!refresh::panel_rect(&out).intersects(pill));
+}
