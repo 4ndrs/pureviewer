@@ -16,6 +16,24 @@ impl Presses {
     }
 
     pub(super) fn paired(&mut self, events: &[egui::Event], idle: bool) -> bool {
+        let lost_focus = events
+            .iter()
+            .any(|e| matches!(e, egui::Event::WindowFocused(false)));
+        // egui-winit synthesizes a primary press for the first touch.
+        // Even at focus loss, that press cannot account for a native mouse
+        // press which winit may report after a re-press at the same spot.
+        if events
+            .iter()
+            .any(|e| matches!(e, egui::Event::Touch { .. }))
+        {
+            if lost_focus {
+                self.lead = 0;
+            }
+            if self.observed != 0 {
+                self.lead = self.lead.max(0) + std::mem::take(&mut self.observed) as isize;
+            }
+            return false;
+        }
         let reported = events
             .iter()
             .filter(|e| {
@@ -33,23 +51,11 @@ impl Presses {
         // A focus change can lose old events, but a native press observed
         // in this batch may still arrive through winit after refocus.
         // Keep it unmatched so a re-press cannot donate its serial.
-        if events
-            .iter()
-            .any(|e| matches!(e, egui::Event::WindowFocused(false)))
-        {
+        if lost_focus {
             let observed = std::mem::take(&mut self.observed);
             // Window presses first account for any earlier native presses.
             let new_reports = reported.saturating_sub(self.lead.max(0) as usize);
             self.lead = observed.saturating_sub(new_reports) as isize;
-            return false;
-        }
-        // egui-winit synthesizes a primary press for the first touch.
-        // A mixed touch/mouse batch has no unambiguous drag origin.
-        if events
-            .iter()
-            .any(|e| matches!(e, egui::Event::Touch { .. }))
-        {
-            self.observed = 0;
             return false;
         }
         // The queues can disagree for several frames. Discard the batch
@@ -101,16 +107,20 @@ fn down() -> egui::Event {
     }
 }
 
-#[test]
-fn touch_tap_does_not_disable_the_next_mouse_drag() {
-    let mut presses = Presses::default();
-    let touch = |phase| egui::Event::Touch {
+#[cfg(test)]
+fn touch(phase: egui::TouchPhase) -> egui::Event {
+    egui::Event::Touch {
         device_id: egui::TouchDeviceId(1),
         id: egui::TouchId(1),
         phase,
         pos: egui::Pos2::ZERO,
         force: None,
-    };
+    }
+}
+
+#[test]
+fn touch_tap_does_not_disable_the_next_mouse_drag() {
+    let mut presses = Presses::default();
     assert!(!presses.paired(
         &[
             touch(egui::TouchPhase::Start),
@@ -224,4 +234,27 @@ fn catching_up_at_focus_loss_does_not_consume_a_new_native_press() {
     assert!(!presses.paired(&[down(), up(), egui::Event::WindowFocused(false)], false));
     presses.observe(); // C while winit reports B
     assert!(!presses.paired(&[egui::Event::WindowFocused(true), down()], false));
+}
+
+#[test]
+fn a_synthetic_touch_press_cannot_consume_a_native_mouse_press() {
+    for loses_focus in [false, true] {
+        let mut presses = Presses::default();
+        presses.observe(); // A, before winit reports it
+        let mut events = vec![touch(egui::TouchPhase::Start), down()];
+        let mut delayed = vec![];
+        if loses_focus {
+            events.push(egui::Event::WindowFocused(false));
+            delayed.push(egui::Event::WindowFocused(true));
+        }
+        assert!(!presses.paired(&events, false));
+        presses.observe(); // B at the same position while winit reports A
+        delayed.push(down());
+        assert!(!presses.paired(&delayed, false));
+        assert!(!presses.paired(&[up(), down()], false)); // winit catches up
+        presses.paired(&[up(), touch(egui::TouchPhase::End), up()], false);
+        presses.paired(&[], true);
+        presses.observe();
+        assert!(presses.paired(&[down()], false));
+    }
 }
