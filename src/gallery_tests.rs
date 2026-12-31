@@ -1609,13 +1609,28 @@ fn gallery_budget_misses_settle_without_retrying_one_another() {
 
 #[test]
 fn failed_gallery_entry_shows_only_its_requested_path() {
-    // Inline, wrapped onto two rows, and shortened to the filename.
-    check_gallery_file_info("", 640., false);
-    check_gallery_file_info(&"album/".repeat(40), 1024., false);
-    check_gallery_file_info(&"album/".repeat(40), 512., true);
+    check_gallery_file_info(InfoLayout::Inline);
+    check_gallery_file_info(InfoLayout::Wrapped);
+    check_gallery_file_info(InfoLayout::Abbreviated);
 }
 
-fn check_gallery_file_info(subfolder: &str, width: f32, abbreviated: bool) {
+#[derive(PartialEq)]
+enum InfoLayout {
+    Inline,
+    Wrapped,
+    Abbreviated,
+}
+
+fn check_gallery_file_info(layout: InfoLayout) {
+    let abbreviated = layout == InfoLayout::Abbreviated;
+    // Give egui spaces to break at inside the fixture. With only slashes,
+    // a space or hyphen in the temporary root can win the first line break.
+    let long_folder = "my album/".repeat(28);
+    let (subfolder, width) = match layout {
+        InfoLayout::Inline => (String::new(), 640.),
+        InfoLayout::Wrapped => (long_folder, 1024.),
+        InfoLayout::Abbreviated => (long_folder, 512.),
+    };
     let dir = tempfile::tempdir().unwrap();
     let store = pureviewer::preferences::Store::new(dir.path().join("preferences.toml"));
     store.set_show_file_info(true).unwrap();
@@ -1667,20 +1682,44 @@ fn check_gallery_file_info(subfolder: &str, width: f32, abbreviated: bool) {
         let mut saw_path = false;
         loop {
             let out = draw(v, &[]);
-            let labels: Vec<_> = out
+            let texts: Vec<_> = out
                 .shapes
                 .iter()
                 .filter_map(|s| match &s.shape {
-                    egui::Shape::Text(t) => Some(t.galley.text()),
+                    egui::Shape::Text(t) => Some(t),
                     _ => None,
                 })
                 .collect();
+            let labels: Vec<_> = texts.iter().map(|t| t.galley.text()).collect();
             // The bottom-anchored panel uses its previous height on the first
             // frame, which can put the new details row below the viewport.
             if saw_path {
-                assert!(labels.contains(&expected.as_str()), "{labels:?}");
+                let label = texts
+                    .iter()
+                    .find(|t| t.galley.text() == expected)
+                    .unwrap_or_else(|| panic!("{labels:?}"));
+                let wrapped = layout == InfoLayout::Wrapped && path != missing;
+                assert_eq!(
+                    label.galley.rows.len(),
+                    if wrapped { 2 } else { 1 },
+                    "{labels:?}"
+                );
+                assert!(!label.galley.elided, "{labels:?}");
                 if valid {
-                    assert!(labels.iter().any(|s| s.starts_with("2 × 3")), "{labels:?}");
+                    let details = texts
+                        .iter()
+                        .find(|t| t.galley.text().starts_with("2 × 3"))
+                        .unwrap_or_else(|| panic!("{labels:?}"));
+                    let path_rect = label.visual_bounding_rect();
+                    let details_rect = details.visual_bounding_rect();
+                    if layout == InfoLayout::Inline {
+                        assert!(
+                            (path_rect.center().y - details_rect.center().y).abs() <= 2.,
+                            "{labels:?}"
+                        );
+                    } else {
+                        assert!(details_rect.top() >= path_rect.bottom(), "{labels:?}");
+                    }
                 } else {
                     assert!(
                         !labels
