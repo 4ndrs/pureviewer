@@ -423,26 +423,53 @@ mod tests {
     }
 
     #[test]
-    fn replacing_a_paused_stream_never_waits_for_or_displays_its_late_input() {
+    fn dropping_a_paused_stream_returns_before_its_pending_read_finishes() {
         use std::{
-            io::{BufReader, Write},
+            io::{BufReader, Read, Write},
             os::unix::net::UnixStream,
         };
-        let (reader, mut producer) = UnixStream::pair().unwrap();
+        struct PausedInput {
+            socket: UnixStream,
+            reading: mpsc::Sender<()>,
+        }
+
+        impl Read for PausedInput {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                self.reading.send(()).unwrap();
+                self.socket.read(buf)
+            }
+        }
+
+        let (socket, mut producer) = UnixStream::pair().unwrap();
+        // macOS can reject timeout setup with EINVAL once the worker closes its end.
+        let timeout = Duration::from_secs(5);
+        producer.set_read_timeout(Some(timeout)).unwrap();
         let ctx = egui::Context::default();
-        let mut stream = PathStream::start(&ctx, b'\n', move || BufReader::new(reader));
+        let (reading, paused) = mpsc::channel();
+        let mut stream = PathStream::start(&ctx, b'\n', move || {
+            let input = Cursor::new(b"initial.png\n").chain(PausedInput { socket, reading });
+            BufReader::new(input)
+        });
         let mut initial = Ok(None);
-        producer.write_all(b"initial.png\n").unwrap();
         receive(&mut stream, &ctx, &mut initial);
-        drop(stream);
-        // If a kernel read is already in progress, let the worker finish it.
-        // The worker must close its input without asking for more data.
-        let _ = producer.write_all(b"late.png\n");
-        producer
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
+        assert_eq!(
+            initial.unwrap().unwrap().current(),
+            Path::new("initial.png")
+        );
+        // Cancellation before the second read can leave unread data and reset the socket on Linux.
+        paused
+            .recv_timeout(timeout)
+            .expect("waiting for second read");
+
+        let (dropped, done) = mpsc::channel();
+        std::thread::spawn(move || {
+            drop(stream);
+            dropped.send(()).unwrap();
+        });
+        done.recv_timeout(timeout).expect("drop waited for input");
+        // Finish the pending read. The worker must close without asking for more.
+        producer.write_all(b"late.png\n").unwrap();
         let mut eof = [0];
-        use std::io::Read;
         assert_eq!(producer.read(&mut eof).unwrap(), 0);
     }
 
