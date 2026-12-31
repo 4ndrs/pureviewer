@@ -461,8 +461,10 @@ as the viewer. It offers one URI in `text/uri-list` and rejects its own
 offers. A missing or mismatched native press cancels the gesture.
 If the pointer and window event queues disagree, a fresh press can start
 a drag after a quiet input frame in which both queues report the button
-released, even if earlier press counts differed. Losing focus clears
-unmatched presses. Touch input cannot start a Wayland file drag.
+released, even if earlier press counts differed. Losing focus cancels the
+gesture and clears older unmatched presses. PureViewer still tracks a
+new native press in that batch until the window catches up or the queues
+are idle. Touch input cannot start a Wayland file drag.
 The drag icon uses a square center crop of the cached thumbnail. The
 painted edge and offset from the original press round to whole surface
 units. The shared memory buffer uses two pixels per unit, including at

@@ -16,24 +16,6 @@ impl Presses {
     }
 
     pub(super) fn paired(&mut self, events: &[egui::Event], idle: bool) -> bool {
-        // A button event may never reach the window across a focus
-        // change. Discard both the current grab and any unmatched counts.
-        if events
-            .iter()
-            .any(|e| matches!(e, egui::Event::WindowFocused(false)))
-        {
-            *self = Self::default();
-            return false;
-        }
-        // egui-winit synthesizes a primary press for the first touch.
-        // A mixed touch/mouse batch has no unambiguous drag origin.
-        if events
-            .iter()
-            .any(|e| matches!(e, egui::Event::Touch { .. }))
-        {
-            self.observed = 0;
-            return false;
-        }
         let reported = events
             .iter()
             .filter(|e| {
@@ -48,6 +30,28 @@ impl Presses {
             })
             .count();
 
+        // A focus change can lose old events, but a native press observed
+        // in this batch may still arrive through winit after refocus.
+        // Keep it unmatched so a re-press cannot donate its serial.
+        if events
+            .iter()
+            .any(|e| matches!(e, egui::Event::WindowFocused(false)))
+        {
+            let observed = std::mem::take(&mut self.observed);
+            // Window presses first account for any earlier native presses.
+            let new_reports = reported.saturating_sub(self.lead.max(0) as usize);
+            self.lead = observed.saturating_sub(new_reports) as isize;
+            return false;
+        }
+        // egui-winit synthesizes a primary press for the first touch.
+        // A mixed touch/mouse batch has no unambiguous drag origin.
+        if events
+            .iter()
+            .any(|e| matches!(e, egui::Event::Touch { .. }))
+        {
+            self.observed = 0;
+            return false;
+        }
         // The queues can disagree for several frames. Discard the batch
         // that restores balance too, since its press may already be stale.
         let aligned = self.lead == 0;
@@ -186,4 +190,38 @@ fn a_delayed_release_cannot_pair_a_new_serial_with_an_older_press() {
     presses.observe(); // C at the same position while winit reports B
     assert!(!presses.paired(&[down()], false));
     assert!(!presses.paired(&[up(), down()], false)); // winit catches up
+}
+
+#[test]
+fn a_press_seen_during_focus_loss_cannot_use_the_next_press_serial() {
+    let mut presses = Presses::default();
+    presses.observe(); // A reaches the observer while winit reports focus loss.
+    assert!(!presses.paired(&[egui::Event::WindowFocused(false)], false));
+    presses.observe(); // A was released and B is down at the same position.
+    assert!(!presses.paired(&[egui::Event::WindowFocused(true), down()], false));
+    assert!(!presses.paired(&[up(), down()], false)); // winit catches up
+    presses.paired(&[up()], false);
+    presses.paired(&[], true);
+    presses.observe();
+    assert!(presses.paired(&[down()], false));
+}
+
+#[test]
+fn a_press_reported_by_both_queues_at_focus_loss_does_not_block_refocus() {
+    let mut presses = Presses::default();
+    presses.observe();
+    assert!(!presses.paired(&[down(), egui::Event::WindowFocused(false)], false));
+    presses.observe();
+    assert!(presses.paired(&[egui::Event::WindowFocused(true), down()], false));
+}
+
+#[test]
+fn catching_up_at_focus_loss_does_not_consume_a_new_native_press() {
+    let mut presses = Presses::default();
+    presses.observe(); // A
+    assert!(!presses.paired(&[], false));
+    presses.observe(); // B while winit reports A
+    assert!(!presses.paired(&[down(), up(), egui::Event::WindowFocused(false)], false));
+    presses.observe(); // C while winit reports B
+    assert!(!presses.paired(&[egui::Event::WindowFocused(true), down()], false));
 }
