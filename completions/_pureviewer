@@ -1,0 +1,24 @@
+#compdef pureviewer pview
+
+# A lone dash must be the last argument.
+[[ ${words[2,CURRENT-1][(r)-]} == - ]] && return 1
+[[ $words[2] == (-h|--help|--version) && CURRENT -gt 2 ]] && return 1
+
+local -a standalone
+if (( $#words == 2 )); then
+  standalone=({-h,--help}'[show help]' '--version[show version]')
+fi
+
+_arguments \
+  "$standalone[@]" \
+  '(-g --gallery -rg -gr)'{-g,--gallery}'[open in gallery view]' \
+  '(stdin -r --recursive -rg -gr)'{-r,--recursive}'[browse directories recursively]' \
+  '(stdin -g --gallery -r --recursive -rg -gr)'{-rg,-gr}'[open a recursive gallery]' \
+  '(stdin)--include-hidden[include hidden files and directories]' \
+  '(stdin)--max-depth[limit recursion to N steps]:depth:_message "enter a separate decimal depth (0 to 4294967295)"' \
+  '--sort[set the sort order]:order:(original name folder newest oldest shuffle)' \
+  '--background[set the background]:background or quoted #RRGGBB:(black white checkerboard transparent)' \
+  '(stdin)*:image or directory:_files' \
+  + stdin \
+  '(* -r --recursive -rg -gr --include-hidden --max-depth)-0[read NUL-separated paths from stdin]' \
+  '-[read paths from stdin]'
