@@ -43,6 +43,7 @@ pub(super) struct Pointer {
     pos: egui::Pos2,
     press: Option<(u32, egui::Pos2)>,
     presses: pairing::Presses,
+    primary_down: bool,
 }
 
 #[test]
@@ -113,10 +114,21 @@ impl Outbound {
         }
         // The observer can run ahead of winit. Reject a release/repress at
         // the same coordinates if the two queues disagree on the batch.
-        if self.queue.dispatch_pending(&mut self.pointer).is_err()
-            || !ctx.input(|i| self.pointer.presses.paired(&i.events))
-        {
+        let was_down = self.pointer.primary_down;
+        if self.queue.dispatch_pending(&mut self.pointer).is_err() {
             self.pointer.press = None;
+            return;
+        }
+        // winit drains pending window events before a new redraw. Further
+        // egui passes in that redraw have empty events but no such drain.
+        let first_pass = ctx.current_pass_index() == 0;
+        let released = !self.pointer.primary_down && !ctx.input(|i| i.pointer.primary_down());
+        let idle = first_pass && released && !was_down;
+        if !ctx.input(|i| self.pointer.presses.paired(&i.events, idle)) {
+            self.pointer.press = None;
+        }
+        if released && self.pointer.presses.unmatched() {
+            ctx.request_repaint();
         }
     }
 
@@ -231,6 +243,7 @@ impl Dispatch<WlPointer, ()> for Pointer {
             } => {
                 state.focus = Some(surface);
                 state.pos = egui::pos2(surface_x as f32, surface_y as f32);
+                state.primary_down = false;
                 state.press = None;
             }
             Event::Motion {
@@ -245,6 +258,7 @@ impl Dispatch<WlPointer, ()> for Pointer {
                 ..
             } => {
                 let down = button_state == WEnum::Value(wl_pointer::ButtonState::Pressed);
+                state.primary_down = down;
                 if down {
                     state.presses.observe();
                 }
@@ -252,6 +266,7 @@ impl Dispatch<WlPointer, ()> for Pointer {
             }
             Event::Leave { .. } => {
                 state.focus = None;
+                state.primary_down = false;
                 state.press = None;
             }
             _ => {}
