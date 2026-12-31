@@ -864,7 +864,7 @@ impl Draft {
                     );
                     note(
                         ui,
-                        "Each worker prepares one GIF at a time. More workers can increase CPU, memory and network use.",
+                        "Each worker prepares one GIF at a time. More workers can increase CPU, memory and network use. Playing many GIFs uses CPU and memory even with one worker.",
                     );
                 }
                 if self.gif_thumbnails != GifThumbnails::Still {

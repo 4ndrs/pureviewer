@@ -2713,6 +2713,10 @@ fn gif_thumbnail_workers_are_independent_of_preview_count_and_saved_only_on_save
         }
         label(&out, "All");
         label(&out, after);
+        label(
+            &out,
+            "Each worker prepares one GIF at a time. More workers can increase CPU, memory and network use. Playing many GIFs uses CPU and memory even with one worker.",
+        );
         label(&out, "1 edited");
         draw(click(label(&out, action).center()));
         draw(vec![]);

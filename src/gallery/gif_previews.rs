@@ -190,6 +190,16 @@ impl Gallery {
         self.tiles.gifs.jobs.len()
     }
 
+    // Replace a worker result before the next poll, regardless of thread timing.
+    #[cfg(test)]
+    pub(crate) fn fail_gif_for_memory(&mut self, slot: usize) -> Occurrence {
+        let job = &mut self.tiles.gifs.jobs[slot];
+        let (send, result) = mpsc::channel();
+        job.result = result;
+        assert!(send.send(Err(Failure::Busy(1))).is_ok());
+        job.key.0
+    }
+
     pub fn set_gif_limits(&mut self, ctx: &egui::Context, limited: bool, workers: u32) {
         if self.limit_large_gifs != limited || self.gif_workers != workers {
             // Retry skipped files and discard clips decoded under the old policy.

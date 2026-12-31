@@ -313,6 +313,16 @@ fn gif_thumbnail_limits_retry_visible_skips_and_retire_large_previews_on_change(
     }
 }
 
+// Inspect the dispatch before another frame collects results.
+fn wait_for_dispatch(ctx: &egui::Context, v: &mut Viewer) {
+    let start = Instant::now();
+    while v.gallery.gif_jobs() == 0 {
+        draw_at(ctx, v, &[], SIZE);
+        assert!(start.elapsed() < Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn gif_thumbnail_concurrency_respects_worker_and_preview_limits() {
     for (options, workers, previews) in [
@@ -328,13 +338,7 @@ fn gif_thumbnail_concurrency_respects_worker_and_preview_limits() {
             dir.path(),
             &format!("gif_thumbnails='visible'\nlimit_large_gifs=false\n{options}"),
         );
-        let start = Instant::now();
-        // Inspect the first dispatch before another frame collects results.
-        while v.gallery.gif_jobs() == 0 {
-            draw_at(&ctx, &mut v, &[], SIZE);
-            assert!(start.elapsed() < Duration::from_secs(3));
-            std::thread::sleep(Duration::from_millis(5));
-        }
+        wait_for_dispatch(&ctx, &mut v);
         assert_eq!(v.gallery.gif_jobs(), workers);
         wait_for_previews(&ctx, &mut v, previews);
         assert_eq!(v.gallery.gif_jobs(), 0);
@@ -377,4 +381,34 @@ fn gif_thumbnails_share_temporary_workspace_across_visible_previews() {
         .map(Some);
     wait_for_preview_size(&ctx, &mut v, 4, 160);
     assert_eq!(v.gallery.gif_jobs(), 0);
+}
+
+#[test]
+fn gif_thumbnails_retry_parallel_memory_failures_once_each_in_isolation() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = grid(&ctx, dir.path(), "gif_thumbnails='visible'");
+    let path = dir.path().join("loop.gif");
+    v.session = OpenPaths::new(path.clone(), vec![path], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+
+    wait_for_dispatch(&ctx, &mut v);
+    assert_eq!(v.gallery.gif_jobs(), 2);
+    let mut pending = HashSet::from([
+        v.gallery.fail_gif_for_memory(0),
+        v.gallery.fail_gif_for_memory(1),
+    ]);
+    draw_at(&ctx, &mut v, &[], SIZE);
+    for _ in 0..2 {
+        wait_for_dispatch(&ctx, &mut v);
+        assert_eq!(v.gallery.gif_jobs(), 1);
+        assert!(pending.remove(&v.gallery.fail_gif_for_memory(0)));
+        draw_at(&ctx, &mut v, &[], SIZE);
+    }
+    // A second memory failure leaves a still even on subsequent repaints.
+    for _ in 0..3 {
+        draw_at(&ctx, &mut v, &[], SIZE);
+        assert_eq!(v.gallery.gif_jobs(), 0);
+    }
 }
