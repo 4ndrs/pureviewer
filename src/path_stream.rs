@@ -425,25 +425,32 @@ mod tests {
     #[test]
     fn replacing_a_paused_stream_never_waits_for_or_displays_its_late_input() {
         use std::{
-            io::{BufReader, Write},
+            io::{BufReader, Read, Write},
             os::unix::net::UnixStream,
         };
         let (reader, mut producer) = UnixStream::pair().unwrap();
+        // macOS can reject timeout setup with EINVAL once the worker closes its end.
+        let timeout = Duration::from_secs(5);
+        producer.set_read_timeout(Some(timeout)).unwrap();
         let ctx = egui::Context::default();
         let mut stream = PathStream::start(&ctx, b'\n', move || BufReader::new(reader));
         let mut initial = Ok(None);
         producer.write_all(b"initial.png\n").unwrap();
         receive(&mut stream, &ctx, &mut initial);
-        drop(stream);
+        let initial = initial.unwrap().unwrap();
+        let (dropped, done) = mpsc::channel();
+        std::thread::spawn(move || {
+            drop(stream);
+            dropped.send(()).unwrap();
+        });
+        done.recv_timeout(timeout).expect("drop waited for input");
         // If a kernel read is already in progress, let the worker finish it.
         // The worker must close its input without asking for more data.
         let _ = producer.write_all(b"late.png\n");
-        producer
-            .set_read_timeout(Some(Duration::from_secs(5)))
-            .unwrap();
         let mut eof = [0];
-        use std::io::Read;
         assert_eq!(producer.read(&mut eof).unwrap(), 0);
+        assert_eq!(initial.discovered_len(), 1);
+        assert_eq!(initial.current(), Path::new("initial.png"));
     }
 
     #[test]
