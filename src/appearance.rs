@@ -68,6 +68,46 @@ pub fn overlay(v: &Visuals) -> egui::Frame {
         .corner_radius(6)
 }
 
+pub enum ThumbnailMark {
+    Animation,
+    Video,
+}
+
+impl ThumbnailMark {
+    pub fn paint(self, painter: &egui::Painter, rect: egui::Rect) {
+        use egui::{Rect, Vec2, vec2};
+        let painter = painter.with_clip_rect(rect);
+        let visuals = &painter.ctx().global_style().visuals;
+        let center = rect.left_top() + vec2(12., 12.);
+        let ink = visuals.strong_text_color();
+        let fill = overlay(visuals).fill;
+        painter.rect_filled(Rect::from_center_size(center, Vec2::splat(18.)), 4., fill);
+        match self {
+            Self::Animation => {
+                painter.add(egui::Shape::convex_polygon(
+                    vec![
+                        center + vec2(-3., -5.),
+                        center + vec2(5., 0.),
+                        center + vec2(-3., 5.),
+                    ],
+                    ink,
+                    egui::Stroke::NONE,
+                ));
+            }
+            Self::Video => {
+                painter.rect_filled(Rect::from_center_size(center, vec2(14., 12.)), 1., ink);
+                painter.rect_filled(Rect::from_center_size(center, vec2(6., 8.)), 0., fill);
+                for x in [-5., 5.] {
+                    for y in [-4., 0., 4.] {
+                        let hole = Rect::from_center_size(center + vec2(x, y), Vec2::splat(2.));
+                        painter.rect_filled(hole, 0., fill);
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub fn notice(painter: &egui::Painter, message: &str) {
     let ctx = painter.ctx();
     let v = &ctx.global_style().visuals;

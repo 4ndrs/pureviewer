@@ -1809,8 +1809,10 @@ impl Tiles {
                         |id| (id, Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.))),
                     );
                 painter.image(texture, rect, uv, Color32::WHITE);
-                if video || preview.animation.is_some() {
-                    crate::animation::mark(painter, rect);
+                if video {
+                    crate::appearance::ThumbnailMark::Video.paint(painter, rect);
+                } else if preview.animation.is_some() {
+                    crate::appearance::ThumbnailMark::Animation.paint(painter, rect);
                 }
             }
             Some(Tile::Failed) => {

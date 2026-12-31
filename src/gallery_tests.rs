@@ -1236,6 +1236,97 @@ fn gallery_keeps_a_sharp_texture_through_small_resizes() {
     }
 }
 
+#[cfg(any(target_os = "macos", feature = "video"))]
+#[test]
+#[ignore = "requires libmpv and synthetic PUREVIEWER_TEST_CLIPS/bars.webm"]
+fn gallery_distinguishes_video_filmstrips_from_animation_and_stills() {
+    if !crate::video::test_process(true) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let still = dir.path().join("still.png");
+    image::RgbaImage::new(4, 4).save(&still).unwrap();
+    let video = PathBuf::from(std::env::var_os("PUREVIEWER_TEST_CLIPS").unwrap()).join("bars.webm");
+    for edge in [128, 256] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.session = OpenPaths::new(
+            video.clone(),
+            vec!["tests/images/red.gif".into(), still.clone()],
+            Depth::Shallow,
+        )
+        .open(&Default::default())
+        .map(Some);
+        v.gallery.visible = true;
+        v.gallery.apply_thumbnail_size(edge);
+        let width = edge as f32;
+        let size = egui::vec2(3. * width, 400.);
+        let start = Instant::now();
+        while draw_at(&ctx, &mut v, &[], size)
+            .shapes
+            .iter()
+            .filter(|s| matches!(&s.shape, egui::Shape::Mesh(m) if m.calc_bounds().width() > 100.))
+            .count()
+            < 3
+        {
+            assert!(
+                start.elapsed().as_secs() < 5,
+                "missing mixed gallery thumbnails"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        for (theme, ink) in [
+            (egui::Theme::Light, Color32::BLACK),
+            (egui::Theme::Dark, Color32::WHITE),
+        ] {
+            ctx.set_theme(theme);
+            let out = draw_at(&ctx, &mut v, &[], size);
+            let mut triangles = vec![];
+            let mut badges = vec![];
+            let mut holes = vec![];
+            let mut film = None;
+            for shape in &out.shapes {
+                match &shape.shape {
+                    egui::Shape::Path(p)
+                        if p.fill == ink && p.points.len() == 3 && p.points[0].y < 40. =>
+                    {
+                        triangles.push((p.points[0].x / width) as usize)
+                    }
+                    egui::Shape::Rect(r)
+                        if r.rect.top() < 40. && r.rect.size() == egui::Vec2::splat(18.) =>
+                    {
+                        badges.push((r.rect.center().x / width) as usize)
+                    }
+                    egui::Shape::Rect(r)
+                        if r.fill == ink && r.rect.size() == egui::vec2(14., 12.) =>
+                    {
+                        film = Some(r.rect);
+                    }
+                    egui::Shape::Rect(r)
+                        if r.rect.center().x < 32.
+                            && r.rect.center().y < 32.
+                            && r.rect.size() == egui::Vec2::splat(2.)
+                            && r.fill != ink =>
+                    {
+                        holes.push(r.rect.center())
+                    }
+                    _ => {}
+                }
+            }
+            assert_eq!(triangles, [1]);
+            assert_eq!(badges, [0, 1]);
+            assert_eq!(holes.len(), 6);
+            holes.sort_by(|a, b| a.y.total_cmp(&b.y).then(a.x.total_cmp(&b.x)));
+            let frame = film.expect("contrasting film frame");
+            for [left, right] in holes.as_chunks::<2>().0 {
+                assert!(frame.contains(*left) && frame.contains(*right));
+                assert_eq!(left.y, right.y);
+                assert!(right.x - left.x >= 8.);
+            }
+        }
+    }
+}
+
 #[test]
 fn gallery_marks_only_animated_gifs_with_a_contrasting_play_triangle() {
     let dir = tempfile::tempdir().unwrap();
