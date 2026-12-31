@@ -59,6 +59,15 @@ pub enum Sort {
 }
 
 impl Sort {
+    pub const ALL: [Self; 6] = [
+        Self::Original,
+        Self::Name,
+        Self::Folder,
+        Self::Newest,
+        Self::Oldest,
+        Self::Shuffle,
+    ];
+
     pub fn uses_names(self) -> bool {
         matches!(self, Self::Name | Self::Folder)
     }
@@ -75,15 +84,7 @@ impl Sort {
     }
 
     pub fn parse(name: &str) -> Option<Self> {
-        Some(match name {
-            "original" => Self::Original,
-            "name" => Self::Name,
-            "folder" => Self::Folder,
-            "newest" => Self::Newest,
-            "oldest" => Self::Oldest,
-            "shuffle" => Self::Shuffle,
-            _ => return None,
-        })
+        Self::ALL.into_iter().find(|sort| sort.name() == name)
     }
 }
 

@@ -60,12 +60,25 @@ const PREFERENCE_CONFLICT: &str = "Preferences changed elsewhere. Using saved de
 const PRODUCT_NAME: &str = "PureViewer";
 const LOADING_SIZE: [f32; 2] = [480., 280.];
 
-const USAGE: &str = "Usage: pureviewer [-g|--gallery] [-r|--recursive] [image-or-directory ...]
+fn usage() -> String {
+    let orders = Sort::ALL.map(Sort::name).join("|");
+    format!(
+        "Usage: pureviewer [-g|--gallery] [-r|--recursive] [image-or-directory ...]
        pureviewer [-g|--gallery] --max-depth N image-or-directory [...]
        pureviewer [-g|--gallery] [-0] -
        pureviewer -h | --help
        pureviewer --version
 
+Examples:
+  pureviewer photo.jpg
+  pureviewer pictures/
+  pureviewer -rg pictures/
+  pureviewer - < paths.txt
+  pureviewer --max-depth 0 favorite.jpg root/
+  pureviewer --max-depth 2 root/
+  pureviewer -g --sort name --max-depth 2 cats/ favorite.jpg dogs/
+
+Files and directories:
 A single directory opens in the gallery, including with -r.
 Use -g or --gallery for thumbnails with other inputs. Combine with recursion as -rg.
 Use -r or --recursive to browse nested images in the supplied directories.
@@ -74,14 +87,18 @@ for all supplied directories. Requires paths and cannot be used with stdin.
 Use --max-depth N once to limit recursion to N steps from each path. Implies -r.
 0 keeps explicit files only. 1 includes direct children. 2 adds one folder level.
 Give N as a separate decimal number from 0 to 4294967295.
+
+Standard input:
 Use - to read paths from standard input, one per line. Use -0 with - for NUL separators.
 Use ./- for a file named -.
 
+Background:
 Use --background black|white|checkerboard|transparent|'#RRGGBB' once before
 the paths or -. Quote hex colors in the shell. Background changes stay in
 this window, even if you start without an input.
 
-Use --sort original|name|folder|newest|oldest|shuffle before the paths or -.
+Sorting:
+Use --sort {orders} before the paths or -.
 One directory uses directory_sort (default original). Lists and stdin default to
 original. --sort overrides the default for this launch only.
 Original streams folders in filesystem order, which can vary between launches.
@@ -89,12 +106,9 @@ Galleries show sorted batches for natural filename order (name), natural folder
 then filename order (folder), and modification time (newest or oldest).
 Items may move as more paths arrive.
 These orders wait for the full input or EOF when opening directly in image view.
-In all views, shuffle always waits for the full input or EOF.
-
-Examples:
-  pureviewer --max-depth 0 favorite.jpg root/
-  pureviewer --max-depth 2 root/
-  pureviewer -g --sort name --max-depth 2 cats/ favorite.jpg dogs/";
+In all views, shuffle always waits for the full input or EOF."
+    )
+}
 
 #[derive(Debug, PartialEq)]
 enum Launch {
@@ -106,29 +120,55 @@ enum Launch {
 }
 
 #[derive(Debug, PartialEq)]
-enum CliError {
-    Usage,
-    Reason(&'static str),
+struct CliError {
+    reason: String,
+    example: &'static str,
+}
+
+impl CliError {
+    fn new(reason: impl Into<String>, example: &'static str) -> Self {
+        Self {
+            reason: reason.into(),
+            example,
+        }
+    }
+
+    fn standalone(arg: &std::ffi::OsStr) -> Self {
+        let option = if arg == "--version" {
+            "--version"
+        } else {
+            "--help"
+        };
+        Self::new(format!("use {option} alone"), option)
+    }
+
+    fn depth(reason: &str) -> Self {
+        Self::new(format!("--max-depth {reason}"), "--max-depth 2 .")
+    }
+
+    fn sort(reason: &str) -> Self {
+        let orders = Sort::ALL.map(Sort::name).join(", ");
+        Self::new(format!("{reason}. Choose from {orders}."), "--sort name .")
+    }
 }
 
 fn parse_max_depth(value: Option<std::ffi::OsString>) -> Result<u32, CliError> {
-    use CliError::Reason;
-    let value = value.ok_or(Reason("--max-depth requires a number"))?;
+    let value = value.ok_or_else(|| CliError::depth("requires a number"))?;
     let bytes = value.as_encoded_bytes();
     if let Some(rest) = bytes.strip_prefix(b"-") {
         return Err(if rest.first().is_some_and(u8::is_ascii_digit) {
-            Reason("--max-depth cannot have a minus sign")
+            CliError::depth("cannot have a minus sign")
         } else {
-            Reason("--max-depth requires a number")
+            CliError::depth("requires a number")
         });
     }
     if bytes.is_empty() || !bytes.iter().all(u8::is_ascii_digit) {
-        return Err(Reason("--max-depth expects decimal digits"));
+        return Err(CliError::depth("expects decimal digits"));
     }
     value
         .to_string_lossy()
         .parse()
-        .map_err(|_| Reason("--max-depth exceeds 4294967295"))
+        .map_err(|_| CliError::depth("exceeds 4294967295"))
 }
 
 fn parse_launch(
@@ -147,7 +187,7 @@ fn parse_launch(
             };
             Ok((action, None))
         } else {
-            Err(CliError::Usage)
+            Err(CliError::standalone(&first))
         };
     }
     let mut background = None;
@@ -170,47 +210,78 @@ fn parse_launch(
             b"--include-hidden" => include_hidden = true,
             b"--max-depth" => {
                 if matches!(depth, Depth::Limited(_)) {
-                    return Err(CliError::Reason("--max-depth can only be used once"));
+                    return Err(CliError::depth("can only be used once"));
                 }
                 depth = Depth::Limited(parse_max_depth(args.next())?);
             }
             bytes if bytes.starts_with(b"--max-depth=") => {
-                return Err(CliError::Reason("--max-depth requires a separate number"));
+                return Err(CliError::depth("requires a separate number"));
             }
-            b"--background" if background.is_none() => {
-                let value = args.next().ok_or(CliError::Usage)?;
-                background = Some(match value.to_str().ok_or(CliError::Usage)? {
-                    "black" => Background::Black,
-                    "white" => Background::White,
-                    "checkerboard" => Background::Checkerboard,
-                    "transparent" => Background::Transparent,
+            b"-h" | b"--help" | b"--version" => return Err(CliError::standalone(&arg)),
+            b"--background" => {
+                let error = |reason| CliError::new(reason, "--background white .");
+                if background.is_some() {
+                    return Err(error("--background can only be used once"));
+                }
+                let value = args
+                    .next()
+                    .ok_or_else(|| error("--background requires a color"))?;
+                background = Some(match value.to_str() {
+                    Some("black") => Background::Black,
+                    Some("white") => Background::White,
+                    Some("checkerboard") => Background::Checkerboard,
+                    Some("transparent") => Background::Transparent,
                     rgb => Background::Custom(
-                        pureviewer::preferences::parse_color(rgb).ok_or(CliError::Usage)?,
+                        rgb.and_then(pureviewer::preferences::parse_color)
+                            .ok_or_else(|| error("invalid background. Use black, white, checkerboard, transparent or '#RRGGBB'."))?,
                     ),
                 });
             }
-            b"--sort" if sort.is_none() => {
-                let value = args.next().ok_or(CliError::Usage)?;
+            bytes if bytes.starts_with(b"--sort=") => {
+                return Err(CliError::sort("--sort requires a separate order"));
+            }
+            b"--sort" => {
+                if sort.is_some() {
+                    return Err(CliError::new(
+                        "--sort can only be used once",
+                        "--sort name .",
+                    ));
+                }
+                let value = args
+                    .next()
+                    .ok_or_else(|| CliError::sort("--sort requires an order"))?;
                 sort = Some(
                     value
                         .to_str()
                         .and_then(Sort::parse)
-                        .ok_or(CliError::Usage)?,
+                        .ok_or_else(|| CliError::sort(&format!("invalid sort order {value:?}")))?,
                 );
             }
-            b"-0" if !nul => nul = true,
+            b"-0" if nul => return Err(CliError::new("-0 can only be used once", "-0 -")),
+            b"-0" => nul = true,
             b"-" => {
                 if matches!(depth, Depth::Limited(_))
                     || args.peek().is_some_and(|arg| arg == "--max-depth")
                 {
-                    return Err(CliError::Reason("--max-depth cannot be used with stdin"));
+                    return Err(CliError::depth("cannot be used with stdin"));
                 }
-                if include_hidden
-                    || !paths.is_empty()
-                    || depth != Depth::Shallow
-                    || args.peek().is_some()
-                {
-                    return Err(CliError::Usage);
+                if include_hidden {
+                    return Err(CliError::new(
+                        "--include-hidden cannot be used with stdin",
+                        "--include-hidden .",
+                    ));
+                }
+                if depth != Depth::Shallow {
+                    return Err(CliError::new(
+                        "--recursive cannot be used with stdin",
+                        "-r .",
+                    ));
+                }
+                if !paths.is_empty() || args.peek().is_some() {
+                    return Err(CliError::new(
+                        "place stdin (-) last, without other paths",
+                        "-",
+                    ));
                 }
                 return Ok((
                     Launch::Stdin(
@@ -221,22 +292,36 @@ fn parse_launch(
                     background,
                 ));
             }
-            bytes if bytes.starts_with(b"-") => return Err(CliError::Usage),
+            bytes if bytes.starts_with(b"-") => {
+                return Err(CliError::new(
+                    format!(
+                        "unknown option {arg:?}. Use './' before filenames that start with '-'."
+                    ),
+                    ".",
+                ));
+            }
             _ => paths.push(PathBuf::from(arg)),
         }
     }
     if nul {
-        return Err(CliError::Usage);
-    }
-    if paths.is_empty() && matches!(depth, Depth::Limited(_)) {
-        return Err(CliError::Reason("--max-depth requires a path"));
-    }
-    if paths.is_empty() && !include_hidden && !gallery && depth == Depth::Shallow && sort.is_none()
-    {
-        return Ok((Launch::Empty, background));
+        return Err(CliError::new(
+            "-0 requires stdin (-) instead of paths",
+            "-0 -",
+        ));
     }
     let mut paths = paths.into_iter();
-    let first = paths.next().ok_or(CliError::Usage)?;
+    let Some(first) = paths.next() else {
+        return Err(match depth {
+            Depth::Limited(_) => CliError::depth("requires a path"),
+            Depth::Recursive => CliError::new("--recursive requires a path", "-r ."),
+            _ if include_hidden => {
+                CliError::new("--include-hidden requires a path", "--include-hidden .")
+            }
+            _ if gallery => CliError::new("--gallery requires input", "-g ."),
+            _ if sort.is_some() => CliError::new("--sort requires input", "--sort name ."),
+            _ => return Ok((Launch::Empty, background)),
+        });
+    };
     Ok((
         Launch::Open(
             gallery,
@@ -276,10 +361,10 @@ fn base_viewport() -> Result<egui::ViewportBuilder, Box<dyn std::error::Error>> 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let requested_at = Instant::now();
     let (launch, background) = parse_launch(std::env::args_os().skip(1)).unwrap_or_else(|error| {
-        if let CliError::Reason(reason) = error {
-            eprintln!("{reason}");
-        }
-        eprintln!("{USAGE}");
+        eprintln!(
+            "error: {}\nTry: pureviewer {}\nRun 'pureviewer --help' for more information.",
+            error.reason, error.example
+        );
         std::process::exit(1);
     });
     let (initial_selection, stdin, gallery) = match launch {
@@ -288,7 +373,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         Launch::Help => {
-            println!("{USAGE}");
+            println!("{}", usage());
             return Ok(());
         }
         Launch::Open(gallery, options, first, remaining, sort) => (
@@ -1985,6 +2070,28 @@ fn launch_without_a_path_is_empty_and_dot_slash_escapes_help() {
             "./--help".into(),
             vec![],
             None
+        ))
+    );
+}
+
+#[test]
+fn launch_preserves_non_utf8_paths_and_accepts_repeated_gallery_flags() {
+    use std::os::unix::ffi::OsStringExt;
+    let path = std::ffi::OsString::from_vec(b"photo-\xff.jpg".to_vec());
+    assert_eq!(
+        launch([
+            "-rg".into(),
+            path.clone(),
+            "-gr".into(),
+            "--sort".into(),
+            "name".into()
+        ]),
+        Ok(Launch::Open(
+            true,
+            Depth::Recursive.into(),
+            path.into(),
+            vec![],
+            Some(Sort::Name)
         ))
     );
 }
