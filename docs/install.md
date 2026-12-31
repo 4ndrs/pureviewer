@@ -204,8 +204,8 @@ update-desktop-database "$apps"
 Choose **Open With → PureViewer** on an image. The launcher passes one local
 path per invocation and opens without a terminal. To set PureViewer as
 your default PNG viewer, use `xdg-utils` to query and then change the
-association. Repeat for other MIME types in
-[pureviewer.desktop](../pureviewer.desktop) as needed.
+association. For other formats, use the MIME types listed on the
+`MimeType` line in the installed `"$apps/pureviewer.desktop"`.
 
 ```sh
 xdg-mime query default image/png
