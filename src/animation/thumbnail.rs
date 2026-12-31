@@ -227,6 +227,16 @@ fn gif_thumbnail_can_exceed_each_file_limit_only_when_memory_allows() {
         drop(clip);
         assert!(budget.reserve(budget.limit()).is_some());
 
+        // The small canvas fits in both cases. The extra 2 KiB covers two
+        // frames, but not the frame records and pixels for the long loop.
+        if (width, height) == (4, 2) {
+            let tight = Budget::new(2 * (workspace(8) + 2048));
+            let preview = Clip::decode(&path, &tight, &cancelled, 16, false);
+            assert_eq!(preview.is_some(), count == 2);
+            drop(preview);
+            assert!(tight.reserve(tight.limit()).is_some());
+        }
+
         let small = Budget::new(2 * workspace((width as usize) * (height as usize)));
         assert!(Clip::decode(&path, &small, &cancelled, 16, false).is_none());
         assert!(small.reserve(small.limit()).is_some());

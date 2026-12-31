@@ -46,7 +46,7 @@ fn invalid_preferences_block_writes_and_history() {
         "[",
         "thumbnail_size = 0",
         "gif_preview_limit = 3",
-        "limit_gif_previews = 1",
+        "limit_large_gifs = 1",
         "gif_thumbnails = 'unknown'",
         "remember_recent_images = 1",
         "memory_budget_mib = 0",

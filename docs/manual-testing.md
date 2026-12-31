@@ -2239,8 +2239,9 @@ an animated WebP and an APNG. Repeat on macOS and Gentoo with Hyprland.
    animate without reopening the folder. Re-enable the switch and check
    the 65-frame preview returns to a still.
 3. Save **Hover** and move between GIFs, gaps and controls. Save **Selected**
-   and move the outline with the keyboard. In both modes the limit control
-   should disappear and only the targeted GIF should play.
+   and move the outline with the keyboard. In both modes **Preview limit**
+   should disappear, **Limit large GIFs** should remain available and
+   only the targeted GIF should play.
 4. Scroll quickly, change tabs, minimize and refocus. Expect stills while
    inactive and fresh previews after settling. Replace a GIF and check
    that old frames disappear. Open one and check normal playback controls.

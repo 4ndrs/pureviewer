@@ -162,11 +162,11 @@ impl Tiles {
 }
 
 impl Gallery {
-    pub fn set_gif_limits(&mut self, ctx: &egui::Context, limited: bool) {
-        if self.limit_gif_previews != limited {
+    pub fn set_gif_file_limits(&mut self, ctx: &egui::Context, limited: bool) {
+        if self.limit_large_gifs != limited {
             // Retry skipped files and discard clips decoded under the old policy.
             self.tiles.stop_gifs(ctx);
-            self.limit_gif_previews = limited;
+            self.limit_large_gifs = limited;
             ctx.request_repaint();
         }
     }
@@ -302,7 +302,7 @@ impl Gallery {
                 (session.image(index), version),
                 &self.tiles.budget,
                 self.tiles.edge,
-                self.limit_gif_previews,
+                self.limit_large_gifs,
             );
         } else if !self.tiles.gifs.busy() && next.is_some() {
             // The chosen cell just completed. Recount before starting

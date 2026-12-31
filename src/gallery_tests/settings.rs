@@ -2668,9 +2668,9 @@ fn gif_thumbnail_file_limits_are_on_by_default_and_change_only_on_save() {
     let ctx = egui::Context::default();
     let mut v = viewer(&ctx, Some(store.clone()));
     let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
-    assert!(store.read().unwrap().limit_gif_previews);
+    assert!(store.read().unwrap().limit_large_gifs);
     for (action, expected) in [("Cancel", true), ("Save", false), ("Save", true)] {
-        let before = store.read().unwrap().limit_gif_previews;
+        let before = store.read().unwrap().limit_large_gifs;
         draw(shortcut());
         draw(vec![]);
         let mut out = draw(vec![]);
@@ -2681,9 +2681,9 @@ fn gif_thumbnail_file_limits_are_on_by_default_and_change_only_on_save() {
         }
         label(&out, "All");
         label(&out, "1 edited");
-        assert_eq!(store.read().unwrap().limit_gif_previews, before);
+        assert_eq!(store.read().unwrap().limit_large_gifs, before);
         draw(click(label(&out, action).center()));
         draw(vec![]);
-        assert_eq!(store.read().unwrap().limit_gif_previews, expected);
+        assert_eq!(store.read().unwrap().limit_large_gifs, expected);
     }
 }

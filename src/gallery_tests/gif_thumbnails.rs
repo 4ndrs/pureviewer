@@ -69,7 +69,7 @@ fn gif_thumbnails_skip_long_clips_and_respect_visible_limits_and_scroll() {
         ("", 4),
         ("gif_preview_limit = 2", 2),
         ("gif_preview_limit = 'all'", 5),
-        ("gif_preview_limit = 'all'\nlimit_gif_previews = false", 6),
+        ("gif_preview_limit = 'all'\nlimit_large_gifs = false", 6),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
@@ -289,7 +289,7 @@ fn gif_thumbnail_limits_retry_visible_skips_and_retire_large_previews_on_change(
     for (limited, expected) in [(false, 6), (true, 5)] {
         let old = store.read().unwrap().settings();
         let mut edit = old;
-        edit.limit_gif_previews = limited;
+        edit.limit_large_gifs = limited;
         store.save_settings(old, edit).unwrap();
         let out = ctx.test_ui(
             egui::RawInput {
