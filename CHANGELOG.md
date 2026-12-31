@@ -13,6 +13,9 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 - Video thumbnails in the gallery now show a filmstrip. Animated images
   keep the play triangle.
 
+- Fixed a Wayland issue that could stop further gallery thumbnail drags
+  after an interrupted mouse press.
+
 ## [0.29.0]
 
 - Go back and forward through the folders and grids you visited in each

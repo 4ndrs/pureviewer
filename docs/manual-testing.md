@@ -1358,6 +1358,18 @@ no extension. See [search controls](usage.md#search-the-gallery).
    Finder-created window on macOS and a tiled window on Wayland. Check
    [window movement and menu dismissal](#thumbnail-gallery) after
    cancellation and after a successful drop.
+6. On native Wayland, open two collection tabs with synthetic WebM and GIF
+   files. Filter the gallery to WebM, press Escape once to collapse search,
+   switch tabs and return, then drag a matching thumbnail to the offline
+   Firefox drop page. Repeat with the GIF filter and verify each drop
+   reports exactly the expected original file.
+7. On Wayland, repeat while switching focus quickly between PureViewer
+   and Firefox around the start of a drag. If an interrupted press is
+   rejected, the Firefox page should report no new drop. Also cancel a
+   drag with Escape and try a rejecting target. Release the mouse button
+   and pause briefly after each attempt. A fresh press and drag from the
+   gallery should deliver the expected file to the offline page without
+   reopening PureViewer.
 
 ## Still image downscaling
 
