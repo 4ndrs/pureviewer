@@ -30,7 +30,7 @@ the gallery. Use [collection tabs](docs/usage.md#collection-tabs) to
 browse several collections in one window. Press `q` to close the window.
 
 PureViewer opens JPEG, PNG, GIF, WebP, BMP, TIFF and ICO files, plus
-HEIC/HEIF photos with an HEVC decoder. It plays
+[HEIC/HEIF photos](docs/install.md#heic-on-linux) with an HEVC decoder by default. It plays
 [GIF, WebP and APNG animations](docs/usage.md#animation-controls).
 [Experimental video playback](docs/usage.md#experimental-video-playback)
 uses a separate libmpv installation and starts disabled.

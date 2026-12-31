@@ -20,7 +20,11 @@ pub enum FileType {
 
 impl FileType {
     pub fn available(&self) -> bool {
-        !matches!(self, Self::Webm | Self::Mp4 | Self::Mov | Self::Mkv) || crate::video::enabled()
+        match self {
+            Self::Heic => cfg!(heic_decoder),
+            Self::Webm | Self::Mp4 | Self::Mov | Self::Mkv => crate::video::enabled(),
+            _ => true,
+        }
     }
 
     fn of(path: &Path) -> Self {

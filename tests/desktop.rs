@@ -89,3 +89,10 @@ fn native_drag_keeps_the_tile_crop_scale_and_grab_point() {
     );
     assert!(std::process::Command::new(test).status().unwrap().success());
 }
+
+#[test]
+fn reduced_linux_launcher_only_omits_heic_associations() {
+    let default = include_str!("../pureviewer.desktop");
+    let reduced = std::fs::read_to_string("packaging/linux/no-heic/pureviewer.desktop").unwrap();
+    assert_eq!(reduced, default.replace("image/heic;image/heif;", ""));
+}

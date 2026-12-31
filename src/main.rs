@@ -96,6 +96,17 @@ Examples:
   pureviewer --max-depth 2 root/
   pureviewer -g --sort name --max-depth 2 cats/ favorite.jpg dogs/";
 
+fn usage() -> String {
+    let mut text = format!("{USAGE}\n\nImage formats: JPEG, PNG, APNG, GIF, WebP, BMP, TIFF, ICO");
+    if cfg!(heic_decoder) {
+        text.push_str(", HEIC/HEIF (primary HEVC still)");
+    }
+    if pureviewer::preferences::VIDEO_SUPPORTED {
+        text.push_str("\nOptional video playback with libmpv: WebM, MKV, MP4, MOV");
+    }
+    text
+}
+
 #[derive(Debug, PartialEq)]
 enum Launch {
     Empty,
@@ -279,7 +290,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         if let CliError::Reason(reason) = error {
             eprintln!("{reason}");
         }
-        eprintln!("{USAGE}");
+        eprintln!("{}", usage());
         std::process::exit(1);
     });
     let (initial_selection, stdin, gallery) = match launch {
@@ -288,7 +299,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             return Ok(());
         }
         Launch::Help => {
-            println!("{USAGE}");
+            println!("{}", usage());
             return Ok(());
         }
         Launch::Open(gallery, options, first, remaining, sort) => (

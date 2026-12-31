@@ -1875,6 +1875,8 @@ and press Enter in the gallery to start each image-view check.
 
 ## HEIC and HEIF
 
+Run these checks on the default build and on macOS with `--no-default-features`.
+
 1. Browse `tests/heic`. In the container and EXIF rotation fixtures,
    translucent red should appear above blue. In the two mirror fixtures,
    blue should appear on the left. The primary fixture should show red
@@ -1883,12 +1885,23 @@ and press Enter in the gallery to start each image-view check.
    for details.
 2. Open one HEIC file from the command line, then drop another onto it.
    On Linux, also try a file-manager launch using the installed desktop
-   entry.
+   entry. On macOS, open a still from Finder in both builds.
 3. Compare representative portrait, mirrored, wide-gamut, and HDR
    photos with a platform viewer. Check orientation and record color
    or tone differences against the [documented limits](technical-notes.md#heic-and-heif).
 4. On a Linux test setup with libheif installed but no HEVC decoder,
    open `tests/heic/portrait.heic` and check for the decoder error.
+
+Repeat the following checks on both [Linux builds without HEIC](install.md#heic-on-linux).
+
+1. Put `tests/images/red.png`, `tests/heic/split.heic` and a copy of the
+   latter named `split.data` in a fresh directory. Browse and refresh it.
+   Only the PNG should appear. Restore a saved HEIC-only filter and check
+   the PNG stays visible and the Type menu omits HEIC.
+2. Open all three paths explicitly. Check both stills explain how to
+   enable HEIC and the PNG remains viewable. Open `tests/heic/invalid.heif`
+   and check for a corrupt image error.
+3. Check `--help` and the installed desktop entry omit HEIC and HEIF.
 
 ## About PureViewer
 

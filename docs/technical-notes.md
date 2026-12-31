@@ -2,7 +2,7 @@
 
 ## Image formats and orientation
 
-PureViewer decodes JPEG, PNG, WebP, BMP, TIFF, ICO, GIF, and HEIC/HEIF stills.
+By default, PureViewer decodes JPEG, PNG, WebP, BMP, TIFF, ICO, GIF, and HEIC/HEIF stills.
 PureViewer plays animated GIF, WebP and APNG files.
 Recognized headers take precedence over filename extensions. For example, a
 PNG named `photo.jpg` opens as a PNG. For formats that expose EXIF
@@ -141,7 +141,14 @@ The ordinary thumbnail stays available for opening and dragging.
 
 ### HEIC and HEIF
 
-PureViewer decodes the primary HEVC still. Motion, depth, animation,
+Without [HEIC support](install.md#heic-on-linux), Linux folder scans
+and refresh skip HEIC files, including those recognized by content under
+unknown extensions. Known image extensions keep their fast path. A HEIC
+still named `photo.jpg` can therefore appear in a gallery. Loading it or
+opening it explicitly explains which build to install. Other selected
+files remain available.
+
+With HEIC enabled, PureViewer decodes the primary HEVC still. Motion, depth, animation,
 video, and other HEIF codecs are outside the supported image formats.
 The reader accepts HEIC/HEIX still brands and MIF1 files that declare
 a compatible HEIC/HEIX brand. It expects ordinary 32-bit box sizes and

@@ -9,6 +9,13 @@ use std::{
     sync::atomic::{AtomicBool, Ordering},
 };
 
+#[cfg(not(heic_decoder))]
+const HEIC_DISABLED: &str =
+    "HEIC support is disabled in this build. Install a build with HEIC enabled.";
+
+#[cfg(all(not(heic_decoder), feature = "video"))]
+pub(crate) use heic::check_video_brand;
+
 fn heic_extension(path: &Path) -> bool {
     path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("heic") || ext.eq_ignore_ascii_case("heif"))
@@ -29,12 +36,15 @@ pub fn check_candidate(path: &Path, cancelled: &AtomicBool) -> std::io::Result<b
         return Ok(false);
     }
     if crate::video::format(path).is_some()
-        || heic_extension(path)
+        || (cfg!(heic_decoder) && heic_extension(path))
         || image::ImageFormat::from_path(path).is_ok_and(|format| format.reading_enabled())
     {
         return Ok(true);
     }
-    detect(path, cancelled).map(|format| format.is_some())
+    detect(path, cancelled).map(|format| match format {
+        Some(Format::Heic) => cfg!(heic_decoder),
+        other => other.is_some(),
+    })
 }
 
 enum Format {
@@ -495,6 +505,9 @@ pub fn probe_dimensions(path: &Path, budget: &Budget, cancelled: &AtomicBool) ->
         Some(Format::NoninterlacedPng { .. }) => Some(image::ImageFormat::Png),
         Some(Format::Image(format)) => Some(format),
         None => None,
+        #[cfg(not(heic_decoder))]
+        Some(Format::Heic) => return None,
+        #[cfg(heic_decoder)]
         Some(Format::Heic) => {
             return Some(
                 heic::Source::open(path, usize::MAX, budget, cancelled)
@@ -759,6 +772,12 @@ fn decode_with_reader<R: std::io::Read + std::io::Seek>(
         }
         Some(Format::Image(format)) => Some(format),
         None => None,
+        #[cfg(not(heic_decoder))]
+        Some(Format::Heic) => {
+            heic::inspect(path, usize::MAX, u64::MAX, cancelled)?;
+            return Err(LoadError::new(path, HEIC_DISABLED));
+        }
+        #[cfg(heic_decoder)]
         Some(Format::Heic) => {
             let (source, reservation) = heic::Source::open(path, max_side, budget, cancelled)?;
             check()?;
@@ -1186,6 +1205,7 @@ fn exif_orientation_sets_display_dimensions_and_corner_positions_once() {
     }
 }
 
+#[cfg(heic_decoder)]
 #[test]
 fn decodes_primary_heic_still_at_its_display_size() {
     let path = Path::new("tests/heic/split.heic");
@@ -1199,8 +1219,9 @@ fn decodes_primary_heic_still_at_its_display_size() {
     );
 }
 
+#[cfg(heic_decoder)]
 #[test]
-fn rejects_heic_above_the_texture_limit_and_malformed_input() {
+fn rejects_heic_above_the_texture_limit() {
     assert_eq!(
         load(Path::new("tests/heic/oversized.heic"), 8192)
             .unwrap_err()
@@ -1213,6 +1234,10 @@ fn rejects_heic_above_the_texture_limit_and_malformed_input() {
             .reason,
         "Image too large"
     );
+}
+
+#[test]
+fn rejects_malformed_heic_even_without_a_decoder() {
     assert_eq!(
         load(Path::new("tests/heic/invalid.heif"), 8192)
             .unwrap_err()
@@ -1237,6 +1262,7 @@ fn distinguishes_missing_heic_from_an_unrelated_format() {
     );
 }
 
+#[cfg(heic_decoder)]
 #[test]
 fn heic_orientation_is_applied_once_and_alpha_is_straight() {
     for name in ["portrait.heic", "exif.heic", "other-transform.heic"] {
@@ -1261,6 +1287,7 @@ fn heic_orientation_is_applied_once_and_alpha_is_straight() {
     }
 }
 
+#[cfg(heic_decoder)]
 #[test]
 fn heic_primary_can_follow_another_still() {
     let image = load(Path::new("tests/heic/primary.heic"), 8192).unwrap();
@@ -1485,6 +1512,24 @@ fn appledouble_names_are_excluded_before_probing_unknown_extensions() {
     let dir = tempfile::tempdir().unwrap();
     let missing = dir.path().join("._missing");
     assert!(!check_candidate(&missing, &AtomicBool::new(false)).unwrap());
+}
+
+#[cfg(all(not(heic_decoder), feature = "video"))]
+#[test]
+fn disabled_heic_renamed_as_mp4_reports_the_build_requirement_before_playback() {
+    if !crate::video::test_process(false) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.mp4");
+    std::fs::copy("tests/heic/split.heic", &path).unwrap();
+    let error = load_thumbnail(&path, 128, 8192, &Budget::new(BUDGET), &false.into())
+        .err()
+        .unwrap();
+    assert_eq!(
+        error.reason,
+        "HEIC support is disabled in this build. Install a build with HEIC enabled."
+    );
 }
 
 #[test]
