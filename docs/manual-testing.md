@@ -2233,6 +2233,11 @@ an animated WebP and an APNG. Repeat on macOS and Gentoo with Hyprland.
    image memory. Check the count, the skipped large GIF and the markers.
    Only eligible GIFs should animate. Check the limit in a narrow window
    and after switching modes, focusing another window and restarting.
+   With a short loop and a small 65-frame loop, expect only the short
+   loop to animate by default. Turn off **Limit large GIFs** and cancel.
+   Check the switch stays on. Turn it off and save. Both loops should
+   animate without reopening the folder. Re-enable the switch and check
+   the 65-frame preview returns to a still.
 3. Save **Hover** and move between GIFs, gaps and controls. Save **Selected**
    and move the outline with the keyboard. In both modes the limit control
    should disappear and only the targeted GIF should play.

@@ -83,10 +83,10 @@ impl Previews {
         &mut self,
         ctx: &egui::Context,
         key: Target,
-        path: &std::path::Path,
-        version: SourceVersion,
+        (path, version): (&std::path::Path, SourceVersion),
         tiles_budget: &Budget,
         edge: u32,
+        limited: bool,
     ) {
         let wake = Repaint::current(ctx);
         let budget = tiles_budget.clone();
@@ -104,7 +104,7 @@ impl Previews {
                 {
                     return None;
                 }
-                let clip = Clip::decode(&path, &budget, &cancelled, edge)?;
+                let clip = Clip::decode(&path, &budget, &cancelled, edge, limited)?;
                 (!cancelled.load(Ordering::Relaxed) && SourceVersion::read(&path) == Some(version))
                     .then_some(clip)
             })
@@ -162,6 +162,15 @@ impl Tiles {
 }
 
 impl Gallery {
+    pub fn set_gif_limits(&mut self, ctx: &egui::Context, limited: bool) {
+        if self.limit_gif_previews != limited {
+            // Retry skipped files and discard clips decoded under the old policy.
+            self.tiles.stop_gifs(ctx);
+            self.limit_gif_previews = limited;
+            ctx.request_repaint();
+        }
+    }
+
     pub(super) fn update_gifs(
         &mut self,
         ctx: &egui::Context,
@@ -290,10 +299,10 @@ impl Gallery {
             self.tiles.gifs.start(
                 ctx,
                 key,
-                session.image(index),
-                version,
+                (session.image(index), version),
                 &self.tiles.budget,
                 self.tiles.edge,
+                self.limit_gif_previews,
             );
         } else if !self.tiles.gifs.busy() && next.is_some() {
             // The chosen cell just completed. Recount before starting

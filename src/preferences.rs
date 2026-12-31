@@ -122,6 +122,7 @@ pub struct Preferences {
     pub appearance: Appearance,
     pub gif_thumbnails: GifThumbnails,
     pub gif_preview_limit: GifPreviewLimit,
+    pub limit_gif_previews: bool,
     pub tab_dots: TabDots,
     pub directory_sort: Sort,
     pub show_file_info: bool,
@@ -160,6 +161,7 @@ pub struct Settings {
     pub appearance: Appearance,
     pub gif_thumbnails: GifThumbnails,
     pub gif_preview_limit: GifPreviewLimit,
+    pub limit_gif_previews: bool,
     pub tab_dots: TabDots,
     pub directory_sort: Sort,
 }
@@ -206,6 +208,7 @@ impl Preferences {
             appearance: self.appearance,
             gif_thumbnails: self.gif_thumbnails,
             gif_preview_limit: self.gif_preview_limit,
+            limit_gif_previews: self.limit_gif_previews,
             tab_dots: self.tab_dots,
             directory_sort: self.directory_sort,
         }
@@ -330,6 +333,12 @@ impl Store {
                 .find(|mode| Some(mode.name()) == item.as_str())
                 .ok_or_else(|| io::Error::other("invalid gif_thumbnails"))?,
         };
+        let limit_gif_previews = match doc.get("limit_gif_previews") {
+            None => true,
+            Some(item) => item
+                .as_bool()
+                .ok_or_else(|| io::Error::other("expected boolean limit_gif_previews"))?,
+        };
         let gif_preview_limit = match doc.get("gif_preview_limit") {
             None => GifPreviewLimit::default(),
             Some(item) if item.as_str() == Some("all") => GifPreviewLimit::All,
@@ -391,6 +400,7 @@ impl Store {
             appearance,
             gif_thumbnails,
             gif_preview_limit,
+            limit_gif_previews,
             tab_dots,
             fit_window_to_image,
             gallery_frame,
@@ -574,6 +584,9 @@ impl Store {
         }
         if draft.gif_thumbnails != original.gif_thumbnails {
             replace("gif_thumbnails", draft.gif_thumbnails.name().into());
+        }
+        if draft.limit_gif_previews != original.limit_gif_previews {
+            replace("limit_gif_previews", draft.limit_gif_previews.into());
         }
         if draft.gif_preview_limit != original.gif_preview_limit {
             replace("gif_preview_limit", draft.gif_preview_limit.value());

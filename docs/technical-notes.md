@@ -117,9 +117,16 @@ and repeat rules as image view. A preview uses a square center crop up to
 160 pixels across and one texture. The gallery updates at most once every 80 ms and extends
 shorter frame delays to 80 ms so fast loops stay visible.
 
-Files over 8 MiB, canvases wider or taller than 1024 pixels, more than
-64 frames or more than 25,165,824 canvas pixels across all frames fall
-back to the ordinary thumbnail. Skipped GIFs leave room for later cells.
+With **Limit large GIFs** on, files over 8 MiB, canvases wider or taller
+than 1,024 pixels, more than 64 frames or more than 25,165,824 canvas
+pixels across all frames fall back to the ordinary thumbnail. These
+limits bound file reads and compositing work even for highly compressed
+animations. Turning the switch off removes all four checks. The decoder
+reserves space for the canvas and scratch buffers before decoding and
+charges each retained preview frame, including its metadata, as it goes.
+If an allocation would exceed the available budget, the preview is
+discarded. Skipped GIFs leave room for later cells.
+
 Decoder workspace, retained frames and the texture count against the
 shared image budget. Preview allocations must leave half that budget free,
 even with **All**. A blocked filesystem call can delay the next preview.

@@ -69,6 +69,7 @@ fn gif_thumbnails_skip_long_clips_and_respect_visible_limits_and_scroll() {
         ("", 4),
         ("gif_preview_limit = 2", 2),
         ("gif_preview_limit = 'all'", 5),
+        ("gif_preview_limit = 'all'\nlimit_gif_previews = false", 6),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
@@ -272,4 +273,33 @@ fn collapsed_search_pill_stops_hover_preview_under_it() {
     hover(&mut v, pill + egui::vec2(0., 80.));
     let id = *wait_for_previews(&ctx, &mut v, 1).iter().next().unwrap();
     assert!(hover(&mut v, pill).textures_delta.free.contains(&id));
+}
+
+#[test]
+fn gif_thumbnail_limits_retry_visible_skips_and_retire_large_previews_on_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = grid(
+        &ctx,
+        dir.path(),
+        "gif_thumbnails='visible'\ngif_preview_limit='all'",
+    );
+    let store = Store::new(dir.path().join("prefs.toml"));
+    let mut ids = wait_for_previews(&ctx, &mut v, 5);
+    for (limited, expected) in [(false, 6), (true, 5)] {
+        let old = store.read().unwrap().settings();
+        let mut edit = old;
+        edit.limit_gif_previews = limited;
+        store.save_settings(old, edit).unwrap();
+        let out = ctx.test_ui(
+            egui::RawInput {
+                events: vec![Event::WindowFocused(true)],
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+                ..Default::default()
+            },
+            |ui| v.draw(ui, None),
+        );
+        assert!(ids.iter().all(|id| out.textures_delta.free.contains(id)));
+        ids = wait_for_previews(&ctx, &mut v, expected);
+    }
 }

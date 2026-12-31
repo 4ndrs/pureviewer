@@ -501,6 +501,7 @@ struct Draft {
     skip_folder_rescans: bool,
     gif_thumbnails: GifThumbnails,
     gif_preview_limit: GifPreviewLimit,
+    limit_gif_previews: bool,
     tab_dots: TabDots,
     forward: String,
     backward: String,
@@ -537,6 +538,7 @@ impl Draft {
             skip_folder_rescans: original.skip_folder_rescans,
             gif_thumbnails: original.gif_thumbnails,
             gif_preview_limit: original.gif_preview_limit,
+            limit_gif_previews: original.limit_gif_previews,
             tab_dots: original.tab_dots,
             forward: original.forward.to_string(),
             backward: original.backward.to_string(),
@@ -574,6 +576,7 @@ impl Draft {
             },
             saved.gif_thumbnails != edits.gif_thumbnails,
             saved.gif_preview_limit != edits.gif_preview_limit,
+            saved.limit_gif_previews != edits.limit_gif_previews,
             saved.tab_dots != edits.tab_dots,
             saved.forward != edits.forward,
             saved.backward != edits.backward,
@@ -609,6 +612,7 @@ impl Draft {
             skip_folder_rescans: self.skip_folder_rescans,
             gif_thumbnails: self.gif_thumbnails,
             gif_preview_limit: self.gif_preview_limit,
+            limit_gif_previews: self.limit_gif_previews,
             tab_dots: self.tab_dots,
             forward: count(&self.forward)?,
             backward: count(&self.backward)?,
@@ -841,9 +845,21 @@ impl Draft {
                                 .map_or_else(|| "All".into(), |n| n.to_string())
                         },
                     );
+                }
+                if self.gif_thumbnails != GifThumbnails::Still {
+                    ui.add_space(6.);
+                    style::switch(ui, &mut self.limit_gif_previews, "Limit large GIFs");
                     note(
                         ui,
-                        "All tries every visible GIF. Large GIFs may stay still. Previews use up to half the image budget set in Loading.",
+                        if self.limit_gif_previews {
+                            "Keep GIFs still if they exceed 8 MiB, 1,024 px on either side, 64 frames or about 25 million pixels across frames."
+                        } else {
+                            "Larger GIFs may use more CPU and delay other previews. GIFs that exceed the memory budget stay still."
+                        },
+                    );
+                    note(
+                        ui,
+                        "Previews use up to half the image memory set in Loading.",
                     );
                 }
                 note(
