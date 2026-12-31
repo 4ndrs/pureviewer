@@ -989,7 +989,9 @@ Select all the text and press Backspace to clear it.
 - **Type** keeps files with any of the checked extensions. Leave the
   field blank to filter by type alone. JPEG includes `.jpg`, `.jpeg`
   and `.jfif`, PNG includes `.apng`, HEIC includes `.heif`, and TIFF
-  includes `.tif`. **Other** includes missing and unrecognized extensions.
+  includes `.tif`. **Other** includes missing and unrecognized extensions,
+  including `.heic` and `.heif` when HEIC is unavailable. For example, a
+  PNG named `photo.heic` still opens and appears under **Other** in that build.
   With [video playback](#experimental-video-playback) enabled, you can
   select WebM, MP4, MKV and MOV individually or alongside images.
   The extension determines the group even if the file contents differ.

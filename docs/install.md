@@ -41,7 +41,9 @@ ln -s pureviewer "$HOME/.local/bin/pview"
 
 Both names run the same executable. To update an existing installation,
 repeat the build and executable install commands. The existing `pview` link
-points to the replacement. For development, run from the repository root
+points to the replacement. If you switch HEIC support on or off, repeat
+[desktop registration](#register-with-a-linux-file-manager) to update the
+file associations. For development, run from the repository root
 with `cargo run -- path/to/image.png`.
 
 ### HEIC on Linux
@@ -77,9 +79,8 @@ On macOS, the standard build includes the loader. It checks for
 `/usr/local` on Intel. The app does not bundle mpv or register as a video
 player.
 
-On Linux, build with `cargo build --release --locked --features video`
-instead of the default build above. Install the libmpv 2 runtime from
-your distribution. On Gentoo, enable the `libmpv` USE flag on
+On Linux, choose a [build with video](#heic-on-linux) and install the
+libmpv 2 runtime from your distribution. On Gentoo, enable the `libmpv` USE flag on
 [`media-video/mpv`](https://packages.gentoo.org/packages/media-video/mpv).
 For **Open Externally**, install `xdg-utils`.
 

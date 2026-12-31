@@ -32,7 +32,9 @@ impl FileType {
         let Some(ext) = path.extension() else {
             return Self::Other;
         };
-        if ext.eq_ignore_ascii_case("heic") || ext.eq_ignore_ascii_case("heif") {
+        if Self::Heic.available()
+            && (ext.eq_ignore_ascii_case("heic") || ext.eq_ignore_ascii_case("heif"))
+        {
             return Self::Heic;
         }
         match crate::video::format(path) {

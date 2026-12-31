@@ -1885,7 +1885,9 @@ Run these checks on the default build and on macOS with `--no-default-features`.
    for details.
 2. Open one HEIC file from the command line, then drop another onto it.
    On Linux, also try a file-manager launch using the installed desktop
-   entry. On macOS, open a still from Finder in both builds.
+   entry. On macOS, use Finder to open a still in the default app bundle
+   produced by `scripts/package-macos.sh`. Test the macOS build without
+   default features from the command line and by dropping a file.
 3. Compare representative portrait, mirrored, wide-gamut, and HDR
    photos with a platform viewer. Check orientation and record color
    or tone differences against the [documented limits](technical-notes.md#heic-and-heif).
@@ -1900,7 +1902,8 @@ Repeat the following checks on both [Linux builds without HEIC](install.md#heic-
    the PNG stays visible and the Type menu omits HEIC.
 2. Open all three paths explicitly. Check both stills explain how to
    enable HEIC and the PNG remains viewable. Open `tests/heic/invalid.heif`
-   and check for a corrupt image error.
+   and check for a corrupt image error. Repeat with a copy of `split.heic`
+   truncated to 370 bytes (metadata only) and 532 bytes (incomplete data).
 3. Check `--help` and the installed desktop entry omit HEIC and HEIF.
 
 ## About PureViewer

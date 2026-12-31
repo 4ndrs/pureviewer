@@ -2118,6 +2118,25 @@ mod tests {
 
     #[cfg(not(heic_decoder))]
     #[test]
+    fn disabled_heic_extensions_group_disguised_pngs_under_other() {
+        let dir = Directory::new(&["normal.png"]);
+        for name in ["photo.HEIC", "photo.heif"] {
+            fs::copy("tests/images/red.png", dir.0.join(name)).unwrap();
+        }
+        let mut session = dir.by_name();
+        assert_eq!(session.len(), 3);
+        session.set_filter(Filter {
+            types: vec![FileType::Other],
+            ..Default::default()
+        });
+        while session.searching() {
+            session.advance_search();
+        }
+        assert_eq!(session.matches().len(), 2);
+    }
+
+    #[cfg(not(heic_decoder))]
+    #[test]
     fn disabled_heic_explicit_selection_keeps_errors_and_other_files() {
         let dir = Directory::new(&[]);
         let renamed = dir.0.join("photo.jpg");
@@ -3900,7 +3919,11 @@ mod search_tests {
                 .map(|i| matches.session_index(i))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(results(filter.clone()), [0, 1, 4, 5, 7]);
+        if cfg!(heic_decoder) {
+            assert_eq!(results(filter.clone()), [0, 1, 4, 5, 7]);
+        } else {
+            assert_eq!(results(filter.clone()), [0, 1, 2, 4, 5, 6, 7]);
+        }
         filter.types = vec![FileType::Png, FileType::Heic, FileType::Jpeg];
         filter.text = "A/".into();
         filter.path = true;

@@ -112,7 +112,10 @@ fn brand_probe_distinguishes_a_failed_read_from_truncated_or_unsupported_data() 
 // Video extensions route directly to the playback worker. Check its already
 // opened descriptor before passing a renamed HEIC still to libmpv.
 #[cfg(all(not(heic_decoder), feature = "video"))]
-pub(crate) fn check_video_brand(mut file: &std::fs::File, path: &Path) -> Result<(), &'static str> {
+pub(crate) fn check_video_for_disabled_heic(
+    mut file: &std::fs::File,
+    path: &Path,
+) -> Result<(), &'static str> {
     use std::io::Seek;
     if matches!(check_brand(&mut file), Ok(Brand::Heic)) {
         metadata::inspect(&mut file, path, usize::MAX, u64::MAX).map_err(|error| error.reason)?;

@@ -146,7 +146,10 @@ and refresh skip HEIC files, including those recognized by content under
 unknown extensions. Known image extensions keep their fast path. A HEIC
 still named `photo.jpg` can therefore appear in a gallery. Loading it or
 opening it explicitly explains which build to install. Other selected
-files remain available.
+files remain available. The reduced build checks local primary item ranges
+against the file or embedded data before reporting disabled support. It
+can identify missing or truncated ranges without decoding pixels. Damage
+inside a complete compressed stream still requires a decoder to detect.
 
 With HEIC enabled, PureViewer decodes the primary HEVC still. Motion, depth, animation,
 video, and other HEIF codecs are outside the supported image formats.

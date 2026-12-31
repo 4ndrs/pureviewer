@@ -14,7 +14,7 @@ const HEIC_DISABLED: &str =
     "HEIC support is disabled in this build. Install a build with HEIC enabled.";
 
 #[cfg(all(not(heic_decoder), feature = "video"))]
-pub(crate) use heic::check_video_brand;
+pub(crate) use heic::check_video_for_disabled_heic;
 
 fn heic_extension(path: &Path) -> bool {
     path.extension()
@@ -1514,6 +1514,50 @@ fn appledouble_names_are_excluded_before_probing_unknown_extensions() {
     assert!(!check_candidate(&missing, &AtomicBool::new(false)).unwrap());
 }
 
+#[cfg(not(heic_decoder))]
+#[test]
+fn disabled_heic_rejects_missing_or_partial_primary_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.heic");
+    let still = include_bytes!("../tests/heic/split.heic");
+    // The metadata ends at 370. The primary extent is bytes 378..533.
+    for end in [370, 378, 400, 532] {
+        std::fs::write(&path, &still[..end]).unwrap();
+        assert_eq!(
+            load(&path, 8192).unwrap_err().reason,
+            "Invalid or corrupt image",
+            "{end}"
+        );
+    }
+    // Widen the iloc base offset from four to eight bytes and force
+    // base + extent length to overflow.
+    let mut overflow = still.to_vec();
+    overflow[28..32].copy_from_slice(&346u32.to_be_bytes());
+    overflow[73..77].copy_from_slice(&38u32.to_be_bytes());
+    overflow[86] = 0x80;
+    overflow.splice(93..97, u64::MAX.to_be_bytes());
+    std::fs::write(&path, &overflow).unwrap();
+    assert_eq!(
+        load(&path, 8192).unwrap_err().reason,
+        "Invalid or corrupt image"
+    );
+    // The widened base plus a nonzero relative offset must not wrap either.
+    overflow[103..107].copy_from_slice(&1u32.to_be_bytes());
+    std::fs::write(&path, overflow).unwrap();
+    assert_eq!(
+        load(&path, 8192).unwrap_err().reason,
+        "Invalid or corrupt image"
+    );
+    for name in ["split.heic", "portrait.heic", "primary.heic", "mirror.heif"] {
+        let path = Path::new("tests/heic").join(name);
+        assert_eq!(
+            load(&path, 8192).unwrap_err().reason,
+            HEIC_DISABLED,
+            "{name}"
+        );
+    }
+}
+
 #[cfg(all(not(heic_decoder), feature = "video"))]
 #[test]
 fn disabled_heic_renamed_as_mp4_reports_the_build_requirement_before_playback() {
@@ -1522,7 +1566,15 @@ fn disabled_heic_renamed_as_mp4_reports_the_build_requirement_before_playback() 
     }
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("photo.mp4");
-    std::fs::copy("tests/heic/split.heic", &path).unwrap();
+    let still = include_bytes!("../tests/heic/split.heic");
+    for end in [370, 532] {
+        std::fs::write(&path, &still[..end]).unwrap();
+        let error = load_thumbnail(&path, 128, 8192, &Budget::new(BUDGET), &false.into())
+            .err()
+            .unwrap();
+        assert_eq!(error.reason, "Invalid or corrupt image", "{end}");
+    }
+    std::fs::write(&path, still).unwrap();
     let error = load_thumbnail(&path, 128, 8192, &Budget::new(BUDGET), &false.into())
         .err()
         .unwrap();
