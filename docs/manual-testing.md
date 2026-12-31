@@ -2232,15 +2232,27 @@ the [preview limits](technical-notes.md#gif-thumbnail-previews), a still,
 an animated WebP and an APNG. Repeat on macOS and Gentoo with Hyprland.
 
 1. Check **Still** by default. In **Settings → Gallery**, choose **Visible**
-   and **All**, then Cancel. Expect still thumbnails with markers on the
-   animations. Reopen Settings and confirm **Visible** starts at **4**.
+   and **All**, set **Parallel decoding** to **1 worker**, then Cancel.
+   Expect still thumbnails with markers on the animations. Reopen Settings
+   and confirm **Visible** defaults to **4** previews and **4 workers**.
+   Check the warning about CPU, memory and network use.
 2. Save **Visible**. Try **2**, **8**, **16** and **All** with enough
    image memory. Check the count, the skipped large GIF and the markers.
    Only eligible GIFs should animate. Check the limit in a narrow window
    and after switching modes, focusing another window and restarting.
+   With a short loop and a small 65-frame loop, expect only the short
+   loop to animate by default. Turn off **Limit large GIFs** and cancel.
+   Check the switch stays on. Turn it off and save. Both loops should
+   animate without reopening the folder. Re-enable the switch and check
+   the 65-frame preview returns to a still.
+   With **All**, save **1 worker** and then **16 workers**. Check that the
+   same eligible GIFs eventually play with each setting. Set
+   **Preview limit** to **2** and confirm only two play. Reopen Settings
+   after a restart and check that both choices persist.
 3. Save **Hover** and move between GIFs, gaps and controls. Save **Selected**
-   and move the outline with the keyboard. In both modes the limit control
-   should disappear and only the targeted GIF should play.
+   and move the outline with the keyboard. In both modes **Preview limit**
+   and **Parallel decoding** should disappear. **Limit large GIFs** should
+   remain available and only the targeted GIF should play.
 4. Scroll quickly, change tabs, minimize and refocus. Expect stills while
    inactive and fresh previews after settling. Replace a GIF and check
    that old frames disappear. Open one and check normal playback controls.

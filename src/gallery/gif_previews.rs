@@ -3,7 +3,7 @@
 use super::*;
 use crate::{
     animation::{
-        Format,
+        Failure, Format,
         thumbnail::{Clip, TICK},
     },
     loading::SourceVersion,
@@ -22,7 +22,8 @@ struct Playing {
 struct Job {
     key: Target,
     cancelled: Arc<AtomicBool>,
-    result: mpsc::Receiver<Option<Clip>>,
+    result: mpsc::Receiver<Result<Clip, Failure>>,
+    parallel: bool,
 }
 
 impl Drop for Job {
@@ -35,13 +36,14 @@ impl Drop for Job {
 pub(super) struct Previews {
     // Remember failures while visible without charging them against the count.
     ready: HashMap<Target, Option<Playing>>,
-    job: Option<Job>,
+    jobs: Vec<Job>,
+    retry: HashSet<Target>,
     due: Option<Instant>,
 }
 
 impl Previews {
     pub(super) fn busy(&self) -> bool {
-        self.job.is_some()
+        !self.jobs.is_empty()
     }
 
     pub(super) fn texture(
@@ -83,46 +85,50 @@ impl Previews {
         &mut self,
         ctx: &egui::Context,
         key: Target,
-        path: &std::path::Path,
-        version: SourceVersion,
+        (path, version): (&std::path::Path, SourceVersion),
         tiles_budget: &Budget,
         edge: u32,
+        limited: bool,
     ) {
         let wake = Repaint::current(ctx);
         let budget = tiles_budget.clone();
         let (send, result) = mpsc::channel();
         let cancelled = Arc::new(AtomicBool::new(false));
-        self.job = Some(Job {
+        self.jobs.push(Job {
             key,
             cancelled: cancelled.clone(),
             result,
+            parallel: false,
         });
         let path = path.to_owned();
-        std::thread::spawn(move || {
-            let clip = std::panic::catch_unwind(|| {
-                if cancelled.load(Ordering::Relaxed) || SourceVersion::read(&path) != Some(version)
-                {
-                    return None;
-                }
-                let clip = Clip::decode(&path, &budget, &cancelled, edge)?;
-                (!cancelled.load(Ordering::Relaxed) && SourceVersion::read(&path) == Some(version))
+        if std::thread::Builder::new()
+            .spawn(move || {
+                let clip = std::panic::catch_unwind(|| {
+                    if cancelled.load(Ordering::Relaxed)
+                        || SourceVersion::read(&path) != Some(version)
+                    {
+                        return Err(Failure::Invalid);
+                    }
+                    let clip = Clip::decode(&path, &budget, &cancelled, edge, limited)?;
+                    (!cancelled.load(Ordering::Relaxed)
+                        && SourceVersion::read(&path) == Some(version))
                     .then_some(clip)
+                    .ok_or(Failure::Invalid)
+                })
+                .unwrap_or(Err(Failure::Invalid));
+                let _ = send.send(clip);
+                wake.request();
             })
-            .ok()
-            .flatten();
-            let _ = send.send(clip);
-            wake.request();
-        });
+            .is_err()
+        {
+            // Poll the disconnected receiver and keep the ordinary thumbnail.
+            ctx.request_repaint();
+        }
     }
 }
 
 impl Tiles {
     fn keep_gifs(&mut self, ctx: &egui::Context, wanted: &HashSet<Target>) {
-        if let Some(job) = &self.gifs.job
-            && !wanted.contains(&job.key)
-        {
-            job.cancelled.store(true, Ordering::Relaxed);
-        }
         for (_, playing) in self.gifs.ready.extract_if(|key, _| !wanted.contains(key)) {
             if let Some(p) = playing {
                 self.retired.push((ctx.cumulative_frame_nr(), p.clip.hold));
@@ -132,36 +138,78 @@ impl Tiles {
         if self.gifs.ready.is_empty() {
             self.gifs.due = None;
         }
-        let Some(job) = &self.gifs.job else { return };
-        let result = match job.result.try_recv() {
-            Err(mpsc::TryRecvError::Empty) => return,
-            other => other.ok().flatten(),
-        };
-        let job = self.gifs.job.take().unwrap();
-        if job.cancelled.load(Ordering::Relaxed) {
-            // An ordinary thumbnail may have used its retry while the
-            // compositor still held its workspace. Wake that retry once.
-            self.releases += 1;
+        self.gifs.retry.retain(|key| wanted.contains(key));
+        // A cancelled read still occupies its slot until the worker returns.
+        self.gifs.jobs.retain(|job| {
+            if !wanted.contains(&job.key) {
+                job.cancelled.store(true, Ordering::Relaxed);
+            }
+            let result = match job.result.try_recv() {
+                Err(mpsc::TryRecvError::Empty) => return true,
+                other => other.unwrap_or(Err(Failure::Invalid)),
+            };
+            // Recount next frame. A skipped GIF leaves room for another tile.
             ctx.request_repaint();
-            return;
-        }
-        let playing = result.map(|clip| Playing {
-            texture: ctx.load_texture("GIF thumbnail", clip.image(0), egui::TextureOptions::LINEAR),
-            clip,
-            started: Instant::now(),
-            frame: 0,
+            if job.cancelled.load(Ordering::Relaxed) {
+                // Ordinary thumbnails may be waiting on this job's workspace.
+                self.releases += 1;
+                return false;
+            }
+            // Another worker's canvas may have occupied the remaining space.
+            // Retry once in isolation. File limits and invalid data stay final.
+            if job.parallel && matches!(result, Err(Failure::Busy(_))) {
+                self.gifs.retry.insert(job.key);
+                return false;
+            }
+            self.gifs.retry.remove(&job.key);
+            let playing = result.ok().map(|clip| Playing {
+                texture: ctx.load_texture(
+                    "GIF thumbnail",
+                    clip.image(0),
+                    egui::TextureOptions::LINEAR,
+                ),
+                clip,
+                started: Instant::now(),
+                frame: 0,
+            });
+            self.gifs.ready.insert(job.key, playing);
+            false
         });
-        self.gifs.ready.insert(job.key, playing);
     }
 
     pub(super) fn stop_gifs(&mut self, ctx: &egui::Context) {
-        if self.gifs.busy() || !self.gifs.ready.is_empty() {
+        if self.gifs.busy() || !self.gifs.ready.is_empty() || !self.gifs.retry.is_empty() {
             self.keep_gifs(ctx, &HashSet::new());
         }
     }
 }
 
 impl Gallery {
+    #[cfg(test)]
+    pub(crate) fn gif_jobs(&self) -> usize {
+        self.tiles.gifs.jobs.len()
+    }
+
+    // Replace a worker result before the next poll, regardless of thread timing.
+    #[cfg(test)]
+    pub(crate) fn fail_gif_for_memory(&mut self, slot: usize) -> Occurrence {
+        let job = &mut self.tiles.gifs.jobs[slot];
+        let (send, result) = mpsc::channel();
+        job.result = result;
+        assert!(send.send(Err(Failure::Busy(1))).is_ok());
+        job.key.0
+    }
+
+    pub fn set_gif_limits(&mut self, ctx: &egui::Context, limited: bool, workers: u32) {
+        if self.limit_large_gifs != limited || self.gif_workers != workers {
+            // Retry skipped files and discard clips decoded under the old policy.
+            self.tiles.stop_gifs(ctx);
+            self.limit_large_gifs = limited;
+            self.gif_workers = workers;
+            ctx.request_repaint();
+        }
+    }
+
     pub(super) fn update_gifs(
         &mut self,
         ctx: &egui::Context,
@@ -221,7 +269,13 @@ impl Gallery {
         });
         let hits = session.matches();
         let mut wanted = HashSet::new();
-        let mut next = None;
+        let workers = if self.gif_thumbnails == GifThumbnails::Visible {
+            self.gif_workers as usize
+        } else {
+            1
+        };
+        let mut next = Vec::new();
+        let mut retry = None;
         let mut count = 0;
         let (visible, offset, selected) = if self.folders.active {
             let (visible, offset) = self.folders.visible(grid);
@@ -266,7 +320,14 @@ impl Gallery {
             wanted.insert(key);
             match self.tiles.gifs.ready.get(&key) {
                 Some(None) => continue,
-                None if next.is_none() => next = Some((key, index, version)),
+                None if self.tiles.gifs.retry.contains(&key) => {
+                    retry.get_or_insert((key, index, version));
+                }
+                None if next.len() < workers
+                    && !self.tiles.gifs.jobs.iter().any(|job| job.key == key) =>
+                {
+                    next.push((key, index, version));
+                }
                 _ => {}
             }
             count += 1;
@@ -282,23 +343,73 @@ impl Gallery {
             return;
         }
         self.tiles.gifs.tick(ctx);
-        if !self.tiles.gifs.busy()
-            && self.tiles.retiring() == 0
-            && let Some((key, index, version)) = next
-            && !self.tiles.gifs.ready.contains_key(&key)
-        {
-            self.tiles.gifs.start(
+        if self.tiles.retiring() > 0 {
+            return;
+        }
+        let gifs = &mut self.tiles.gifs;
+        let slots = if gifs.retry.is_empty() {
+            workers.saturating_sub(gifs.jobs.len())
+        } else {
+            // Wait for the parallel batch to drain. Newly failed jobs enter
+            // the visible candidate list on the repaint requested above.
+            if gifs.busy() {
+                return;
+            }
+            next.clear();
+            next.extend(retry.filter(|(key, ..)| gifs.retry.contains(key)));
+            1
+        };
+        for (key, index, version) in next.into_iter().take(slots) {
+            gifs.start(
                 ctx,
                 key,
-                session.image(index),
-                version,
+                (session.image(index), version),
                 &self.tiles.budget,
                 self.tiles.edge,
+                self.limit_large_gifs,
             );
-        } else if !self.tiles.gifs.busy() && next.is_some() {
-            // The chosen cell just completed. Recount before starting
-            // another, since failures leave room for later GIFs.
-            ctx.request_repaint();
+        }
+        if gifs.jobs.len() > 1 {
+            for job in &mut gifs.jobs {
+                job.parallel = true;
+            }
         }
     }
+}
+
+#[test]
+fn gif_thumbnail_later_results_can_finish_while_an_earlier_read_is_blocked() {
+    let ctx = egui::Context::default();
+    let mut tiles = Gallery::new(None, Budget::new(1 << 20)).tiles;
+    let mut launch = |index| {
+        let (send, result) = mpsc::channel();
+        let key = ((1, index), egui::TextureId::Managed(index as u64));
+        tiles.gifs.jobs.push(Job {
+            key,
+            cancelled: Arc::new(AtomicBool::new(false)),
+            result,
+            parallel: true,
+        });
+        (key, send)
+    };
+    let (first, slow) = launch(1);
+    let (second, fast) = launch(2);
+    let wanted = HashSet::from([first, second]);
+
+    // The later skip should leave room for another preview immediately.
+    assert!(fast.send(Err(Failure::Large)).is_ok());
+    tiles.keep_gifs(&ctx, &wanted);
+    assert!(tiles.gifs.ready.contains_key(&second));
+    assert!(tiles.gifs.retry.is_empty());
+    assert_eq!(tiles.gifs.jobs.len(), 1);
+
+    // Cancelled reads still occupy a slot until they return. A late
+    // memory failure must not enqueue another read after refocusing.
+    tiles.stop_gifs(&ctx);
+    assert!(tiles.gifs.busy());
+    assert!(slow.send(Err(Failure::Busy(1))).is_ok());
+    tiles.keep_gifs(&ctx, &wanted);
+    assert!(!tiles.gifs.busy());
+    assert!(tiles.gifs.retry.is_empty());
+    assert!(tiles.gifs.ready.is_empty());
 }

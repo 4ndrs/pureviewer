@@ -40,13 +40,22 @@ fn wait_for_previews(
     v: &mut Viewer,
     count: usize,
 ) -> HashSet<egui::TextureId> {
+    wait_for_preview_size(ctx, v, count, 2)
+}
+
+fn wait_for_preview_size(
+    ctx: &egui::Context,
+    v: &mut Viewer,
+    count: usize,
+    edge: usize,
+) -> HashSet<egui::TextureId> {
     let mut previews = HashSet::new();
     let start = Instant::now();
     loop {
         let out = draw_at(ctx, v, &[], SIZE);
         previews.extend(
             out.uploads()
-                .filter(|(_, d)| d.image.resolution() == [2, 2])
+                .filter(|(_, d)| d.image.resolution() == [edge, edge])
                 .map(|(id, _)| id),
         );
         if previews.len() >= count {
@@ -69,6 +78,7 @@ fn gif_thumbnails_skip_long_clips_and_respect_visible_limits_and_scroll() {
         ("", 4),
         ("gif_preview_limit = 2", 2),
         ("gif_preview_limit = 'all'", 5),
+        ("gif_preview_limit = 'all'\nlimit_large_gifs = false", 6),
     ] {
         let dir = tempfile::tempdir().unwrap();
         let ctx = egui::Context::default();
@@ -272,4 +282,133 @@ fn collapsed_search_pill_stops_hover_preview_under_it() {
     hover(&mut v, pill + egui::vec2(0., 80.));
     let id = *wait_for_previews(&ctx, &mut v, 1).iter().next().unwrap();
     assert!(hover(&mut v, pill).textures_delta.free.contains(&id));
+}
+
+#[test]
+fn gif_thumbnail_limits_retry_visible_skips_and_retire_large_previews_on_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = grid(
+        &ctx,
+        dir.path(),
+        "gif_thumbnails='visible'\ngif_preview_limit='all'",
+    );
+    let store = Store::new(dir.path().join("prefs.toml"));
+    let mut ids = wait_for_previews(&ctx, &mut v, 5);
+    for (limited, expected) in [(false, 6), (true, 5)] {
+        let old = store.read().unwrap().settings();
+        let mut edit = old;
+        edit.limit_large_gifs = limited;
+        store.save_settings(old, edit).unwrap();
+        let out = ctx.test_ui(
+            egui::RawInput {
+                events: vec![Event::WindowFocused(true)],
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, SIZE)),
+                ..Default::default()
+            },
+            |ui| v.draw(ui, None),
+        );
+        assert!(ids.iter().all(|id| out.textures_delta.free.contains(id)));
+        ids = wait_for_previews(&ctx, &mut v, expected);
+    }
+}
+
+// Inspect the dispatch before another frame collects results.
+fn wait_for_dispatch(ctx: &egui::Context, v: &mut Viewer) {
+    let start = Instant::now();
+    while v.gallery.gif_jobs() == 0 {
+        draw_at(ctx, v, &[], SIZE);
+        assert!(start.elapsed() < Duration::from_secs(3));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn gif_thumbnail_concurrency_respects_worker_and_preview_limits() {
+    for (options, workers, previews) in [
+        ("gif_preview_limit='all'", 4, 6),
+        ("gif_preview_limit='all'\ngif_workers=1", 1, 6),
+        ("gif_preview_limit='all'\ngif_workers=3", 3, 6),
+        ("gif_preview_limit=2\ngif_workers=16", 2, 2),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut v = grid(
+            &ctx,
+            dir.path(),
+            &format!("gif_thumbnails='visible'\nlimit_large_gifs=false\n{options}"),
+        );
+        wait_for_dispatch(&ctx, &mut v);
+        assert_eq!(v.gallery.gif_jobs(), workers);
+        wait_for_previews(&ctx, &mut v, previews);
+        assert_eq!(v.gallery.gif_jobs(), 0);
+    }
+}
+
+#[test]
+fn gif_thumbnails_share_temporary_workspace_across_visible_previews() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = grid(
+        &ctx,
+        dir.path(),
+        "gif_thumbnails='visible'\ngif_preview_limit='all'",
+    );
+    // Half the 32 MiB pool can fit four retained previews but only one
+    // 768-square decoder workspace at a time. Small patches keep the file tiny.
+    let path = dir.path().join("canvas.gif");
+    {
+        let mut gif = gif::Encoder::new(
+            std::fs::File::create(&path).unwrap(),
+            768,
+            768,
+            &[255, 0, 0, 0, 255, 0],
+        )
+        .unwrap();
+        for index in 0..2 {
+            gif.write_frame(&gif::Frame {
+                width: 2,
+                height: 2,
+                delay: 10,
+                buffer: vec![index; 4].into(),
+                ..Default::default()
+            })
+            .unwrap();
+        }
+    }
+    v.session = OpenPaths::new(path.clone(), vec![path; 3], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    wait_for_preview_size(&ctx, &mut v, 4, 160);
+    assert_eq!(v.gallery.gif_jobs(), 0);
+}
+
+#[test]
+fn gif_thumbnails_retry_parallel_memory_failures_once_each_in_isolation() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = grid(&ctx, dir.path(), "gif_thumbnails='visible'");
+    let path = dir.path().join("loop.gif");
+    v.session = OpenPaths::new(path.clone(), vec![path], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+
+    wait_for_dispatch(&ctx, &mut v);
+    assert_eq!(v.gallery.gif_jobs(), 2);
+    let mut pending = HashSet::from([
+        v.gallery.fail_gif_for_memory(0),
+        v.gallery.fail_gif_for_memory(1),
+    ]);
+    draw_at(&ctx, &mut v, &[], SIZE);
+    for _ in 0..2 {
+        wait_for_dispatch(&ctx, &mut v);
+        assert_eq!(v.gallery.gif_jobs(), 1);
+        assert!(pending.remove(&v.gallery.fail_gif_for_memory(0)));
+        draw_at(&ctx, &mut v, &[], SIZE);
+    }
+    // A second memory failure leaves a still even on subsequent repaints.
+    for _ in 0..3 {
+        draw_at(&ctx, &mut v, &[], SIZE);
+        assert_eq!(v.gallery.gif_jobs(), 0);
+    }
 }
