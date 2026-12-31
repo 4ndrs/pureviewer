@@ -5,6 +5,9 @@ pub const VIDEO_SUPPORTED: bool = cfg!(any(target_os = "macos", feature = "video
 pub const DEFAULT_MEMORY_BUDGET_MIB: u64 = 512;
 pub const MIB: u64 = 1024 * 1024;
 
+pub const DEFAULT_GIF_WORKERS: u32 = 4;
+pub const GIF_WORKERS: [u32; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
+
 pub const THUMBNAIL_SIZES: [u32; 6] = [128, 192, 256, 320, 384, 512];
 
 pub const THUMBNAIL_SPACINGS: [(u32, &str); 3] =
@@ -122,6 +125,8 @@ pub struct Preferences {
     pub appearance: Appearance,
     pub gif_thumbnails: GifThumbnails,
     pub gif_preview_limit: GifPreviewLimit,
+    pub gif_workers: u32,
+    pub limit_large_gifs: bool,
     pub tab_dots: TabDots,
     pub directory_sort: Sort,
     pub show_file_info: bool,
@@ -160,6 +165,8 @@ pub struct Settings {
     pub appearance: Appearance,
     pub gif_thumbnails: GifThumbnails,
     pub gif_preview_limit: GifPreviewLimit,
+    pub gif_workers: u32,
+    pub limit_large_gifs: bool,
     pub tab_dots: TabDots,
     pub directory_sort: Sort,
 }
@@ -206,6 +213,8 @@ impl Preferences {
             appearance: self.appearance,
             gif_thumbnails: self.gif_thumbnails,
             gif_preview_limit: self.gif_preview_limit,
+            gif_workers: self.gif_workers,
+            limit_large_gifs: self.limit_large_gifs,
             tab_dots: self.tab_dots,
             directory_sort: self.directory_sort,
         }
@@ -330,6 +339,12 @@ impl Store {
                 .find(|mode| Some(mode.name()) == item.as_str())
                 .ok_or_else(|| io::Error::other("invalid gif_thumbnails"))?,
         };
+        let limit_large_gifs = match doc.get("limit_large_gifs") {
+            None => true,
+            Some(item) => item
+                .as_bool()
+                .ok_or_else(|| io::Error::other("expected boolean limit_large_gifs"))?,
+        };
         let gif_preview_limit = match doc.get("gif_preview_limit") {
             None => GifPreviewLimit::default(),
             Some(item) if item.as_str() == Some("all") => GifPreviewLimit::All,
@@ -391,6 +406,8 @@ impl Store {
             appearance,
             gif_thumbnails,
             gif_preview_limit,
+            gif_workers: choice("gif_workers", DEFAULT_GIF_WORKERS, &GIF_WORKERS)?,
+            limit_large_gifs,
             tab_dots,
             fit_window_to_image,
             gallery_frame,
@@ -486,6 +503,7 @@ impl Store {
                 current.gif_preview_limit,
                 draft.gif_preview_limit,
             )
+            || conflicts(original.gif_workers, current.gif_workers, draft.gif_workers)
             || conflicts(original.tab_dots, current.tab_dots, draft.tab_dots)
             || conflicts(original.forward, current.forward, draft.forward)
             || conflicts(original.backward, current.backward, draft.backward)
@@ -574,6 +592,12 @@ impl Store {
         }
         if draft.gif_thumbnails != original.gif_thumbnails {
             replace("gif_thumbnails", draft.gif_thumbnails.name().into());
+        }
+        if draft.gif_workers != original.gif_workers {
+            replace("gif_workers", i64::from(draft.gif_workers).into());
+        }
+        if draft.limit_large_gifs != original.limit_large_gifs {
+            replace("limit_large_gifs", draft.limit_large_gifs.into());
         }
         if draft.gif_preview_limit != original.gif_preview_limit {
             replace("gif_preview_limit", draft.gif_preview_limit.value());

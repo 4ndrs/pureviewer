@@ -111,15 +111,29 @@ reach the speakers when the output has already queued audio.
 ### GIF thumbnail previews
 
 With [GIF thumbnails](usage.md#thumbnail-gallery) enabled, each window
-decodes one preview at a time after ordinary thumbnail work settles.
+starts preview work after ordinary thumbnail work settles. **Visible**
+queues cells in grid order and decodes up to four at once by default
+(configurable from 1 to 16). **Hover** and **Selected** use one worker.
+Each preview can start playing as soon as its worker finishes. Cancelled
+reads keep their worker slots until they return.
+
 The GIF compositor reads the file again and applies the same disposal
 and repeat rules as image view. A preview uses a square center crop up to
 160 pixels across and one texture. The gallery updates at most once every 80 ms and extends
 shorter frame delays to 80 ms so fast loops stay visible.
 
-Files over 8 MiB, canvases wider or taller than 1024 pixels, more than
-64 frames or more than 25,165,824 canvas pixels across all frames fall
-back to the ordinary thumbnail. Skipped GIFs leave room for later cells.
+With **Limit large GIFs** on, files over 8 MiB, canvases wider or taller
+than 1,024 pixels, more than 64 frames or more than 25,165,824 canvas
+pixels across all frames fall back to the ordinary thumbnail. These
+limits bound file reads and compositing work even for highly compressed
+animations. Turning the switch off removes all four checks. The decoder
+reserves space for the canvas and scratch buffers before decoding and
+charges each retained preview frame, including its metadata, as it goes.
+If concurrent decodes run out of space, the gallery waits for the other
+workers to finish and retries each affected preview once, one at a time.
+If it still cannot fit, the thumbnail stays still. Skipped GIFs leave room
+for later cells.
+
 Decoder workspace, retained frames and the texture count against the
 shared image budget. Preview allocations must leave half that budget free,
 even with **All**. A blocked filesystem call can delay the next preview.

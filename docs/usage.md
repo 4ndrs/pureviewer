@@ -743,10 +743,22 @@ under the pointer, **Selected** to follow the outline, or **Visible** to
 animate GIFs in grid order. The play marker stays visible in every mode.
 
 **Visible** adds a **Preview limit** of **2**, **4** (default), **8**, **16**
-or **All**. All tries every eligible GIF on screen. Large or long GIFs
-can stay still. Previews leave half the image memory budget available for
-other work. You can raise the budget in **Settings → Loading**. See
-[GIF preview limits](technical-notes.md#gif-thumbnail-previews).
+or **All**. **All** removes the count limit. Individual GIFs can still
+be too large or too long to preview.
+
+**Parallel decoding** lets **Visible** prepare 1 to 16 GIFs at a time
+(default 4). More workers can start previews sooner, but use more CPU,
+memory and network bandwidth. Fewer workers can still prepare every
+eligible preview in turn. This setting leaves the preview limit and
+image memory budget unchanged.
+
+**Limit large GIFs** is on by default for **Hover**, **Selected** and
+**Visible**. Turn it off to try GIFs beyond the
+[per-file limits](technical-notes.md#gif-thumbnail-previews). Large GIFs
+can use more CPU and delay other previews, especially on network drives.
+Previews still leave half the image memory budget available for other work.
+If a preview does not fit, its thumbnail stays still. You can raise the
+budget in **Settings → Loading** and restart PureViewer.
 
 Choose **Save** to apply the change here. Other windows update on focus.
 PureViewer remembers the limit even when you change modes. Previews stop

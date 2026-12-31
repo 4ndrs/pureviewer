@@ -16,8 +16,8 @@ use egui::{AtomExt as _, RichText};
 use pureviewer::{
     discovery::Sort,
     preferences::{
-        Appearance, GifPreviewLimit, GifThumbnails, MIB, Settings, Store, THUMBNAIL_SIZES,
-        THUMBNAIL_SPACINGS, TabDots, VIDEO_SUPPORTED,
+        Appearance, GIF_WORKERS, GifPreviewLimit, GifThumbnails, MIB, Settings, Store,
+        THUMBNAIL_SIZES, THUMBNAIL_SPACINGS, TabDots, VIDEO_SUPPORTED,
     },
 };
 
@@ -501,6 +501,8 @@ struct Draft {
     skip_folder_rescans: bool,
     gif_thumbnails: GifThumbnails,
     gif_preview_limit: GifPreviewLimit,
+    gif_workers: u32,
+    limit_large_gifs: bool,
     tab_dots: TabDots,
     forward: String,
     backward: String,
@@ -537,6 +539,8 @@ impl Draft {
             skip_folder_rescans: original.skip_folder_rescans,
             gif_thumbnails: original.gif_thumbnails,
             gif_preview_limit: original.gif_preview_limit,
+            gif_workers: original.gif_workers,
+            limit_large_gifs: original.limit_large_gifs,
             tab_dots: original.tab_dots,
             forward: original.forward.to_string(),
             backward: original.backward.to_string(),
@@ -574,6 +578,8 @@ impl Draft {
             },
             saved.gif_thumbnails != edits.gif_thumbnails,
             saved.gif_preview_limit != edits.gif_preview_limit,
+            saved.gif_workers != edits.gif_workers,
+            saved.limit_large_gifs != edits.limit_large_gifs,
             saved.tab_dots != edits.tab_dots,
             saved.forward != edits.forward,
             saved.backward != edits.backward,
@@ -609,6 +615,8 @@ impl Draft {
             skip_folder_rescans: self.skip_folder_rescans,
             gif_thumbnails: self.gif_thumbnails,
             gif_preview_limit: self.gif_preview_limit,
+            gif_workers: self.gif_workers,
+            limit_large_gifs: self.limit_large_gifs,
             tab_dots: self.tab_dots,
             forward: count(&self.forward)?,
             backward: count(&self.backward)?,
@@ -841,9 +849,38 @@ impl Draft {
                                 .map_or_else(|| "All".into(), |n| n.to_string())
                         },
                     );
+                    choice(
+                        ui,
+                        "Parallel decoding",
+                        &mut self.gif_workers,
+                        GIF_WORKERS,
+                        |n| {
+                            if n == 1 {
+                                "1 worker".into()
+                            } else {
+                                format!("{n} workers")
+                            }
+                        },
+                    );
                     note(
                         ui,
-                        "All tries every visible GIF. Large GIFs may stay still. Previews use up to half the image budget set in Loading.",
+                        "Each worker prepares one GIF at a time. More workers can increase CPU, memory and network use. Playing many GIFs uses CPU and memory even with one worker.",
+                    );
+                }
+                if self.gif_thumbnails != GifThumbnails::Still {
+                    ui.add_space(6.);
+                    style::switch(ui, &mut self.limit_large_gifs, "Limit large GIFs");
+                    note(
+                        ui,
+                        if self.limit_large_gifs {
+                            "Keep GIFs still if they exceed 8 MiB, 1,024 px on either side, 64 frames or about 25 million pixels across frames."
+                        } else {
+                            "Larger GIFs may use more CPU and delay other previews. GIFs that exceed the memory budget stay still."
+                        },
+                    );
+                    note(
+                        ui,
+                        "Previews use up to half the image memory set in Loading.",
                     );
                 }
                 note(

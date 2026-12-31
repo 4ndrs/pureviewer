@@ -4,6 +4,12 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+- Turn off **Limit large GIFs** in **Settings → Gallery** to preview larger
+  or longer GIFs when the image memory budget allows. The existing limits
+  stay on by default. **Visible** now prepares up to four GIF previews
+  at once. Choose 1 to 16 workers under **Parallel decoding** without
+  changing how many GIFs can play.
+
 ## [0.29.0]
 
 - Go back and forward through the folders and grids you visited in each

@@ -2658,3 +2658,67 @@ fn restored_tab_loading_is_on_by_default_and_changes_only_on_save() {
         assert!(!prefs.restore_previous_tabs);
     }
 }
+
+#[test]
+fn gif_thumbnail_file_limits_are_on_by_default_and_change_only_on_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "gif_thumbnails='visible'\ngif_preview_limit='all'").unwrap();
+    let store = Store::new(path);
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    assert!(store.read().unwrap().limit_large_gifs);
+    for (action, expected) in [("Cancel", true), ("Save", false), ("Save", true)] {
+        let before = store.read().unwrap().limit_large_gifs;
+        draw(shortcut());
+        draw(vec![]);
+        let mut out = draw(vec![]);
+        for item in ["Gallery", "Limit large GIFs"] {
+            draw(click(label(&out, item).center()));
+            draw(vec![]);
+            out = draw(vec![]);
+        }
+        label(&out, "All");
+        label(&out, "1 edited");
+        assert_eq!(store.read().unwrap().limit_large_gifs, before);
+        draw(click(label(&out, action).center()));
+        draw(vec![]);
+        assert_eq!(store.read().unwrap().limit_large_gifs, expected);
+    }
+}
+
+#[test]
+fn gif_thumbnail_workers_are_independent_of_preview_count_and_saved_only_on_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "gif_thumbnails='visible'\ngif_preview_limit='all'").unwrap();
+    let ctx = egui::Context::default();
+    for (before, after, action) in [
+        ("4 workers", "1 worker", "Cancel"),
+        ("4 workers", "1 worker", "Save"),
+        ("1 worker", "2 workers", "Save"),
+    ] {
+        let mut v = viewer(&ctx, Some(Store::new(path.clone())));
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        draw(shortcut());
+        draw(vec![]);
+        let mut out = draw(vec![]);
+        for item in ["Gallery", before, after] {
+            let pos = label(&out, item).center();
+            draw(vec![Event::PointerMoved(pos)]);
+            draw(click(pos));
+            draw(vec![]);
+            out = draw(vec![]);
+        }
+        label(&out, "All");
+        label(&out, after);
+        label(
+            &out,
+            "Each worker prepares one GIF at a time. More workers can increase CPU, memory and network use. Playing many GIFs uses CPU and memory even with one worker.",
+        );
+        label(&out, "1 edited");
+        draw(click(label(&out, action).center()));
+        draw(vec![]);
+    }
+}
