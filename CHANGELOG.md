@@ -4,6 +4,9 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+- Video thumbnails in the gallery now show a filmstrip. Animated images
+  keep the play triangle.
+
 ## [0.29.0]
 
 - Go back and forward through the folders and grids you visited in each

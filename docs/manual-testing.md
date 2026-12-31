@@ -2051,9 +2051,12 @@ Switch to a fresh profile for the following checks.
    and check that folders still show images only until you quit and
    relaunch PureViewer.
 2. With [libmpv installed](install.md#optional-video-support), check
-   that the gallery includes still video previews and images. Open a
-   clip and wait through a loop. It should start muted. Open
-   `broken.mp4` and check for an error. Navigate back to a working clip.
+   that the gallery includes still video previews and images. At 128 and
+   256 px in light and dark appearance, check the grid and file tiles in
+   folder view. Each working clip should show a filmstrip with holes on
+   both sides. Expect a play triangle on the animated GIF and no marker
+   on the PNG. Open a clip and wait through a loop. It should start muted.
+   Open `broken.mp4` and check for an error. Navigate back to a working clip.
 3. Move the pointer and check the bar in a small window and fullscreen.
    Pause, drag to a different time and resume. Confirm the image stays in
    place and no extra mute notice appears. Move off the bar and wait
@@ -2206,6 +2209,8 @@ ffmpeg -v error -f lavfi -i 'testsrc2=s=160x90:r=24:d=2' \
   -c:v libvpx-vp9 "$fixture_dir/bars.webm"
 PUREVIEWER_TEST_CLIPS="$fixture_dir" cargo test --features video \
   video_resolution_ -- --ignored --test-threads=1
+PUREVIEWER_TEST_CLIPS="$fixture_dir" cargo test --features video \
+  gallery_distinguishes_video -- --ignored
 ```
 
 1. Enable video, save and restart. In File Info, check that the HD
@@ -2252,7 +2257,7 @@ file manager and the file picker. With a distinct poster, confirm the first
 animation frame appears in thumbnails and on opening the image.
 
 1. Open the gallery and check recent images after viewing the files.
-   Only animations should have a white play triangle at the top left.
+   Only animations should have a contrasting play triangle at the top left.
    With **GIF thumbnails** set to **Still**, all thumbnails should stay still.
 2. Open each valid animation. Check timing, disposal, transparency and
    the final frame after the encoded number of plays. Compare GIFs with

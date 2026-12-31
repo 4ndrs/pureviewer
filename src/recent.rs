@@ -279,7 +279,8 @@ impl Recent {
                                 response.scroll_to_me(None);
                             }
                             if matches!(&entry.image, Some((_, _, true))) {
-                                crate::animation::mark(ui.painter(), response.rect);
+                                crate::appearance::ThumbnailMark::Animation
+                                    .paint(ui.painter(), response.rect);
                             }
                             if response.clicked() {
                                 open = Some(entry.path.clone());

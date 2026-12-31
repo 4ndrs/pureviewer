@@ -543,7 +543,9 @@ significant CPU and memory beyond the image budget. Some memory can
 remain in use until you quit.
 
 Open a folder with WebM, MP4, MKV or MOV files. The gallery shows still
-previews. Open a clip to play it on a loop. New tabs start muted.
+previews with a filmstrip in the top left. Animated images have a play
+triangle there, and still images have no marker. Open a clip to play it
+on a loop. New tabs start muted.
 Sound and volume follow the tab while you browse. Clips without an audio
 track stay muted and leave that choice intact for the next clip.
 Leaving the clip stops
@@ -600,7 +602,8 @@ you can keep browsing. See [playback limits](technical-notes.md#video-playback).
 An animated GIF, WebP or APNG starts at the beginning each time you open it. Zoom, pan
 and rotation stay in place as frames change. Each window plays independently.
 Returning from the gallery starts playback again. The gallery and recent
-images show the first frame with a white play symbol for animations.
+images mark animations with a play triangle. By default, both show the
+first frame.
 PureViewer recognizes APNG in both `.png` and `.apng` files. If a separate
 default image is present, playback and thumbnails skip it.
 
