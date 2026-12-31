@@ -46,6 +46,8 @@ fn invalid_preferences_block_writes_and_history() {
         "[",
         "thumbnail_size = 0",
         "gif_preview_limit = 3",
+        "gif_workers = 0",
+        "gif_workers = 17",
         "limit_large_gifs = 1",
         "gif_thumbnails = 'unknown'",
         "remember_recent_images = 1",
@@ -383,8 +385,10 @@ fn gif_thumbnails_default_to_still_and_merge_independent_window_edits() {
     let original = store.read().unwrap().settings();
     assert_eq!(original.gif_thumbnails, Still);
     assert_eq!(original.gif_preview_limit, GifPreviewLimit::Four);
+    assert_eq!(original.gif_workers, 4);
     let mut other = original;
     other.gif_preview_limit = GifPreviewLimit::Eight;
+    other.gif_workers = 16;
     store.save_settings(original, other).unwrap();
     let mut draft = original;
     draft.gif_thumbnails = Visible;
@@ -395,6 +399,7 @@ fn gif_thumbnails_default_to_still_and_merge_independent_window_edits() {
     let saved = Store::new(path.clone()).read().unwrap();
     assert_eq!(saved.gif_thumbnails, Visible);
     assert_eq!(saved.gif_preview_limit, GifPreviewLimit::Eight);
+    assert_eq!(saved.gif_workers, 16);
     assert_eq!(saved.thumbnail_size, 320);
     assert!(std::fs::read_to_string(path).unwrap().contains("other = 1"));
 }

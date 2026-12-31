@@ -40,13 +40,22 @@ fn wait_for_previews(
     v: &mut Viewer,
     count: usize,
 ) -> HashSet<egui::TextureId> {
+    wait_for_preview_size(ctx, v, count, 2)
+}
+
+fn wait_for_preview_size(
+    ctx: &egui::Context,
+    v: &mut Viewer,
+    count: usize,
+    edge: usize,
+) -> HashSet<egui::TextureId> {
     let mut previews = HashSet::new();
     let start = Instant::now();
     loop {
         let out = draw_at(ctx, v, &[], SIZE);
         previews.extend(
             out.uploads()
-                .filter(|(_, d)| d.image.resolution() == [2, 2])
+                .filter(|(_, d)| d.image.resolution() == [edge, edge])
                 .map(|(id, _)| id),
         );
         if previews.len() >= count {
@@ -302,4 +311,70 @@ fn gif_thumbnail_limits_retry_visible_skips_and_retire_large_previews_on_change(
         assert!(ids.iter().all(|id| out.textures_delta.free.contains(id)));
         ids = wait_for_previews(&ctx, &mut v, expected);
     }
+}
+
+#[test]
+fn gif_thumbnail_concurrency_respects_worker_and_preview_limits() {
+    for (options, workers, previews) in [
+        ("gif_preview_limit='all'", 4, 6),
+        ("gif_preview_limit='all'\ngif_workers=1", 1, 6),
+        ("gif_preview_limit='all'\ngif_workers=3", 3, 6),
+        ("gif_preview_limit=2\ngif_workers=16", 2, 2),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let mut v = grid(
+            &ctx,
+            dir.path(),
+            &format!("gif_thumbnails='visible'\nlimit_large_gifs=false\n{options}"),
+        );
+        let start = Instant::now();
+        // Inspect the first dispatch before another frame collects results.
+        while v.gallery.gif_jobs() == 0 {
+            draw_at(&ctx, &mut v, &[], SIZE);
+            assert!(start.elapsed() < Duration::from_secs(3));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(v.gallery.gif_jobs(), workers);
+        wait_for_previews(&ctx, &mut v, previews);
+        assert_eq!(v.gallery.gif_jobs(), 0);
+    }
+}
+
+#[test]
+fn gif_thumbnails_share_temporary_workspace_across_visible_previews() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = grid(
+        &ctx,
+        dir.path(),
+        "gif_thumbnails='visible'\ngif_preview_limit='all'",
+    );
+    // Half the 32 MiB pool can fit four retained previews but only one
+    // 768-square decoder workspace at a time. Small patches keep the file tiny.
+    let path = dir.path().join("canvas.gif");
+    {
+        let mut gif = gif::Encoder::new(
+            std::fs::File::create(&path).unwrap(),
+            768,
+            768,
+            &[255, 0, 0, 0, 255, 0],
+        )
+        .unwrap();
+        for index in 0..2 {
+            gif.write_frame(&gif::Frame {
+                width: 2,
+                height: 2,
+                delay: 10,
+                buffer: vec![index; 4].into(),
+                ..Default::default()
+            })
+            .unwrap();
+        }
+    }
+    v.session = OpenPaths::new(path.clone(), vec![path; 3], Depth::Shallow)
+        .open(&Default::default())
+        .map(Some);
+    wait_for_preview_size(&ctx, &mut v, 4, 160);
+    assert_eq!(v.gallery.gif_jobs(), 0);
 }

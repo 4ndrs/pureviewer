@@ -2687,3 +2687,34 @@ fn gif_thumbnail_file_limits_are_on_by_default_and_change_only_on_save() {
         assert_eq!(store.read().unwrap().limit_large_gifs, expected);
     }
 }
+
+#[test]
+fn gif_thumbnail_workers_are_independent_of_preview_count_and_saved_only_on_save() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "gif_thumbnails='visible'\ngif_preview_limit='all'").unwrap();
+    let ctx = egui::Context::default();
+    for (before, after, action) in [
+        ("4 workers", "1 worker", "Cancel"),
+        ("4 workers", "1 worker", "Save"),
+        ("1 worker", "2 workers", "Save"),
+    ] {
+        let mut v = viewer(&ctx, Some(Store::new(path.clone())));
+        let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+        draw(shortcut());
+        draw(vec![]);
+        let mut out = draw(vec![]);
+        for item in ["Gallery", before, after] {
+            let pos = label(&out, item).center();
+            draw(vec![Event::PointerMoved(pos)]);
+            draw(click(pos));
+            draw(vec![]);
+            out = draw(vec![]);
+        }
+        label(&out, "All");
+        label(&out, after);
+        label(&out, "1 edited");
+        draw(click(label(&out, action).center()));
+        draw(vec![]);
+    }
+}

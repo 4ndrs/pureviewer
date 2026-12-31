@@ -16,8 +16,8 @@ use egui::{AtomExt as _, RichText};
 use pureviewer::{
     discovery::Sort,
     preferences::{
-        Appearance, GifPreviewLimit, GifThumbnails, MIB, Settings, Store, THUMBNAIL_SIZES,
-        THUMBNAIL_SPACINGS, TabDots, VIDEO_SUPPORTED,
+        Appearance, GIF_WORKERS, GifPreviewLimit, GifThumbnails, MIB, Settings, Store,
+        THUMBNAIL_SIZES, THUMBNAIL_SPACINGS, TabDots, VIDEO_SUPPORTED,
     },
 };
 
@@ -501,6 +501,7 @@ struct Draft {
     skip_folder_rescans: bool,
     gif_thumbnails: GifThumbnails,
     gif_preview_limit: GifPreviewLimit,
+    gif_workers: u32,
     limit_large_gifs: bool,
     tab_dots: TabDots,
     forward: String,
@@ -538,6 +539,7 @@ impl Draft {
             skip_folder_rescans: original.skip_folder_rescans,
             gif_thumbnails: original.gif_thumbnails,
             gif_preview_limit: original.gif_preview_limit,
+            gif_workers: original.gif_workers,
             limit_large_gifs: original.limit_large_gifs,
             tab_dots: original.tab_dots,
             forward: original.forward.to_string(),
@@ -576,6 +578,7 @@ impl Draft {
             },
             saved.gif_thumbnails != edits.gif_thumbnails,
             saved.gif_preview_limit != edits.gif_preview_limit,
+            saved.gif_workers != edits.gif_workers,
             saved.limit_large_gifs != edits.limit_large_gifs,
             saved.tab_dots != edits.tab_dots,
             saved.forward != edits.forward,
@@ -612,6 +615,7 @@ impl Draft {
             skip_folder_rescans: self.skip_folder_rescans,
             gif_thumbnails: self.gif_thumbnails,
             gif_preview_limit: self.gif_preview_limit,
+            gif_workers: self.gif_workers,
             limit_large_gifs: self.limit_large_gifs,
             tab_dots: self.tab_dots,
             forward: count(&self.forward)?,
@@ -844,6 +848,23 @@ impl Draft {
                                 .count()
                                 .map_or_else(|| "All".into(), |n| n.to_string())
                         },
+                    );
+                    choice(
+                        ui,
+                        "Parallel decoding",
+                        &mut self.gif_workers,
+                        GIF_WORKERS,
+                        |n| {
+                            if n == 1 {
+                                "1 worker".into()
+                            } else {
+                                format!("{n} workers")
+                            }
+                        },
+                    );
+                    note(
+                        ui,
+                        "Each worker prepares one GIF at a time. More workers can increase CPU, memory and network use.",
                     );
                 }
                 if self.gif_thumbnails != GifThumbnails::Still {

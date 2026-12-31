@@ -746,6 +746,12 @@ animate GIFs in grid order. The play marker stays visible in every mode.
 or **All**. **All** removes the count limit. Individual GIFs can still
 be too large or too long to preview.
 
+**Parallel decoding** lets **Visible** prepare 1 to 16 GIFs at a time
+(default 4). More workers can start previews sooner, but use more CPU,
+memory and network bandwidth. Fewer workers can still prepare every
+eligible preview in turn. This setting leaves the preview limit and
+image memory budget unchanged.
+
 **Limit large GIFs** is on by default for **Hover**, **Selected** and
 **Visible**. Turn it off to try GIFs beyond the
 [per-file limits](technical-notes.md#gif-thumbnail-previews). Large GIFs

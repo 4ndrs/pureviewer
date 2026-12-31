@@ -775,7 +775,7 @@ impl Viewer {
         self.gallery.gif_thumbnails = prefs.gif_thumbnails;
         self.gallery.gif_preview_limit = prefs.gif_preview_limit;
         self.gallery
-            .set_gif_file_limits(ctx, prefs.limit_large_gifs);
+            .set_gif_limits(ctx, prefs.limit_large_gifs, prefs.gif_workers);
         self.gallery.frame_enabled = prefs.gallery_frame;
         if !pending.thumbnail {
             self.gallery.apply_thumbnail_size(prefs.thumbnail_size);

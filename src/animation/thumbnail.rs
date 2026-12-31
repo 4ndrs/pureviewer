@@ -35,13 +35,13 @@ impl Clip {
         cancelled: &AtomicBool,
         max_edge: u32,
         limited: bool,
-    ) -> Option<Self> {
+    ) -> Result<Self, Failure> {
         const MAX_BYTES: u64 = 8 << 20;
         let budget = budget.with_headroom(budget.limit() / 2);
-        let file = File::open(path).ok()?;
-        let len = file.metadata().ok()?.len();
+        let file = File::open(path).map_err(|_| Failure::Invalid)?;
+        let len = file.metadata().map_err(|_| Failure::Invalid)?.len();
         if limited && len > MAX_BYTES {
-            return None;
+            return Err(Failure::Large);
         }
         let source = Source {
             file,
@@ -52,13 +52,13 @@ impl Clip {
         }
         .take(len);
         let max_side = if limited { 1024 } else { u16::MAX as usize };
-        let mut gif = GifFrames::open(source, max_side, &budget).ok()?;
+        let mut gif = GifFrames::open(source, max_side, &budget)?;
         let (w, h) = gif.canvas.dimensions();
         let side = w.min(h);
         let edge = side.min(160).min(max_edge);
         let size = u64::from(edge).pow(2) * 4;
         // One texture plus the CPU frames. The existing decoder reserves conversion scratch.
-        let mut hold = budget.try_reserve(size).ok()?;
+        let mut hold = budget.try_reserve(size).map_err(Failure::Busy)?;
         let mut frames = vec![];
         let mut end = 0;
         // Long, tiny GIFs can spend more memory on frame records than pixels.
@@ -68,13 +68,18 @@ impl Clip {
             + 2 * size_of::<(u64, Arc<egui::ColorImage>)>();
         loop {
             let n = frames.len() as u64 + 1;
-            if cancelled.load(Ordering::Relaxed)
-                || (limited && (n > 64 || n * u64::from(w * h) > 24 << 20))
-                || !hold.resize(hold.bytes().checked_add(size + overhead as u64)?)
-            {
-                return None;
+            if cancelled.load(Ordering::Relaxed) {
+                return Err(Failure::Invalid);
             }
-            let frame = gif.next().ok()?;
+            if limited && (n > 64 || n * u64::from(w * h) > 24 << 20) {
+                return Err(Failure::Large);
+            }
+            let bytes = hold
+                .bytes()
+                .checked_add(size + overhead as u64)
+                .ok_or(Failure::Large)?;
+            hold.try_resize(bytes).map_err(Failure::Busy)?;
+            let frame = gif.next()?;
             let square = image::imageops::crop_imm(
                 &frame.pixels,
                 (w - side) / 2,
@@ -97,11 +102,13 @@ impl Clip {
                     gif::Repeat::Finite(n) => Some(u64::from(n) + 1),
                     gif::Repeat::Infinite => None,
                 };
-                return (n > 1).then_some(Clip {
-                    frames,
-                    cycles,
-                    hold,
-                });
+                return (n > 1)
+                    .then_some(Clip {
+                        frames,
+                        cycles,
+                        hold,
+                    })
+                    .ok_or(Failure::Invalid);
             }
         }
     }
@@ -130,7 +137,7 @@ fn gif_thumbnail_obeys_delays_and_finite_repeats_and_releases_memory() {
     // Half the pool stays available for foreground work, including with All.
     let budget = Budget::new(2 * (workspace(8) + 512));
     let pressure = budget.reserve(512).unwrap();
-    assert!(Clip::decode(&path, &budget, &cancelled, 160, true).is_none());
+    assert!(Clip::decode(&path, &budget, &cancelled, 160, true).is_err());
     drop(pressure);
     let clip = Clip::decode(&path, &budget, &cancelled, 160, true).unwrap();
     for (ms, index, running) in [
@@ -221,7 +228,10 @@ fn gif_thumbnail_can_exceed_each_file_limit_only_when_memory_allows() {
                 .unwrap();
         }
         let budget = Budget::new(64 << 20);
-        assert!(Clip::decode(&path, &budget, &cancelled, 16, true).is_none());
+        assert!(matches!(
+            Clip::decode(&path, &budget, &cancelled, 16, true),
+            Err(Failure::Large)
+        ));
         let clip = Clip::decode(&path, &budget, &cancelled, 16, false).unwrap();
         assert_eq!(clip.frame_at(Duration::from_millis(100)), (1, true));
         drop(clip);
@@ -232,13 +242,13 @@ fn gif_thumbnail_can_exceed_each_file_limit_only_when_memory_allows() {
         if (width, height) == (4, 2) {
             let tight = Budget::new(2 * (workspace(8) + 2048));
             let preview = Clip::decode(&path, &tight, &cancelled, 16, false);
-            assert_eq!(preview.is_some(), count == 2);
+            assert_eq!(preview.is_ok(), count == 2);
             drop(preview);
             assert!(tight.reserve(tight.limit()).is_some());
         }
 
         let small = Budget::new(2 * workspace((width as usize) * (height as usize)));
-        assert!(Clip::decode(&path, &small, &cancelled, 16, false).is_none());
+        assert!(Clip::decode(&path, &small, &cancelled, 16, false).is_err());
         assert!(small.reserve(small.limit()).is_some());
     }
 }
