@@ -523,7 +523,7 @@ fn customized_hints_do_not_remap_native_menu_commands() {
     let path = dir.path().join("preferences.toml");
     std::fs::write(
         &path,
-        "[shortcuts]\nnext_image = ['N']\nprevious_image = ['Right']\nsettings = []",
+        "[shortcuts]\nnext_image = ['N']\nprevious_image = ['Right']\nsettings = []\nnew_tab = ['T']\nnext_tab = ['P']\nclose_tab = []",
     )
     .unwrap();
     let session =
@@ -549,6 +549,19 @@ fn customized_hints_do_not_remap_native_menu_commands() {
             .iter()
             .any(|row| row.title == "Settings…" && row.hint.is_empty())
     );
+    for (title, hint) in [
+        ("New Tab", "T"),
+        ("Next Tab", "P"),
+        ("Previous Tab", "⌃⇧⇥"),
+        ("Close Last Tab and Window", ""),
+    ] {
+        assert!(
+            entries
+                .iter()
+                .any(|row| row.title == title && row.hint == hint),
+            "{title}"
+        );
+    }
     click(&ctx, viewer, "Next Image");
     draw(&mut windows);
     let viewer = windows.root.as_ref().unwrap();
@@ -589,6 +602,14 @@ fn gallery_find_menu_works_once_with_changed_or_cleared_shortcuts() {
                 Some(Chord::new(egui::Key::N, egui::Modifiers::NONE)),
             )
             .unwrap();
+        viewer
+            .shortcuts
+            .edit(
+                Action::CloseTab,
+                Some(0),
+                Some(Chord::new(egui::Key::W, egui::Modifiers::NONE)),
+            )
+            .unwrap();
         let frame = |windows: &mut Windows, events| {
             let mut input = focused(ViewportId::ROOT);
             input.events = events;
@@ -615,6 +636,14 @@ fn gallery_find_menu_works_once_with_changed_or_cleared_shortcuts() {
                     modifiers: egui::Modifiers::NONE,
                 },
                 egui::Event::Text("n".into()),
+                egui::Event::Key {
+                    key: egui::Key::W,
+                    physical_key: Some(egui::Key::W),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::Text("w".into()),
             ],
         );
         assert!(ctx.text_edit_focused());
@@ -623,7 +652,7 @@ fn gallery_find_menu_works_once_with_changed_or_cleared_shortcuts() {
             output
                 .shapes
                 .iter()
-                .any(|s| { matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "/n") })
+                .any(|s| { matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "/nw") })
         );
         frame(
             &mut windows,

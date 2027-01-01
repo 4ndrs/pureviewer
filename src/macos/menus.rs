@@ -112,7 +112,13 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
         group: "",
         free,
     };
-    file.add("New Tab", "⌘T", Tab(tabs::Command::New), true, false);
+    file.add(
+        "New Tab",
+        hint(Shortcut::NewTab),
+        Tab(tabs::Command::New),
+        true,
+        false,
+    );
     file.separator();
     file.add(
         "Open File…",
@@ -220,7 +226,7 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
         } else {
             "Close Last Tab and Window"
         },
-        "⌘W",
+        hint(Shortcut::CloseTab),
         Tab(tabs::Command::Close),
         true,
         false,
@@ -447,12 +453,18 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
     go.free = free;
     go.add(
         "Previous Tab",
-        "⌃⇧⇥",
+        hint(Shortcut::PreviousTab),
         Tab(tabs::Command::Previous),
         tabs,
         false,
     );
-    go.add("Next Tab", "⌃⇥", Tab(tabs::Command::Next), tabs, false);
+    go.add(
+        "Next Tab",
+        hint(Shortcut::NextTab),
+        Tab(tabs::Command::Next),
+        tabs,
+        false,
+    );
     let mut window = Section {
         rows: &mut rows,
         menu: "Window",
@@ -579,6 +591,20 @@ pub(super) extern "C" fn pureviewer_menu_clicked(index: usize) {
             menu.pending.push_back(Click { index, retries: 0 });
             menu.ctx.request_repaint_of(menu.owner);
         }
+    })
+}
+
+// Tab shortcuts run before route_input. Leave the first search keystrokes
+// alone until the pending menu click is validated and opens the field.
+pub fn find_pending(viewer: &Viewer, ctx: &Context) -> bool {
+    MENU.with_borrow(|current| {
+        current.as_ref().is_some_and(|menu| {
+            menu.owner == ctx.viewport_id()
+                && menu.active == (viewer.active_tab(), viewer.tab_count())
+                && menu.pending.front().is_some_and(|click| {
+                    matches!(menu.rows[click.index].command, Some(Command::Find))
+                })
+        })
     })
 }
 

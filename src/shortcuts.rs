@@ -10,11 +10,15 @@ pub struct Chord {
 }
 
 impl Chord {
-    pub fn new(key: Key, modifiers: Modifiers) -> Self {
+    pub const fn new(key: Key, modifiers: Modifiers) -> Self {
         let mut modifiers = modifiers;
         // A plus may require Shift, depending on keyboard layout.
-        if key == Key::Plus {
+        if matches!(key, Key::Plus) {
             modifiers.shift = false;
+        }
+        // A physical Ctrl+Tab may also carry the logical command flag.
+        if matches!(key, Key::Tab) && modifiers.ctrl && !modifiers.mac_cmd {
+            modifiers.command = false;
         }
         modifiers.command |= if cfg!(target_os = "macos") {
             modifiers.mac_cmd
@@ -132,6 +136,16 @@ const fn primary(key: Key) -> Chord {
     }
 }
 
+const fn ctrl_tab(shift: bool) -> Chord {
+    Chord::new(
+        Key::Tab,
+        Modifiers {
+            shift,
+            ..Modifiers::CTRL
+        },
+    )
+}
+
 macro_rules! actions {
     ($($action:ident, $scope:ident, $id:literal, $name:literal, [$($key:expr),+];)+) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord, Hash)]
@@ -178,6 +192,10 @@ actions! {
     Gallery, Both, "toggle_gallery", "Toggle Gallery", [plain(Key::G)];
     OpenFile, Both, "open_file", "Open File", [primary(Key::O)];
     OpenFolder, Both, "open_folder", "Open Folder", [Chord { modifiers: Modifiers::COMMAND.plus(Modifiers::SHIFT), ..plain(Key::O) }];
+    NewTab, Both, "new_tab", "New Tab", [primary(Key::T)];
+    NextTab, Both, "next_tab", "Next Tab", [ctrl_tab(false)];
+    PreviousTab, Both, "previous_tab", "Previous Tab", [ctrl_tab(true)];
+    CloseTab, Both, "close_tab", "Close Tab", [primary(Key::W)];
     Settings, Both, "settings", "Settings…", [primary(Key::Comma)];
     Refresh, Both, "refresh", "Refresh", [plain(Key::F5)];
     VideoPlayPause, Video, "video_play_pause", "Play/Pause", [plain(Key::Space)];
@@ -335,6 +353,7 @@ impl Chord {
             label.push('⌘');
         }
         label.push_str(match self.key {
+            Key::Tab if native => "⇥",
             Key::ArrowUp if native => "↑",
             Key::ArrowDown if native => "↓",
             Key::ArrowLeft if native => "←",
@@ -382,13 +401,14 @@ impl Chord {
         let mac = cfg!(target_os = "macos");
         match self.key {
             _ if self.modifier_only() => Some("combining with another key"),
+            Tab if m == ctrl_tab(m.shift).modifiers => None,
             Escape | Tab | F6 => Some("navigation and focus"),
             Copy | Paste | Cut => Some("text editing"),
             A | C | V | X | Y | Z if m.command => Some("text editing"),
             K if scope == Scope::Video && m == Modifiers::COMMAND.plus(Modifiers::SHIFT) => {
                 Some("Tab Manager")
             }
-            K | T | W if m == Modifiers::COMMAND => Some("tabs and saved galleries"),
+            K if m == Modifiers::COMMAND => Some("saved galleries"),
             T if m == Modifiers::SHIFT => Some("window pinning"),
             F | Q if m.is_none() => Some("window controls"),
             Q | M | H | Backtick | Space if mac && m.command => Some("macOS"),

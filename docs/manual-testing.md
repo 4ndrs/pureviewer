@@ -1748,6 +1748,20 @@ four images. Repeat in both themes on macOS and Linux.
 5. Check the quick Open Folder key still bypasses options. Restore defaults
    and Save. Check the original shortcuts and hints in both windows.
 
+### Tab shortcuts
+
+1. Open a gallery. In **Settings → Shortcuts**, search for **Tab**.
+   Replace **New Tab** with T, **Next Tab** with N and **Previous Tab**
+   with P. Remove the **Close Tab** shortcut and add W. Save.
+2. Press T twice to open two empty tabs. Check that the old shortcuts do
+   nothing. Use N and P to wrap around the tabs. Return to the gallery
+   tab and type tnpw in search. The tab count and active tab should stay
+   the same.
+   Press Down, then W. Only the active tab should close. On macOS, check
+   the File and Go menu hints, including the last tab.
+3. Restart, check that the edits persist, then restore defaults and save.
+   Check the [default tab shortcuts](usage.md#collection-tabs) again.
+
 ### Video shortcuts
 
 1. With playback off, search for Video in Shortcuts. Check that no video

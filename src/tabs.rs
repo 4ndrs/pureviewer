@@ -5,6 +5,7 @@ mod recovery;
 mod saved;
 use crate::{Viewer, gallery, loading::LoadError, session::Session};
 use eframe::egui::{self, Event, Key, Modifiers};
+use pureviewer::shortcuts::{Action, Bindings, Chord, Scope};
 
 pub(crate) const SAVED_HEIGHT: f32 = crate::empty::BUTTON_HEIGHT + 16.;
 pub(crate) const RESTORE_HEIGHT: f32 = crate::empty::BUTTON_HEIGHT + 8.;
@@ -26,36 +27,67 @@ pub enum Command {
     CloseAt(usize),
 }
 
-pub fn command(event: &Event) -> Option<Command> {
-    let Event::Key {
-        key,
-        modifiers,
-        pressed: true,
-        repeat: false,
-        ..
-    } = event
-    else {
-        return None;
+impl Command {
+    pub fn from_shortcut(action: Action) -> Option<Self> {
+        match action {
+            Action::NewTab => Some(Self::New),
+            Action::NextTab => Some(Self::Next),
+            Action::PreviousTab => Some(Self::Previous),
+            Action::CloseTab => Some(Self::Close),
+            _ => None,
+        }
+    }
+}
+
+pub fn commands(events: &[Event], shortcuts: &Bindings, gallery: bool) -> Vec<Command> {
+    let scope = if gallery {
+        Scope::Gallery
+    } else {
+        Scope::Image
     };
-    if modifiers.mac_cmd && modifiers.ctrl {
-        return None;
-    }
-    match key {
-        Key::K if modifiers.matches_exact(Modifiers::COMMAND | Modifiers::SHIFT) => {
-            Some(Command::Manager(None))
+    let mut commands = Vec::new();
+    for event in events {
+        // Find owns subsequent keystrokes, even before its field gains focus.
+        // Some keyboard layouts report the opening slash only as text.
+        if gallery
+            && matches!(event, Event::Text(text) if text == "/")
+            && shortcuts.resolve(scope, Chord::new(Key::Slash, Modifiers::NONE))
+                == Some(Action::Search)
+        {
+            break;
         }
-        Key::K if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::Saved),
-        Key::T if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::New),
-        Key::W if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::Close),
-        Key::Tab if modifiers.ctrl && !modifiers.mac_cmd && !modifiers.alt => {
-            Some(if modifiers.shift {
-                Command::Previous
-            } else {
-                Command::Next
-            })
+        let Event::Key {
+            key,
+            modifiers,
+            pressed: true,
+            repeat: false,
+            ..
+        } = *event
+        else {
+            continue;
+        };
+        if let Some(action) = shortcuts.resolve(scope, Chord::new(key, modifiers)) {
+            if action == Action::Search {
+                break;
+            }
+            if let Some(command) = Command::from_shortcut(action) {
+                commands.push(command);
+            }
+            continue;
         }
-        _ => None,
+        if modifiers.mac_cmd && modifiers.ctrl {
+            continue;
+        }
+        let command = match key {
+            Key::K if modifiers.matches_exact(Modifiers::COMMAND | Modifiers::SHIFT) => {
+                Command::Manager(None)
+            }
+            Key::K if modifiers.matches_exact(Modifiers::COMMAND) => Command::Saved,
+            _ => continue,
+        };
+        commands.push(command);
     }
+    commands
 }
 
 #[derive(Default)]
@@ -195,7 +227,6 @@ impl Row {
 
 impl Viewer {
     pub(crate) fn manager_shortcut_available(&self) -> bool {
-        use pureviewer::shortcuts::{Chord, Scope};
         let chord = Chord::new(Key::K, Modifiers::COMMAND | Modifiers::SHIFT);
         self.shortcuts.resolve(Scope::Both, chord).is_none()
     }
@@ -330,7 +361,11 @@ impl Viewer {
         if let Some(action) = action {
             return self.apply_tab_command(ctx, action);
         }
-        let commands = ctx.input(|i| i.events.iter().filter_map(command).collect::<Vec<_>>());
+        #[cfg(target_os = "macos")]
+        if crate::macos::menus::find_pending(self, ctx) {
+            return false;
+        }
+        let commands = ctx.input(|i| commands(&i.events, &self.shortcuts, self.gallery.visible));
         if commands.is_empty()
             || self.picker.is_open()
             || self.settings.is_some()
