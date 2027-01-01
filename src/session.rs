@@ -8,7 +8,7 @@ mod order;
 mod search;
 use order::Order;
 pub use order::{SortProgress, SortUpdate, SortWorkers};
-pub use search::{FileType, Filter};
+pub use search::{FileType, Filter, SearchSelection};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ffi::OsString,

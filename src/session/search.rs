@@ -87,11 +87,19 @@ impl Filter {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+pub enum SearchSelection {
+    // Text edits leave the published results available for navigation.
+    Follow,
+    // After an order or view change, wait for the real neighbors.
+    Restore,
+}
+
 pub(super) struct Search {
     filter: Filter,
     positions: Vec<usize>,
     scanned: usize,
-    reordering: bool,
+    selection: Option<SearchSelection>,
     pub(super) pending_step: Option<eframe::egui::Key>,
     // Source slots are stable through order publications, including repeated paths.
     pub(super) by_source: Vec<Option<bool>>,
@@ -139,7 +147,7 @@ impl Session {
         if let Some(search) = &mut self.search {
             search.positions.clear();
             search.scanned = 0;
-            search.reordering = true;
+            search.selection = Some(SearchSelection::Restore);
         }
     }
 
@@ -175,14 +183,14 @@ impl Session {
             filter,
             positions: Vec::new(),
             scanned: 0,
-            reordering: false,
+            selection: None,
             pending_step: None,
             by_source: Vec::new(),
         });
     }
-    pub fn keep_search_selection(&mut self) {
+    pub fn keep_search_selection(&mut self, selection: SearchSelection) {
         if let Some(search) = &mut self.search {
-            search.reordering = true;
+            search.selection = Some(selection);
         }
     }
 
@@ -200,7 +208,10 @@ impl Session {
     // Coalesce another sort publication or folder change while rebuilding the
     // last one. Otherwise every incoming batch could restart the scan at zero.
     pub fn reordering_matches(&self) -> bool {
-        self.search.as_ref().is_some_and(|s| s.reordering) && self.searching()
+        self.search
+            .as_ref()
+            .is_some_and(|s| s.selection == Some(SearchSelection::Restore))
+            && self.searching()
     }
 
     pub fn advance_search(&mut self) {
@@ -244,7 +255,7 @@ impl Session {
                 break;
             }
         }
-        if search.reordering
+        if search.selection.is_some()
             && self.index >= search.scanned
             && self.index < count
             && accepts(self.index)
@@ -252,7 +263,7 @@ impl Session {
             search.positions.push(self.index);
         }
         if search.scanned == count {
-            search.reordering = false;
+            search.selection = None;
         }
         self.search = Some(search);
     }

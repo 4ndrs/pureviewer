@@ -1079,6 +1079,14 @@ no extension. See [search controls](usage.md#search-the-gallery).
 5. On large synthetic collections, edit and clear the query rapidly
    while scrolling. Check for input delays, stale hits, and jumps when
    sorting finishes. Check that search and progress labels remain legible.
+   In both grids, select PNG and highlight a repeated match far down the
+   list. Refocus search and narrow and broaden the text while keeping
+   that match. Clear with the field ×, Backspace on the last character
+   and Select All followed by Delete. Each time, check the same occurrence
+   stays visible, the field stays focused and PNG remains selected.
+   Repeat with a folder tile. Exclude the highlight and check that the
+   first result is selected. After **No matches**, broaden the query and
+   check that the old highlight does not reappear farther down the list.
 6. Open an empty search and press Tab, then Space. The panel should
    slide and fade in below the sliders without shifting the grid.
    Use Space to toggle **Path**, then Tab and Shift+Tab to visit the

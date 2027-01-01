@@ -1,5 +1,5 @@
 use super::*;
-use crate::session::{FileType, Filter};
+use crate::session::{FileType, Filter, SearchSelection};
 use egui::{Align2, FontId, Stroke, vec2};
 
 mod filters;
@@ -89,6 +89,8 @@ pub(super) struct Bar {
     focused: bool,
     opening_press: bool,
     dirty: bool,
+    text_edited: bool,
+    edit_selection: Option<Occurrence>,
     restoring_image: bool,
     pub(super) editing_at_press: bool,
     pub(super) refocus_after_click: bool,
@@ -196,6 +198,8 @@ impl Bar {
             focused: false,
             opening_press: false,
             dirty: false,
+            text_edited: false,
+            edit_selection: None,
             restoring_image: false,
             editing_at_press: false,
             refocus_after_click: false,
@@ -332,7 +336,7 @@ impl Bar {
                     "Search filenames"
                 }),
         );
-        self.dirty |= response.changed();
+        self.text_edited |= response.changed();
         self.focused = response.has_focus();
         if clear_button && !self.filter.text.is_empty() {
             let center = rect.right_center() - vec2(51., 0.);
@@ -350,10 +354,11 @@ impl Bar {
             }
             if clear.clicked() {
                 self.filter.text.clear();
-                self.dirty = true;
+                self.text_edited = true;
                 self.focus_field(ui.ctx());
             }
         }
+        self.dirty |= self.text_edited;
     }
 
     // The editor runs before the grid validates the click. Remember focus at
@@ -708,6 +713,18 @@ impl Gallery {
             })
             .map(Session::current_occurrence);
         bar.show(ctx, now, menu, false, self.folders.active, frame);
+        // A sort can clear the published matches between input and update.
+        // Capture the actual highlight now, while an empty grid is unambiguous.
+        if bar.text_edited {
+            bar.edit_selection = session.and_then(|s| {
+                if self.folders.active {
+                    self.folders.saved_selection()
+                } else {
+                    (s.matches().len() > 0 && s.matches().position(s.index()).is_some())
+                        .then(|| s.current_occurrence())
+                }
+            });
+        }
         if bar.pill.hide_requested {
             ctx.request_repaint();
             consume_dialog_input(ctx);
@@ -816,31 +833,47 @@ impl Gallery {
             }
             return false;
         }
+        let edited = std::mem::take(&mut bar.dirty);
+        let text_edited = std::mem::take(&mut bar.text_edited) && !first;
+        let follow = bar
+            .edit_selection
+            .take()
+            .and_then(|file| session.position_of(file));
+        if text_edited {
+            self.viewport = egui::Vec2::ZERO;
+        }
         let root = (self.folders.active && bar.filter.searches_names() && session.len() > 0)
             .then(|| self.folders.collection_root(session));
-        let edited = std::mem::take(&mut bar.dirty);
         let changed = edited || root != bar.folder_root.as_deref();
         if changed {
             bar.folder_root = root.map(std::path::Path::to_owned);
             bar.pending_move = None;
             if edited {
-                self.folders.begin_search(first);
+                self.folders.begin_search(first, text_edited);
             }
             session.set_filter(bar.filter.clone());
             self.anchor = None;
-            self.offset = 0.;
+            if follow.is_none() {
+                self.offset = 0.;
+            }
             // Switching views reruns the same query. Its saved selection may be
             // beyond the first batch of matches in the destination view.
-            if !edited
-                && let Some(index) = self
-                    .folders
+            let selection = if edited {
+                follow
+            } else {
+                self.folders
                     .saved_selection()
                     .and_then(|file| session.position_of(file))
-            {
+            };
+            if let Some(index) = selection {
                 session.select(index);
-                session.keep_search_selection();
+                session.keep_search_selection(if text_edited {
+                    SearchSelection::Follow
+                } else {
+                    SearchSelection::Restore
+                });
             } else if first && !self.follow_top {
-                session.keep_search_selection();
+                session.keep_search_selection(SearchSelection::Restore);
             } else {
                 self.follow_top = true;
             }
@@ -869,7 +902,11 @@ impl Gallery {
                 bar.restoring_image = false;
                 self.visible = hits.len() == 0;
             }
-            if hits.len() > 0 && (self.follow_top || hits.position(session.index()).is_none()) {
+            let missing = hits.position(session.index()).is_none();
+            if follow.is_some() {
+                self.follow_top = missing;
+            }
+            if hits.len() > 0 && (self.follow_top || missing) {
                 session.select(hits.session_index(0));
             }
             if self.visible {

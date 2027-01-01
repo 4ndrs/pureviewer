@@ -971,6 +971,12 @@ The grid updates as you type. Repeated paths keep their separate cells in the
 [current order](#sort-a-collection). Search uses paths already in the
 session and picks up new matches as images arrive.
 
+As you edit or clear the text, the grid keeps the highlighted file or
+folder in view if it still matches. For repeated paths, it follows the
+same occurrence. If the item drops out, the highlight moves to the first
+result. With no matches, there’s nothing to open. Clearing the text with
+the field’s × leaves the field focused.
+
 In folder view, search also matches folder names. For example, type
 `sun` to find `Sunflowers` and open it to see its contents, even if the
 files have names like `01.png`. Type filters still apply. Switch back to
@@ -1026,7 +1032,7 @@ Info off. In narrow windows where the chevron is hidden, use Escape.
   filters. The × inside the expanded field clears only the text.
 
 Escape dismisses an open menu or filter panel first. An empty search
-without type filters closes in one step. Clearing a search returns you
+without type filters closes in one step. Closing the search returns you
 to your earlier position if you only typed. If you navigated, the gallery
 keeps the occurrence you selected when possible. A replacement collection
 starts with search closed.
