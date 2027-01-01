@@ -1,16 +1,25 @@
 #!/usr/bin/env zsh
 # Exercise real Tab completion without accepting any viewer command.
+if [[ ${ZSH_EVAL_CONTEXT-} != toplevel ]]; then
+  print -u2 'Run this script directly instead of sourcing it.'
+  return 1
+fi
+
 emulate -L zsh
 set -eu
 zmodload zsh/zpty
 
-scratch=$(mktemp -d)
+readonly temp_root=${${TMPDIR:-/tmp}:A}
+scratch=$(mktemp -d "$temp_root/pureviewer-zsh.XXXXXXXX")
+readonly scratch
+[[ $scratch == "$temp_root"/pureviewer-zsh.???????? && -d $scratch && -O $scratch && ! -L $scratch ]] || exit 1
+trap 'zpty -d viewer 2>/dev/null || true; rm -rf -- "$scratch"' EXIT
+
 export HOME=$scratch
 export ZDOTDIR=$HOME
 export TERM=xterm
 source_dir=${0:A:h:h}/completions
-trap 'zpty -d viewer; rm -rf -- "$HOME"' EXIT
-cd "$HOME"
+cd "$scratch"
 mkdir "album one" completions
 cp "$source_dir/_pureviewer" completions/
 touch "photo one.unknown" "another file"
@@ -64,6 +73,8 @@ check 'pview --max-depth ph' 'pview --max-depth ph'
 check 'pview -0 ' 'pview -0 -'
 check 'pureviewer --help ph' 'pureviewer --help ph'
 check 'pview --version ph' 'pview --version ph'
+check "pview '-' --g" "pview '-' --g"
+check "pview '--help' ph" "pview '--help' ph"
 check 'pureviewer - ph' 'pureviewer - ph'
 check 'pview -0 ph' 'pview -0 ph'
 check 'pureviewer -rg ph' 'pureviewer -rg photo\ one.unknown'

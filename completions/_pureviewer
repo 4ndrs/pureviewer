@@ -1,8 +1,11 @@
 #compdef pureviewer pview
 
-# A lone dash must be the last argument.
-[[ ${words[2,CURRENT-1][(r)-]} == - ]] && return 1
-[[ $words[2] == (-h|--help|--version) && CURRENT -gt 2 ]] && return 1
+# Remove shell quoting without evaluating input. Stdin ends the command,
+# and help and version must stand alone.
+local arg
+for arg in "${(@Q)words[2,CURRENT-1]}"; do
+  [[ $arg == (-|-h|--help|--version) ]] && return 1
+done
 
 local -a standalone
 if (( $#words == 2 )); then
