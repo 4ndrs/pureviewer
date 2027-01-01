@@ -1468,19 +1468,29 @@ fullscreen and, on Wayland, a tiled window.
    gallery gap and check that the pointer keeps its original offset from
    the window corner. Repeat in a second viewer opened from Finder, then
    click an inactive thumbnail to focus and click again to open it.
-4. Toggle fullscreen with `f`, then use `f` again to leave it. Repeat
-   with Escape. Check restored bounds and square image corners on macOS.
-   On macOS, repeat several cycles in the initial window and a second
-   window opened from Finder. Wait for each animation to finish. Each
-   tap should toggle once, including the first tap after leaving with
-   Escape. Hold `f` and check that nothing changes until you release it.
-   While fullscreen, hold `f`, press Escape and wait for the window to
-   return. Releasing `f` should leave it windowed. Compare ordinary taps
-   with **Fullscreen** in the image context menu.
-   Hold Escape when leaving fullscreen and check that image view stays
-   open. Release and press again to highlight the current occurrence in
-   the gallery. Check that another press stays there and `g` opens the
-   image. Repeat with a single file, a duplicate and a failed image.
+4. On macOS and Wayland, toggle fullscreen with `f`, then use `f` again
+   to leave it with the same photo open. Check restored bounds and square
+   image corners on macOS. Enter fullscreen again and hold Escape. The
+   gallery should highlight the current occurrence without resizing, leaving
+   fullscreen or reloading the folder. Release and press again to leave
+   fullscreen. Another press should keep the gallery open. Repeat with a
+   duplicate, a failed image, a directly opened file and **Toggle Gallery**
+   reassigned. A direct open should show just one tile.
+   - Open a result with a nonempty search. Separate Escape presses should
+     return to the same filtered folder, collapse the bar, clear the pill
+     and leave fullscreen. Start with the pill collapsed and check that
+     the collapse step is skipped.
+   - With a playing video, check that `f` leaves fullscreen without a pause
+     or restart. Reenter fullscreen, change tracks and reopen **Tracks**.
+     Hold Escape to close only Tracks. Press again to stop playback in the
+     fullscreen gallery. Reopen the clip and check the start time and
+     initial tracks. Repeat with a directly opened video.
+   - On macOS repeat in a Finder window. Wait for each animation to finish.
+     Each `f` tap should toggle once on release. In fullscreen image view,
+     hold `f`, press Escape and release `f`. The gallery should stay
+     fullscreen. Compare ordinary taps with **Fullscreen** in the image
+     context menu.
+
    Check that Shift+Q leaves it open and lowercase `q` closes it. On
    macOS also try Command+Q. Test quitting from fullscreen and windowed mode.
 5. While zoomed, panned, and fullscreen, open the context menu near each

@@ -18,32 +18,23 @@ use std::{
 
 use pureviewer::preferences::{GifPreviewLimit, GifThumbnails, Store, THUMBNAIL_SIZES};
 
-pub fn switch_requested(ctx: &egui::Context, visible: bool) -> bool {
+pub fn take_switch_key(ctx: &egui::Context, shortcut: Key) -> bool {
     if ctx.egui_wants_keyboard_input()
         || egui::Popup::is_any_open(ctx)
         || ctx.memory(|m| m.top_modal_layer().is_some())
     {
         return false;
     }
-    ctx.input(|input| {
-        input.events.iter().any(|event| {
-            let Event::Key {
-                key,
-                pressed: true,
-                repeat: false,
-                modifiers,
-                ..
-            } = event
-            else {
-                return false;
-            };
-            modifiers.is_none()
-                && match key {
-                    Key::G => true,
-                    Key::Escape => !visible && !input.viewport().fullscreen.unwrap_or(false),
-                    _ => false,
-                }
-        })
+    ctx.input_mut(|input| {
+        let Some(index) = input.events.iter().position(|event| {
+            matches!(event, Event::Key {
+                key, pressed: true, repeat: false, modifiers, ..
+            } if *key == shortcut && modifiers.is_none())
+        }) else {
+            return false;
+        };
+        input.events.remove(index);
+        true
     })
 }
 
