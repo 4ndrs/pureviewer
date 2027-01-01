@@ -61,6 +61,8 @@ fn gallery_search_keeps_folder_order_and_the_selected_match() {
     draw(&ctx, &mut v, &[Key::Slash]);
     frame(&ctx, &mut v, vec![Event::Text("page".into())]);
     draw(&ctx, &mut v, &[Key::ArrowDown]);
+    assert_eq!(gallery_session(&v).current(), paths[0]);
+    draw(&ctx, &mut v, &[Key::Home]);
     for source in [2, 1, 0] {
         assert_eq!(gallery_session(&v).current(), paths[source]);
         draw(&ctx, &mut v, &[Key::ArrowRight]);
@@ -2333,4 +2335,94 @@ fn collapsed_search_leaves_room_for_the_pill_below_snapshot_details() {
     let pill = label_rect(&out, "two");
     assert!(pill.bottom() <= size.y - 8., "{pill:?}");
     assert!(!refresh::panel_rect(&out).intersects(pill));
+}
+
+#[test]
+fn gallery_search_clearing_text_reveals_the_selected_duplicate() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::synthetic_paths((0..100).map(|i| {
+        PathBuf::from(if i % 2 == 0 { "skip.png" } else { "hit.jpg" })
+    }))));
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text("h".into())]);
+    assert_eq!(gallery_session(&v).matches().len(), 50);
+    frame(&ctx, &mut v, vec![press(Key::ArrowDown)]);
+    frame(&ctx, &mut v, vec![press(Key::End)]);
+    assert_eq!(gallery_session(&v).index(), 99);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    let cleared = frame(&ctx, &mut v, vec![press(Key::Backspace)]);
+    assert_eq!(gallery_session(&v).matches().len(), 100);
+    assert_eq!(gallery_session(&v).index(), 99);
+    assert!(ctx.content_rect().intersects(outline(&cleared)));
+    assert!(ctx.egui_wants_keyboard_input());
+}
+
+#[test]
+fn gallery_search_edits_keep_a_late_match_until_its_rank_settles() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::synthetic_paths((0..70_000).map(
+        |i| PathBuf::from(if i % 2 == 0 { "hat.png" } else { "hit.png" }),
+    ))));
+    frame(&ctx, &mut v, vec![press(Key::End)]);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    let deadline = Instant::now() + std::time::Duration::from_secs(8);
+    for event in [
+        Event::Text("h".into()),
+        Event::Text("i".into()),
+        press(Key::Backspace),
+    ] {
+        let out = frame(&ctx, &mut v, vec![event]);
+        assert!(gallery_session(&v).searching());
+        assert_eq!(gallery_session(&v).index(), 69_999);
+        assert!(ctx.content_rect().intersects(outline(&out)));
+    }
+    while gallery_session(&v).searching() {
+        let out = frame(&ctx, &mut v, vec![]);
+        assert_eq!(gallery_session(&v).index(), 69_999);
+        assert!(ctx.content_rect().intersects(outline(&out)));
+        assert!(Instant::now() < deadline);
+    }
+    assert_eq!(gallery_session(&v).matches().len(), 70_000);
+    frame(&ctx, &mut v, vec![Event::Text("at".into())]);
+    assert_eq!(gallery_session(&v).index(), 0);
+}
+
+#[test]
+fn gallery_search_clear_button_keeps_types_and_does_not_revive_a_missing_match() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::synthetic_paths((0..100).map(|i| {
+        PathBuf::from(if i % 2 == 0 { "skip.jpg" } else { "hit.png" })
+    }))));
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    click_control(&ctx, &mut v, "Filters");
+    click_control(&ctx, &mut v, "PNG");
+    frame(&ctx, &mut v, vec![press(Key::Escape)]);
+    frame(&ctx, &mut v, vec![Event::Text("hit".into())]);
+    frame(&ctx, &mut v, vec![press(Key::ArrowDown)]);
+    frame(&ctx, &mut v, vec![press(Key::End)]);
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    click_control(&ctx, &mut v, "Clear text");
+    assert!(ctx.egui_wants_keyboard_input());
+    assert_eq!(gallery_session(&v).matches().len(), 50);
+    assert_eq!(gallery_session(&v).index(), 99);
+    frame(&ctx, &mut v, vec![Event::Text("hit".into())]);
+    let mut select_all = press(Key::A);
+    if let Event::Key { modifiers, .. } = &mut select_all {
+        *modifiers = egui::Modifiers::COMMAND;
+    }
+    frame(&ctx, &mut v, vec![select_all, press(Key::Backspace)]);
+    assert_eq!(v.gallery.saved_filter().unwrap().text, "");
+    assert_eq!(gallery_session(&v).index(), 99);
+    frame(&ctx, &mut v, vec![Event::Text("missing".into())]);
+    assert_eq!(gallery_session(&v).matches().len(), 0);
+    frame(&ctx, &mut v, vec![press(Key::Enter)]);
+    assert!(v.gallery.visible);
+    click_control(&ctx, &mut v, "Clear text");
+    assert_eq!(gallery_session(&v).index(), 1);
 }

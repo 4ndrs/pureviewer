@@ -1186,3 +1186,60 @@ fn folder_view_shortcut_respects_search_focus_and_keeps_collapsed_results() {
     assert_eq!(gallery_session(&v).matches().len(), 1);
     assert_eq!(v.gallery.saved_filter().unwrap().text, "d");
 }
+
+#[test]
+fn editing_search_follows_the_folder_then_the_selected_file() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(
+        &ctx,
+        (0..40)
+            .map(|i| PathBuf::from(format!("Album{i:02}/one.png")))
+            .chain(std::iter::repeat_n(PathBuf::from("Album39/two.png"), 30)),
+    );
+    let size = egui::vec2(512., 256.);
+    for query in ["Album", "png"] {
+        for key in [Key::End, Key::Slash] {
+            draw_at(&ctx, &mut v, &[key], size);
+        }
+        pointer(&ctx, &mut v, size, vec![Event::Text(query.into())]);
+        let out = draw_at(&ctx, &mut v, &[], size);
+        assert!(ctx.content_rect().intersects(outline(&out)));
+        if query == "Album" {
+            assert!(
+                out.shapes.iter().any(
+                    |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Album39")
+                )
+            );
+            draw_at(&ctx, &mut v, &[Key::ArrowDown, Key::Enter], size);
+            draw_at(&ctx, &mut v, &[Key::Escape], size);
+            draw_at(&ctx, &mut v, &[Key::Escape], size);
+        }
+    }
+    assert_eq!(gallery_session(&v).index(), 69);
+}
+
+#[test]
+fn rapid_edits_keep_a_folder_beyond_the_first_search_batch() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(
+        &ctx,
+        (0..66_000)
+            .map(|_| "Sun00/01.png".into())
+            .chain((1..24).map(|n| format!("Sun{n:02}/01.png").into())),
+    );
+    let size = egui::vec2(512., 256.);
+    draw_at(&ctx, &mut v, &[Key::End], size);
+    draw_at(&ctx, &mut v, &[Key::Slash], size);
+    for text in ["s", "un"] {
+        pointer(&ctx, &mut v, size, vec![Event::Text(text.into())]);
+        assert!(gallery_session(&v).searching());
+    }
+    finish_search(&ctx, &mut v);
+    draw_at(&ctx, &mut v, &[Key::ArrowDown, Key::Enter], size);
+    assert_eq!(
+        v.gallery
+            .image_files(v.session.as_ref().unwrap().as_ref().unwrap())
+            .unwrap(),
+        &[66_022]
+    );
+}

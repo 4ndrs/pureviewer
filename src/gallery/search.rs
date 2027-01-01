@@ -89,6 +89,7 @@ pub(super) struct Bar {
     focused: bool,
     opening_press: bool,
     dirty: bool,
+    text_edited: bool,
     restoring_image: bool,
     pub(super) editing_at_press: bool,
     pub(super) refocus_after_click: bool,
@@ -196,6 +197,7 @@ impl Bar {
             focused: false,
             opening_press: false,
             dirty: false,
+            text_edited: false,
             restoring_image: false,
             editing_at_press: false,
             refocus_after_click: false,
@@ -332,7 +334,7 @@ impl Bar {
                     "Search filenames"
                 }),
         );
-        self.dirty |= response.changed();
+        self.text_edited |= response.changed();
         self.focused = response.has_focus();
         if clear_button && !self.filter.text.is_empty() {
             let center = rect.right_center() - vec2(51., 0.);
@@ -350,10 +352,11 @@ impl Bar {
             }
             if clear.clicked() {
                 self.filter.text.clear();
-                self.dirty = true;
+                self.text_edited = true;
                 self.focus_field(ui.ctx());
             }
         }
+        self.dirty |= self.text_edited;
     }
 
     // The editor runs before the grid validates the click. Remember focus at
@@ -816,19 +819,30 @@ impl Gallery {
             }
             return false;
         }
+        let edited = std::mem::take(&mut bar.dirty);
+        let text_edited = std::mem::take(&mut bar.text_edited) && !first;
+        // An empty grid has no highlight, even if the session still points
+        // at the last image. Check membership before replacing the filter.
+        let follow = text_edited
+            && (!self.folders.active || self.folders.saved_selection().is_some())
+            && session.matches().position(session.index()).is_some();
+        if text_edited {
+            self.viewport = egui::Vec2::ZERO;
+        }
         let root = (self.folders.active && bar.filter.searches_names() && session.len() > 0)
             .then(|| self.folders.collection_root(session));
-        let edited = std::mem::take(&mut bar.dirty);
         let changed = edited || root != bar.folder_root.as_deref();
         if changed {
             bar.folder_root = root.map(std::path::Path::to_owned);
             bar.pending_move = None;
             if edited {
-                self.folders.begin_search(first);
+                self.folders.begin_search(first, text_edited);
             }
             session.set_filter(bar.filter.clone());
             self.anchor = None;
-            self.offset = 0.;
+            if !follow {
+                self.offset = 0.;
+            }
             // Switching views reruns the same query. Its saved selection may be
             // beyond the first batch of matches in the destination view.
             if !edited
@@ -839,7 +853,7 @@ impl Gallery {
             {
                 session.select(index);
                 session.keep_search_selection();
-            } else if first && !self.follow_top {
+            } else if follow || (first && !self.follow_top) {
                 session.keep_search_selection();
             } else {
                 self.follow_top = true;
@@ -869,7 +883,11 @@ impl Gallery {
                 bar.restoring_image = false;
                 self.visible = hits.len() == 0;
             }
-            if hits.len() > 0 && (self.follow_top || hits.position(session.index()).is_none()) {
+            let missing = hits.position(session.index()).is_none();
+            if follow {
+                self.follow_top = missing;
+            }
+            if hits.len() > 0 && (self.follow_top || missing) {
                 session.select(hits.session_index(0));
             }
             if self.visible {
