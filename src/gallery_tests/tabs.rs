@@ -1,4 +1,5 @@
 use super::*;
+use crate::test_ui::tab_modifier;
 use egui::Modifiers;
 
 pub(super) fn shortcut(
@@ -3170,4 +3171,70 @@ fn saved_tab_shortcuts_replace_defaults_in_image_gallery_and_empty_tabs() {
     draw(&ctx, &mut v, &[Key::ArrowDown]);
     draw(&ctx, &mut v, &[Key::W]);
     assert_eq!((v.active_tab(), v.tab_count()), (0, 2));
+}
+
+#[test]
+fn numbered_tab_shortcuts_follow_the_current_order_and_nine_selects_the_last() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    draw(&ctx, &mut v, &[Key::G, Key::End]);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    shortcut(&ctx, &mut v, tab_modifier(), Key::Num1);
+    assert!(v.gallery.visible);
+    shortcut(&ctx, &mut v, tab_modifier(), Key::Num3);
+    assert_eq!(v.active_tab(), 0);
+    shortcut(&ctx, &mut v, tab_modifier(), Key::Num9);
+    assert_eq!(v.active_tab(), 1);
+    v.apply_tab_command(&ctx, crate::tabs::Command::Move(0, 1));
+    shortcut(&ctx, &mut v, tab_modifier(), Key::Num2);
+    assert!(v.gallery.visible);
+    assert_eq!(gallery_session(&v).index(), 3);
+
+    for _ in 2..10 {
+        shortcut(&ctx, &mut v, command(), Key::T);
+    }
+    for (index, key) in [
+        Key::Num1,
+        Key::Num2,
+        Key::Num3,
+        Key::Num4,
+        Key::Num5,
+        Key::Num6,
+        Key::Num7,
+        Key::Num8,
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        shortcut(&ctx, &mut v, tab_modifier(), key);
+        assert_eq!(v.active_tab(), index);
+    }
+    shortcut(&ctx, &mut v, tab_modifier(), Key::Num9);
+    assert_eq!(v.active_tab(), 9);
+}
+
+#[test]
+fn first_tab_shortcut_never_changes_zoom_even_after_reassignment() {
+    for bindings in ["", "[shortcuts]\ntab_1 = ['B']"] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("preferences.toml");
+        std::fs::write(&path, bindings).unwrap();
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+        v.session = Ok(Some(session::Session::single_file(
+            "tests/images/red.png".into(),
+        )));
+        wait_until(&ctx, &mut v, |v| v.loader.showing_image());
+        let size =
+            |out: &egui::FullOutput| preview::displayed_mesh(out).unwrap().calc_bounds().size();
+        let fit = size(&draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.)));
+        assert_eq!(
+            size(&shortcut(&ctx, &mut v, tab_modifier(), Key::Num1)),
+            fit
+        );
+        assert_ne!(
+            size(&shortcut(&ctx, &mut v, Modifiers::NONE, Key::Num1)),
+            fit
+        );
+    }
 }

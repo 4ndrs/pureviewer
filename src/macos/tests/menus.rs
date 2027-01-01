@@ -715,3 +715,37 @@ fn gallery_find_menu_precedes_a_thumbnail_click_in_the_same_batch() {
         1
     );
 }
+
+#[test]
+fn window_menu_shows_the_current_shortcuts_for_tab_positions() {
+    use pureviewer::shortcuts::{Action, Chord};
+    let ctx = egui::Context::default();
+    let mut windows = app(&ctx, None, None);
+    let viewer = windows.root.as_mut().unwrap();
+    let hints = |viewer: &Viewer| {
+        menus::items(viewer, &ctx)
+            .into_iter()
+            .filter(|item| item.group == "Tabs")
+            .map(|item| item.hint.into_owned())
+            .collect::<Vec<_>>()
+    };
+    viewer.apply_tab_command(&ctx, crate::tabs::Command::New);
+    assert_eq!(hints(viewer), ["⌘1", "⌘2"]);
+    viewer.shortcuts.edit(Action::Tab2, Some(0), None).unwrap();
+    viewer
+        .shortcuts
+        .edit(
+            Action::LastTab,
+            Some(0),
+            Some(Chord::new(egui::Key::B, egui::Modifiers::NONE)),
+        )
+        .unwrap();
+    assert_eq!(hints(viewer), ["⌘1", "B"]);
+    for _ in 2..10 {
+        viewer.apply_tab_command(&ctx, crate::tabs::Command::New);
+    }
+    assert_eq!(
+        hints(viewer),
+        ["⌘1", "", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "", "B"]
+    );
+}

@@ -473,9 +473,17 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
     };
     window.group = "Tabs";
     for index in 0..viewer.tab_count() {
+        let mut shortcut = Shortcut::NUMBERED_TABS
+            .get(index)
+            .copied()
+            .map(hint)
+            .unwrap_or_default();
+        if shortcut.is_empty() && index + 1 == viewer.tab_count() {
+            shortcut = hint(Shortcut::LastTab);
+        }
         window.add(
             viewer.tab_title(index),
-            "",
+            shortcut,
             Tab(tabs::Command::Select(index)),
             true,
             viewer.active_tab() == index,

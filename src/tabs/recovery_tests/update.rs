@@ -15,7 +15,7 @@ pub(super) fn key(ctx: &egui::Context, v: &mut Viewer, key: Key) {
     modified_key(ctx, v, key, Modifiers::NONE);
 }
 
-fn modified_key(ctx: &egui::Context, v: &mut Viewer, key: Key, modifiers: Modifiers) {
+pub(super) fn modified_key(ctx: &egui::Context, v: &mut Viewer, key: Key, modifiers: Modifiers) {
     frame(
         ctx,
         v,

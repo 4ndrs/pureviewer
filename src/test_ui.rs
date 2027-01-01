@@ -1,5 +1,13 @@
 use eframe::egui::{self, Context, RawInput, Ui};
 
+pub fn tab_modifier() -> egui::Modifiers {
+    if cfg!(target_os = "macos") {
+        egui::Modifiers::COMMAND | egui::Modifiers::MAC_CMD
+    } else {
+        egui::Modifiers::ALT
+    }
+}
+
 // Tests inspect a frame without a renderer. Keep texture updates available
 // for assertions, then explicitly discard them as required by egui.
 pub struct TestOutput(egui::FullOutput);
