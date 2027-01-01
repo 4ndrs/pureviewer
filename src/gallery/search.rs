@@ -90,6 +90,7 @@ pub(super) struct Bar {
     opening_press: bool,
     dirty: bool,
     text_edited: bool,
+    edit_selection: Option<Occurrence>,
     restoring_image: bool,
     pub(super) editing_at_press: bool,
     pub(super) refocus_after_click: bool,
@@ -198,6 +199,7 @@ impl Bar {
             opening_press: false,
             dirty: false,
             text_edited: false,
+            edit_selection: None,
             restoring_image: false,
             editing_at_press: false,
             refocus_after_click: false,
@@ -711,6 +713,18 @@ impl Gallery {
             })
             .map(Session::current_occurrence);
         bar.show(ctx, now, menu, false, self.folders.active, frame);
+        // A sort can clear the published matches between input and update.
+        // Capture the actual highlight now, while an empty grid is unambiguous.
+        if bar.text_edited {
+            bar.edit_selection = session.and_then(|s| {
+                if self.folders.active {
+                    self.folders.saved_selection()
+                } else {
+                    (s.matches().len() > 0 && s.matches().position(s.index()).is_some())
+                        .then(|| s.current_occurrence())
+                }
+            });
+        }
         if bar.pill.hide_requested {
             ctx.request_repaint();
             consume_dialog_input(ctx);
@@ -821,11 +835,10 @@ impl Gallery {
         }
         let edited = std::mem::take(&mut bar.dirty);
         let text_edited = std::mem::take(&mut bar.text_edited) && !first;
-        // An empty grid has no highlight, even if the session still points
-        // at the last image. Check membership before replacing the filter.
-        let follow = text_edited
-            && (!self.folders.active || self.folders.saved_selection().is_some())
-            && session.matches().position(session.index()).is_some();
+        let follow = bar
+            .edit_selection
+            .take()
+            .and_then(|file| session.position_of(file));
         if text_edited {
             self.viewport = egui::Vec2::ZERO;
         }
@@ -840,20 +853,22 @@ impl Gallery {
             }
             session.set_filter(bar.filter.clone());
             self.anchor = None;
-            if !follow {
+            if follow.is_none() {
                 self.offset = 0.;
             }
             // Switching views reruns the same query. Its saved selection may be
             // beyond the first batch of matches in the destination view.
-            if !edited
-                && let Some(index) = self
-                    .folders
+            let selection = if edited {
+                follow
+            } else {
+                self.folders
                     .saved_selection()
                     .and_then(|file| session.position_of(file))
-            {
+            };
+            if let Some(index) = selection {
                 session.select(index);
                 session.keep_search_selection();
-            } else if follow || (first && !self.follow_top) {
+            } else if first && !self.follow_top {
                 session.keep_search_selection();
             } else {
                 self.follow_top = true;
@@ -884,7 +899,7 @@ impl Gallery {
                 self.visible = hits.len() == 0;
             }
             let missing = hits.position(session.index()).is_none();
-            if follow {
+            if follow.is_some() {
                 self.follow_top = missing;
             }
             if hits.len() > 0 && (self.follow_top || missing) {

@@ -1243,3 +1243,88 @@ fn rapid_edits_keep_a_folder_beyond_the_first_search_batch() {
         &[66_022]
     );
 }
+
+#[test]
+fn search_reveals_a_folder_after_an_empty_first_batch() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(
+        &ctx,
+        (0..65_536)
+            .map(|_| "A/no.png".into())
+            .chain((0..24).map(|n| format!("Sun{n:02}/01.png").into())),
+    );
+    let size = egui::vec2(512., 256.);
+    draw_at(&ctx, &mut v, &[Key::End], size);
+    draw_at(&ctx, &mut v, &[Key::Slash], size);
+    pointer(&ctx, &mut v, size, vec![Event::Text("sun".into())]);
+    assert_eq!(gallery_session(&v).matches().len(), 0);
+    finish_search(&ctx, &mut v);
+    let out = draw_at(&ctx, &mut v, &[], size);
+    assert!(
+        out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Sun23"))
+    );
+    assert!(ctx.content_rect().intersects(outline(&out)));
+}
+
+#[test]
+fn excluded_file_falls_back_to_the_first_folder_as_results_arrive() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(
+        &ctx,
+        ["hit.png", "other.png"]
+            .into_iter()
+            .map(PathBuf::from)
+            .chain((0..65_536).map(|_| "skip.png".into()))
+            .chain(std::iter::once("Album/hit.png".into())),
+    );
+    draw(&ctx, &mut v, &[Key::End]);
+    assert!(gallery_session(&v).current().ends_with("skip.png"));
+    draw(&ctx, &mut v, &[Key::Slash]);
+    pointer(
+        &ctx,
+        &mut v,
+        egui::vec2(512., 256.),
+        vec![Event::Text("hit".into())],
+    );
+    assert_eq!(gallery_session(&v).matches().len(), 1);
+    finish_search(&ctx, &mut v);
+    draw(&ctx, &mut v, &[Key::ArrowDown, Key::Enter]);
+    assert!(v.gallery.visible);
+    assert_eq!(
+        v.gallery
+            .image_files(v.session.as_ref().unwrap().as_ref().unwrap())
+            .unwrap(),
+        &[65_538]
+    );
+}
+
+#[test]
+fn navigating_partial_results_cancels_the_first_folder_fallback() {
+    let ctx = egui::Context::default();
+    let mut v = in_folders(
+        &ctx,
+        ["hit1.png", "hit2.png"]
+            .into_iter()
+            .map(PathBuf::from)
+            .chain((0..196_608).map(|_| "skip.png".into()))
+            .chain(std::iter::once("Album/hit.png".into())),
+    );
+    draw(&ctx, &mut v, &[Key::End]);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    pointer(
+        &ctx,
+        &mut v,
+        egui::vec2(512., 256.),
+        vec![Event::Text("hit".into())],
+    );
+    draw(&ctx, &mut v, &[Key::ArrowDown]);
+    draw(&ctx, &mut v, &[Key::End]);
+    assert!(gallery_session(&v).searching());
+    assert_eq!(gallery_session(&v).index(), 1);
+    finish_search(&ctx, &mut v);
+    draw(&ctx, &mut v, &[Key::Enter]);
+    assert!(!v.gallery.visible);
+    assert_eq!(gallery_session(&v).index(), 1);
+}

@@ -259,6 +259,10 @@ impl Browser {
                     .position_of(*id)
                     .and_then(|i| self.cells.position(i)),
             };
+            // An empty batch can leave no visible cell until the target arrives.
+            if position.is_some() {
+                self.selection_visible = true;
+            }
             self.selected = position.unwrap_or_else(|| {
                 self.offset = 0.;
                 usize::from(self.here != self.root)
@@ -269,7 +273,9 @@ impl Browser {
             if position.is_none() && session.searching() {
                 if matches!(target, SearchTarget::Folder(_)) {
                     self.search_target = Some(target);
-                } else if self.cells.len() <= self.selected {
+                } else {
+                    // Later folders precede direct files. Follow the first tile
+                    // until the scan finishes or the user moves.
                     self.search_target = Some(SearchTarget::First);
                 }
             }

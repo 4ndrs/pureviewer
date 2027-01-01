@@ -974,7 +974,8 @@ session and picks up new matches as images arrive.
 As you edit or clear the text, the grid keeps the highlighted file or
 folder in view if it still matches. For repeated paths, it follows the
 same occurrence. If the item drops out, the highlight moves to the first
-result. With no matches, there’s nothing to open.
+result. With no matches, there’s nothing to open. Clearing the text with
+the field’s × leaves the field focused.
 
 In folder view, search also matches folder names. For example, type
 `sun` to find `Sunflowers` and open it to see its contents, even if the
@@ -1001,8 +1002,8 @@ Select all the text and press Backspace to clear it.
 
 **Clear types** removes all visible type selections. When playback is off,
 saved video filters stay inactive until you enable it again.
-The × in the field clears only the text and leaves the field focused.
-Escape or a click outside the panel dismisses it and
+The × in the field clears
+only the text. Escape or a click outside the panel dismisses it and
 returns focus to the field. The sliders badge counts each enabled switch
 and each selected type.
 

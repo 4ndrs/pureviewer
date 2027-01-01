@@ -2426,3 +2426,44 @@ fn gallery_search_clear_button_keeps_types_and_does_not_revive_a_missing_match()
     click_control(&ctx, &mut v, "Clear text");
     assert_eq!(gallery_session(&v).index(), 1);
 }
+
+#[test]
+fn editing_as_a_sort_publishes_only_follows_a_highlighted_match() {
+    for empty in [false, true] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        v.gallery.visible = true;
+        v.session = Ok(Some(session::Session::synthetic_paths(
+            ["b.png", "c.png", "a.png"].into_iter().map(PathBuf::from),
+        )));
+        gallery_sort(&ctx, &mut v, Sort::Name);
+        frame(&ctx, &mut v, vec![press(Key::End)]);
+        frame(&ctx, &mut v, vec![press(Key::Slash)]);
+        frame(&ctx, &mut v, vec![Event::Text("p".into())]);
+        assert!(gallery_session(&v).current().ends_with("c.png"));
+        if empty {
+            frame(&ctx, &mut v, vec![Event::Text("z".into())]);
+            assert_eq!(gallery_session(&v).matches().len(), 0);
+        }
+        // Original order publishes synchronously on the next frame.
+        v.session
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .request_sort(Sort::Original);
+        let edit = if empty {
+            press(Key::Backspace)
+        } else {
+            Event::Text("n".into())
+        };
+        frame(&ctx, &mut v, vec![edit]);
+        assert_eq!(gallery_session(&v).sort(), Sort::Original);
+        assert_eq!(gallery_session(&v).matches().len(), 3);
+        assert!(
+            gallery_session(&v)
+                .current()
+                .ends_with(if empty { "b.png" } else { "c.png" })
+        );
+    }
+}
