@@ -33,6 +33,18 @@ fn each_f_tap_finishes_before_the_fullscreen_transition_in_root_and_finder_windo
         } else {
             ViewportId::ROOT
         };
+        // Finder opens asynchronously. Before the photo appears, Escape
+        // belongs to the empty window and should leave fullscreen.
+        if finder {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+            while !draw_child(&ctx, &root, id, false)
+                .shapes
+                .iter()
+                .any(|s| matches!(s.shape, egui::Shape::Mesh(_)))
+            {
+                assert!(std::time::Instant::now() < deadline);
+            }
+        }
         let mut frame = |fullscreen, events| {
             let mut input = egui::RawInput {
                 viewport_id: id,
@@ -63,9 +75,11 @@ fn each_f_tap_finishes_before_the_fullscreen_transition_in_root_and_finder_windo
             assert_eq!(frame(fullscreen, vec![key(Key::F, false)]), [!fullscreen]);
         }
         assert!(frame(true, vec![key(Key::F, true)]).is_empty());
+        assert!(frame(true, vec![key(Key::Escape, true)]).is_empty());
+        assert!(frame(true, vec![key(Key::Escape, false)]).is_empty());
+        assert!(frame(true, vec![key(Key::F, false)]).is_empty());
         assert_eq!(frame(true, vec![key(Key::Escape, true)]), [false]);
         assert!(frame(false, vec![key(Key::Escape, false)]).is_empty());
-        assert!(frame(false, vec![key(Key::F, false)]).is_empty());
         assert_eq!(
             frame(false, vec![key(Key::F, true), key(Key::F, false)]),
             [true]

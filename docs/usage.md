@@ -797,10 +797,14 @@ image view and fullscreen in either view hide the whole frame. Turn off
 **Settings → Window → Show rounded window frame** to hide the outline and
 controls throughout the viewer and restore the gallery inset.
 
-Press `g` to switch views without changing the window size. In windowed
-image view, Escape also opens the gallery, even for a single file or an
-image that is still loading or failed to open. If a path appears more
-than once, the grid highlights the occurrence you were viewing.
+Press `g` to switch views without changing the window size. Escape returns
+from a photo or video to the gallery, keeping fullscreen, the current folder
+and any search. The grid highlights the occurrence you were viewing, even
+for repeated paths. This also works for an image still loading or one that
+failed to open. A file opened directly has a one-item gallery.
+
+Returning to the gallery stops video playback. To leave fullscreen and keep
+watching from the same point, press `f`.
 
 During discovery, the top-left overlay in both gallery and image view shows
 **Loading… 42 images**. The count includes repeated paths and updates
@@ -1113,7 +1117,7 @@ applied before sizing and fitting.
 | Shift+T | [Keep a reference visible](#keep-a-reference-visible) where supported |
 | F5 | Refresh folders at the original depth in either view |
 | Ctrl+F5 (Linux), Command+Shift+R (macOS) | Hard Refresh in either view |
-| Escape | Dismiss the topmost submenu, menu, editor or dialog, leave fullscreen, or return to the gallery, in that order |
+| Escape | Dismiss the topmost menu (including Tracks), editor or dialog. Otherwise return to the gallery, dismiss gallery search, then leave fullscreen. |
 | Lowercase `q` | Close the focused window, including in fullscreen. Closing the last window quits the app |
 | Command+Q on macOS | Quit the app and close all its windows |
 

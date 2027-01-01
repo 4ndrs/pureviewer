@@ -18,32 +18,23 @@ use std::{
 
 use pureviewer::preferences::{GifPreviewLimit, GifThumbnails, Store, THUMBNAIL_SIZES};
 
-pub fn switch_requested(ctx: &egui::Context, visible: bool) -> bool {
+pub fn take_switch_key(ctx: &egui::Context, shortcut: Key) -> bool {
     if ctx.egui_wants_keyboard_input()
         || egui::Popup::is_any_open(ctx)
         || ctx.memory(|m| m.top_modal_layer().is_some())
     {
         return false;
     }
-    ctx.input(|input| {
-        input.events.iter().any(|event| {
-            let Event::Key {
-                key,
-                pressed: true,
-                repeat: false,
-                modifiers,
-                ..
-            } = event
-            else {
-                return false;
-            };
-            modifiers.is_none()
-                && match key {
-                    Key::G => true,
-                    Key::Escape => !visible && !input.viewport().fullscreen.unwrap_or(false),
-                    _ => false,
-                }
-        })
+    ctx.input_mut(|input| {
+        // The gallery opens later in the frame. Don't let a second tap in
+        // this batch reach the window before search can handle Escape.
+        let before = input.events.len();
+        input.events.retain(|event| {
+            !matches!(event, Event::Key {
+                key, pressed: true, repeat: false, modifiers, ..
+            } if *key == shortcut && modifiers.is_none())
+        });
+        input.events.len() != before
     })
 }
 

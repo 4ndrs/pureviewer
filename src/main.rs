@@ -1298,11 +1298,17 @@ impl Viewer {
             self.opening.selection = None;
             session.choose_sort(sort, &mut self.directory_sort);
         }
+        // Claim Escape after overlays, before the window can leave fullscreen.
+        // On macOS this also cancels a held F before its release.
+        let return_to_gallery = shortcuts
+            && !self.gallery.visible
+            && matches!(self.session, Ok(Some(_)))
+            && gallery::take_switch_key(ctx, egui::Key::Escape);
         #[cfg(target_os = "macos")]
         let command = self.fullscreen_key.window_command(
             ctx,
             fullscreen,
-            shortcuts && native_action.is_none(),
+            shortcuts && native_action.is_none() && !(fullscreen && return_to_gallery),
         );
         #[cfg(not(target_os = "macos"))]
         let command = ctx.input(|input| {
@@ -1542,9 +1548,9 @@ impl Viewer {
             return placeholder::drag_window(ctx, tiled);
         }
         let discovering = receiving || self.gallery.showing_sort_progress(ctx, session);
-        let switch = !menu_was_open
-            && !self.menu.is_open()
-            && gallery::switch_requested(ctx, self.gallery.visible);
+        let switch = shortcuts
+            && ((!self.gallery.visible && return_to_gallery)
+                || gallery::take_switch_key(ctx, egui::Key::G));
         // The gallery may reopen the image before its first draw if
         // retiring the texture takes a frame. Cancel image navigation now.
         if self.gallery.visible || switch {
