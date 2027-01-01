@@ -329,7 +329,7 @@ Drag a dot, name or preview up or down to reorder tabs in this window.
 The other rows move aside to show where the tab will land. Hold near the
 top or bottom of the tab list to scroll. Press Escape or release outside
 the list to cancel. Moving a tab keeps the same collection active.
-Ctrl+Tab, saved tab sets and restored tabs follow the new order.
+Keyboard shortcuts, saved tab sets and restored tabs follow the new order.
 
 Click **…** or right-click a row for **Edit Tab…**, **Manage Tabs…** and
 **Close Tab**. The tab list stays visible while you choose. Editing or
@@ -354,12 +354,21 @@ field with Down or dismiss any open dialog first.
 | Open an empty tab at the end | Command+T | Ctrl+T |
 | Next tab, wrapping to the first | Ctrl+Tab | Ctrl+Tab |
 | Previous tab, wrapping to the last | Ctrl+Shift+Tab | Ctrl+Shift+Tab |
+| Switch to a tab by position | Command+1 through Command+8 | Alt+1 through Alt+8 |
+| Switch to the last tab | Command+9 | Alt+9 |
 | Close the active tab | Command+W | Ctrl+W |
 
-To change **New Tab**, **Next Tab**, **Previous Tab** or **Close Tab**,
-search for **Tab** in [Settings → Shortcuts](#customize-keyboard-shortcuts).
-All four shortcuts also work on empty tabs. Removing a shortcut leaves
-the corresponding menu command available on macOS.
+Count from the top of the tab list. With ten tabs open, Command+9 on
+macOS or Alt+9 on Linux selects the tenth. Choosing the current tab or
+a position that doesn’t exist leaves your view unchanged. Selecting an
+[unloaded tab](#restore-previous-tabs) starts loading it.
+
+Search for **Tab** in [Settings → Shortcuts](#customize-keyboard-shortcuts)
+to change the shortcuts for opening, switching and closing tabs. They
+also work on empty tabs. Each position and **Switch to Last Tab** can
+have its own keys. If you already use a numbered shortcut for another
+action, that assignment takes priority. Removing a shortcut leaves the
+corresponding menu command available on macOS.
 
 Open a file, choose a recent image or drop a folder into the empty tab.
 Each tab keeps its order, search filters, scroll position, highlighted

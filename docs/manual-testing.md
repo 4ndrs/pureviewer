@@ -1762,6 +1762,23 @@ four images. Repeat in both themes on macOS and Linux.
 3. Restart, check that the edits persist, then restore defaults and save.
    Check the [default tab shortcuts](usage.md#collection-tabs) again.
 
+### Switching to a tab by number
+
+1. Open a photo in the first tab and zoom in. Add two tabs and use the
+   [position shortcuts](usage.md#collection-tabs) for 1, 2 and 9. Expect
+   the photo, the second tab and the last tab. Press 1 with the same
+   modifier twice. The photo should keep its zoom. Plain 1 should still
+   select Actual Size.
+2. Try position 8 with three tabs. Expect no change. Move the first tab
+   to position 2 and check that the shortcut for 2 now opens the photo.
+   Add tabs until there are ten. The shortcut for 9 should open the tenth.
+3. In **Settings → Shortcuts**, replace **Switch to Tab 2** with B and
+   save. Restart with a gallery in the first tab. Add a second tab if
+   needed and return to the first. Press B to open the second tab.
+   Return to the gallery and type b in search. The tab should stay put.
+   On macOS, check that **Window → Tabs** shows B beside the second tab.
+   Restore defaults and save.
+
 ### Video shortcuts
 
 1. With playback off, search for Video in Shortcuts. Check that no video

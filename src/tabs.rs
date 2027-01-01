@@ -19,6 +19,7 @@ pub enum Command {
     SaveAll,
     New,
     Select(usize),
+    Last,
     Move(usize, usize),
     Customize(usize, String, egui::Color32),
     Next,
@@ -34,7 +35,11 @@ impl Command {
             Action::NextTab => Some(Self::Next),
             Action::PreviousTab => Some(Self::Previous),
             Action::CloseTab => Some(Self::Close),
-            _ => None,
+            Action::LastTab => Some(Self::Last),
+            _ => Action::NUMBERED_TABS
+                .iter()
+                .position(|&tab| tab == action)
+                .map(Self::Select),
         }
     }
 }
@@ -447,7 +452,9 @@ impl Viewer {
                 return false;
             }
             Command::New => count,
+            Command::Select(index) if index >= count => return false,
             Command::Select(index) => index,
+            Command::Last => count - 1,
             Command::Previous => (tabs.active + count - 1) % count,
             Command::Next => (tabs.active + 1) % count,
             Command::Close if count == 1 => {

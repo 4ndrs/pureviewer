@@ -807,3 +807,54 @@ fn typing_a_tab_shortcut_in_the_same_frame_as_find_keeps_the_tab_open() {
     frame(&ctx, &mut v, LARGE, events);
     label(&frame(&ctx, &mut v, LARGE, vec![]), "w");
 }
+
+#[test]
+fn remapped_tab_position_survives_restart_and_leaves_search_and_settings_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let page = open(&ctx, &mut v);
+    let mut render = |events| frame(&ctx, &mut v, LARGE, events);
+    render(click(label(&page, "Find action or key").center()));
+    render(vec![Event::Text("switch to tab 2".into())]);
+    let page = render(vec![]);
+    let default = if cfg!(target_os = "macos") {
+        "⌘2"
+    } else {
+        "Alt+2"
+    };
+    render(click(button_in_row(&page, "Switch to Tab 2", default)));
+    render(vec![]);
+    render(key(Key::B, Modifiers::NONE));
+    let capture = render(vec![]);
+    render(click(label(&capture, "Replace").center()));
+    let page = render(vec![]);
+    render(click(label(&page, "Save").center()));
+
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store));
+    draw(&ctx, &mut v, &[Key::G]);
+    v.apply_tab_command(&ctx, crate::tabs::Command::New);
+    v.apply_tab_command(&ctx, crate::tabs::Command::Select(0));
+    frame(
+        &ctx,
+        &mut v,
+        LARGE,
+        key(Key::Num2, crate::test_ui::tab_modifier()),
+    );
+    assert_eq!(v.active_tab(), 0);
+    frame(&ctx, &mut v, LARGE, shortcut());
+    draw(&ctx, &mut v, &[Key::B]);
+    assert!(v.settings.is_some());
+    assert_eq!(v.active_tab(), 0);
+    draw(&ctx, &mut v, &[Key::Escape]);
+    draw(&ctx, &mut v, &[]);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    assert!(ctx.text_edit_focused());
+    draw(&ctx, &mut v, &[Key::B]);
+    assert_eq!(v.active_tab(), 0);
+    draw(&ctx, &mut v, &[Key::ArrowDown]);
+    draw(&ctx, &mut v, &[Key::B]);
+    assert_eq!(v.active_tab(), 1);
+}

@@ -23,7 +23,11 @@ impl Viewer {
     // can request the same action independently of the current bindings.
     pub(super) fn route_shortcuts(&mut self, ctx: &Context, menu_find: Option<Find>) -> Vec<Find> {
         let defaults = self.shortcuts.is_default();
-        if (defaults && !self.gallery.visible) || self.viewer_input_blocked(ctx) {
+        // Even with default bindings, the first-tab shortcut must not
+        // reach image zoom, which also handles modified 1 presses.
+        if (defaults && !self.gallery.visible && !ctx.input(|i| i.key_pressed(Key::Num1)))
+            || self.viewer_input_blocked(ctx)
+        {
             return Vec::new();
         }
         let mut requests: Vec<_> = menu_find.into_iter().collect();
@@ -70,7 +74,8 @@ impl Viewer {
                     }
                 }
                 // Release the original step even if Shift was released first.
-                if scope == Scope::Video
+                if !defaults
+                    && scope == Scope::Video
                     && let Event::Key {
                         key,
                         pressed: false,
@@ -138,21 +143,31 @@ impl Viewer {
                     physical_fallback = *physical_key == Some(*key) && printable_physical_key(*key);
                     return false;
                 }
-                if defaults {
-                    return true;
-                }
                 if editing && !editor_command {
                     // Settings still reads its default chord later in the frame.
                     return !Action::Settings.defaults().contains(&chord)
                         || binding == Some(Action::Settings);
                 }
+                // Tab commands already ran before viewer input.
+                if binding
+                    .and_then(crate::tabs::Command::from_shortcut)
+                    .is_some()
+                {
+                    return false;
+                }
+                if defaults {
+                    return true;
+                }
                 let Some(action) = binding else {
-                    if empty {
-                        return !Action::ALL.iter().any(|action| {
-                            action.scope() == Scope::Both && action.defaults().contains(&chord)
-                        });
+                    if Action::ALL.iter().any(|action| {
+                        scope.accepts(action.scope())
+                            && (!empty || action.scope() == Scope::Both)
+                            && action.defaults().contains(&chord)
+                    }) {
+                        return false;
                     }
-                    if scope.accepts(Scope::Image)
+                    if !empty
+                        && scope.accepts(Scope::Image)
                         && matches!(
                             key,
                             Key::ArrowUp
@@ -170,15 +185,8 @@ impl Viewer {
                             .resolve(scope, plain)
                             .is_some_and(|action| action.defaults().contains(&plain));
                     }
-                    return !Action::ALL.iter().any(|action| {
-                        scope.accepts(action.scope()) && action.defaults().contains(&chord)
-                    });
+                    return true;
                 };
-                // Tab commands already ran before viewer input. Do not send
-                // their keys to the newly selected tab.
-                if crate::tabs::Command::from_shortcut(action).is_some() {
-                    return false;
-                }
                 opening_thumbnail |= action == Action::OpenThumbnail;
                 if matches!(action, Action::VideoPreviousFrame | Action::VideoNextFrame)
                     && !*repeat
