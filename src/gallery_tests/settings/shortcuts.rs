@@ -740,3 +740,66 @@ fn folder_view_shortcut_can_be_reassigned_and_reopened() {
             .is_some()
     );
 }
+
+#[test]
+fn tab_shortcuts_are_searchable_and_can_be_reassigned_in_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let page = open(&ctx, &mut v);
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    draw(click(label(&page, "Find action or key").center()));
+    draw(vec![Event::Text("tab".into())]);
+    let page = draw(vec![]);
+    let close = if cfg!(target_os = "macos") {
+        "⌘W"
+    } else {
+        "Ctrl+W"
+    };
+    button_in_row(&page, "Close Tab", close);
+    button_in_row(&page, "Previous Tab", "Ctrl+Shift+Tab");
+    draw(click(button_in_row(&page, "Next Tab", "Ctrl+Tab")));
+    draw(vec![]);
+    draw(key(Key::N, Modifiers::NONE));
+    let capture = draw(vec![]);
+    draw(click(label(&capture, "Replace").center()));
+    let page = draw(vec![]);
+    button_in_row(&page, "Next Tab", "N");
+    draw(click(button_in_row(&page, "Previous Tab", "+")));
+    draw(vec![]);
+    draw(key(Key::Tab, Modifiers::CTRL));
+    let capture = draw(vec![]);
+    draw(click(label(&capture, "Add").center()));
+    let page = draw(vec![]);
+    button_in_row(&page, "Previous Tab", "Ctrl+Tab");
+    draw(click(label(&page, "Save").center()));
+    let ctx = egui::Context::default();
+    let mut reopened = viewer(&ctx, Some(store));
+    for _ in 0..2 {
+        frame(
+            &ctx,
+            &mut reopened,
+            LARGE,
+            key(Key::T, super::super::tabs::command()),
+        );
+    }
+    assert_eq!(reopened.active_tab(), 2);
+    frame(&ctx, &mut reopened, LARGE, key(Key::Tab, Modifiers::CTRL));
+    assert_eq!(reopened.active_tab(), 1);
+}
+
+#[test]
+fn typing_a_tab_shortcut_in_the_same_frame_as_find_keeps_the_tab_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "[shortcuts]\nclose_tab = ['W']").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(path)));
+    draw(&ctx, &mut v, &[Key::G]);
+    let mut events = key(Key::Slash, Modifiers::NONE);
+    events.extend(key(Key::W, Modifiers::NONE));
+    events.push(Event::Text("w".into()));
+    frame(&ctx, &mut v, LARGE, events);
+    label(&frame(&ctx, &mut v, LARGE, vec![]), "w");
+}

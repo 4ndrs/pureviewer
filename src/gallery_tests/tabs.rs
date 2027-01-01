@@ -3136,3 +3136,38 @@ fn customized_shortcuts_reload_on_focus_during_tab_rename() {
     draw(&ctx, &mut v, &[Key::B]);
     assert!(!v.gallery.visible);
 }
+
+#[test]
+fn saved_tab_shortcuts_replace_defaults_in_image_gallery_and_empty_tabs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(
+        &path,
+        "[shortcuts]\nnext_tab = ['N']\nprevious_tab = ['P']\nclose_tab = ['W']\n",
+    )
+    .unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    shortcut(&ctx, &mut v, command(), Key::T);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    shortcut(&ctx, &mut v, Modifiers::CTRL, Key::Tab);
+    assert_eq!(v.active_tab(), 2);
+    shortcut(&ctx, &mut v, Modifiers::CTRL | Modifiers::SHIFT, Key::Tab);
+    assert_eq!(v.active_tab(), 2);
+    shortcut(&ctx, &mut v, command(), Key::W);
+    assert_eq!(v.tab_count(), 3);
+
+    draw(&ctx, &mut v, &[Key::N]);
+    assert_eq!(v.active_tab(), 0);
+    draw(&ctx, &mut v, &[Key::P]);
+    assert_eq!(v.active_tab(), 2);
+    draw(&ctx, &mut v, &[Key::N]);
+    draw(&ctx, &mut v, &[Key::G]);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    assert!(ctx.text_edit_focused());
+    draw(&ctx, &mut v, &[Key::N, Key::P, Key::W]);
+    assert_eq!((v.active_tab(), v.tab_count()), (0, 3));
+    draw(&ctx, &mut v, &[Key::ArrowDown]);
+    draw(&ctx, &mut v, &[Key::W]);
+    assert_eq!((v.active_tab(), v.tab_count()), (0, 2));
+}

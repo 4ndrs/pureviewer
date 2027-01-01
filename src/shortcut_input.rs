@@ -174,6 +174,11 @@ impl Viewer {
                         scope.accepts(action.scope()) && action.defaults().contains(&chord)
                     });
                 };
+                // Tab commands already ran before viewer input. Do not send
+                // their keys to the newly selected tab.
+                if crate::tabs::Command::from_shortcut(action).is_some() {
+                    return false;
+                }
                 opening_thumbnail |= action == Action::OpenThumbnail;
                 if matches!(action, Action::VideoPreviousFrame | Action::VideoNextFrame)
                     && !*repeat

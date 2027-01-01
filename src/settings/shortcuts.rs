@@ -188,7 +188,11 @@ impl Editor {
                             capture.key = Some(chord.with_punctuation(text));
                         }
                     }
-                    Event::Key { key: Key::Tab, .. } => return true,
+                    Event::Key {
+                        key: Key::Tab,
+                        modifiers,
+                        ..
+                    } if !modifiers.ctrl => return true,
                     Event::Key {
                         key: Key::Escape,
                         pressed: true,

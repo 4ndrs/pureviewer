@@ -356,6 +356,11 @@ field with Down or dismiss any open dialog first.
 | Previous tab, wrapping to the last | Ctrl+Shift+Tab | Ctrl+Shift+Tab |
 | Close the active tab | Command+W | Ctrl+W |
 
+To change the last three shortcuts, search for **Tab** in
+[Settings → Shortcuts](#customize-keyboard-shortcuts). **Next Tab**,
+**Previous Tab** and **Close Tab** also work on empty tabs. Removing
+a shortcut leaves the corresponding menu command available on macOS.
+
 Open a file, choose a recent image or drop a folder into the empty tab.
 Each tab keeps its order, search filters, scroll position, highlighted
 occurrence, view, rotations, zoom and pan. Switching keeps the window
@@ -1317,7 +1322,8 @@ video shortcuts, even when you restore defaults for the other actions.
   Enter still advance, and Left still goes back.
 - Select an existing key and press another combination to **Replace** it.
   Choose **Remove** to drop it. An action can have no keys.
-- Press Escape to cancel capture. Use Tab to move to the dialog buttons.
+- Press Escape to cancel capture. Use Tab or Shift+Tab to move between
+  dialog buttons. Ctrl+Tab and Ctrl+Shift+Tab can be recorded.
   **Restore defaults** (**Reset** in narrow windows) resets all shortcut
   rows, including those hidden by a filter.
 
@@ -1330,8 +1336,9 @@ labels until you record them again.
 
 A key can open the highlighted thumbnail in the gallery and advance in
 image view. Actions in **Both views** need a free key in each view.
-Remove a conflicting assignment before reusing its key. Window, tab,
-GIF playback, thumbnail and text editing commands keep their reserved keys.
+Remove a conflicting assignment before reusing its key.
+New Tab, window controls, GIF playback, thumbnail size and text editing
+commands keep their reserved keys.
 Some combinations go directly to the desktop and never reach the viewer.
 **Open Folder** is the quick shortcut for opening a folder at the default
 depth. The menu still offers folder options.
