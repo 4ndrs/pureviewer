@@ -26,15 +26,15 @@ pub fn take_switch_key(ctx: &egui::Context, shortcut: Key) -> bool {
         return false;
     }
     ctx.input_mut(|input| {
-        let Some(index) = input.events.iter().position(|event| {
-            matches!(event, Event::Key {
+        // The gallery opens later in the frame. Don't let a second tap in
+        // this batch reach the window before search can handle Escape.
+        let before = input.events.len();
+        input.events.retain(|event| {
+            !matches!(event, Event::Key {
                 key, pressed: true, repeat: false, modifiers, ..
             } if *key == shortcut && modifiers.is_none())
-        }) else {
-            return false;
-        };
-        input.events.remove(index);
-        true
+        });
+        input.events.len() != before
     })
 }
 

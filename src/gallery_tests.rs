@@ -828,7 +828,7 @@ fn fullscreen_escape_returns_to_a_direct_open_even_without_a_gallery_binding() {
 
 #[test]
 fn fullscreen_escape_preserves_the_filtered_duplicate_before_dismissing_search() {
-    for collapsed in [false, true] {
+    for (collapsed, taps) in [(false, 1), (true, 1), (false, 2), (true, 2)] {
         let ctx = egui::Context::default();
         let mut v = viewer(&ctx, None);
         draw(&ctx, &mut v, &[Key::G]);
@@ -848,8 +848,14 @@ fn fullscreen_escape_preserves_the_filtered_duplicate_before_dismissing_search()
         }
         draw(&ctx, &mut v, &[Key::End, Key::Enter]);
         assert!(!v.gallery.visible);
+        assert!(!fullscreen_input(
+            &ctx,
+            &mut v,
+            Key::Escape,
+            egui::Modifiers::NONE,
+            &[true, false].repeat(taps)
+        ));
         let escape = |v: &mut Viewer| fullscreen_key(&ctx, v, Key::Escape);
-        assert!(!escape(&mut v));
         assert!(v.gallery.visible);
         assert_eq!(gallery_session(&v).index(), 3);
         assert_eq!(gallery_session(&v).matches().len(), 2);
