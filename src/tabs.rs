@@ -30,6 +30,7 @@ pub enum Command {
 impl Command {
     pub fn from_shortcut(action: Action) -> Option<Self> {
         match action {
+            Action::NewTab => Some(Self::New),
             Action::NextTab => Some(Self::Next),
             Action::PreviousTab => Some(Self::Previous),
             Action::CloseTab => Some(Self::Close),
@@ -82,7 +83,6 @@ pub fn commands(events: &[Event], shortcuts: &Bindings, gallery: bool) -> Vec<Co
                 Command::Manager(None)
             }
             Key::K if modifiers.matches_exact(Modifiers::COMMAND) => Command::Saved,
-            Key::T if modifiers.matches_exact(Modifiers::COMMAND) => Command::New,
             _ => continue,
         };
         commands.push(command);

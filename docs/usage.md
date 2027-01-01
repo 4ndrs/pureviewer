@@ -356,10 +356,10 @@ field with Down or dismiss any open dialog first.
 | Previous tab, wrapping to the last | Ctrl+Shift+Tab | Ctrl+Shift+Tab |
 | Close the active tab | Command+W | Ctrl+W |
 
-To change the last three shortcuts, search for **Tab** in
-[Settings → Shortcuts](#customize-keyboard-shortcuts). **Next Tab**,
-**Previous Tab** and **Close Tab** also work on empty tabs. Removing
-a shortcut leaves the corresponding menu command available on macOS.
+To change **New Tab**, **Next Tab**, **Previous Tab** or **Close Tab**,
+search for **Tab** in [Settings → Shortcuts](#customize-keyboard-shortcuts).
+All four shortcuts also work on empty tabs. Removing a shortcut leaves
+the corresponding menu command available on macOS.
 
 Open a file, choose a recent image or drop a folder into the empty tab.
 Each tab keeps its order, search filters, scroll position, highlighted
@@ -1337,7 +1337,7 @@ labels until you record them again.
 A key can open the highlighted thumbnail in the gallery and advance in
 image view. Actions in **Both views** need a free key in each view.
 Remove a conflicting assignment before reusing its key.
-New Tab, window controls, GIF playback, thumbnail size and text editing
+Window controls, GIF playback, thumbnail size and text editing
 commands keep their reserved keys.
 Some combinations go directly to the desktop and never reach the viewer.
 **Open Folder** is the quick shortcut for opening a folder at the default

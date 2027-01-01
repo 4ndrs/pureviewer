@@ -1750,11 +1750,13 @@ four images. Repeat in both themes on macOS and Linux.
 
 ### Tab shortcuts
 
-1. Open a gallery and add two empty tabs. In **Settings → Shortcuts**,
-   search for **Tab**. Replace **Next Tab** with N and **Previous Tab**
+1. Open a gallery. In **Settings → Shortcuts**, search for **Tab**.
+   Replace **New Tab** with T, **Next Tab** with N and **Previous Tab**
    with P. Remove the **Close Tab** shortcut and add W. Save.
-2. Check that the old shortcuts do nothing. Use N and P to wrap around
-   the tabs. In gallery search, type npw and check that all tabs stay open.
+2. Press T twice to open two empty tabs. Check that the old shortcuts do
+   nothing. Use N and P to wrap around the tabs. Return to the gallery
+   tab and type tnpw in search. The tab count and active tab should stay
+   the same.
    Press Down, then W. Only the active tab should close. On macOS, check
    the File and Go menu hints, including the last tab.
 3. Restart, check that the edits persist, then restore defaults and save.

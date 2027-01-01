@@ -112,7 +112,13 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
         group: "",
         free,
     };
-    file.add("New Tab", "⌘T", Tab(tabs::Command::New), true, false);
+    file.add(
+        "New Tab",
+        hint(Shortcut::NewTab),
+        Tab(tabs::Command::New),
+        true,
+        false,
+    );
     file.separator();
     file.add(
         "Open File…",

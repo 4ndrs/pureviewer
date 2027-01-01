@@ -751,21 +751,23 @@ fn tab_shortcuts_are_searchable_and_can_be_reassigned_in_settings() {
     let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
     draw(click(label(&page, "Find action or key").center()));
     draw(vec![Event::Text("tab".into())]);
-    let page = draw(vec![]);
-    let close = if cfg!(target_os = "macos") {
-        "⌘W"
+    let mut page = draw(vec![]);
+    let (new, close) = if cfg!(target_os = "macos") {
+        ("⌘T", "⌘W")
     } else {
-        "Ctrl+W"
+        ("Ctrl+T", "Ctrl+W")
     };
     button_in_row(&page, "Close Tab", close);
     button_in_row(&page, "Previous Tab", "Ctrl+Shift+Tab");
-    draw(click(button_in_row(&page, "Next Tab", "Ctrl+Tab")));
-    draw(vec![]);
-    draw(key(Key::N, Modifiers::NONE));
-    let capture = draw(vec![]);
-    draw(click(label(&capture, "Replace").center()));
-    let page = draw(vec![]);
-    button_in_row(&page, "Next Tab", "N");
+    for (action, old, replacement) in [("New Tab", new, Key::T), ("Next Tab", "Ctrl+Tab", Key::N)] {
+        draw(click(button_in_row(&page, action, old)));
+        draw(vec![]);
+        draw(key(replacement, Modifiers::NONE));
+        let capture = draw(vec![]);
+        draw(click(label(&capture, "Replace").center()));
+        page = draw(vec![]);
+        button_in_row(&page, action, replacement.name());
+    }
     draw(click(button_in_row(&page, "Previous Tab", "+")));
     draw(vec![]);
     draw(key(Key::Tab, Modifiers::CTRL));
@@ -776,13 +778,15 @@ fn tab_shortcuts_are_searchable_and_can_be_reassigned_in_settings() {
     draw(click(label(&page, "Save").center()));
     let ctx = egui::Context::default();
     let mut reopened = viewer(&ctx, Some(store));
+    frame(
+        &ctx,
+        &mut reopened,
+        LARGE,
+        key(Key::T, super::super::tabs::command()),
+    );
+    assert_eq!(reopened.tab_count(), 1);
     for _ in 0..2 {
-        frame(
-            &ctx,
-            &mut reopened,
-            LARGE,
-            key(Key::T, super::super::tabs::command()),
-        );
+        frame(&ctx, &mut reopened, LARGE, key(Key::T, Modifiers::NONE));
     }
     assert_eq!(reopened.active_tab(), 2);
     frame(&ctx, &mut reopened, LARGE, key(Key::Tab, Modifiers::CTRL));

@@ -523,7 +523,7 @@ fn customized_hints_do_not_remap_native_menu_commands() {
     let path = dir.path().join("preferences.toml");
     std::fs::write(
         &path,
-        "[shortcuts]\nnext_image = ['N']\nprevious_image = ['Right']\nsettings = []\nnext_tab = ['P']\nclose_tab = []",
+        "[shortcuts]\nnext_image = ['N']\nprevious_image = ['Right']\nsettings = []\nnew_tab = ['T']\nnext_tab = ['P']\nclose_tab = []",
     )
     .unwrap();
     let session =
@@ -550,6 +550,7 @@ fn customized_hints_do_not_remap_native_menu_commands() {
             .any(|row| row.title == "Settings…" && row.hint.is_empty())
     );
     for (title, hint) in [
+        ("New Tab", "T"),
         ("Next Tab", "P"),
         ("Previous Tab", "⌃⇧⇥"),
         ("Close Last Tab and Window", ""),

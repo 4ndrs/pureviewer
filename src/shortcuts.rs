@@ -192,6 +192,7 @@ actions! {
     Gallery, Both, "toggle_gallery", "Toggle Gallery", [plain(Key::G)];
     OpenFile, Both, "open_file", "Open File", [primary(Key::O)];
     OpenFolder, Both, "open_folder", "Open Folder", [Chord { modifiers: Modifiers::COMMAND.plus(Modifiers::SHIFT), ..plain(Key::O) }];
+    NewTab, Both, "new_tab", "New Tab", [primary(Key::T)];
     NextTab, Both, "next_tab", "Next Tab", [ctrl_tab(false)];
     PreviousTab, Both, "previous_tab", "Previous Tab", [ctrl_tab(true)];
     CloseTab, Both, "close_tab", "Close Tab", [primary(Key::W)];
@@ -407,7 +408,7 @@ impl Chord {
             K if scope == Scope::Video && m == Modifiers::COMMAND.plus(Modifiers::SHIFT) => {
                 Some("Tab Manager")
             }
-            K | T if m == Modifiers::COMMAND => Some("tabs and saved galleries"),
+            K if m == Modifiers::COMMAND => Some("saved galleries"),
             T if m == Modifiers::SHIFT => Some("window pinning"),
             F | Q if m.is_none() => Some("window controls"),
             Q | M | H | Backtick | Space if mac && m.command => Some("macOS"),
