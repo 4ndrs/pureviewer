@@ -1,5 +1,5 @@
 use super::*;
-use crate::session::{FileType, Filter};
+use crate::session::{FileType, Filter, SearchSelection};
 use egui::{Align2, FontId, Stroke, vec2};
 
 mod filters;
@@ -867,9 +867,13 @@ impl Gallery {
             };
             if let Some(index) = selection {
                 session.select(index);
-                session.keep_search_selection();
+                session.keep_search_selection(if text_edited {
+                    SearchSelection::Follow
+                } else {
+                    SearchSelection::Restore
+                });
             } else if first && !self.follow_top {
-                session.keep_search_selection();
+                session.keep_search_selection(SearchSelection::Restore);
             } else {
                 self.follow_top = true;
             }

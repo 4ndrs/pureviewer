@@ -1328,3 +1328,48 @@ fn navigating_partial_results_cancels_the_first_folder_fallback() {
     assert!(!v.gallery.visible);
     assert_eq!(gallery_session(&v).index(), 1);
 }
+
+#[test]
+fn a_sort_rebuilding_search_keeps_the_folder_unless_the_user_moves() {
+    for move_away in [false, true] {
+        let ctx = egui::Context::default();
+        let mut v = in_folders(
+            &ctx,
+            std::iter::once("A/a.png".into())
+                .chain((0..70_000).map(|_| "Z/z.png".into()))
+                .chain(std::iter::once("B/b.png".into())),
+        );
+        gallery_sort(&ctx, &mut v, Sort::Name);
+        draw(&ctx, &mut v, &[Key::Home, Key::ArrowRight]);
+        draw(&ctx, &mut v, &[Key::Slash]);
+        // B is in the first batch by name but last in original order.
+        pointer(
+            &ctx,
+            &mut v,
+            egui::vec2(512., 256.),
+            vec![Event::Text("png".into())],
+        );
+        assert!(gallery_session(&v).searching());
+        v.session
+            .as_mut()
+            .unwrap()
+            .as_mut()
+            .unwrap()
+            .request_sort(Sort::Original);
+        draw(&ctx, &mut v, &[Key::ArrowDown]);
+        assert_eq!(gallery_session(&v).sort(), Sort::Original);
+        assert!(gallery_session(&v).searching());
+        if move_away {
+            draw(&ctx, &mut v, &[Key::ArrowLeft]);
+            assert!(gallery_session(&v).searching());
+        }
+        finish_search(&ctx, &mut v);
+        draw(&ctx, &mut v, &[Key::Enter]);
+        let files = v
+            .gallery
+            .image_files(v.session.as_ref().unwrap().as_ref().unwrap())
+            .unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0], if move_away { 0 } else { 70_001 });
+    }
+}

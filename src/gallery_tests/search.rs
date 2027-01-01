@@ -2467,3 +2467,25 @@ fn editing_as_a_sort_publishes_only_follows_a_highlighted_match() {
         );
     }
 }
+
+#[test]
+fn right_then_enter_opens_the_next_published_match_while_typing_results_arrive() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.gallery.visible = true;
+    v.session = Ok(Some(session::Session::synthetic_paths(
+        (0..200_000).map(|_| PathBuf::from("hit.png")),
+    )));
+    frame(&ctx, &mut v, vec![press(Key::Slash)]);
+    frame(&ctx, &mut v, vec![Event::Text("hit".into())]);
+    frame(&ctx, &mut v, vec![press(Key::ArrowDown)]);
+    assert!(gallery_session(&v).matches().len() > 1);
+    frame(
+        &ctx,
+        &mut v,
+        vec![press(Key::ArrowRight), press(Key::Enter)],
+    );
+    assert!(gallery_session(&v).searching());
+    assert!(!v.gallery.visible);
+    assert_eq!(gallery_session(&v).index(), 1);
+}

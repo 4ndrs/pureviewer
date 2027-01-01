@@ -279,10 +279,14 @@ impl Browser {
                     self.search_target = Some(SearchTarget::First);
                 }
             }
-        } else if let Some(path) = focus
-            && let Some(n) = self.cells.folder_position(&path)
-        {
-            self.selected = n;
+        } else if let Some(path) = focus {
+            if let Some(n) = self.cells.folder_position(&path) {
+                self.selected = n;
+            } else if session.reordering_matches() {
+                // A sort can move this folder beyond the rebuilt prefix.
+                // Keep its identity until it returns or the user moves.
+                self.search_target = Some(SearchTarget::Folder(path));
+            }
         } else if let Some(id) = self.focus
             && let Some(index) = session.position_of(id)
             && let Some(n) = self.cells.position(index)
