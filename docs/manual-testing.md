@@ -2308,6 +2308,8 @@ PUREVIEWER_TEST_CLIPS="$fixture_dir" cargo test --features video \
   video_resolution_ -- --ignored --test-threads=1
 PUREVIEWER_TEST_CLIPS="$fixture_dir" cargo test --features video \
   gallery_distinguishes_video -- --ignored
+PUREVIEWER_TEST_CLIPS="$fixture_dir" cargo test --features video \
+  video_file_info -- --ignored
 ```
 
 1. Enable video, save and restart. In File Info, check that the HD
@@ -2321,6 +2323,10 @@ PUREVIEWER_TEST_CLIPS="$fixture_dir" cargo test --features video \
    resume and switch repeatedly between clips and images. Check for
    lingering playback, growing memory use and delays in the controls.
    Confirm that gallery preview sizes remain unchanged.
+4. Open a clip directly. Press `i` and compare **Modified** with its local
+   filesystem time while playing and paused. Repeat the [File information](#file-information)
+   date order and refresh checks with a photo and a clip. Check that `i`
+   hides both the timestamp and dimensions.
 
 ## GIF thumbnail previews
 

@@ -1248,7 +1248,8 @@ copy requires a UTF-8 path.
 When available, **Modified** shows the filesystem modification time used by
 **Newest first** and **Oldest first**. It appears in every sort order in
 your local time zone, down to the second (for example, **Modified
-2026-04-18 17:42:09**). It can differ from the date the photo was taken.
+2026-04-18 17:42:09**). This also applies to playing and paused videos.
+The file time can differ from when you took the photo or recorded the video.
 
 ![File Info showing the path, dimensions, size, PNG format and modification time](../assets/File-info.png)
 

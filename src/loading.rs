@@ -273,7 +273,7 @@ impl SourceVersion {
         })
     }
 
-    fn modified_local(self) -> Option<String> {
+    pub(crate) fn modified_local(self) -> Option<String> {
         let seconds = libc::time_t::try_from(self.modified.0).ok()?;
         let mut local = std::mem::MaybeUninit::uninit();
         // SAFETY: localtime_r writes to our private tm buffer and initializes
