@@ -138,21 +138,25 @@ fn silent_gallery(ctx: &egui::Context, root: &std::path::Path) -> Viewer {
     v
 }
 
+fn set_local_mtime(path: &std::path::Path, time: &str) {
+    // touch interprets the fixture time in the local zone, including DST.
+    assert!(
+        std::process::Command::new("touch")
+            .args(["-t", time])
+            .arg(path)
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
 #[test]
 fn image_file_info_follows_local_modification_times_in_both_date_orders_and_on_refresh() {
     let dir = tempfile::tempdir().unwrap();
     let save = |name: &str, time: &str| {
         let path = dir.path().join(name);
         std::fs::copy(PathBuf::from("tests/images").join(name), &path).unwrap();
-        // touch interprets the fixture time in the local zone, including DST.
-        assert!(
-            std::process::Command::new("touch")
-                .args(["-t", time])
-                .arg(path)
-                .status()
-                .unwrap()
-                .success()
-        );
+        set_local_mtime(&path, time);
     };
     let older = "Modified 2026-01-18 07:02:09";
     let newer = "Modified 2026-04-18 17:42:09";
@@ -201,6 +205,78 @@ fn image_file_info_follows_local_modification_times_in_both_date_orders_and_on_r
         let frame = draw_at(&ctx, &mut v, &[], egui::vec2(320., 256.));
         assert!(!frame.shapes.iter().any(|s| matches!(&s.shape,
             egui::Shape::Text(t) if t.galley.text().contains("Modified"))));
+    }
+}
+
+#[cfg(any(target_os = "macos", feature = "video"))]
+#[test]
+#[ignore = "requires libmpv and synthetic PUREVIEWER_TEST_CLIPS/bars.webm"]
+fn video_file_info_follows_the_open_clip_across_pause_navigation_and_refresh() {
+    if !crate::video::test_process(true) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let clip = dir.path().join("bars.webm");
+    let photo = dir.path().join("photo.png");
+    let fixtures = PathBuf::from(std::env::var_os("PUREVIEWER_TEST_CLIPS").unwrap());
+    std::fs::copy(fixtures.join("bars.webm"), &clip).unwrap();
+    std::fs::copy("tests/images/red.png", &photo).unwrap();
+    set_local_mtime(&photo, "202601180702.09");
+    set_local_mtime(&clip, "202604181742.09");
+    let video_date = "Modified 2026-04-18 17:42:09";
+    let photo_date = "Modified 2026-01-18 07:02:09";
+    let ctx = egui::Context::default();
+    let check = |v: &mut Viewer, expected: &str| {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        loop {
+            let frame = draw_at(&ctx, v, &[], egui::vec2(1024., 512.));
+            assert!(!v.loader.showing_error());
+            if frame.shapes.iter().any(|s| {
+                matches!(&s.shape,
+                    egui::Shape::Text(t) if t.galley.text().contains(expected)
+                        && (expected == photo_date || t.galley.text().contains("160 × 90"))
+                )
+            }) {
+                return;
+            }
+            assert!(Instant::now() < deadline, "missing {expected}");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let mut v = viewer(&ctx, None);
+    v.session = Ok(Some(session::Session::single_file(clip.clone())));
+    wait_for_image(&ctx, &mut v);
+    draw(&ctx, &mut v, &[Key::I]);
+    check(&mut v, video_date);
+    draw(&ctx, &mut v, &[Key::Space]);
+    check(&mut v, video_date);
+    draw(&ctx, &mut v, &[Key::I]);
+    let hidden = draw_at(&ctx, &mut v, &[], egui::vec2(1024., 512.));
+    assert!(!hidden.shapes.iter().any(|s| matches!(&s.shape,
+        egui::Shape::Text(t) if t.galley.text().contains("Modified"))));
+    drop(v);
+
+    for sort in menu::SORTS {
+        let mut v = silent_gallery(&ctx, dir.path());
+        gallery_sort(&ctx, &mut v, sort);
+        draw(&ctx, &mut v, &[Key::Home]);
+        draw(&ctx, &mut v, &[Key::Enter]);
+        wait_for_image(&ctx, &mut v);
+        draw(&ctx, &mut v, &[Key::I]);
+        let video_first = match sort {
+            Sort::Newest => true,
+            Sort::Oldest => false,
+            _ => gallery_session(&v).current() == clip,
+        };
+        check(&mut v, if video_first { video_date } else { photo_date });
+        draw(&ctx, &mut v, &[Key::ArrowRight]);
+        check(&mut v, if video_first { photo_date } else { video_date });
+        if sort == Sort::Oldest {
+            set_local_mtime(&clip, "202607010903.07");
+            draw(&ctx, &mut v, &[Key::F5]);
+            check(&mut v, "Modified 2026-07-01 09:03:07");
+            set_local_mtime(&clip, "202604181742.09");
+        }
     }
 }
 

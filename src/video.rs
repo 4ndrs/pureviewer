@@ -382,6 +382,7 @@ impl Clip {
                     format: Some(format),
                     absolute_path: std::path::absolute(&path).ok(),
                     bytes: Some(attrs.len()),
+                    modified_local: version.and_then(SourceVersion::modified_local),
                     version,
                     ..Default::default()
                 };
