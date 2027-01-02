@@ -215,6 +215,42 @@ xdg-mime default pureviewer.desktop image/png
 On macOS, the source build runs from the command line and uses the
 PureViewer name in the app menu. The Dock shows Suzume’s portrait while it runs.
 
+## Zsh completion
+
+Use `/bin/zsh` on macOS or [app-shells/zsh](https://packages.gentoo.org/packages/app-shells/zsh)
+on Gentoo. One [completion file](../completions/_pureviewer) covers both
+`pureviewer` and `pview`. It doesn't install either command.
+
+To try it from the repository root, start `zsh -f` and run these lines in
+that shell. This skips your startup files and the completion cache.
+
+```zsh
+fpath=("$PWD/completions" $fpath)
+autoload -Uz compinit
+compinit -D
+```
+
+Type `pview --sort sh` and press Tab for `shuffle`. Try
+`pureviewer --background ch` for `checkerboard`. Use a quoted hex color
+such as `'#336699'` for a custom background and a separate decimal number
+for `--max-depth`, as in `--max-depth 2`. Press Ctrl-C to clear the line
+and run `exit` to leave the trial shell. For automated Tab checks, run
+`zsh -f scripts/check-zsh.zsh` from the repository root.
+
+For persistent use, copy the file from the repository root into a user
+completion directory.
+
+```sh
+mkdir -p "$HOME/.local/share/zsh/site-functions"
+cp -i completions/_pureviewer "$HOME/.local/share/zsh/site-functions/"
+```
+
+If that directory isn't already in `$fpath`, add
+`fpath=("$HOME/.local/share/zsh/site-functions" $fpath)` to your zsh
+startup file before your framework or `compinit` runs. If nothing initializes
+completion, add `autoload -Uz compinit` and `compinit` on separate lines
+afterward. Open a new zsh session and repeat the Tab checks.
+
 ## Review dependency updates
 
 [Dependabot](../.github/dependabot.yml) checks Cargo and GitHub Actions
