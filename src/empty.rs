@@ -118,7 +118,8 @@ impl Probe {
 #[derive(Default)]
 enum PickerFocus {
     #[default]
-    Initial,
+    Idle,
+    Opened(u64),
     Away,
     Returned(f64),
 }
@@ -240,6 +241,10 @@ impl Picker {
             };
             self.probe = None;
             let dialog = pick((action, directory));
+            #[cfg(any(target_os = "linux", test))]
+            {
+                self.focus = PickerFocus::Opened(ctx.cumulative_frame_nr());
+            }
             self.retry_until = None;
             self.write_revision = None;
             self.pending = Some(Box::pin(async move { action.paths(dialog.await?) }));
@@ -252,19 +257,27 @@ impl Picker {
         {
             Poll::Pending => {
                 #[cfg(any(target_os = "linux", test))]
-                ctx.input(|i| {
-                    if !i.focused {
-                        self.focus = PickerFocus::Away;
-                    } else if matches!(self.focus, PickerFocus::Away) {
-                        self.focus = PickerFocus::Returned(i.time);
-                    }
-                });
+                {
+                    let frame = ctx.cumulative_frame_nr();
+                    ctx.input(|i| {
+                        // Focus can leave and return between paints. Events on the
+                        // launch frame predate the dialog, even on a second pass.
+                        if !i.focused {
+                            self.focus = PickerFocus::Away;
+                        } else if matches!(self.focus, PickerFocus::Away)
+                            || (!matches!(self.focus, PickerFocus::Opened(n) if n == frame)
+                                && i.events.contains(&egui::Event::WindowFocused(false)))
+                        {
+                            self.focus = PickerFocus::Returned(i.time);
+                        }
+                    });
+                }
                 None
             }
             Poll::Ready(paths) => {
                 #[cfg(any(target_os = "linux", test))]
                 {
-                    self.focus = PickerFocus::Initial;
+                    self.focus = PickerFocus::Idle;
                 }
                 self.pending = None;
                 let action = self.action.take()?;
@@ -1186,6 +1199,32 @@ mod tests {
     }
 
     #[test]
+    fn picker_hint_handles_focus_round_trip_only_after_launch() {
+        let ctx = egui::Context::default();
+        let mut picker = Picker::default();
+        let mut frame = |time, request, events| {
+            let mut hint = None;
+            ctx.test_pass(
+                RawInput {
+                    time: Some(time),
+                    events,
+                    ..Default::default()
+                },
+                |ctx| {
+                    picker.update(ctx, request, |_| std::future::pending());
+                    hint = picker.recovery_hint(ctx);
+                },
+            );
+            hint
+        };
+        let round_trip = || vec![Event::WindowFocused(false), Event::WindowFocused(true)];
+        assert_eq!(frame(1., Some(Action::File), round_trip()), None);
+        assert_eq!(frame(1.5, None, vec![]), None);
+        assert_eq!(frame(2., None, round_trip()), None);
+        assert!(frame(2.5, None, vec![]).is_some());
+    }
+
+    #[test]
     fn picker_hint_only_appears_briefly_after_returning_to_the_waiting_viewer() {
         for (theme, action) in [
             (egui::Theme::Light, Action::File),
@@ -1265,6 +1304,58 @@ mod tests {
         sender.send(vec![dir.path().to_owned()]).unwrap();
         assert!(!has_hint(&draw(3., true)));
         assert!(!viewer.picker.is_open());
+    }
+
+    #[test]
+    fn picker_hint_fits_above_open_and_decode_errors_or_yields_in_short_windows() {
+        for decode in [false, true] {
+            let ctx = egui::Context::default();
+            let (mut viewer, _sender) = waiting_viewer(&ctx, None, Action::File);
+            let dir = tempfile::tempdir().unwrap();
+            let name = if decode {
+                install_file(&mut viewer, "tests/images/corrupt.png".as_ref());
+                "corrupt.png"
+            } else {
+                viewer.session = crate::session::Session::open(dir.path().into()).map(Some);
+                dir.path().file_name().unwrap().to_str().unwrap()
+            };
+            viewer.show_file_info = decode;
+            let mut draw = |time, focused, height| {
+                ctx.test_ui(
+                    RawInput {
+                        time: Some(time),
+                        focused,
+                        screen_rect: Some(Rect::from_min_size(
+                            egui::Pos2::ZERO,
+                            vec2(640., height),
+                        )),
+                        ..Default::default()
+                    },
+                    |ui| viewer.draw(ui, None),
+                )
+            };
+            let text = |out: &crate::test_ui::TestOutput, label: &str| {
+                out.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == label => {
+                        Some(t.visual_bounding_rect())
+                    }
+                    _ => None,
+                })
+            };
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while text(&draw(1., false, 480.), name).is_none() {
+                assert!(Instant::now() < deadline, "missing error for {name}");
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            draw(2., true, 480.);
+            let hint = "Use your window switcher to return to the file picker.";
+            let tall = draw(2.5, true, 480.);
+            let bounds = text(&tall, hint).expect("room above the error");
+            assert!(bounds.bottom() < text(&tall, name).unwrap().top());
+            let short = draw(3., true, 160.);
+            assert!(text(&short, name).is_some());
+            assert!(text(&short, hint).is_none());
+        }
     }
 
     fn install_file(viewer: &mut crate::Viewer, path: &std::path::Path) {

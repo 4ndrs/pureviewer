@@ -40,7 +40,8 @@ fn loading(ctx: &egui::Context, tiled: bool) {
     );
 }
 
-pub fn show(ctx: &egui::Context, error: &LoadError, window: Rect, tiled: bool) {
+/// Return the top of the painted error for overlays sharing this window.
+pub fn show(ctx: &egui::Context, error: &LoadError, window: Rect, tiled: bool) -> f32 {
     drag_window(ctx, tiled);
     let visuals = &ctx.global_style().visuals;
     let painter = ctx.layer_painter(egui::LayerId::background());
@@ -82,14 +83,17 @@ pub fn show(ctx: &egui::Context, error: &LoadError, window: Rect, tiled: bool) {
     line(vec2(1., 4.), vec2(10., -6.));
     line(vec2(10., -6.), vec2(21., 6.));
     let slash = [icon + vec2(-13., 20.), icon + vec2(13., -20.)];
-    painter.line_segment(slash, Stroke::new(7_f32, visuals.panel_fill));
+    let outline = Stroke::new(7_f32, visuals.panel_fill);
+    painter.line_segment(slash, outline);
     painter.line_segment(slash, Stroke::new(2.5_f32, visuals.error_fg_color));
     let mut y = top + header;
+    let error_top = (slash[1].y - outline.width / 2.).min(y);
     for text in [reason, name] {
         let pos = egui::pos2(center.x - text.size().x / 2., y);
         y += text.size().y + gap;
         painter.galley(pos, text, visuals.strong_text_color());
     }
+    error_top
 }
 
 pub fn progress_due(ctx: &egui::Context, started: std::time::Instant) -> bool {

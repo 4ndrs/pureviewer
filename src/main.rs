@@ -705,6 +705,7 @@ impl ViewerConfig {
             tab_dots,
             shortcuts,
             file_info_hud: Default::default(),
+            error_top: None,
             picker: empty::Picker::new(self.store.clone()),
             recent: recent::Recent::new(ctx, viewport, self.budget.clone(), self.store.clone()),
             initial_load: true,
@@ -761,6 +762,7 @@ struct Viewer {
     tab_dots: pureviewer::preferences::TabDots,
     shortcuts: pureviewer::shortcuts::Bindings,
     file_info_hud: file_info::Hud,
+    error_top: Option<f32>,
     picker: empty::Picker,
     recent: recent::Recent,
     initial_load: bool,
@@ -952,6 +954,7 @@ impl Viewer {
             self.recent.refresh_menu();
         }
         self.file_info_hud.top = None;
+        self.error_top = None;
         self.picker.prompt_bounds = None;
         self.draw_with_window(ui, frame, layout, live_resize);
         self.paint_window_frame(ui.ctx());
@@ -969,18 +972,14 @@ impl Viewer {
         }
         self.gallery.paint_search_pill(ui.ctx());
         #[cfg(any(target_os = "linux", test))]
-        if let Some(hint) = self.picker.recovery_hint(ui.ctx())
-            && let Ok(session) = &self.session
-            && (self.gallery.visible
-                || (!self.loader.showing_error()
-                    && session
-                        .as_ref()
-                        .is_none_or(|s| s.current_open_error().is_none())))
-        {
+        if let Some(hint) = self.picker.recovery_hint(ui.ctx()) {
             let window = ui.ctx().content_rect();
             // Leave room for the window controls and top-center confirmations.
             let top = self.gallery.overlay_bottom(window).max(window.top() + 40.);
-            let bottom = self.file_info_hud.top.unwrap_or(window.bottom());
+            let bottom = self
+                .error_top
+                .or(self.file_info_hud.top)
+                .unwrap_or(window.bottom());
             placeholder::picker_hint(ui.ctx(), hint, window.with_min_y(top).with_max_y(bottom));
         }
         // The overlays and empty prompt have now measured their content.
@@ -1658,7 +1657,13 @@ impl Viewer {
                 }
                 // Drain any worker from the previous session without uploading it.
                 self.loader.poll(ctx, Instant::now());
-                return placeholder::show(ctx, error, self.gallery.notice_rect(ctx), tiled);
+                self.error_top = Some(placeholder::show(
+                    ctx,
+                    error,
+                    self.gallery.notice_rect(ctx),
+                    tiled,
+                ));
+                return;
             }
         };
         if self.gallery.restoring_image() {
@@ -1770,7 +1775,7 @@ impl Viewer {
                         .top(),
                 );
             }
-            placeholder::show(ctx, error, available, tiled);
+            self.error_top = Some(placeholder::show(ctx, error, available, tiled));
         };
         if let Some(error) = session.current_open_error() {
             if changed {
