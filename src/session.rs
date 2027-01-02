@@ -436,6 +436,7 @@ struct Addition {
 
 #[derive(Debug, PartialEq)]
 pub enum DiscoveryProgress {
+    Unavailable(PathBuf),
     Folder,
     Watch(Roots),
     EmptyFolder(Sort),
@@ -654,6 +655,15 @@ impl OpenPaths {
         // Only repeated roots need a replay buffer. Keep relative paths
         // from their first walk, including any directory error at its end.
         let mut repeated: HashMap<PathBuf, Option<Vec<Option<OsString>>>> = HashMap::new();
+        // A missing input in a mixed selection may be hidden by a filter.
+        // Reuse the directory probes and report the first failure per group.
+        let mut unavailable = None;
+        let mut probe = |path: &Path| {
+            crate::watch::try_directory_identity(path).unwrap_or_else(|_| {
+                unavailable.get_or_insert_with(|| path.to_owned());
+                None
+            })
+        };
         let mut inputs = (offset..).zip(std::iter::once(&self.first).chain(&self.remaining));
         while let Some((index, path)) = inputs.next() {
             check_discovery(path, cancelled)?;
@@ -669,10 +679,7 @@ impl OpenPaths {
                     LoadError::new(path, reason)
                 })?
             } else {
-                roots
-                    .is_none()
-                    .then(|| crate::watch::directory_identity(path))
-                    .flatten()
+                roots.is_none().then(|| probe(path)).flatten()
             };
             let directory = roots
                 .as_ref()
@@ -697,7 +704,7 @@ impl OpenPaths {
                     if devices.contains_key(candidate) {
                         repeated.insert(candidate.clone(), None);
                         folders.insert(i, candidate.clone());
-                    } else if let Some((device, _)) = crate::watch::directory_identity(candidate) {
+                    } else if let Some((device, _)) = probe(candidate) {
                         devices.insert(candidate.clone(), device);
                         folders.insert(i, candidate.clone());
                     }
@@ -776,6 +783,9 @@ impl OpenPaths {
             } else {
                 add((path.clone(), None));
             }
+        }
+        if let Some(path) = unavailable {
+            progress(DiscoveryProgress::Unavailable(path));
         }
         if batches.pending.is_some() {
             return Ok(None);

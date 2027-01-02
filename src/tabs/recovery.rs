@@ -250,7 +250,10 @@ impl Viewer {
             return;
         }
         if record.skipped > 0 {
-            self.tabs.skipped = Some((ctx.input(|i| i.time) + 4., record.skipped));
+            self.tabs.notice = Some((
+                ctx.input(|i| i.time) + 4.,
+                format!("Restored previous tabs · Skipped {}", record.skipped),
+            ));
         }
         let background = if self.load_restored_tabs_on_selection {
             LoadTiming::OnSelection
@@ -269,6 +272,22 @@ impl Viewer {
         self.reopen_tabs(ctx, record, LoadTiming::Now);
     }
 
+    pub(super) fn reopen_inputs(
+        &mut self,
+        inputs: OpenPaths,
+        group: u64,
+        selected: Option<(usize, PathBuf)>,
+        filter: Option<crate::session::Filter>,
+        timing: LoadTiming,
+    ) {
+        self.gallery.visible = inputs.gallery;
+        self.gallery.restore_filter(filter);
+        if selected.is_some() && !inputs.streams_gallery() {
+            self.gallery.preserve_selection();
+        }
+        self.opening.reopen(inputs, group, selected, timing);
+    }
+
     fn reopen_tabs(&mut self, ctx: &egui::Context, record: PreviousTabs, background: LoadTiming) {
         let first = self.tabs.active;
         let append = self.tabs.inactive.len() + 1;
@@ -281,18 +300,12 @@ impl Viewer {
                 name: item.name,
                 color: item.color.map(|[r, g, b]| egui::Color32::from_rgb(r, g, b)),
             };
-            self.gallery.visible = item.inputs.gallery;
-            self.gallery.restore_filter(item.filter);
-            if item.selected.is_some() && !item.inputs.streams_gallery() {
-                self.gallery.preserve_selection();
-            }
             let timing = if i == record.active {
                 LoadTiming::Now
             } else {
                 background
             };
-            self.opening
-                .reopen(item.inputs, record.id, item.selected, timing);
+            self.reopen_inputs(item.inputs, record.id, item.selected, item.filter, timing);
             self.opening.updates_paused = item.updates_paused;
             self.opening.restore_image_view = item.image_view;
         }

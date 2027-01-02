@@ -3238,3 +3238,273 @@ fn first_tab_shortcut_never_changes_zoom_even_after_reassignment() {
         );
     }
 }
+
+#[test]
+fn reopen_closed_tabs_returns_to_their_slots_in_reverse_close_order() {
+    use crate::tabs::Command::*;
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let reopen = |v: &mut Viewer| {
+        shortcut(&ctx, v, command() | Modifiers::SHIFT, Key::T);
+    };
+    for (i, title) in ["First", "Second", "Third"].into_iter().enumerate() {
+        shortcut(&ctx, &mut v, command(), Key::T);
+        v.apply_tab_command(&ctx, Customize(i + 1, title.into(), egui::Color32::RED));
+    }
+    v.apply_tab_command(&ctx, CloseAt(1));
+    shortcut(&ctx, &mut v, command(), Key::W);
+    assert_eq!(v.tab_count(), 2);
+    reopen(&mut v);
+    assert_eq!((v.tab_count(), v.active_tab()), (3, 2));
+    assert_eq!(v.tab_title(2), "Third");
+    reopen(&mut v);
+    assert_eq!(v.active_tab(), 1);
+    assert_eq!(
+        [1, 2, 3].map(|i| v.tab_title(i)),
+        ["First", "Second", "Third"]
+    );
+    reopen(&mut v);
+    assert_eq!((v.tab_count(), v.active_tab()), (4, 1));
+}
+
+#[test]
+fn reopen_closed_folder_refreshes_files_and_restores_the_filtered_gallery() {
+    let dir = tempfile::tempdir().unwrap();
+    let add = |name| std::fs::copy("tests/images/red.png", dir.path().join(name)).unwrap();
+    add("bird2.png");
+    add("bird3.png");
+    add("cloud.png");
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    v.replace_collection(
+        &ctx,
+        OpenPaths::new(dir.path().into(), vec![], Depth::Shallow).sorted(Some(Sort::Name)),
+    );
+    wait_until(&ctx, &mut v, |v| {
+        !v.receiving() && matches!(&v.session, Ok(Some(s)) if s.len()==3)
+    });
+    draw(&ctx, &mut v, &[Key::Slash]);
+    type_text(&ctx, &mut v, "bird");
+    wait_until(&ctx, &mut v, |v| current(v).matches().len() == 2);
+    draw(&ctx, &mut v, &[Key::ArrowDown]);
+    draw(&ctx, &mut v, &[Key::End]);
+    assert_eq!(current(&v).current(), dir.path().join("bird3.png"));
+    shortcut(&ctx, &mut v, command(), Key::T);
+    v.apply_tab_command(&ctx, crate::tabs::Command::CloseAt(0));
+    add("bird1.png");
+    shortcut(&ctx, &mut v, command() | Modifiers::SHIFT, Key::T);
+    wait_until(&ctx, &mut v, |v| !v.receiving());
+    assert!(v.gallery.visible);
+    wait_until(
+        &ctx,
+        &mut v,
+        |v| matches!(&v.session, Ok(Some(s)) if s.len()==4 && s.matches().len()==3 && !s.searching()),
+    );
+    assert_eq!(current(&v).sort(), Sort::Name);
+    assert_eq!(current(&v).current(), dir.path().join("bird3.png"));
+}
+
+#[test]
+fn reopen_closed_image_keeps_its_rotation_and_zoom() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("photo.png");
+    image::RgbImage::new(768, 640).save(&path).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    v.replace_collection(&ctx, OpenPaths::new(path, vec![], Depth::Shallow));
+    wait_until(&ctx, &mut v, |v| v.loader.showing_image());
+    draw(&ctx, &mut v, &[Key::R, Key::Num1, Key::Plus]);
+    let size = |v: &mut Viewer| {
+        preview::displayed_mesh(&draw_at(&ctx, v, &[], egui::vec2(512., 256.)))
+            .unwrap()
+            .calc_bounds()
+            .size()
+    };
+    let before = size(&mut v);
+    assert_eq!(before, egui::vec2(800., 960.));
+    shortcut(&ctx, &mut v, command(), Key::W);
+    shortcut(&ctx, &mut v, command() | Modifiers::SHIFT, Key::T);
+    wait_until(&ctx, &mut v, |v| v.loader.showing_image());
+    assert_eq!(size(&mut v), before);
+}
+
+#[test]
+fn reopen_closed_gallery_keeps_partial_scroll() {
+    let dir = tempfile::tempdir().unwrap();
+    let earlier = dir.path().join("earlier.png");
+    std::fs::copy("tests/images/red.png", &earlier).unwrap();
+    let photo = std::path::PathBuf::from("tests/images/red.png");
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    v.replace_collection(
+        &ctx,
+        OpenPaths::new(
+            dir.path().into(),
+            vec![photo.clone(), "tests/images/corners-rotate.png".into()],
+            Depth::Shallow,
+        )
+        .for_gallery(true),
+    );
+    wait_until(&ctx, &mut v, |v| !v.receiving());
+    let size = egui::vec2(256., 256.);
+    draw_at(&ctx, &mut v, &[Key::ArrowDown], size);
+    assert_eq!(current(&v).current(), photo);
+    let scrolled = outline(&gallery_page(&ctx, &mut v, -0.25));
+    assert!(scrolled.height() < 240., "{scrolled:?}");
+    shortcut(&ctx, &mut v, command(), Key::W);
+    std::fs::remove_file(earlier).unwrap();
+    shortcut(&ctx, &mut v, command() | Modifiers::SHIFT, Key::T);
+    let start = Instant::now();
+    while v.receiving() {
+        draw_at(&ctx, &mut v, &[], size);
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+    assert_eq!(current(&v).current(), photo);
+    assert_eq!(outline(&draw_at(&ctx, &mut v, &[], size)), scrolled);
+}
+
+#[test]
+fn reopen_closed_folder_reports_a_missing_selected_image() {
+    let dir = tempfile::tempdir().unwrap();
+    let gone = dir.path().join("gone.png");
+    let kept = dir.path().join("kept.png");
+    for path in [&gone, &kept] {
+        std::fs::copy("tests/images/red.png", path).unwrap();
+    }
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    v.replace_collection(
+        &ctx,
+        OpenPaths::new(dir.path().into(), vec![], Depth::Shallow).sorted(Some(Sort::Name)),
+    );
+    wait_until(&ctx, &mut v, |v| {
+        !v.receiving() && matches!(&v.session,Ok(Some(s)) if s.len()==2)
+    });
+    assert_eq!(current(&v).current(), gone);
+    shortcut(&ctx, &mut v, command(), Key::W);
+    std::fs::remove_file(gone).unwrap();
+    shortcut(&ctx, &mut v, command() | Modifiers::SHIFT, Key::T);
+    wait_until(&ctx, &mut v, |v| {
+        !v.receiving() && matches!(&v.session,Ok(Some(s)) if s.len()==1)
+    });
+    assert_eq!(current(&v).current(), kept);
+    let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert!(frame.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains("Could not restore gone.png"))));
+}
+
+#[test]
+fn reopen_closed_tab_history_is_bounded_and_local_to_the_window() {
+    use crate::tabs::Command::*;
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    for i in 0..11 {
+        v.apply_tab_command(&ctx, New);
+        v.apply_tab_command(&ctx, Customize(1, i.to_string(), egui::Color32::BLUE));
+        v.apply_tab_command(&ctx, Close);
+    }
+    let mut other = viewer(&ctx, None);
+    other.apply_tab_command(&ctx, Reopen);
+    assert_eq!(other.tab_count(), 1);
+    for i in (1..=10).rev() {
+        v.apply_tab_command(&ctx, Reopen);
+        assert_eq!(v.tab_title(v.active_tab()), i.to_string());
+    }
+    v.apply_tab_command(&ctx, Reopen);
+    assert_eq!(v.tab_count(), 11);
+}
+
+#[test]
+fn remapped_reopen_closed_tab_ignores_search_dialogs_and_repeats() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "[shortcuts]\nreopen_closed_tab = ['B']").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    draw(&ctx, &mut v, &[Key::G]);
+    for _ in 0..2 {
+        shortcut(&ctx, &mut v, command(), Key::T);
+        shortcut(&ctx, &mut v, command(), Key::W);
+    }
+    shortcut(&ctx, &mut v, command() | Modifiers::SHIFT, Key::T);
+    assert_eq!(v.tab_count(), 1);
+    shortcut(&ctx, &mut v, command(), Key::Comma);
+    draw(&ctx, &mut v, &[Key::B]);
+    assert!(v.settings.is_some());
+    draw(&ctx, &mut v, &[Key::Escape]);
+    draw(&ctx, &mut v, &[]);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    assert!(ctx.text_edit_focused());
+    draw(&ctx, &mut v, &[Key::B]);
+    assert_eq!(v.tab_count(), 1);
+    draw(&ctx, &mut v, &[Key::ArrowDown]);
+    let events = [false, true, true]
+        .into_iter()
+        .map(|repeat| Event::Key {
+            key: Key::B,
+            modifiers: Modifiers::NONE,
+            pressed: true,
+            repeat,
+            physical_key: None,
+        })
+        .collect();
+    ctx.test_ui(
+        egui::RawInput {
+            events,
+            ..Default::default()
+        },
+        |ui| v.draw(ui, None),
+    );
+    assert_eq!(v.tab_count(), 2);
+}
+
+#[test]
+fn reopen_closed_tab_skips_completed_and_empty_standard_input() {
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    for stream in [&b"tests/images/red.png\n"[..], &b""[..]] {
+        v.apply_tab_command(&ctx, crate::tabs::Command::New);
+        v.stdin = Some(crate::path_stream::PathStream::start(
+            &ctx,
+            b'\n',
+            move || stream,
+        ));
+        wait_until(&ctx, &mut v, |v| !v.receiving());
+        v.apply_tab_command(&ctx, crate::tabs::Command::Close);
+        shortcut(&ctx, &mut v, command() | Modifiers::SHIFT, Key::T);
+        assert_eq!(v.tab_count(), 1);
+    }
+}
+
+#[test]
+fn reopen_closed_selection_reports_a_missing_source_hidden_by_search() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("album");
+    std::fs::create_dir(&folder).unwrap();
+    let kept = dir.path().join("bird.png");
+    std::fs::copy("tests/images/red.png", &kept).unwrap();
+    std::fs::copy("tests/images/red.png", folder.join("cloud.png")).unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    shortcut(&ctx, &mut v, command(), Key::T);
+    v.replace_collection(
+        &ctx,
+        OpenPaths::new(kept.clone(), vec![folder.clone()], Depth::Shallow).for_gallery(true),
+    );
+    wait_until(&ctx, &mut v, |v| !v.receiving());
+    draw(&ctx, &mut v, &[Key::Slash]);
+    type_text(&ctx, &mut v, "bird");
+    wait_until(&ctx, &mut v, |v| current(v).matches().len() == 1);
+    draw(&ctx, &mut v, &[Key::ArrowDown]);
+    shortcut(&ctx, &mut v, command(), Key::W);
+    std::fs::remove_dir_all(folder).unwrap();
+    shortcut(&ctx, &mut v, command() | Modifiers::SHIFT, Key::T);
+    wait_until(&ctx, &mut v, |v| {
+        !v.receiving() && matches!(&v.session,Ok(Some(s)) if s.matches().len()==1 && !s.searching())
+    });
+    assert_eq!(current(&v).current(), kept);
+    let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
+    assert!(frame.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains("Could not restore album"))));
+}

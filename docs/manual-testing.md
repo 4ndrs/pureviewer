@@ -1779,6 +1779,23 @@ four images. Repeat in both themes on macOS and Linux.
    On macOS, check that **Window → Tabs** shows B beside the second tab.
    Restore defaults and save.
 
+### Reopening closed tabs
+
+1. Open three [collection tabs](usage.md#collection-tabs). Give the middle
+   tab a name and a color, then zoom in on an image in it. Close it with
+   Command+W on macOS or Ctrl+W on Linux. Close the next tab from the list.
+2. Press Command+Shift+T on macOS or Ctrl+Shift+T on Linux and hold it.
+   Only the last tab closed should return. Release and press again. Expect
+   the middle tab in its old position with its name, color, image and zoom.
+   Check **Open → Reopen Closed Tab** in the context menu is now disabled.
+3. Filter a folder gallery, scroll partway down and switch tabs. Close
+   that inactive gallery from Tab Manager, dismiss the manager, then reopen
+   from the context menu. Check the filter, selection and scroll position.
+4. Remap **Reopen Closed Tab** in Settings, save and close a tab. Check
+   the new key, the previous key and the menu hint. Restore defaults.
+   On macOS, check **File → Reopen Closed Tab** in a second window
+   stays disabled until you close a tab there.
+
 ### Video shortcuts
 
 1. With playback off, search for Video in Shortcuts. Check that no video

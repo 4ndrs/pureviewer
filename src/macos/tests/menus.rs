@@ -749,3 +749,31 @@ fn window_menu_shows_the_current_shortcuts_for_tab_positions() {
         ["⌘1", "", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "", "B"]
     );
 }
+
+#[test]
+fn reopen_closed_tab_menu_tracks_the_focused_windows_history() {
+    let ctx = egui::Context::default();
+    let mut windows = app(&ctx, None, None);
+    let frame =
+        |windows: &mut Windows| ctx.test_ui(focused(ViewportId::ROOT), |ui| run(windows, ui));
+    frame(&mut windows);
+    let enabled = |windows: &Windows| {
+        let entries = menus::items(windows.root.as_ref().unwrap(), &ctx);
+        let row = entries
+            .iter()
+            .find(|r| r.menu == "File" && r.title == "Reopen Closed Tab")
+            .unwrap();
+        assert_eq!(row.hint, "⇧⌘T");
+        row.enabled()
+    };
+    assert!(!enabled(&windows));
+    for action in ["New Tab", "Close Tab"] {
+        click(&ctx, windows.root.as_ref().unwrap(), action);
+        frame(&mut windows);
+    }
+    assert!(enabled(&windows));
+    click(&ctx, windows.root.as_ref().unwrap(), "Reopen Closed Tab");
+    frame(&mut windows);
+    assert_eq!(windows.root.as_ref().unwrap().tab_count(), 2);
+    assert!(!enabled(&windows));
+}

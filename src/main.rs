@@ -1092,6 +1092,7 @@ impl Viewer {
         self.menu.shortcuts = self.shortcuts.clone();
         self.menu.updates_paused = self.opening.updates_paused;
         self.menu.can_add = self.can_add_to_tab();
+        self.menu.can_reopen_tab = self.can_reopen_tab() && !ctx.text_edit_focused();
         let can_refresh = self.opening.can_refresh();
         let mode = if empty {
             Some(menu::Mode::Empty)
@@ -1207,6 +1208,10 @@ impl Viewer {
                     ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen))
                 }
                 Some(menu::Action::About) => self.menu.open_about(ctx),
+                Some(menu::Action::ReopenClosedTab { available: true }) => {
+                    self.apply_tab_command(ctx, tabs::Command::Reopen);
+                    return;
+                }
                 Some(menu::Action::Close) => close = true,
                 Some(menu::Action::Animation(command)) => self.loader.command(command),
                 Some(menu::Action::OpenExternally) => {
@@ -1250,7 +1255,8 @@ impl Viewer {
         }
         // Capture navigation before search consumes input. The first batch
         // can arrive in this very frame, before the grid processes the gesture.
-        let cancel_restore = self.opening.selection.is_some()
+        let cancel_restore = (self.opening.selection.is_some()
+            || self.opening.closed_view.is_some())
             && self.gallery.visible
             && !menu_was_open
             && !self.menu.is_open()
@@ -1296,6 +1302,7 @@ impl Viewer {
                 self.gallery.preserve_selection();
             }
             self.opening.selection = None;
+            self.opening.closed_view = None;
             session.choose_sort(sort, &mut self.directory_sort);
         }
         // Claim Escape after overlays, before the window can leave fullscreen.
@@ -1380,6 +1387,7 @@ impl Viewer {
         let update = self.opening.update(ctx, &mut self.session);
         if cancel_restore && matches!(self.session, Ok(Some(_))) {
             self.opening.selection = None;
+            self.opening.closed_view = None;
         }
         self.gallery.snapshot = self.show_file_info && self.opening.folder_status().is_some();
         neighbors_may_have_changed |= update.appended;

@@ -1,9 +1,11 @@
+mod closed;
 mod editor;
 mod panel;
 mod quick;
 mod recovery;
 mod saved;
 use crate::{Viewer, gallery, loading::LoadError, session::Session};
+pub(crate) use closed::ClosedView;
 use eframe::egui::{self, Event, Key, Modifiers};
 use pureviewer::shortcuts::{Action, Bindings, Chord, Scope};
 
@@ -18,6 +20,7 @@ pub enum Command {
     Saved,
     SaveAll,
     New,
+    Reopen,
     Select(usize),
     Last,
     Move(usize, usize),
@@ -31,6 +34,7 @@ pub enum Command {
 impl Command {
     pub fn from_shortcut(action: Action) -> Option<Self> {
         match action {
+            Action::ReopenClosedTab => Some(Self::Reopen),
             Action::NewTab => Some(Self::New),
             Action::NextTab => Some(Self::Next),
             Action::PreviousTab => Some(Self::Previous),
@@ -126,9 +130,10 @@ pub struct Tabs {
     actions: Option<quick::Menu>,
     saved: Option<saved::Dialog>,
     suppress_return: bool,
-    skipped: Option<(f64, usize)>,
+    notice: Option<(f64, String)>,
     pub(super) recovery_available: Option<bool>,
     appearance: Appearance,
+    closed: std::collections::VecDeque<closed::ClosedTab>,
     inactive: Vec<Tab>,
     active: usize,
 }
@@ -286,13 +291,13 @@ impl Viewer {
     }
 
     pub(super) fn update_inactive(&mut self, ctx: &egui::Context) {
-        if let Some((until, n)) = self.tabs.skipped {
+        if let Some((until, message)) = &self.tabs.notice {
             let left = until - ctx.input(|i| i.time);
             if left > 0. {
-                crate::placeholder::status(ctx, &format!("Restored previous tabs · Skipped {n}"));
+                crate::placeholder::status(ctx, message);
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
             } else {
-                self.tabs.skipped = None;
+                self.tabs.notice = None;
             }
         }
         let workers = self.sort_workers.background();
@@ -447,8 +452,13 @@ impl Viewer {
                 }
                 let removed = tabs.inactive.remove(tabs.inactive_slot(index));
                 self.gallery.forget_tab(ctx, &removed.session);
+                tabs.remember_closed(index, removed);
                 tabs.active -= usize::from(index < tabs.active);
                 tabs.panel.selected(tabs.active);
+                return false;
+            }
+            Command::Reopen => {
+                self.reopen_closed(ctx);
                 return false;
             }
             Command::New => count,
@@ -522,6 +532,7 @@ impl Viewer {
         };
         if command == Command::Close {
             self.gallery.forget_tab(ctx, &current.session);
+            tabs.remember_closed(tabs.active, current);
         } else {
             tabs.inactive
                 .insert(tabs.active - usize::from(index < tabs.active), current);

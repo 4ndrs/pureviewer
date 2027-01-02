@@ -357,6 +357,7 @@ field with Down or dismiss any open dialog first.
 | Switch to a tab by position | Command+1 through Command+8 | Alt+1 through Alt+8 |
 | Switch to the last tab | Command+9 | Alt+9 |
 | Close the active tab | Command+W | Ctrl+W |
+| Reopen the last closed tab | Command+Shift+T | Ctrl+Shift+T |
 
 Count from the top of the tab list. With ten tabs open, Command+9 on
 macOS or Alt+9 on Linux selects the tenth. Choosing the current tab or
@@ -364,8 +365,8 @@ a position that doesn’t exist leaves your view unchanged. Selecting an
 [unloaded tab](#restore-previous-tabs) starts loading it.
 
 Search for **Tab** in [Settings → Shortcuts](#customize-keyboard-shortcuts)
-to change the shortcuts for opening, switching and closing tabs. They
-also work on empty tabs. Each position and **Switch to Last Tab** can
+to change the shortcuts for opening, switching, closing and reopening
+tabs. They also work on empty tabs. Each position and **Switch to Last Tab** can
 have its own keys. If you already use a numbered shortcut for another
 action, that assignment takes priority. Removing a shortcut leaves the
 corresponding menu command available on macOS.
@@ -375,6 +376,23 @@ Each tab keeps its order, search filters, scroll position, highlighted
 occurrence, view, rotations, zoom and pan. Switching keeps the window
 size and pin setting. Closing a tab selects the next tab, or the previous
 one at the end. Closing the final tab closes the window.
+
+To undo a close, right-click and choose **Open → Reopen Closed Tab**
+or use **File → Reopen Closed Tab** on macOS. Each press of the shortcut
+brings back one tab in its former position and selects it. If that position
+no longer exists, the tab goes at the end. The command is disabled when
+there are no more tabs to reopen.
+
+Each window remembers its last ten closed tabs, including empty tabs,
+until you close the window. Standard input streams cannot be reopened.
+This works even with [Restore previous tabs](#restore-previous-tabs) off.
+
+PureViewer reads files and folders again. It restores the tab name, color,
+sort mode, search and selected image, and keeps the scroll position or
+image rotation, zoom and pan when possible. A shuffled order can change.
+If some sources or the selected image have disappeared, a notice names
+the first one PureViewer could not restore. If the whole folder is empty
+or unavailable, the reopened tab shows an error.
 
 PureViewer keeps watching inactive tabs with Live Updates on. On return it checks
 the names that changed while you were away. Quiet, fully watched folders

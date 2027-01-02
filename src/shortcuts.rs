@@ -193,6 +193,7 @@ actions! {
     OpenFile, Both, "open_file", "Open File", [primary(Key::O)];
     OpenFolder, Both, "open_folder", "Open Folder", [Chord { modifiers: Modifiers::COMMAND.plus(Modifiers::SHIFT), ..plain(Key::O) }];
     NewTab, Both, "new_tab", "New Tab", [primary(Key::T)];
+    ReopenClosedTab, Both, "reopen_closed_tab", "Reopen Closed Tab", [Chord { modifiers: Modifiers::COMMAND.plus(Modifiers::SHIFT), ..plain(Key::T) }];
     NextTab, Both, "next_tab", "Next Tab", [ctrl_tab(false)];
     PreviousTab, Both, "previous_tab", "Previous Tab", [ctrl_tab(true)];
     CloseTab, Both, "close_tab", "Close Tab", [primary(Key::W)];
@@ -261,6 +262,7 @@ impl Bindings {
             Action::GalleryBack,
             Action::GalleryForward,
             Action::GalleryUp,
+            Action::ReopenClosedTab,
             Action::LastTab,
         ]
         .into_iter()
@@ -750,4 +752,18 @@ fn restoring_tab_defaults_with_video_disabled_keeps_hidden_shortcuts() {
     assert_eq!(saved.keys(Action::Tab1), Action::Tab1.defaults());
     assert_eq!(saved.keys(Action::VideoMute), &[navigation(Key::Num1)]);
     assert!(saved.video_conflict().is_some());
+}
+
+#[test]
+fn existing_assignment_wins_over_reopen_closed_tab() {
+    let doc = "[shortcuts]\nfile_info=['Mod+Shift+T']".parse().unwrap();
+    let bindings = Bindings::read(&doc);
+    assert_eq!(
+        bindings.resolve(
+            Scope::Image,
+            Chord::new(Key::T, Modifiers::COMMAND | Modifiers::SHIFT)
+        ),
+        Some(Action::FileInfo)
+    );
+    assert!(bindings.keys(Action::ReopenClosedTab).is_empty());
 }
