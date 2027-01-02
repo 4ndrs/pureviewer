@@ -959,6 +959,10 @@ impl Viewer {
         self.file_info_hud.top = None;
         self.error_top = None;
         self.picker.prompt_bounds = None;
+        // The empty prompt keeps polling under menus and dialogs. Give them
+        // priority over the hint through the pass that dismisses them.
+        #[cfg(any(target_os = "linux", test))]
+        let menu_was_open = self.menu.is_open() || self.settings.is_some();
         self.draw_with_window(ui, frame, layout, live_resize);
         self.paint_window_frame(ui.ctx());
         if self.show_file_info
@@ -975,7 +979,11 @@ impl Viewer {
         }
         self.gallery.paint_search_pill(ui.ctx());
         #[cfg(any(target_os = "linux", test))]
-        if let Some(hint) = self.picker.recovery_hint(ui.ctx()) {
+        if !menu_was_open
+            && !self.menu.is_open()
+            && self.settings.is_none()
+            && let Some(hint) = self.picker.recovery_hint(ui.ctx())
+        {
             let window = ui.ctx().content_rect();
             // Leave room for the window controls and top-center confirmations.
             let top = self.gallery.overlay_bottom(window).max(window.top() + 40.);

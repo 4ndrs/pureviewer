@@ -1336,6 +1336,44 @@ mod tests {
     }
 
     #[test]
+    fn empty_viewer_hides_the_file_picker_hint_during_folder_options() {
+        let ctx = egui::Context::default();
+        let (mut viewer, _sender) = waiting_viewer(&ctx, None, Action::File);
+        picker_frame(&ctx, &mut viewer, 1., false, vec![]);
+        picker_frame(&ctx, &mut viewer, 2., true, vec![]);
+        open_picker_context_menu(&ctx, &mut viewer);
+        let tap = |key| {
+            [true, false]
+                .map(|pressed| Event::Key {
+                    key,
+                    physical_key: None,
+                    pressed,
+                    repeat: false,
+                    modifiers: Modifiers::NONE,
+                })
+                .into()
+        };
+        for (time, key) in [
+            (2.2, Key::ArrowRight),
+            (2.3, Key::ArrowDown),
+            (2.4, Key::Enter),
+        ] {
+            picker_frame(&ctx, &mut viewer, time, true, tap(key));
+        }
+        picker_frame(&ctx, &mut viewer, 2.5, true, vec![]);
+        let options = picker_frame(&ctx, &mut viewer, 2.6, true, vec![]);
+        assert!(options.shapes.iter().any(
+            |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "Choose Folder…")
+        ));
+        assert!(viewer.picker.is_open());
+        assert!(!has_file_hint(&options));
+        let dismiss = picker_frame(&ctx, &mut viewer, 2.7, true, tap(Key::Escape));
+        assert!(!has_file_hint(&dismiss));
+        let resumed = picker_frame(&ctx, &mut viewer, 3., true, vec![]);
+        assert!(has_file_hint(&resumed));
+    }
+
+    #[test]
     fn picker_hint_restarts_when_a_focus_round_trip_dismisses_the_menu() {
         for (returned, batched) in [(3., true), (6., true), (6., false)] {
             let ctx = egui::Context::default();
