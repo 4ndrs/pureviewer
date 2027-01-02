@@ -176,10 +176,13 @@ impl<R: Read + Seek> Frames<R> {
         }
     }
     fn next(&mut self) -> Result<Frame, Failure> {
+        self.next_with_preview_budget(None)
+    }
+    fn next_with_preview_budget(&mut self, preview: Option<&Budget>) -> Result<Frame, Failure> {
         match self {
             Self::Apng(f) => f.next(),
             Self::Gif(f) => f.next(),
-            Self::WebP(f) => f.next(),
+            Self::WebP(f) => f.next(preview),
         }
     }
     fn finish(self) -> (Reservation, Repeat) {

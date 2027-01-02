@@ -2385,7 +2385,10 @@ Include still PNG and WebP files and a subfolder with an animated cover.
    that old frames disappear. Check that dragging uses the ordinary
    thumbnail. Finite loops should hold their final frame. Open a file
    during playback and confirm it starts at the first animation frame.
-6. Check responsiveness on a network drive, GPU memory and fallback with
+6. Try an APNG with brightly colored transparent pixels and a WebP with
+   partial transparency. Reduce the thumbnails and check light and dark
+   backgrounds for colored fringes during playback.
+7. Check responsiveness on a network drive, GPU memory and fallback with
    a small image budget. Restore the budget and **Still**.
 
 ## Animation controls

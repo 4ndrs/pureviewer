@@ -121,8 +121,10 @@ reads keep their worker slots until they return.
 Each worker reopens the file and uses the [image-view decoder](#animation-playback)
 for that format, including its workspace reservation, composition and repeat
 rules. Reads and seeks stay within the file length at open. A separate APNG
-poster is decoded and skipped. A preview uses a square center crop up to
-160 pixels across and one texture. The gallery updates at most once every
+poster is decoded and skipped. The gallery premultiplies the composited
+frame before reducing the center square so colors hidden by transparency
+cannot bleed into visible edges. Each preview uses one texture up to
+160 pixels across. The gallery updates at most once every
 80 ms and extends shorter frame delays to 80 ms so fast loops stay visible.
 Finite animations hold their last frame.
 
@@ -137,6 +139,16 @@ If concurrent decodes run out of space, the gallery waits for the other
 workers to finish and retries each affected preview once, one at a time.
 If it still cannot fit, the thumbnail stays still. Skipped previews leave
 room for later cells.
+
+WebP previews also reserve temporary space for each frame before decoding
+its rectangle. Lossy frames allow 16 MiB for a pending partition, three
+times the compressed VP8 length for partition buffers and 512 bytes per
+16×16 block for padded planes and block records. Lossless frames and
+compressed alpha planes allow up to 1 KiB per encoded stream byte for
+Huffman tables. When the header rules out transforms and multiple code
+groups, this allowance is capped at 96 KiB. These conservative reservations
+can keep a valid file still even with the per-file limits off. The worker
+releases this extra space before preparing the next frame.
 
 Decoder workspace, retained frames and the texture count against the
 shared image budget. Preview allocations must leave half that budget free,

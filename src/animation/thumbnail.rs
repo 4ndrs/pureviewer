@@ -94,7 +94,15 @@ impl Clip {
                 .checked_add(size + overhead as u64)
                 .ok_or(Failure::Large)?;
             hold.try_resize(bytes).map_err(Failure::Busy)?;
-            let frame = decoder.next()?;
+            let mut frame = decoder.next_with_preview_budget(Some(&budget))?;
+            // Filter in egui's premultiplied space so hidden RGB cannot tint
+            // adjacent pixels. Only modify the disposable composited frame.
+            for pixel in frame.pixels.pixels_mut() {
+                let [r, g, b, a] = pixel.0;
+                if a != 255 {
+                    pixel.0 = egui::Color32::from_rgba_unmultiplied(r, g, b, a).to_array();
+                }
+            }
             let square = image::imageops::crop_imm(
                 &frame.pixels,
                 (w - side) / 2,
@@ -108,7 +116,7 @@ impl Clip {
             end += frame.delay.max(TICK).as_nanos();
             frames.push((
                 end,
-                Arc::new(egui::ColorImage::from_rgba_unmultiplied(
+                Arc::new(egui::ColorImage::from_rgba_premultiplied(
                     [edge as usize; 2],
                     &pixels,
                 )),
@@ -314,10 +322,10 @@ fn preview_workspace_leaves_foreground_headroom_even_with_limits_off() {
         ("overlay.webp", Format::WebP, (320 << 10) + 176),
     ] {
         let path = Path::new("tests/animations").join(name);
-        let budget = Budget::new(2 * (workspace + 1024));
+        let budget = Budget::new(4 << 20);
         let cancelled = AtomicBool::new(false);
         let decode = || Clip::decode(&path, format, &budget, &cancelled, 160, false);
-        let pressure = budget.reserve(1024).unwrap();
+        let pressure = budget.reserve(budget.limit() / 2 - workspace).unwrap();
         assert!(matches!(decode(), Err(Failure::Busy(_))));
         cancelled.store(true, Ordering::Relaxed);
         assert!(matches!(decode(), Err(Failure::Invalid)));
@@ -382,5 +390,58 @@ fn apng_limit_counts_animation_frames_and_skips_a_separate_poster() {
             clip.frame_at(Duration::from_millis(100 * u64::from(frames))),
             (0, true)
         );
+    }
+}
+
+#[test]
+fn scaled_previews_filter_visible_color_without_bleeding_transparent_pixels() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("alpha.png");
+    let mut encoder = png::Encoder::new(File::create(&path).unwrap(), 2, 2);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_animated(2, 0).unwrap();
+    let mut writer = encoder.write_header().unwrap();
+    for alpha in [0, 128] {
+        let row = [255, 0, 0, 255, 0, 0, 255, alpha];
+        writer.write_image_data(&row.repeat(2)).unwrap();
+    }
+    writer.finish().unwrap();
+    let clip = Clip::decode(
+        &path,
+        Format::Apng { frames: 2 },
+        &Budget::new(4 << 20),
+        &false.into(),
+        1,
+        true,
+    )
+    .unwrap();
+    assert_eq!(clip.image(0).pixels()[0].to_array(), [128, 0, 0, 128]);
+    assert_eq!(clip.image(1).pixels()[0].to_array(), [128, 0, 64, 192]);
+}
+
+#[test]
+fn webp_previews_reserve_decoder_scratch_and_release_it_between_frames() {
+    // Limit the free preview space beyond the ordinary canvas reservation.
+    // The compressed patches fit, but the VP8 partitions and VP8L tables
+    // need their own temporary space even on these tiny canvases.
+    for (name, available) in [
+        ("overlay.webp", 324 << 10),
+        ("alpha-lossy.webp", 1 << 20),
+        // Enough for the VP8 reservation, but not its compressed alpha.
+        ("alpha-lossy.webp", (16 << 20) + (340 << 10)),
+    ] {
+        let path = Path::new("tests/animations").join(name);
+        let budget = Budget::new(64 << 20);
+        for limited in [true, false] {
+            let decode = || Clip::decode(&path, Format::WebP, &budget, &false.into(), 160, limited);
+            let pressure = budget.reserve(budget.limit() / 2 - available).unwrap();
+            assert!(matches!(decode(), Err(Failure::Busy(_))), "{name}");
+            drop(pressure);
+            let clip = decode().unwrap();
+            assert_ne!(clip.image(0).pixels(), clip.image(1).pixels());
+            assert!(budget.reserve(budget.limit() - clip.hold.bytes()).is_some());
+            drop(clip);
+            assert!(budget.reserve(budget.limit()).is_some());
+        }
     }
 }
