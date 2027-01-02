@@ -936,6 +936,9 @@ impl Viewer {
     }
 
     fn draw(&mut self, ui: &mut egui::Ui, frame: Option<&mut eframe::Frame>) {
+        // Overlays can consume focus events and defer polling the dialog.
+        #[cfg(any(target_os = "linux", test))]
+        self.picker.observe_focus(ui.ctx());
         #[cfg(target_os = "linux")]
         if let (Some(drag), Some(frame)) = (&mut self.gallery.drag.wayland, frame.as_deref()) {
             drag.update(frame, ui.ctx());
