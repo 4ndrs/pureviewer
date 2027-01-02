@@ -4,11 +4,15 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
-- Turn off **Limit large GIFs** in **Settings → Gallery** to preview larger
-  or longer GIFs when the image memory budget allows. The existing limits
-  stay on by default. **Visible** now prepares up to four GIF previews
-  at once. Choose 1 to 16 workers under **Parallel decoding** without
-  changing how many GIFs can play.
+- **Settings → Gallery → Animated thumbnails** now covers GIF, animated
+  WebP and APNG. Your saved GIF settings apply immediately to all three,
+  including **All** and any choice to turn off file limits. Mixed galleries
+  may show more motion and use more CPU, memory and network bandwidth.
+  **Still** remains the default.
+- Turn off **Limit large animations** to preview larger or longer files
+  when the image memory budget allows. **Visible** now prepares up to four
+  previews at once. Choose 1 to 16 workers under **Parallel decoding**
+  without changing how many previews can play.
 
 - Video thumbnails in the gallery now show a filmstrip. Animated images
   keep the play triangle.

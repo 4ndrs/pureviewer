@@ -580,7 +580,7 @@ impl Gallery {
         let scrubbing = self.scrollbar.scrubbing(ctx, moved, now);
         self.tiles
             .update(ctx, session, 0..len, pixels, draining, scrubbing);
-        self.update_gifs(ctx, session, grid, &bar, menu || scrubbing);
+        self.update_previews(ctx, session, grid, &bar, menu || scrubbing);
         let painter = self.paint_listing(ctx, grid, session, visible);
         self.scrollbar
             .draw(ctx, &bar, &painter, self.folders.offset, moved, now);

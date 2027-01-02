@@ -2267,7 +2267,8 @@ fn gif_thumbnail_limit_is_visible_only_for_visible_mode_and_survives_mode_change
             draw(vec![]);
             out = draw(vec![]);
         }
-        label(&out, "GIF thumbnails");
+        label(&out, "Animated thumbnails");
+        label(&out, "Applies to GIF, animated WebP and APNG files.");
         label(&out, choice);
         if choice == "Visible" {
             label(&out, "Preview limit");
@@ -2674,7 +2675,7 @@ fn gif_thumbnail_file_limits_are_on_by_default_and_change_only_on_save() {
         draw(shortcut());
         draw(vec![]);
         let mut out = draw(vec![]);
-        for item in ["Gallery", "Limit large GIFs"] {
+        for item in ["Gallery", "Limit large animations"] {
             draw(click(label(&out, item).center()));
             draw(vec![]);
             out = draw(vec![]);
@@ -2715,7 +2716,7 @@ fn gif_thumbnail_workers_are_independent_of_preview_count_and_saved_only_on_save
         label(&out, after);
         label(
             &out,
-            "Each worker prepares one GIF at a time. More workers can increase CPU, memory and network use. Playing many GIFs uses CPU and memory even with one worker.",
+            "Each worker prepares one preview at a time. More workers can increase CPU, memory and network use. Playing many previews uses CPU and memory even with one worker.",
         );
         label(&out, "1 edited");
         draw(click(label(&out, action).center()));

@@ -783,24 +783,30 @@ One directory opens here automatically, including with `-r`. Files,
 multiple paths and pipelines start in image view unless you specify
 `-g` or `--gallery`. Combine the flags as `-rg` for recursive browsing.
 
-In **Settings → Gallery → GIF thumbnails**, choose **Still** (the default)
-to show the first frame with a play marker, **Hover** to animate the GIF
-under the pointer, **Selected** to follow the outline, or **Visible** to
-animate GIFs in grid order. The play marker stays visible in every mode.
+**Settings → Gallery → Animated thumbnails** controls GIF, animated WebP
+and APNG previews. **Still** (the default) shows the first animation frame.
+Choose **Hover** to play the file under the pointer, **Selected** to follow
+the outline or **Visible** to play previews in grid order. The play marker
+stays visible in every mode. Folder covers stay still.
 
-**Visible** adds a **Preview limit** of **2**, **4** (default), **8**, **16**
-or **All**. **All** removes the count limit. Individual GIFs can still
-be too large or too long to preview.
+**Upgrading from GIF thumbnails?** Your saved choices take effect immediately
+for all three formats, including **All** and disabled file limits. Mixed
+folders may show more motion and use more CPU, memory and network bandwidth.
 
-**Parallel decoding** lets **Visible** prepare 1 to 16 GIFs at a time
+**Visible** shares one **Preview limit** of **2**, **4** (default), **8**,
+**16** or **All** across the three formats. For example, with **2**, a
+WebP animation and an APNG at the start of the grid can fill both slots.
+**All** removes only the count limit.
+
+**Parallel decoding** lets **Visible** prepare 1 to 16 previews at a time
 (default 4). More workers can start previews sooner, but use more CPU,
 memory and network bandwidth. Fewer workers can still prepare every
 eligible preview in turn. This setting leaves the preview limit and
 image memory budget unchanged.
 
-**Limit large GIFs** is on by default for **Hover**, **Selected** and
-**Visible**. Turn it off to try GIFs beyond the
-[per-file limits](technical-notes.md#gif-thumbnail-previews). Large GIFs
+**Limit large animations** is on by default for **Hover**, **Selected** and
+**Visible**. Turn it off to try files beyond the
+[per-file limits](technical-notes.md#animated-thumbnails). Large animations
 can use more CPU and delay other previews, especially on network drives.
 Previews still leave half the image memory budget available for other work.
 If a preview does not fit, its thumbnail stays still. You can raise the
@@ -809,7 +815,7 @@ budget in **Settings → Loading** and restart PureViewer.
 Choose **Save** to apply the change here. Other windows update on focus.
 PureViewer remembers the limit even when you change modes. Previews stop
 while scrolling, when you switch tabs or when the window loses focus.
-Opening a GIF starts regular playback from the beginning.
+Opening an animation starts regular playback from the beginning.
 
 The first gallery asks for most of the available screen space. Resize a
 floating gallery to set the size for future galleries on this computer.
@@ -1316,7 +1322,7 @@ or press Escape to cancel.
   launch. Windows in the same process share it. Separate launches have
   independent budgets. Quit and reopen PureViewer to apply a change.
 - **Loading → Load restored tabs on selection** controls when [restored tabs](#restore-previous-tabs) open their files.
-- **Gallery** sets the preferred [thumbnail size, spacing and GIF previews](#thumbnail-gallery).
+- **Gallery** sets the preferred [thumbnail size, spacing and animated previews](#thumbnail-gallery).
 - **Folders** sets the [sort order](#sort-a-collection) for the next single
   folder. Your current collection keeps its order. An explicit `--sort`
   still takes priority.

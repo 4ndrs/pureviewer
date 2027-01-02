@@ -2350,38 +2350,42 @@ PUREVIEWER_TEST_CLIPS="$fixture_dir" cargo test --features video \
    date order and refresh checks with a photo and a clip. Check that `i`
    hides both the timestamp and dimensions.
 
-## GIF thumbnail previews
+## Animated thumbnails
 
-Use a gallery with at least six small looping GIFs on screen, a GIF over
-the [preview limits](technical-notes.md#gif-thumbnail-previews), a still,
-an animated WebP and an APNG. Repeat on macOS and Gentoo with Hyprland.
+Repeat on macOS and Gentoo with Hyprland. Mix at least six visible GIF,
+animated WebP and APNG files, including both `.png` and `.apng`, a separate
+poster, a finite loop, a 65-frame animation and a damaged later frame.
+Include still PNG and WebP files and a subfolder with an animated cover.
 
-1. Check **Still** by default. In **Settings → Gallery**, choose **Visible**
-   and **All**, set **Parallel decoding** to **1 worker**, then Cancel.
-   Expect still thumbnails with markers on the animations. Reopen Settings
-   and confirm **Visible** defaults to **4** previews and **4 workers**.
-   Check the warning about CPU, memory and network use.
-2. Save **Visible**. Try **2**, **8**, **16** and **All** with enough
-   image memory. Check the count, the skipped large GIF and the markers.
-   Only eligible GIFs should animate. Check the limit in a narrow window
-   and after switching modes, focusing another window and restarting.
-   With a short loop and a small 65-frame loop, expect only the short
-   loop to animate by default. Turn off **Limit large GIFs** and cancel.
-   Check the switch stays on. Turn it off and save. Both loops should
-   animate without reopening the folder. Re-enable the switch and check
-   the 65-frame preview returns to a still.
-   With **All**, save **1 worker** and then **16 workers**. Check that the
-   same eligible GIFs eventually play with each setting. Set
-   **Preview limit** to **2** and confirm only two play. Reopen Settings
-   after a restart and check that both choices persist.
-3. Save **Hover** and move between GIFs, gaps and controls. Save **Selected**
+1. With fresh settings, check **Settings → Gallery → Animated thumbnails**
+   defaults to **Still**. Only animations should have play markers.
+   Select **Visible**, **All** and **1 worker**, then Cancel. Expect still
+   thumbnails. Reopen Settings and confirm **Visible** defaults to **4**
+   previews and **4 workers**. Check the warning about CPU, memory and
+   network use.
+2. Save **Visible**. Try **2**, **8**, **16** and **All**. Count previews
+   in grid order across formats. Damaged files and animations over the
+   [preview limits](technical-notes.md#animated-thumbnails) should leave
+   room for later cells. Check markers during playback and fallback.
+   Repeat after filtering and in folder view. Folder covers stay still.
+3. Cancel a change to **Limit large animations**, then turn it off and
+   save. The 65-frame file should now play if memory allows. Re-enable
+   the limit and check that it returns to a still. With **All**, try
+   **1 worker** and **16 workers**. Expect the same eligible files to play.
+   Check the limit in a narrow window, after focusing another window and
+   after restarting. Upgrade a profile saved with GIF previews set to
+   **Visible**, **All** and file limits off. Expect those choices to apply
+   to all three formats on first launch.
+4. Save **Hover** and move between files, gaps and controls. Save **Selected**
    and move the outline with the keyboard. In both modes **Preview limit**
-   and **Parallel decoding** should disappear. **Limit large GIFs** should
-   remain available and only the targeted GIF should play.
-4. Scroll quickly, change tabs, minimize and refocus. Expect stills while
-   inactive and fresh previews after settling. Replace a GIF and check
-   that old frames disappear. Open one and check normal playback controls.
-5. Check responsiveness on a network drive, GPU memory and fallback with
+   and **Parallel decoding** should disappear. **Limit large animations**
+   should remain available and only the targeted file should play.
+5. Scroll quickly, change tabs, minimize and refocus. Expect stills while
+   inactive and fresh previews after settling. Replace a file and check
+   that old frames disappear. Check that dragging uses the ordinary
+   thumbnail. Finite loops should hold their final frame. Open a file
+   during playback and confirm it starts at the first animation frame.
+6. Check responsiveness on a network drive, GPU memory and fallback with
    a small image budget. Restore the budget and **Still**.
 
 ## Animation controls
@@ -2395,7 +2399,7 @@ animation frame appears in thumbnails and on opening the image.
 
 1. Open the gallery and check recent images after viewing the files.
    Only animations should have a contrasting play triangle at the top left.
-   With **GIF thumbnails** set to **Still**, all thumbnails should stay still.
+   With **Animated thumbnails** set to **Still**, all thumbnails should stay still.
 2. Open each valid animation. Check timing, disposal, transparency and
    the final frame after the encoded number of plays. Compare GIFs with
    missing, zero, 10 ms and 20 ms delays against the

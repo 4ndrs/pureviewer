@@ -1,10 +1,31 @@
-//! Bounded square gallery previews, composited like the opened GIF.
+//! Bounded square gallery previews, composited like the opened animation.
 use super::*;
 
 pub(crate) const TICK: Duration = Duration::from_millis(80);
 
+fn preview_reader<'a>(
+    path: &Path,
+    cancelled: &'a AtomicBool,
+    limited: bool,
+) -> Result<Reader<'a>, Failure> {
+    let file = File::open(path)?;
+    let len = file.metadata()?.len();
+    if limited && len > 8 << 20 {
+        return Err(Failure::Large);
+    }
+    let source = Source {
+        file,
+        cancelled,
+        prefix: Vec::new(),
+        _charge: None,
+        offset: 0,
+        end: Some(len),
+    };
+    Ok(Reader(std::rc::Rc::new(std::cell::RefCell::new(source))))
+}
+
 pub(crate) struct Clip {
-    frames: Vec<(u64, Arc<egui::ColorImage>)>,
+    frames: Vec<(u128, Arc<egui::ColorImage>)>,
     cycles: Option<u64>,
     pub hold: Reservation,
 }
@@ -16,9 +37,12 @@ impl Clip {
 
     /// The current frame and whether playback still needs a clock.
     pub fn frame_at(&self, elapsed: Duration) -> (usize, bool) {
-        let elapsed = elapsed.as_millis() as u64;
+        let elapsed = elapsed.as_nanos();
         let period = self.frames.last().unwrap().0;
-        if self.cycles.is_some_and(|count| elapsed / period >= count) {
+        if self
+            .cycles
+            .is_some_and(|count| elapsed / period >= u128::from(count))
+        {
             (self.frames.len() - 1, false)
         } else {
             (
@@ -31,29 +55,20 @@ impl Clip {
 
     pub fn decode(
         path: &Path,
+        format: Format,
         budget: &Budget,
         cancelled: &AtomicBool,
         max_edge: u32,
         limited: bool,
     ) -> Result<Self, Failure> {
-        const MAX_BYTES: u64 = 8 << 20;
         let budget = budget.with_headroom(budget.limit() / 2);
-        let file = File::open(path).map_err(|_| Failure::Invalid)?;
-        let len = file.metadata().map_err(|_| Failure::Invalid)?.len();
-        if limited && len > MAX_BYTES {
+        let reader = preview_reader(path, cancelled, limited)?;
+        if limited && matches!(format, Format::Apng { frames } if frames > 64) {
             return Err(Failure::Large);
         }
-        let source = Source {
-            file,
-            cancelled,
-            prefix: Vec::new(),
-            _charge: None,
-            offset: 0,
-        }
-        .take(len);
         let max_side = if limited { 1024 } else { u16::MAX as usize };
-        let mut gif = GifFrames::open(source, max_side, &budget)?;
-        let (w, h) = gif.canvas.dimensions();
+        let mut decoder = Frames::open(format, reader, max_side, &budget)?;
+        let (w, h) = decoder.dimensions();
         let side = w.min(h);
         let edge = side.min(160).min(max_edge);
         let size = u64::from(edge).pow(2) * 4;
@@ -61,17 +76,17 @@ impl Clip {
         let mut hold = budget.try_reserve(size).map_err(Failure::Busy)?;
         let mut frames = vec![];
         let mut end = 0;
-        // Long, tiny GIFs can spend more memory on frame records than pixels.
+        // Long, tiny animations can spend more memory on frame records than pixels.
         // Include the image, Arc counters and room for the growing frame table.
         let overhead = size_of::<egui::ColorImage>()
             + 2 * size_of::<usize>()
-            + 2 * size_of::<(u64, Arc<egui::ColorImage>)>();
+            + 2 * size_of::<(u128, Arc<egui::ColorImage>)>();
         loop {
             let n = frames.len() as u64 + 1;
             if cancelled.load(Ordering::Relaxed) {
                 return Err(Failure::Invalid);
             }
-            if limited && (n > 64 || n * u64::from(w * h) > 24 << 20) {
+            if limited && (n > 64 || n * u64::from(w) * u64::from(h) > 24 << 20) {
                 return Err(Failure::Large);
             }
             let bytes = hold
@@ -79,7 +94,7 @@ impl Clip {
                 .checked_add(size + overhead as u64)
                 .ok_or(Failure::Large)?;
             hold.try_resize(bytes).map_err(Failure::Busy)?;
-            let frame = gif.next()?;
+            let frame = decoder.next()?;
             let square = image::imageops::crop_imm(
                 &frame.pixels,
                 (w - side) / 2,
@@ -89,7 +104,8 @@ impl Clip {
             );
             let pixels = image::imageops::thumbnail(&*square, edge, edge);
             // Short loops can otherwise sample the same frame at every tick.
-            end += frame.delay.max(TICK).as_millis() as u64;
+            // APNG delays can include fractions of a millisecond.
+            end += frame.delay.max(TICK).as_nanos();
             frames.push((
                 end,
                 Arc::new(egui::ColorImage::from_rgba_unmultiplied(
@@ -98,9 +114,9 @@ impl Clip {
                 )),
             ));
             if frame.last {
-                let cycles = match gif.repeat() {
-                    gif::Repeat::Finite(n) => Some(u64::from(n) + 1),
-                    gif::Repeat::Infinite => None,
+                let cycles = match decoder.finish().1 {
+                    Repeat::Finite(n) => Some(u64::from(n) + 1),
+                    Repeat::Infinite => None,
                 };
                 return (n > 1)
                     .then_some(Clip {
@@ -137,9 +153,9 @@ fn gif_thumbnail_obeys_delays_and_finite_repeats_and_releases_memory() {
     // Half the pool stays available for foreground work, including with All.
     let budget = Budget::new(2 * (workspace(8) + 512));
     let pressure = budget.reserve(512).unwrap();
-    assert!(Clip::decode(&path, &budget, &cancelled, 160, true).is_err());
+    assert!(Clip::decode(&path, Format::Gif, &budget, &cancelled, 160, true).is_err());
     drop(pressure);
-    let clip = Clip::decode(&path, &budget, &cancelled, 160, true).unwrap();
+    let clip = Clip::decode(&path, Format::Gif, &budget, &cancelled, 160, true).unwrap();
     for (ms, index, running) in [
         (0, 0, true),
         (99, 0, true),
@@ -175,6 +191,7 @@ fn gif_thumbnail_fast_repeating_frames_do_not_freeze_at_the_preview_rate() {
     }
     let clip = Clip::decode(
         &path,
+        Format::Gif,
         &Budget::new(1 << 20),
         &AtomicBool::new(false),
         160,
@@ -229,10 +246,10 @@ fn gif_thumbnail_can_exceed_each_file_limit_only_when_memory_allows() {
         }
         let budget = Budget::new(64 << 20);
         assert!(matches!(
-            Clip::decode(&path, &budget, &cancelled, 16, true),
+            Clip::decode(&path, Format::Gif, &budget, &cancelled, 16, true),
             Err(Failure::Large)
         ));
-        let clip = Clip::decode(&path, &budget, &cancelled, 16, false).unwrap();
+        let clip = Clip::decode(&path, Format::Gif, &budget, &cancelled, 16, false).unwrap();
         assert_eq!(clip.frame_at(Duration::from_millis(100)), (1, true));
         drop(clip);
         assert!(budget.reserve(budget.limit()).is_some());
@@ -241,14 +258,129 @@ fn gif_thumbnail_can_exceed_each_file_limit_only_when_memory_allows() {
         // frames, but not the frame records and pixels for the long loop.
         if (width, height) == (4, 2) {
             let tight = Budget::new(2 * (workspace(8) + 2048));
-            let preview = Clip::decode(&path, &tight, &cancelled, 16, false);
+            let preview = Clip::decode(&path, Format::Gif, &tight, &cancelled, 16, false);
             assert_eq!(preview.is_ok(), count == 2);
             drop(preview);
             assert!(tight.reserve(tight.limit()).is_some());
         }
 
         let small = Budget::new(2 * workspace((width as usize) * (height as usize)));
-        assert!(Clip::decode(&path, &small, &cancelled, 16, false).is_err());
+        assert!(Clip::decode(&path, Format::Gif, &small, &cancelled, 16, false).is_err());
         assert!(small.reserve(small.limit()).is_some());
+    }
+}
+
+#[test]
+fn previews_crop_composited_frames_and_hold_the_last_frame_after_all_plays() {
+    use egui::Color32;
+    // Both 4×2 canvases start red, blend blue over the right half, then
+    // replace the left half with translucent green. APNG has a white poster
+    // and restores the previous frame. WebP disposes to a green background.
+    for (name, format, restored, plays, second_us) in [
+        (
+            "poster.png",
+            Format::Apng { frames: 3 },
+            Color32::RED,
+            2,
+            125_500,
+        ),
+        ("overlay.webp", Format::WebP, Color32::GREEN, 1, 125_000),
+    ] {
+        let path = Path::new("tests/animations").join(name);
+        let budget = Budget::new(4 << 20);
+        let clip = Clip::decode(&path, format, &budget, &false.into(), 160, true).unwrap();
+        let red = Color32::RED;
+        let purple = Color32::from_rgb(127, 0, 128);
+        let green = Color32::from_rgba_unmultiplied(0, 255, 0, 128);
+        assert_eq!(clip.image(0).pixels(), &[red; 4]);
+        assert_eq!(clip.image(1).pixels(), &[red, purple, red, purple]);
+        assert_eq!(clip.image(2).pixels(), &[green, restored, green, restored]);
+        let at = |us| clip.frame_at(Duration::from_micros(us));
+        let period = 80_000 + second_us + 100_000;
+        for start in (0..plays).map(|p| p * period) {
+            assert_eq!(at(start + 79_999), (0, true));
+            assert_eq!(at(start + 80_000), (1, true));
+            assert_eq!(at(start + 80_000 + second_us - 1), (1, true));
+            assert_eq!(at(start + 80_000 + second_us), (2, true));
+        }
+        assert_eq!(at(plays * period), (2, false));
+    }
+}
+
+#[test]
+fn preview_workspace_leaves_foreground_headroom_even_with_limits_off() {
+    for (name, format, workspace) in [
+        ("poster.png", Format::Apng { frames: 3 }, (1 << 20) + 432),
+        ("overlay.webp", Format::WebP, (320 << 10) + 176),
+    ] {
+        let path = Path::new("tests/animations").join(name);
+        let budget = Budget::new(2 * (workspace + 1024));
+        let cancelled = AtomicBool::new(false);
+        let decode = || Clip::decode(&path, format, &budget, &cancelled, 160, false);
+        let pressure = budget.reserve(1024).unwrap();
+        assert!(matches!(decode(), Err(Failure::Busy(_))));
+        cancelled.store(true, Ordering::Relaxed);
+        assert!(matches!(decode(), Err(Failure::Invalid)));
+        drop(pressure);
+        cancelled.store(false, Ordering::Relaxed);
+        let clip = decode().unwrap();
+        assert!(budget.reserve(budget.limit() - clip.hold.bytes()).is_some());
+        drop(clip);
+        assert!(budget.reserve(budget.limit()).is_some());
+    }
+}
+
+#[test]
+fn preview_reads_and_seeks_stop_at_the_original_end_and_obey_cancellation() {
+    use std::io::{SeekFrom, Write};
+    let mut file = tempfile::NamedTempFile::new().unwrap();
+    file.write_all(b"first").unwrap();
+    let cancelled = AtomicBool::new(false);
+    let mut reader = preview_reader(file.path(), &cancelled, false).unwrap();
+    file.write_all(b" appended").unwrap();
+    assert_eq!(reader.seek(SeekFrom::End(-2)).unwrap(), 3);
+    let mut bytes = vec![];
+    reader.read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, b"st");
+    assert!(reader.seek(SeekFrom::Current(1)).is_err());
+    reader.rewind().unwrap();
+    cancelled.store(true, Ordering::Relaxed);
+    assert!(reader.seek(SeekFrom::Start(1)).is_err());
+    assert!(reader.read_exact(&mut [0]).is_err());
+}
+
+#[test]
+fn apng_limit_counts_animation_frames_and_skips_a_separate_poster() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("poster.png");
+    let budget = Budget::new(4 << 20);
+    for frames in [64, 65] {
+        let mut encoder = png::Encoder::new(File::create(&path).unwrap(), 1, 1);
+        encoder.set_animated(frames, 0).unwrap();
+        encoder.set_sep_def_img(true).unwrap();
+        encoder.set_frame_delay(1, 10).unwrap();
+        let mut writer = encoder.write_header().unwrap();
+        for n in 0..=frames {
+            writer.write_image_data(&[n as u8]).unwrap();
+        }
+        writer.finish().unwrap();
+        let decode = |limited| {
+            Clip::decode(
+                &path,
+                Format::Apng { frames },
+                &budget,
+                &false.into(),
+                160,
+                limited,
+            )
+        };
+        if frames > 64 {
+            assert!(matches!(decode(true), Err(Failure::Large)));
+        }
+        let clip = decode(frames == 64).unwrap();
+        assert_eq!(
+            clip.frame_at(Duration::from_millis(100 * u64::from(frames))),
+            (0, true)
+        );
     }
 }

@@ -5,6 +5,8 @@ pub const VIDEO_SUPPORTED: bool = cfg!(any(target_os = "macos", feature = "video
 pub const DEFAULT_MEMORY_BUDGET_MIB: u64 = 512;
 pub const MIB: u64 = 1024 * 1024;
 
+// Keep the original GIF preference names for all animated thumbnails so
+// upgrades and older versions share one set of saved choices.
 pub const DEFAULT_GIF_WORKERS: u32 = 4;
 pub const GIF_WORKERS: [u32; 16] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16];
 

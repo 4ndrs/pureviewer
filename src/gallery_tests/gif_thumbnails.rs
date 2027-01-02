@@ -231,19 +231,25 @@ fn gif_thumbnail_cancellation_allows_a_full_budget_ordinary_thumbnail_to_retry()
 }
 
 #[test]
-fn folder_view_animates_direct_gifs_and_keeps_covers_still() {
+fn folder_view_animates_direct_files_and_keeps_covers_still() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = egui::Context::default();
     let mut v = grid(&ctx, dir.path(), "gif_thumbnails = 'visible'");
     let nested = dir.path().join("child");
     std::fs::create_dir(&nested).unwrap();
-    let cover = nested.join("cover.gif");
-    write_gif(&cover, 2);
-    v.session = OpenPaths::new(cover, vec![dir.path().join("loop.gif")], Depth::Shallow)
-        .open(&Default::default())
-        .map(Some);
+    let cover = nested.join("cover.webp");
+    std::fs::copy("tests/animations/overlay.webp", &cover).unwrap();
+    let direct = dir.path().join("poster.png");
+    std::fs::copy("tests/animations/poster.png", &direct).unwrap();
+    v.session = OpenPaths::new(
+        cover,
+        vec![dir.path().join("loop.gif"), direct],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
     folders::click_at(&ctx, &mut v, SIZE, egui::pos2(484., 740.));
-    wait_for_previews(&ctx, &mut v, 1);
+    wait_for_previews(&ctx, &mut v, 2);
 }
 
 #[test]
@@ -316,7 +322,7 @@ fn gif_thumbnail_limits_retry_visible_skips_and_retire_large_previews_on_change(
 // Inspect the dispatch before another frame collects results.
 fn wait_for_dispatch(ctx: &egui::Context, v: &mut Viewer) {
     let start = Instant::now();
-    while v.gallery.gif_jobs() == 0 {
+    while v.gallery.preview_jobs() == 0 {
         draw_at(ctx, v, &[], SIZE);
         assert!(start.elapsed() < Duration::from_secs(3));
         std::thread::sleep(Duration::from_millis(5));
@@ -339,9 +345,9 @@ fn gif_thumbnail_concurrency_respects_worker_and_preview_limits() {
             &format!("gif_thumbnails='visible'\nlimit_large_gifs=false\n{options}"),
         );
         wait_for_dispatch(&ctx, &mut v);
-        assert_eq!(v.gallery.gif_jobs(), workers);
+        assert_eq!(v.gallery.preview_jobs(), workers);
         wait_for_previews(&ctx, &mut v, previews);
-        assert_eq!(v.gallery.gif_jobs(), 0);
+        assert_eq!(v.gallery.preview_jobs(), 0);
     }
 }
 
@@ -380,7 +386,7 @@ fn gif_thumbnails_share_temporary_workspace_across_visible_previews() {
         .open(&Default::default())
         .map(Some);
     wait_for_preview_size(&ctx, &mut v, 4, 160);
-    assert_eq!(v.gallery.gif_jobs(), 0);
+    assert_eq!(v.gallery.preview_jobs(), 0);
 }
 
 #[test]
@@ -394,21 +400,122 @@ fn gif_thumbnails_retry_parallel_memory_failures_once_each_in_isolation() {
         .map(Some);
 
     wait_for_dispatch(&ctx, &mut v);
-    assert_eq!(v.gallery.gif_jobs(), 2);
+    assert_eq!(v.gallery.preview_jobs(), 2);
     let mut pending = HashSet::from([
-        v.gallery.fail_gif_for_memory(0),
-        v.gallery.fail_gif_for_memory(1),
+        v.gallery.fail_preview_for_memory(0),
+        v.gallery.fail_preview_for_memory(1),
     ]);
     draw_at(&ctx, &mut v, &[], SIZE);
     for _ in 0..2 {
         wait_for_dispatch(&ctx, &mut v);
-        assert_eq!(v.gallery.gif_jobs(), 1);
-        assert!(pending.remove(&v.gallery.fail_gif_for_memory(0)));
+        assert_eq!(v.gallery.preview_jobs(), 1);
+        assert!(pending.remove(&v.gallery.fail_preview_for_memory(0)));
         draw_at(&ctx, &mut v, &[], SIZE);
     }
     // A second memory failure leaves a still even on subsequent repaints.
     for _ in 0..3 {
         draw_at(&ctx, &mut v, &[], SIZE);
-        assert_eq!(v.gallery.gif_jobs(), 0);
+        assert_eq!(v.gallery.preview_jobs(), 0);
     }
+}
+
+#[test]
+fn saved_gif_preferences_share_preview_slots_across_detected_animations() {
+    for (limit, expected) in [("2", 2), ("'all'", 4)] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = egui::Context::default();
+        let prefs = format!(
+            "gif_thumbnails='visible'\ngif_preview_limit={limit}\ngif_workers=2\nlimit_large_gifs=false"
+        );
+        let mut v = grid(&ctx, dir.path(), &prefs);
+        let renamed = dir.path().join("loop.jpg");
+        let apng = dir.path().join("loop.apng");
+        std::fs::copy("tests/animations/overlay.webp", &renamed).unwrap();
+        std::fs::copy("tests/animations/poster.png", &apng).unwrap();
+        v.session = OpenPaths::new(
+            renamed,
+            vec![
+                "tests/animations/poster.png".into(),
+                dir.path().join("long.gif"),
+                apng,
+                "tests/images/red.webp".into(),
+                "tests/images/red.png".into(),
+            ],
+            Depth::Shallow,
+        )
+        .open(&Default::default())
+        .map(Some);
+
+        wait_for_dispatch(&ctx, &mut v);
+        assert_eq!(v.gallery.preview_jobs(), 2);
+        let ids = wait_for_previews(&ctx, &mut v, expected);
+        let out = draw_at(&ctx, &mut v, &[], SIZE);
+        assert_eq!(v.gallery.preview_jobs(), 0);
+        // The first row contains the WebP and PNG, before the 65-frame GIF.
+        for x in [128., 384.] {
+            assert!(
+                out.shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Mesh(m)
+                if ids.contains(&m.texture_id) && m.calc_bounds().contains(egui::pos2(x, 128.))))
+            );
+        }
+        assert_eq!(
+            std::fs::read_to_string(dir.path().join("prefs.toml")).unwrap(),
+            prefs
+        );
+    }
+}
+
+#[test]
+fn replacing_a_pending_webp_with_a_damaged_apng_keeps_the_still_and_frees_a_slot() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let mut v = grid(
+        &ctx,
+        dir.path(),
+        "gif_thumbnails='visible'\ngif_preview_limit=2\ngif_workers=1",
+    );
+    let path = dir.path().join("replace.png");
+    std::fs::copy("tests/animations/overlay.webp", &path).unwrap();
+    v.session = OpenPaths::new(
+        path.clone(),
+        vec![
+            dir.path().join("loop.gif"),
+            "tests/animations/poster.png".into(),
+        ],
+        Depth::Shallow,
+    )
+    .open(&Default::default())
+    .map(Some);
+    wait_for_dispatch(&ctx, &mut v);
+
+    // Keep the first frame and the next header, but truncate the final frame.
+    let bytes = include_bytes!("../../tests/animations/poster.png");
+    std::fs::write(&path, &bytes[..bytes.len() - 24]).unwrap();
+    let occurrence = v
+        .session
+        .as_ref()
+        .unwrap()
+        .as_ref()
+        .unwrap()
+        .current_occurrence();
+    v.gallery.arrived(&ctx, occurrence);
+
+    let ids = wait_for_previews(&ctx, &mut v, 2);
+    let out = draw_at(&ctx, &mut v, &[], SIZE);
+    let first = egui::pos2(128., 128.);
+    assert!(
+        out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Mesh(mesh)
+        if mesh.calc_bounds().contains(first) && !ids.contains(&mesh.texture_id)))
+    );
+    assert!(
+        out.shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Path(mark)
+        if mark.points.len() == 3 && mark.points.iter().all(|p| p.x < 40. && p.y < 40.)))
+    );
+    assert_eq!(v.gallery.preview_jobs(), 0);
 }

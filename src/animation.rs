@@ -168,6 +168,13 @@ impl<R: Read + Seek> Frames<R> {
                 .map(Self::Gif),
         }
     }
+    fn dimensions(&self) -> (u32, u32) {
+        match self {
+            Self::Apng(f) => f.canvas.dimensions(),
+            Self::WebP(f) => f.canvas.dimensions(),
+            Self::Gif(f) => f.canvas.dimensions(),
+        }
+    }
     fn next(&mut self) -> Result<Frame, Failure> {
         match self {
             Self::Apng(f) => f.next(),
@@ -319,12 +326,20 @@ struct Source<'a> {
     prefix: Vec<u8>,
     _charge: Option<Reservation>,
     offset: usize,
+    // Pin preview reads and seeks to the length admitted at open.
+    end: Option<u64>,
 }
 impl Read for Source<'_> {
     fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
         if self.cancelled.load(Ordering::Relaxed) {
             return Err(io::Error::other("Cancelled"));
         }
+        let buffer = if let Some(end) = self.end {
+            let count = (end - self.offset as u64).min(buffer.len() as u64);
+            &mut buffer[..count as usize]
+        } else {
+            buffer
+        };
         if self.offset < self.prefix.len() {
             let n = (&self.prefix[self.offset..]).read(buffer)?;
             self.offset += n;
@@ -361,13 +376,16 @@ impl Seek for Reader<'_> {
             io::SeekFrom::Current(delta) => (source.offset as u64)
                 .checked_add_signed(delta)
                 .ok_or(io::ErrorKind::InvalidInput)?,
-            io::SeekFrom::End(delta) => source
-                .file
-                .metadata()?
-                .len()
-                .checked_add_signed(delta)
-                .ok_or(io::ErrorKind::InvalidInput)?,
+            io::SeekFrom::End(delta) => match source.end {
+                Some(end) => end,
+                None => source.file.metadata()?.len(),
+            }
+            .checked_add_signed(delta)
+            .ok_or(io::ErrorKind::InvalidInput)?,
         };
+        if source.end.is_some_and(|end| offset > end) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         let prefix = source.prefix.len() as u64;
         if offset.max(prefix) != (source.offset as u64).max(prefix) {
             source.file.seek(io::SeekFrom::Start(offset.max(prefix)))?;
@@ -412,6 +430,7 @@ impl<'a> Stream<'a> {
             prefix,
             _charge: charge,
             offset: 0,
+            end: None,
         };
         let reader = Reader(std::rc::Rc::new(std::cell::RefCell::new(source)));
         let frames = Frames::open(format, reader.clone(), *size.iter().max().unwrap(), budget)?;

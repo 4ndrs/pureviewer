@@ -38,7 +38,7 @@ pub(super) struct Frames<R> {
     input: io::Take<R>,
     pub(super) hold: Reservation,
     pub(super) repeat: Repeat,
-    canvas: RgbaImage,
+    pub(super) canvas: RgbaImage,
     background: image::Rgba<u8>,
     next_size: u32,
 }

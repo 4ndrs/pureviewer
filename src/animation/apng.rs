@@ -34,7 +34,7 @@ impl From<png::DecodingError> for Failure {
 
 pub(super) struct Frames<R: Read + Seek> {
     decoder: png::Reader<BufReader<R>>,
-    canvas: RgbaImage,
+    pub(super) canvas: RgbaImage,
     buffer: Vec<u8>,
     remaining: u32,
     repeat: Repeat,

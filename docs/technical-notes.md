@@ -108,21 +108,25 @@ can play without sound.
 Other builds use mpv’s software volume. Changes can take longer to
 reach the speakers when the output has already queued audio.
 
-### GIF thumbnail previews
+### Animated thumbnails
 
-With [GIF thumbnails](usage.md#thumbnail-gallery) enabled, each window
+With [animated thumbnails](usage.md#thumbnail-gallery) enabled, each window
 starts preview work after ordinary thumbnail work settles. **Visible**
-queues cells in grid order and decodes up to four at once by default
+queues GIF, animated WebP and APNG cells together in grid order and
+decodes up to four at once by default
 (configurable from 1 to 16). **Hover** and **Selected** use one worker.
 Each preview can start playing as soon as its worker finishes. Cancelled
 reads keep their worker slots until they return.
 
-The GIF compositor reads the file again and applies the same disposal
-and repeat rules as image view. A preview uses a square center crop up to
-160 pixels across and one texture. The gallery updates at most once every 80 ms and extends
-shorter frame delays to 80 ms so fast loops stay visible.
+Each worker reopens the file and uses the [image-view decoder](#animation-playback)
+for that format, including its workspace reservation, composition and repeat
+rules. Reads and seeks stay within the file length at open. A separate APNG
+poster is decoded and skipped. A preview uses a square center crop up to
+160 pixels across and one texture. The gallery updates at most once every
+80 ms and extends shorter frame delays to 80 ms so fast loops stay visible.
+Finite animations hold their last frame.
 
-With **Limit large GIFs** on, files over 8 MiB, canvases wider or taller
+With **Limit large animations** on, files over 8 MiB, canvases wider or taller
 than 1,024 pixels, more than 64 frames or more than 25,165,824 canvas
 pixels across all frames fall back to the ordinary thumbnail. These
 limits bound file reads and compositing work even for highly compressed
@@ -131,8 +135,8 @@ reserves space for the canvas and scratch buffers before decoding and
 charges each retained preview frame, including its metadata, as it goes.
 If concurrent decodes run out of space, the gallery waits for the other
 workers to finish and retries each affected preview once, one at a time.
-If it still cannot fit, the thumbnail stays still. Skipped GIFs leave room
-for later cells.
+If it still cannot fit, the thumbnail stays still. Skipped previews leave
+room for later cells.
 
 Decoder workspace, retained frames and the texture count against the
 shared image budget. Preview allocations must leave half that budget free,
