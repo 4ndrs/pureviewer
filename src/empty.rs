@@ -133,6 +133,8 @@ pub struct Picker {
     pending: Option<Dialog>,
     #[cfg(any(target_os = "linux", test))]
     focus: PickerFocus,
+    #[cfg(any(target_os = "linux", test))]
+    last_pending_pass: u64,
     retry_until: Option<Instant>,
     write_revision: Option<i64>,
     pub prompt_bounds: Option<PromptBounds>,
@@ -157,6 +159,10 @@ impl Picker {
         let PickerFocus::Returned(start) = self.focus else {
             return None;
         };
+        // Menus and other overlays can defer polling an already completed dialog.
+        if self.last_pending_pass != ctx.cumulative_pass_nr() {
+            return None;
+        }
         let elapsed = ctx.input(|i| i.focused.then_some(i.time))? - start;
         // The desktop can restore focus just before the portal sends its reply.
         if elapsed < 0.25 {
@@ -258,6 +264,7 @@ impl Picker {
             Poll::Pending => {
                 #[cfg(any(target_os = "linux", test))]
                 {
+                    self.last_pending_pass = ctx.cumulative_pass_nr();
                     let frame = ctx.cumulative_frame_nr();
                     ctx.input(|i| {
                         // Focus can leave and return between paints. Events on the
@@ -1268,6 +1275,63 @@ mod tests {
             drop(sender);
             absent(draw(9.5, true));
             assert!(!viewer.picker.is_open());
+        }
+    }
+
+    #[test]
+    fn picker_hint_stays_hidden_while_a_context_menu_defers_the_reply() {
+        for gallery in [false, true] {
+            let ctx = egui::Context::default();
+            let (mut viewer, sender) = waiting_viewer(&ctx, None, Action::File);
+            install_file(&mut viewer, "tests/images/red.png".as_ref());
+            viewer.gallery.visible = gallery;
+            let draw = |viewer: &mut crate::Viewer, time, focused, events| {
+                ctx.test_ui(
+                    RawInput {
+                        time: Some(time),
+                        focused,
+                        events,
+                        screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1024., 768.))),
+                        ..Default::default()
+                    },
+                    |ui| viewer.draw(ui, None),
+                )
+            };
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !gallery && !viewer.loader.showing_image() {
+                draw(&mut viewer, 0.5, true, vec![]);
+                assert!(Instant::now() < deadline);
+                std::thread::sleep(Duration::from_millis(2));
+            }
+            draw(&mut viewer, 1., false, vec![]);
+            draw(&mut viewer, 2., true, vec![]);
+            let pos = pos2(200., 100.);
+            let secondary = |pressed| Event::PointerButton {
+                pos,
+                pressed,
+                button: PointerButton::Secondary,
+                modifiers: Modifiers::NONE,
+            };
+            draw(
+                &mut viewer,
+                2.05,
+                true,
+                vec![Event::PointerMoved(pos), secondary(true)],
+            );
+            draw(&mut viewer, 2.1, true, vec![secondary(false)]);
+            assert!(viewer.menu.is_open(), "gallery={gallery}");
+            if gallery {
+                sender.send(vec!["tests/images/red.png".into()]).unwrap();
+            }
+            drop(sender);
+            let out = draw(&mut viewer, 2.5, true, vec![]);
+            assert!(viewer.picker.is_open());
+            let hint = "Use your window switcher to return to the file picker.";
+            assert!(
+                !out.shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == hint))
+            );
         }
     }
 
