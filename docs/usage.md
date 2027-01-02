@@ -384,7 +384,8 @@ To undo a close, right-click and choose **Open → Reopen Closed Tab**
 or use **File → Reopen Closed Tab** on macOS. Each press of the shortcut
 brings back one tab in its former position and selects it. If that position
 no longer exists, the tab goes at the end. The command is disabled when
-there are no more tabs to reopen.
+there are no more tabs to reopen or while that window is waiting for a
+file or folder picker. Finish or cancel the picker to reopen a tab.
 
 Each window remembers its last ten closed tabs, including empty tabs,
 until you close the window. Standard input streams cannot be reopened.

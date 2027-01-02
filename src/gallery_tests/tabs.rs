@@ -3508,3 +3508,115 @@ fn reopen_closed_selection_reports_a_missing_source_hidden_by_search() {
     let frame = draw_at(&ctx, &mut v, &[], egui::vec2(512., 256.));
     assert!(frame.shapes.iter().any(|s| matches!(&s.shape,egui::Shape::Text(t) if t.galley.text().contains("Could not restore album"))));
 }
+
+fn click_reopen(ctx: &egui::Context, v: &mut Viewer) {
+    let mut frame = |events| {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1024., 768.),
+            )),
+            events,
+            ..Default::default()
+        };
+        ctx.test_ui(input, |ui| v.draw(ui, None))
+    };
+    let pos = egui::pos2(200., 100.);
+    let secondary = |pressed| Event::PointerButton {
+        pos,
+        pressed,
+        button: egui::PointerButton::Secondary,
+        modifiers: Modifiers::NONE,
+    };
+    frame(vec![Event::PointerMoved(pos), secondary(true)]);
+    frame(vec![secondary(false)]);
+    let menu = frame(vec![]);
+    let open = label(&menu, "Open").expect("visible Open menu").center();
+    frame(vec![Event::PointerMoved(open), mouse(open, true)]);
+    frame(vec![mouse(open, false)]);
+    frame(vec![]);
+    let submenu = frame(vec![]);
+    let reopen = label(&submenu, "Reopen Closed Tab")
+        .expect("visible Reopen Closed Tab row")
+        .center();
+    frame(vec![Event::PointerMoved(reopen), mouse(reopen, true)]);
+    frame(vec![mouse(reopen, false)]);
+}
+
+#[test]
+fn pending_native_picker_blocks_reopen_from_gallery_context_menu() {
+    let dir = tempfile::tempdir().unwrap();
+    let original = dir.path().join("original.png");
+    let closed = dir.path().join("closed.png");
+    let picked_folder = dir.path().join("picked");
+    std::fs::create_dir(&picked_folder).unwrap();
+    let picked = picked_folder.join("picked.png");
+    for path in [&original, &closed, &picked] {
+        std::fs::copy("tests/images/red.png", path).unwrap();
+    }
+    for (action, selected) in [
+        (empty::Action::File, Some(picked.clone())),
+        (empty::Action::File, None),
+        (
+            empty::Action::Folder(Depth::Shallow.into()),
+            Some(picked_folder.clone()),
+        ),
+        (empty::Action::Folder(Depth::Shallow.into()), None),
+    ] {
+        let ctx = egui::Context::default();
+        ctx.global_style_mut(|s| s.animation_time = 0.);
+        let mut v = viewer(&ctx, None);
+        v.replace_collection(
+            &ctx,
+            OpenPaths::new(original.clone(), vec![], Depth::Shallow),
+        );
+        wait_until(&ctx, &mut v, |v| v.loader.showing_image());
+        draw(&ctx, &mut v, &[Key::G]);
+        shortcut(&ctx, &mut v, command(), Key::T);
+        v.replace_collection(&ctx, OpenPaths::new(closed.clone(), vec![], Depth::Shallow));
+        wait_until(&ctx, &mut v, |v| v.loader.showing_image());
+        shortcut(&ctx, &mut v, command(), Key::W);
+        assert!(v.can_reopen_tab());
+        assert_eq!(current(&v).current(), original);
+        assert!(v.gallery.visible);
+
+        let (finish, result) = std::sync::mpsc::channel();
+        v.picker.update(&ctx, Some(action), |_| {
+            std::future::poll_fn(move |_| match result.try_recv() {
+                Ok(paths) => std::task::Poll::Ready(paths),
+                Err(_) => std::task::Poll::Pending,
+            })
+        });
+        shortcut(&ctx, &mut v, command() | Modifiers::SHIFT, Key::T);
+        assert_eq!((v.tab_count(), v.active_tab()), (1, 0));
+        click_reopen(&ctx, &mut v);
+        assert!(v.menu.is_open(), "disabled row should leave the menu open");
+        draw(&ctx, &mut v, &[Key::Escape]);
+        draw(&ctx, &mut v, &[Key::Escape]);
+
+        // A native menu can return a command captured before the picker opened.
+        v.apply_tab_command(&ctx, crate::tabs::Command::Reopen);
+        assert_eq!((v.tab_count(), v.active_tab()), (1, 0));
+        assert!(v.picker.is_open());
+        let expected = if selected.is_some() {
+            &picked
+        } else {
+            &original
+        };
+        finish.send(selected.map(|path| vec![path])).unwrap();
+        wait_until(&ctx, &mut v, |v| {
+            !v.picker.is_open()
+                && v.opening.started_at().is_none()
+                && matches!(v.session, Ok(Some(_)))
+        });
+        assert_eq!(current(&v).current(), expected);
+        assert_eq!((v.tab_count(), v.active_tab()), (1, 0));
+        wait_until(&ctx, &mut v, |v| {
+            v.gallery.visible || v.loader.showing_image()
+        });
+        click_reopen(&ctx, &mut v);
+        assert_eq!((v.tab_count(), v.active_tab()), (2, 1));
+        wait_until(&ctx, &mut v, |v| matches!(v.session, Ok(Some(_))));
+        assert_eq!(current(&v).current(), closed);
+    }
+}

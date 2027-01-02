@@ -102,7 +102,7 @@ impl Tabs {
 
 impl Viewer {
     pub(crate) fn can_reopen_tab(&self) -> bool {
-        !self.tabs.closed.is_empty()
+        !self.picker.is_open() && !self.tabs.closed.is_empty()
     }
 
     pub(super) fn reopen_closed(&mut self, ctx: &egui::Context) {
