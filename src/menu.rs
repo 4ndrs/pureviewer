@@ -15,14 +15,7 @@ use pureviewer::{
     preferences::{Appearance, Background},
 };
 
-pub const SORTS: [Sort; 6] = [
-    Sort::Original,
-    Sort::Name,
-    Sort::Folder,
-    Sort::Newest,
-    Sort::Oldest,
-    Sort::Shuffle,
-];
+pub const SORTS: [Sort; 6] = Sort::ALL;
 
 pub fn sort_label(sort: Sort) -> &'static str {
     match sort {

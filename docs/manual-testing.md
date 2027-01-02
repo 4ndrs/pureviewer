@@ -2000,10 +2000,11 @@ Repeat the following checks on both [Linux builds without HEIC](install.md#heic-
 1. Follow [installation](install.md) and try both `-h` and `--help` with
    `pview` and `pureviewer`. Expect identical multiline help on stdout,
    empty stderr, exit status 0 and no window. Try `--invalid`, `--sort`
-   without a value and `-h photo.jpg`. Expect the same help on stderr,
-   empty stdout and a nonzero status. Then open a file with
-   spaces and another with non-ASCII characters in its name using
-   both commands.
+   without a value and `-h photo.jpg`. For each error, expect a focused
+   explanation, a valid example and a `pureviewer --help` hint on stderr.
+   Check for empty stdout, exit status 1 and no window. Then use both
+   commands to open a file with spaces and another with non-ASCII
+   characters in its name.
 2. On Gentoo, look for Suzume’s portrait beside **PureViewer** in **Open With**.
    Avoid choosing a default during the test. Launch a filename containing
    spaces from a directory with several images. Check that the selected

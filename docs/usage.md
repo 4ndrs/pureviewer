@@ -42,10 +42,13 @@ setting.
 Pass local paths to `pview` or `pureviewer`. Quote paths containing spaces.
 Prefix a relative filename beginning with a dash with `./`, for example
 `pview ./--help`. Run either command with `-h` or `--help` alone to print
-usage without opening a window. Run `pureviewer --version` or
+usage and examples without opening a window. Run `pureviewer --version` or
 `pview --version` alone to print the [About version](#about-pureviewer)
-and exit. Invalid arguments print the same usage
-to standard error and exit with a nonzero status.
+and exit. Help and version information go to standard output with exit
+status 0. Both commands use `pureviewer` in their output. Invalid arguments
+print an explanation, a corrected example and a help hint to standard error
+and exit with status 1. For example, replace `pview --max-depth=2 .` with
+`pview --max-depth 2 .`.
 
 Right-click in the window and choose **Open** at the top of the context
 menu. In an empty window, click **Open File** or **Open Folder**, or
