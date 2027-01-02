@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 impl Manager {
     pub(super) fn sidebar(
         &mut self,
@@ -89,18 +90,33 @@ impl Manager {
         });
         let search_id = search.make_persistent_id(("manager search", s));
         let had_focus = ctx.memory(|m| m.has_focus(search_id));
+        let clear = !self.saved && !self.filter[0].is_empty();
+        let width = search.available_width() - if clear { 36. } else { 0. };
         let field = search.add(
             egui::TextEdit::singleline(&mut self.filter[s])
                 .margin(7)
-                .desired_width(f32::INFINITY)
+                .desired_width(width - 14.)
                 .hint_text(if self.saved {
                     "Search saved galleries"
                 } else {
-                    "Search open tabs"
+                    "Search tabs or paths"
                 })
                 .id(search_id),
         );
         dialog::field_edge(&search, &field);
+        if clear {
+            let rect =
+                Rect::from_center_size(field.rect.right_center() + vec2(18., 0.), vec2(30., 30.));
+            if search
+                .put(rect, Button::new("×").frame(false))
+                .on_hover_text("Clear search")
+                .clicked()
+            {
+                self.filter[0].clear();
+                self.reveal = true;
+                field.request_focus();
+            }
+        }
         if field.changed() {
             self.reveal = true;
         }
@@ -121,8 +137,13 @@ impl Manager {
                 })
                 .unwrap_or_default()
         } else {
+            for locations in &mut self.locations {
+                locations.search(&q);
+            }
             (0..v.tab_count())
-                .filter(|&i| v.tab_title(i).to_lowercase().contains(&q))
+                .filter(|&i| {
+                    v.tab_title(i).to_lowercase().contains(&q) || self.locations[i].matched()
+                })
                 .collect()
         };
         'rows: {
@@ -162,6 +183,11 @@ impl Manager {
                     return (Step::Open, true);
                 }
             }
+            let depths = if self.saved {
+                Vec::new()
+            } else {
+                distinguishing_depths(&self.locations)
+            };
             let mut rows = area(
                 ui,
                 list.with_min_y(pill.bottom() + 48.)
@@ -219,19 +245,29 @@ impl Manager {
                         if !ui.is_rect_visible(rect) {
                             continue;
                         }
-                        let (name, description, dot) = if self.saved {
+                        let (name, description, dot, status, role) = if self.saved {
                             let g = &d.library.as_ref().unwrap().items[i];
-                            (g.name.clone(), tab_count(g.group.tabs.len()), None)
+                            (
+                                g.name.clone(),
+                                tab_count(g.group.tabs.len()),
+                                None,
+                                "",
+                                String::new(),
+                            )
                         } else {
                             let row = v.tab_row(i);
-                            let mut n = row.contents();
-                            if row.active {
-                                n.push_str("  ·  Current");
-                            }
-                            if selected && let Some(e) = &self.edit {
-                                (e.name.clone(), n, Some(e.color))
+                            let (label, role) = self.locations[i].summary(&row, depths[i].max(1));
+                            let status = if row.active {
+                                "Current"
+                            } else if row.count.is_none() {
+                                "Unloaded"
                             } else {
-                                (row.name, n, Some(row.marker))
+                                ""
+                            };
+                            if selected && let Some(e) = &self.edit {
+                                (e.name.clone(), label, Some(e.color), status, role)
+                            } else {
+                                (row.name, label, Some(row.marker), status, role)
                             }
                         };
                         if selected || res.hovered() {
@@ -281,20 +317,78 @@ impl Manager {
                             );
                         }
                         let painter = ui.painter().with_clip_rect(rect.shrink(3.));
-                        painter.text(
-                            point + vec2(16., -9.),
-                            Align2::LEFT_CENTER,
-                            name,
-                            FontId::proportional(14.),
-                            ink,
-                        );
-                        painter.text(
-                            point + vec2(16., 9.),
-                            Align2::LEFT_CENTER,
-                            description,
-                            FontId::proportional(12.),
-                            muted,
-                        );
+                        for (text, suffix, y, size, color) in [
+                            (name, status, -9., 14., ink),
+                            (description, role.as_str(), 9., 12., muted),
+                        ] {
+                            let mut start = point + vec2(16., y);
+                            if self.saved {
+                                painter.text(
+                                    start,
+                                    Align2::LEFT_CENTER,
+                                    text,
+                                    FontId::proportional(size),
+                                    color,
+                                );
+                                continue;
+                            }
+                            if y > 0. {
+                                start.x += self.locations[i].icon(&painter, start, color);
+                            }
+                            let mut right = rect.right() - 8.;
+                            let role = y > 0. && !suffix.is_empty();
+                            let small = FontId::proportional(12.);
+                            if role {
+                                right -= painter
+                                    .layout_no_wrap(suffix.to_owned(), small.clone(), muted)
+                                    .size()
+                                    .x
+                                    + 13.;
+                            } else if !suffix.is_empty() {
+                                right = painter
+                                    .text(
+                                        egui::pos2(right, start.y),
+                                        Align2::RIGHT_CENTER,
+                                        suffix,
+                                        small.clone(),
+                                        muted,
+                                    )
+                                    .left()
+                                    - 6.;
+                            }
+                            let font = FontId::proportional(size);
+                            let text = elide(
+                                &painter,
+                                &text,
+                                &q,
+                                &font,
+                                (right - start.x - 2.).max(0.),
+                                y > 0. && depths[i] == 0,
+                            );
+                            let mut job = locations::marked(&text, &q, font, color);
+                            job.break_on_newline = false;
+                            let galley = painter.layout_job(job);
+                            if role {
+                                let end = start + vec2(galley.size().x, 0.);
+                                painter.text(
+                                    end + vec2(6., 0.),
+                                    Align2::CENTER_CENTER,
+                                    "·",
+                                    small.clone(),
+                                    muted,
+                                );
+                                painter.text(
+                                    end + vec2(13., 0.),
+                                    Align2::LEFT_CENTER,
+                                    suffix,
+                                    small,
+                                    muted,
+                                );
+                            }
+                            painter
+                                .with_clip_rect(rect.with_min_x(start.x).with_max_x(right))
+                                .galley(start - vec2(0., galley.size().y / 2.), galley, color);
+                        }
                         if res.has_focus() {
                             dialog::blue_edge(ui, &res);
                         }
@@ -302,7 +396,12 @@ impl Manager {
                             self.index[s] = i;
                             self.actions(ui, d, v);
                         }
-                        res.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let res = res.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if !self.saved
+                            && let Some(path) = self.locations[i].path()
+                        {
+                            res.on_hover_text(path);
+                        }
                     }
                 });
             if ctx.input(|i| !i.pointer.primary_down()) {
@@ -330,5 +429,141 @@ impl Manager {
         } else {
             Step::Wait
         }
+    }
+}
+
+// Neighbours in reversed component order have the longest common tails.
+// Compare each distinct pair once, even when several tabs share a path.
+fn distinguishing_depths(tabs: &[locations::Locations]) -> Vec<usize> {
+    let mut paths: Vec<_> = tabs
+        .iter()
+        .filter_map(locations::Locations::path)
+        .map(Path::new)
+        .collect();
+    paths.sort_unstable_by(|a, b| a.iter().rev().cmp(b.iter().rev()));
+    paths.dedup();
+    let mut depths = std::collections::HashMap::new();
+    for pair in paths.windows(2) {
+        let equal = pair[0]
+            .iter()
+            .rev()
+            .zip(pair[1].iter().rev())
+            .take_while(|(a, b)| a == b)
+            .count();
+        for path in pair {
+            let depth = depths.entry(*path).or_insert(0);
+            *depth = equal.max(*depth);
+        }
+    }
+    tabs.iter()
+        .map(|tab| {
+            tab.path()
+                .and_then(|path| depths.get(Path::new(path)).copied())
+                .unwrap_or(0)
+        })
+        .collect()
+}
+
+fn elide(
+    painter: &egui::Painter,
+    text: &str,
+    q: &str,
+    font: &FontId,
+    width: f32,
+    unique_leaf: bool,
+) -> String {
+    let fits = |s: &str| {
+        painter
+            .layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+            <= width
+    };
+    if fits(text) {
+        return text.into();
+    }
+    let job = locations::marked(text, q, font.clone(), Color32::WHITE);
+    let focus = job
+        .sections
+        .get(1)
+        .map(|s| s.byte_range.start.0..s.byte_range.end.0);
+    // Keep both component starts. If the leaf fits, give it priority over
+    // extra characters in its parent. Never scroll a string under a clip.
+    if let Some((parent, leaf)) = text.rsplit_once(" / ")
+        && focus
+            .as_ref()
+            .is_none_or(|m| m.start >= text.len() - leaf.len())
+    {
+        let prefix = if unique_leaf {
+            String::new()
+        } else {
+            let fits_parent = |p: &str| {
+                painter
+                    .layout_no_wrap(p.to_owned(), font.clone(), Color32::WHITE)
+                    .size()
+                    .x
+                    <= width * 0.42
+            };
+            let compact = if !fits_parent(parent)
+                && let Some((first, _)) = parent.split_once(" / ")
+                && fits_parent(&format!("{first}…"))
+            {
+                format!("{first}…")
+            } else {
+                shorten(parent, 5, fits_parent)
+            };
+            format!("{compact} / ")
+        };
+        let suffix = shorten(leaf, 5, |s| fits(&format!("{prefix}{s}")));
+        if focus
+            .as_ref()
+            .is_none_or(|m| suffix.contains(&text[m.clone()]))
+        {
+            return format!("{prefix}{suffix}");
+        }
+    }
+    if let Some(m) = focus
+        && !fits(&format!("{}…", &text[..m.end]))
+    {
+        let head = &text[..m.start];
+        let tail = &text[m.start..];
+        let prefix = shorten(head, 0, |s| fits(&format!("{s}{}…", &text[m.clone()])));
+        let prefix = if prefix.is_empty() { "…" } else { &prefix };
+        return format!(
+            "{prefix}{}",
+            shorten(tail, 0, |s| fits(&format!("{prefix}{s}")))
+        );
+    }
+    shorten(text, 0, fits)
+}
+
+fn shorten(text: &str, keep_tail: usize, fits: impl Fn(&str) -> bool) -> String {
+    if fits(text) {
+        return text.into();
+    }
+    let mut boundaries: Vec<_> = text.char_indices().map(|(i, _)| i).collect();
+    boundaries.push(text.len());
+    let candidate = |n: usize| {
+        let tail = (n / 2).min(keep_tail);
+        format!(
+            "{}…{}",
+            &text[..boundaries[n - tail]],
+            &text[boundaries[boundaries.len() - 1 - tail]..]
+        )
+    };
+    let mut low = 0;
+    let mut high = boundaries.len();
+    while low < high {
+        let n = low + (high - low) / 2;
+        if fits(&candidate(n)) {
+            low = n + 1;
+        } else {
+            high = n;
+        }
+    }
+    if low == 0 {
+        String::new()
+    } else {
+        candidate(low - 1)
     }
 }

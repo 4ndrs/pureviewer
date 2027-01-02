@@ -232,6 +232,7 @@ pub struct Session {
     pending: Option<order::Pending>,
     index: usize,
     pub session_id: u64,
+    path_revision: usize,
     pub order_id: u64,
     pub view: crate::view::View,
     rotations: HashMap<PathBuf, Rotation>,
@@ -407,6 +408,7 @@ impl SelectionEntries {
             pending: None,
             index: 0,
             session_id,
+            path_revision: 0,
             order_id: session_id,
             view: Default::default(),
             rotations: HashMap::new(),
@@ -436,7 +438,8 @@ struct Addition {
 
 #[derive(Debug, PartialEq)]
 pub enum DiscoveryProgress {
-    Unavailable(PathBuf),
+    Unavailable(PathBuf, Vec<usize>),
+    DepthZero(usize, Vec<bool>),
     Folder,
     Watch(Roots),
     EmptyFolder(Sort),
@@ -658,8 +661,11 @@ impl OpenPaths {
         // A missing input in a mixed selection may be hidden by a filter.
         // Reuse the directory probes and report the first failure per group.
         let mut unavailable = None;
-        let mut probe = |path: &Path| {
+        let mut unknown = Vec::new();
+        let mut depth_zero = Vec::new();
+        let mut probe = |index, path: &Path| {
             crate::watch::try_directory_identity(path).unwrap_or_else(|_| {
+                unknown.push(index);
                 unavailable.get_or_insert_with(|| path.to_owned());
                 None
             })
@@ -679,11 +685,16 @@ impl OpenPaths {
                     LoadError::new(path, reason)
                 })?
             } else {
-                roots.is_none().then(|| probe(path)).flatten()
+                roots.is_none().then(|| probe(index, path)).flatten()
             };
             let directory = roots
                 .as_ref()
                 .map_or(identity.is_some(), |r| r.folders.contains_key(&index));
+            // Depth zero creates no watch roots and skips directories in
+            // the image order. Keep the existing probe results in input order.
+            if !self.options.depth.lists_directory(0) {
+                depth_zero.push(directory);
+            }
             if directory && !selection {
                 progress(DiscoveryProgress::Folder);
                 entries.directory = true;
@@ -704,7 +715,7 @@ impl OpenPaths {
                     if devices.contains_key(candidate) {
                         repeated.insert(candidate.clone(), None);
                         folders.insert(i, candidate.clone());
-                    } else if let Some((device, _)) = probe(candidate) {
+                    } else if let Some((device, _)) = probe(i, candidate) {
                         devices.insert(candidate.clone(), device);
                         folders.insert(i, candidate.clone());
                     }
@@ -784,8 +795,11 @@ impl OpenPaths {
                 add((path.clone(), None));
             }
         }
+        if !depth_zero.is_empty() {
+            progress(DiscoveryProgress::DepthZero(offset, depth_zero));
+        }
         if let Some(path) = unavailable {
-            progress(DiscoveryProgress::Unavailable(path));
+            progress(DiscoveryProgress::Unavailable(path, unknown));
         }
         if batches.pending.is_some() {
             return Ok(None);
@@ -1096,6 +1110,14 @@ impl Session {
         arrivals
     }
 
+    pub fn is_file_input(&self, index: usize, path: &Path) -> bool {
+        if let Some(live) = &self.live {
+            live.fixed.contains_key(&live.roots.file_key(path))
+        } else {
+            !self.directory && self.images.get(index).is_some_and(|image| image == path)
+        }
+    }
+
     pub fn fixed_occurrences(&mut self, path: &Path) -> Vec<(u64, usize)> {
         let sources = self
             .live
@@ -1154,6 +1176,7 @@ impl Session {
                     .transfer(self.segments[source], destination, source);
             self.index = self.position_of(selected).unwrap();
         }
+        self.path_revision += 1;
         Arc::get_mut(&mut self.images).unwrap()[source] = to.to_owned();
         if let Some(rotation) = self.rotations.remove(from) {
             self.rotations.insert(to.to_owned(), rotation);
@@ -1200,6 +1223,7 @@ impl Session {
         let position = self.position_of(occurrence);
         let current = position == Some(self.index);
         self.rotations.remove(path);
+        self.path_revision += 1;
         Arc::get_mut(&mut self.images).unwrap()[source] = PathBuf::new();
         self.hide(source);
         self.reorder_matches();
@@ -1322,6 +1346,33 @@ impl Session {
             .map(|offset| start + offset)
     }
 
+    // Discovery appends in source order. A removal or rename changes the
+    // already inspected prefix, while sorting and gallery filters leave it intact.
+    pub fn path_revision(&self) -> usize {
+        self.path_revision
+    }
+
+    pub fn discovered_paths(&self, from: usize) -> impl Iterator<Item = (usize, &Path)> {
+        self.images[from..]
+            .iter()
+            .enumerate()
+            .filter_map(move |(offset, path)| {
+                let source = from + offset;
+                (!path.as_os_str().is_empty() && self.directory_error(source).is_none()).then(
+                    || {
+                        (
+                            self.segments.get(source).map_or(0, |key| key.0),
+                            path.as_path(),
+                        )
+                    },
+                )
+            })
+    }
+
+    pub fn source_count(&self) -> usize {
+        self.images.len()
+    }
+
     pub fn discovered_len(&self) -> usize {
         self.images.len() - self.removed.len() - self.unreadable_directories.len()
     }
@@ -1407,6 +1458,7 @@ impl Session {
             pending: None,
             index: 0,
             session_id,
+            path_revision: 0,
             order_id: session_id,
             view: Default::default(),
             rotations: HashMap::new(),
