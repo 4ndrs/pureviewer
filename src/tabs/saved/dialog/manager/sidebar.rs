@@ -1,4 +1,5 @@
 use super::*;
+use std::path::Path;
 impl Manager {
     pub(super) fn sidebar(
         &mut self,
@@ -335,13 +336,21 @@ impl Manager {
                                 start.x += self.locations[i].icon(&painter, start, color);
                             }
                             let mut right = rect.right() - 8.;
-                            if !suffix.is_empty() {
+                            let role = y > 0. && !suffix.is_empty();
+                            let small = FontId::proportional(12.);
+                            if role {
+                                right -= painter
+                                    .layout_no_wrap(suffix.to_owned(), small.clone(), muted)
+                                    .size()
+                                    .x
+                                    + 13.;
+                            } else if !suffix.is_empty() {
                                 right = painter
                                     .text(
                                         egui::pos2(right, start.y),
                                         Align2::RIGHT_CENTER,
                                         suffix,
-                                        FontId::proportional(12.),
+                                        small.clone(),
                                         muted,
                                     )
                                     .left()
@@ -359,6 +368,23 @@ impl Manager {
                             let mut job = locations::marked(&text, &q, font, color);
                             job.break_on_newline = false;
                             let galley = painter.layout_job(job);
+                            if role {
+                                let end = start + vec2(galley.size().x, 0.);
+                                painter.text(
+                                    end + vec2(6., 0.),
+                                    Align2::CENTER_CENTER,
+                                    "·",
+                                    small.clone(),
+                                    muted,
+                                );
+                                painter.text(
+                                    end + vec2(13., 0.),
+                                    Align2::LEFT_CENTER,
+                                    suffix,
+                                    small,
+                                    muted,
+                                );
+                            }
                             painter
                                 .with_clip_rect(rect.with_min_x(start.x).with_max_x(right))
                                 .galley(start - vec2(0., galley.size().y / 2.), galley, color);
@@ -409,14 +435,19 @@ impl Manager {
 // Neighbours in reversed component order have the longest common tails.
 // Compare each distinct pair once, even when several tabs share a path.
 fn distinguishing_depths(tabs: &[locations::Locations]) -> Vec<usize> {
-    let mut paths: Vec<_> = tabs.iter().filter_map(locations::Locations::path).collect();
-    paths.sort_unstable_by(|a, b| a.rsplit('/').cmp(b.rsplit('/')));
+    let mut paths: Vec<_> = tabs
+        .iter()
+        .filter_map(locations::Locations::path)
+        .map(Path::new)
+        .collect();
+    paths.sort_unstable_by(|a, b| a.iter().rev().cmp(b.iter().rev()));
     paths.dedup();
     let mut depths = std::collections::HashMap::new();
     for pair in paths.windows(2) {
         let equal = pair[0]
-            .rsplit('/')
-            .zip(pair[1].rsplit('/'))
+            .iter()
+            .rev()
+            .zip(pair[1].iter().rev())
             .take_while(|(a, b)| a == b)
             .count();
         for path in pair {
@@ -427,7 +458,7 @@ fn distinguishing_depths(tabs: &[locations::Locations]) -> Vec<usize> {
     tabs.iter()
         .map(|tab| {
             tab.path()
-                .and_then(|path| depths.get(path).copied())
+                .and_then(|path| depths.get(Path::new(path)).copied())
                 .unwrap_or(0)
         })
         .collect()
@@ -458,35 +489,37 @@ fn elide(
         .map(|s| s.byte_range.start.0..s.byte_range.end.0);
     // Keep both component starts. If the leaf fits, give it priority over
     // extra characters in its parent. Never scroll a string under a clip.
-    if let Some((parent, leaf)) = text.rsplit_once(" / ") {
-        let parent = parent.trim_end_matches(" / …");
-        if focus
+    if let Some((parent, leaf)) = text.rsplit_once(" / ")
+        && focus
             .as_ref()
             .is_none_or(|m| m.start >= text.len() - leaf.len())
-        {
-            let prefix = if unique_leaf {
-                "…".into()
-            } else {
-                shorten(parent, |p| {
-                    painter
-                        .layout_no_wrap(p.to_owned(), font.clone(), Color32::WHITE)
-                        .size()
-                        .x
-                        <= width * 0.38
-                })
+    {
+        let prefix = if unique_leaf {
+            String::new()
+        } else {
+            let fits_parent = |p: &str| {
+                painter
+                    .layout_no_wrap(p.to_owned(), font.clone(), Color32::WHITE)
+                    .size()
+                    .x
+                    <= width * 0.42
             };
-            let separator = if text.contains(" / … / ") {
-                " / … / "
-            } else {
-                " / "
-            };
-            let suffix = shorten(leaf, |s| fits(&format!("{prefix}{separator}{s}")));
-            if focus
-                .as_ref()
-                .is_none_or(|m| suffix.contains(&text[m.clone()]))
+            let compact = if !fits_parent(parent)
+                && let Some((first, _)) = parent.split_once(" / ")
+                && fits_parent(&format!("{first}…"))
             {
-                return format!("{prefix}{separator}{suffix}");
-            }
+                format!("{first}…")
+            } else {
+                shorten(parent, 5, fits_parent)
+            };
+            format!("{compact} / ")
+        };
+        let suffix = shorten(leaf, 5, |s| fits(&format!("{prefix}{s}")));
+        if focus
+            .as_ref()
+            .is_none_or(|m| suffix.contains(&text[m.clone()]))
+        {
+            return format!("{prefix}{suffix}");
         }
     }
     if let Some(m) = focus
@@ -494,25 +527,43 @@ fn elide(
     {
         let head = &text[..m.start];
         let tail = &text[m.start..];
-        let prefix = shorten(head, |s| fits(&format!("{s}{}…", &text[m.clone()])));
+        let prefix = shorten(head, 0, |s| fits(&format!("{s}{}…", &text[m.clone()])));
         let prefix = if prefix.is_empty() { "…" } else { &prefix };
         return format!(
             "{prefix}{}",
-            shorten(tail, |s| fits(&format!("{prefix}{s}")))
+            shorten(tail, 0, |s| fits(&format!("{prefix}{s}")))
         );
     }
-    shorten(text, fits)
+    shorten(text, 0, fits)
 }
 
-fn shorten(text: &str, fits: impl Fn(&str) -> bool) -> String {
+fn shorten(text: &str, keep_tail: usize, fits: impl Fn(&str) -> bool) -> String {
     if fits(text) {
-        return text.to_owned();
+        return text.into();
     }
-    let boundaries: Vec<_> = text.char_indices().map(|(i, _)| i).collect();
-    let n = boundaries.partition_point(|&i| fits(&format!("{}…", &text[..i])));
-    if n == 0 {
+    let mut boundaries: Vec<_> = text.char_indices().map(|(i, _)| i).collect();
+    boundaries.push(text.len());
+    let candidate = |n: usize| {
+        let tail = (n / 2).min(keep_tail);
+        format!(
+            "{}…{}",
+            &text[..boundaries[n - tail]],
+            &text[boundaries[boundaries.len() - 1 - tail]..]
+        )
+    };
+    let mut low = 0;
+    let mut high = boundaries.len();
+    while low < high {
+        let n = low + (high - low) / 2;
+        if fits(&candidate(n)) {
+            low = n + 1;
+        } else {
+            high = n;
+        }
+    }
+    if low == 0 {
         String::new()
     } else {
-        format!("{}…", &text[..boundaries[n - 1]])
+        candidate(low - 1)
     }
 }

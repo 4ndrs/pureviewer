@@ -1,5 +1,4 @@
 use super::*;
-use pureviewer::discovery::Depth;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
@@ -173,7 +172,7 @@ impl Source {
                     ui.add_space(12.);
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 4.;
-                        for &i in page(ui, &self.names, &mut self.page, 12) {
+                        for &i in &self.names[page(ui, self.names.len(), &mut self.page, 12)] {
                             let full;
                             let label = if self.file_hit && query.contains('/') {
                                 full = Path::new(&self.path).join(&files[i]).display().to_string();
@@ -228,19 +227,28 @@ fn disclosure(ui: &mut Ui, color: Color32, expanded: bool) -> bool {
         galley,
         color,
     );
-    if response.clicked() {
+    if response.clicked_by(egui::PointerButton::Primary) {
         response.request_focus();
     }
-    if response.has_focus() {
-        dialog::blue_edge(ui, &response);
+    if response
+        .focused_via()
+        .is_some_and(|via| via != egui::FocusDirection::None)
+    {
+        ui.painter().rect_stroke(
+            rect.expand2(vec2(4., 2.)),
+            4.,
+            (1.5, color),
+            egui::StrokeKind::Outside,
+        );
     }
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
 }
 
-fn page<'a>(ui: &mut Ui, items: &'a [usize], start: &mut usize, size: usize) -> &'a [usize] {
-    if items.len() > size {
+fn page(ui: &mut Ui, total: usize, start: &mut usize, size: usize) -> std::ops::Range<usize> {
+    *start = (*start).min(total.saturating_sub(1) / size * size);
+    if total > size {
         ui.horizontal_wrapped(|ui| {
             if ui
                 .add_enabled(*start > 0, Role::Secondary.button(Button::new("Previous")))
@@ -251,12 +259,12 @@ fn page<'a>(ui: &mut Ui, items: &'a [usize], start: &mut usize, size: usize) -> 
             ui.label(format!(
                 "{}–{} of {}",
                 *start + 1,
-                (*start + size).min(items.len()),
-                items.len()
+                (*start + size).min(total),
+                total
             ));
             if ui
                 .add_enabled(
-                    *start + size < items.len(),
+                    *start + size < total,
                     Role::Secondary.button(Button::new("Next")),
                 )
                 .clicked()
@@ -265,7 +273,7 @@ fn page<'a>(ui: &mut Ui, items: &'a [usize], start: &mut usize, size: usize) -> 
             }
         });
     }
-    &items[*start..(*start + size).min(items.len())]
+    *start..(*start + size).min(total)
 }
 
 #[derive(PartialEq)]
@@ -284,7 +292,8 @@ pub(super) struct Locations {
     revision: usize,
     direct: usize,
     sources: Vec<Source>,
-    order: Vec<usize>,
+    matches: Vec<usize>,
+    others: Vec<usize>,
     query: String,
     page: usize,
     total: usize,
@@ -303,6 +312,11 @@ impl Locations {
             self.discover(tab.session);
             return;
         }
+        let preserve = self
+            .key
+            .as_ref()
+            .is_some_and(|old| old.inputs.0 == key.inputs.0 && old.session == key.session);
+        let page = self.page;
         let query = std::mem::take(&mut self.query);
         *self = Self {
             key: Some(key),
@@ -314,8 +328,11 @@ impl Locations {
         let mut folders = opening.folder_inputs().peekable();
         let mut groups = HashMap::new();
         for (i, path) in inputs.input_paths().enumerate() {
-            if let Some((_, depth)) = folders.next_if(|(n, _)| *n == i) {
-                let kind = if depth == Depth::Shallow {
+            let depth_zero = opening.depth_zero_folder(i);
+            if depth_zero == Some(true) {
+                self.sources.push(Source::new(path, Kind::Folder));
+            } else if let Some((_, depth)) = folders.next_if(|(n, _)| *n == i) {
+                let kind = if !depth.lists_directory(1) {
                     Kind::Folder
                 } else {
                     Kind::Recursive
@@ -326,9 +343,9 @@ impl Locations {
                 self.sources.push(Source::new(path, kind));
             } else if !opening.input_unavailable(i)
                 && opening.started_at().is_none()
-                && tab
-                    .session
-                    .is_some_and(|session| session.is_file_input(i, path))
+                && tab.session.is_some_and(|session| {
+                    depth_zero == Some(false) || session.is_file_input(i, path)
+                })
                 && let (Some(parent), Some(name)) = (path.parent(), path.file_name())
             {
                 let index = *groups.entry(parent).or_insert_with(|| {
@@ -347,6 +364,9 @@ impl Locations {
         self.groups = groups.len();
         self.direct = self.sources.len();
         self.reorder(&query);
+        if preserve {
+            self.page = page;
+        }
         self.discover(tab.session);
     }
 
@@ -363,11 +383,11 @@ impl Locations {
             self.revision = session.path_revision();
             self.inspected = 0;
             self.sources.truncate(self.direct);
-            self.order.retain(|&i| i < self.direct);
+            self.matches.retain(|&i| i < self.direct);
+            self.others.retain(|&i| i < self.direct);
             self.seen.clear();
         }
-        let mut matches = Vec::new();
-        if self.inspected == session.source_count() && self.page < self.order.len() {
+        if self.inspected == session.source_count() {
             return;
         }
         for (input, path) in session.discovered_paths(self.inspected) {
@@ -385,20 +405,17 @@ impl Locations {
             source.search(&self.query);
             let index = self.sources.len();
             if source.hit {
-                matches.push(index);
+                self.matches.push(index);
             } else {
-                self.order.push(index);
+                self.others.push(index);
             }
             self.sources.push(source);
         }
-        if !matches.is_empty() {
-            let pos = self.order.partition_point(|&i| self.sources[i].hit);
-            self.order.splice(pos..pos, matches);
-        }
         self.inspected = session.source_count();
-        self.page = self
-            .page
-            .min(self.order.len().saturating_sub(1) / PAGE_SIZE * PAGE_SIZE);
+    }
+
+    fn first(&self) -> Option<&usize> {
+        self.matches.first().or_else(|| self.others.first())
     }
     pub(super) fn search(&mut self, query: &str) {
         if query != self.query {
@@ -411,14 +428,13 @@ impl Locations {
         for source in &mut self.sources {
             source.search(query);
         }
-        self.order = (0..self.sources.len()).collect();
-        self.order.sort_by_key(|&i| !self.sources[i].hit);
+        (self.matches, self.others) = (0..self.sources.len()).partition(|&i| self.sources[i].hit);
     }
     pub(super) fn matched(&self) -> bool {
-        self.order.first().is_some_and(|&i| self.sources[i].hit)
+        !self.matches.is_empty()
     }
     pub(super) fn icon(&self, painter: &egui::Painter, start: egui::Pos2, color: Color32) -> f32 {
-        if let Some(&i) = self.order.first() {
+        if let Some(&i) = self.first() {
             self.sources[i].icon(painter, start + vec2(7., 0.), color);
             19.
         } else {
@@ -427,11 +443,11 @@ impl Locations {
     }
 
     pub(super) fn path(&self) -> Option<&str> {
-        self.order.first().map(|&i| self.sources[i].path.as_str())
+        self.first().map(|&i| self.sources[i].path.as_str())
     }
 
     pub(super) fn summary(&self, row: &crate::tabs::Row, depth: usize) -> (String, String) {
-        let Some(&i) = self.order.first() else {
+        let Some(&i) = self.first() else {
             return (row.contents(), String::new());
         };
         if !self.matched() && self.groups > 1 && self.groups == self.sources.len() {
@@ -454,16 +470,17 @@ impl Locations {
                 source.role(true),
             );
         }
-        let mut label = match (path.iter().rev().nth(depth), path.file_name()) {
-            (Some(parent), Some(name)) if parent != "/" => {
-                let separator = if depth > 1 { " / … / " } else { " / " };
-                format!(
-                    "{}{separator}{}",
-                    parent.to_string_lossy(),
-                    name.to_string_lossy()
-                )
-            }
-            _ => source.path.clone(),
+        let mut parts: Vec<_> = path
+            .iter()
+            .rev()
+            .take(depth + 1)
+            .map(|p| p.to_string_lossy())
+            .collect();
+        parts.reverse();
+        let mut label = if parts.first().is_some_and(|p| p == "/") {
+            source.path.clone()
+        } else {
+            parts.join(" / ")
         };
         if source.hit && !label.to_lowercase().contains(&self.query) {
             label = if let Kind::Files(files) = &source.kind
@@ -495,8 +512,13 @@ impl Locations {
             .inner_margin(egui::Margin::symmetric(14, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                for (n, &i) in page(ui, &self.order, &mut self.page, PAGE_SIZE)
+                let range = page(ui, self.sources.len(), &mut self.page, PAGE_SIZE);
+                for (n, &i) in self
+                    .matches
                     .iter()
+                    .chain(&self.others)
+                    .skip(range.start)
+                    .take(range.len())
                     .enumerate()
                 {
                     if n > 0 {

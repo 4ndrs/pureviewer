@@ -439,6 +439,7 @@ struct Addition {
 #[derive(Debug, PartialEq)]
 pub enum DiscoveryProgress {
     Unavailable(PathBuf, Vec<usize>),
+    DepthZero(usize, Vec<bool>),
     Folder,
     Watch(Roots),
     EmptyFolder(Sort),
@@ -661,6 +662,7 @@ impl OpenPaths {
         // Reuse the directory probes and report the first failure per group.
         let mut unavailable = None;
         let mut unknown = Vec::new();
+        let mut depth_zero = Vec::new();
         let mut probe = |index, path: &Path| {
             crate::watch::try_directory_identity(path).unwrap_or_else(|_| {
                 unknown.push(index);
@@ -688,6 +690,11 @@ impl OpenPaths {
             let directory = roots
                 .as_ref()
                 .map_or(identity.is_some(), |r| r.folders.contains_key(&index));
+            // Depth zero creates no watch roots and skips directories in
+            // the image order. Keep the existing probe results in input order.
+            if !self.options.depth.lists_directory(0) {
+                depth_zero.push(directory);
+            }
             if directory && !selection {
                 progress(DiscoveryProgress::Folder);
                 entries.directory = true;
@@ -787,6 +794,9 @@ impl OpenPaths {
             } else {
                 add((path.clone(), None));
             }
+        }
+        if !depth_zero.is_empty() {
+            progress(DiscoveryProgress::DepthZero(offset, depth_zero));
         }
         if let Some(path) = unavailable {
             progress(DiscoveryProgress::Unavailable(path, unknown));

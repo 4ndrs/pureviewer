@@ -423,12 +423,14 @@ Wayland. Check both a floating window and a tiled window where available.
 3. Rename a match and check the path search remains. Use Up, Down and
    Enter in wide and narrow windows, then Back in the narrow layout.
    Clear search and switch tabs. Check gallery filters and Saved Galleries
-   are unchanged. Add files and refresh a recursive folder after moving
-   its last image to another subfolder. Check the new locations.
+   are unchanged. Close the manager, move the last image from one
+   subfolder to another and refresh the recursive tab. Reopen the manager
+   and check that the new location replaces the old one.
 4. Compare two paths ending in the same two folder names. Check the
    distinguishing ancestors, ellipses and full paths on hover. Use the
-   **File names** triangle, then press Enter to collapse the names. Check
-   that a refresh keeps the current page when it still exists. In a wide
+   **File names** triangle, then press Enter to collapse the names. During
+   initial recursive discovery, advance to page two and check that the
+   page stays selected when discovery finishes. In a wide
    window, edit a tab directly and discard the draft.
 
 ### Reorder collection tabs

@@ -35,6 +35,7 @@ pub struct Update {
 
 enum Message {
     Unavailable(PathBuf, Vec<usize>),
+    DepthZero(usize, Vec<bool>),
     Folder,
     Adding(usize),
     Watch(Watch, Roots),
@@ -239,6 +240,7 @@ pub struct Opening {
     pub inputs: Option<OpenPaths>,
     input_revision: usize,
     unknown_inputs: std::collections::HashSet<usize>,
+    depth_zero: std::collections::BTreeMap<usize, Vec<bool>>,
     pub inputs_are_utf8: bool,
     pub restored: Option<u64>,
     pub restore_image_view: bool,
@@ -542,12 +544,18 @@ impl Opening {
         })
     }
 
+    pub fn depth_zero_folder(&self, index: usize) -> Option<bool> {
+        let (&start, folders) = self.depth_zero.range(..=index).next_back()?;
+        folders.get(index - start).copied()
+    }
+
     pub fn input_unavailable(&self, index: usize) -> bool {
         self.unknown_inputs.contains(&index)
     }
 
     pub fn remember_inputs(&mut self, paths: OpenPaths) {
         self.unknown_inputs.clear();
+        self.depth_zero.clear();
         self.inputs_changed();
         // Check a large selection once for menu availability.
         self.inputs_are_utf8 = paths.utf8_paths();
@@ -655,6 +663,9 @@ impl Opening {
             };
             let progress = |progress| {
                 match progress {
+                    DiscoveryProgress::DepthZero(start, folders) => {
+                        send(Message::DepthZero(start, folders))
+                    }
                     DiscoveryProgress::Unavailable(path, indices) => {
                         send(Message::Unavailable(path, indices))
                     }
@@ -775,6 +786,9 @@ impl Opening {
             let mut received = 0;
             while received < limit && started.elapsed() < std::time::Duration::from_millis(1) {
                 match discovery.result.try_recv() {
+                    Ok(Message::DepthZero(start, folders)) => {
+                        self.depth_zero.insert(start, folders);
+                    }
                     Ok(Message::Unavailable(path, indices)) => {
                         self.unknown_inputs.extend(indices);
                         if let Some(view) = &mut self.closed_view {

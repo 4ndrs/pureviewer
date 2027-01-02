@@ -978,6 +978,13 @@ fn file_disclosure_keeps_its_label_and_indents_names() {
     );
     let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![]);
     assert_eq!(visible(&frame, "File names"), Some(label));
+    let focus_ring = |frame: &crate::test_ui::TestOutput| {
+        frame.shapes.iter().any(|p|matches!(&p.shape,egui::Shape::Rect(r) if r.rect.contains(label)&&r.rect.width()<125. &&r.stroke.width>0.))
+    };
+    assert!(
+        !focus_ring(&frame),
+        "mouse click should not box the disclosure"
+    );
     let first = visible(&frame, "Night-01.png").unwrap();
     assert!(first.x > label.x && visible(&frame, "Night-02.png").unwrap().y - first.y >= 21.);
     let enter = egui::Event::Key {
@@ -993,6 +1000,22 @@ fn file_disclosure_keeps_its_label_and_indents_names() {
         visible(&frame, "Night-01.png").is_none(),
         "keyboard collapse"
     );
+    for shift in [false, true] {
+        let tab = egui::Event::Key {
+            key: Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers {
+                shift,
+                ..Default::default()
+            },
+        };
+        manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![tab]);
+        manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![]);
+    }
+    let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![]);
+    assert!(focus_ring(&frame), "keyboard focus must stay visible");
 }
 
 #[test]
@@ -1059,5 +1082,199 @@ fn unique_leaf_outlives_an_oversized_parent() {
     viewer.open_saved(&ctx, command);
     let mut dialog = viewer.tabs.saved.take().unwrap();
     let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![]);
-    assert!(visible(&frame, "… / City lights").is_some());
+    assert!(visible(&frame, "City lights").is_some());
+}
+
+#[test]
+fn limited_depth_preserves_folder_and_selected_file_roles() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let root = dir.path().join("photos");
+    std::fs::create_dir(&root).unwrap();
+    let files: Vec<_> = ["a.png", "b.png"].map(|name| dir.path().join(name)).into();
+    for file in &files {
+        std::fs::write(file, b"image").unwrap();
+    }
+    for depth in 0..=2 {
+        let mut viewer = crate::tabs::recovery_tests::config(pureviewer::preferences::Store::new(
+            dir.path().join("preferences.toml"),
+        ))
+        .viewer(&ctx, egui::ViewportId::ROOT);
+        viewer.opening.submit(
+            crate::OpenPaths::new(
+                root.clone(),
+                files.clone(),
+                pureviewer::discovery::Depth::Limited(depth),
+            ),
+            &ctx,
+        );
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while viewer.opening.started_at().is_some() {
+            viewer.opening.update(&ctx, &mut viewer.session);
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        let command = Command::Manager(None);
+        let mut manager = Manager::new(&viewer, &command);
+        viewer.open_saved(&ctx, command);
+        let mut dialog = viewer.tabs.saved.take().unwrap();
+        let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![]);
+        assert!(
+            visible(&frame, "2 selected files").is_some(),
+            "depth {depth}"
+        );
+        assert!(
+            visible(
+                &frame,
+                if depth == 2 {
+                    "Recursive folder"
+                } else {
+                    "Opened folder"
+                }
+            )
+            .is_some(),
+            "depth {depth}"
+        );
+    }
+}
+
+#[test]
+fn finishing_streamed_discovery_keeps_the_inspected_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut viewer = crate::tabs::recovery_tests::config(pureviewer::preferences::Store::new(
+        dir.path().join("preferences.toml"),
+    ))
+    .viewer(&ctx, egui::ViewportId::ROOT);
+    let root = dir.path().join("seasons");
+    for i in 0..70 {
+        let folder = root.join(format!("season{i}"));
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("image.png"), b"image").unwrap();
+    }
+    // The producer can pause after just two images if the UI drains each
+    // batch immediately. Keep a second page available even in that case.
+    let selected = dir.path().join("selected.png");
+    std::fs::write(&selected, b"image").unwrap();
+    let resume = viewer.opening.pause_after_prefix();
+    viewer.opening.submit(
+        crate::OpenPaths::new(
+            root,
+            vec![selected; 7],
+            pureviewer::discovery::Depth::Recursive,
+        )
+        .for_gallery(true)
+        .sorted(Some(crate::Sort::Original)),
+        &ctx,
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+    while !matches!(&viewer.session, Ok(Some(_))) {
+        viewer.opening.update(&ctx, &mut viewer.session);
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    assert!(viewer.opening.started_at().is_some());
+    let command = Command::Manager(None);
+    let mut manager = Manager::new(&viewer, &command);
+    viewer.open_saved(&ctx, command);
+    let mut dialog = viewer.tabs.saved.take().unwrap();
+    manager.filter[0] = "season".into();
+    let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![]);
+    let next = visible(&frame, "Next").unwrap();
+    manager_frame(
+        &ctx,
+        &viewer,
+        &mut manager,
+        &mut dialog,
+        820.,
+        click_at(next),
+    );
+    resume.send(()).unwrap();
+    while viewer.opening.started_at().is_some() {
+        viewer.opening.update(&ctx, &mut viewer.session);
+        manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![]);
+        assert!(std::time::Instant::now() < deadline);
+    }
+    let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![]);
+    assert!(visible(&frame, "7–12 of 72").is_some());
+}
+
+#[test]
+fn location_rows_distinguish_shared_suffixes_and_long_components() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut viewer = crate::tabs::recovery_tests::config(pureviewer::preferences::Store::new(
+        dir.path().join("preferences.toml"),
+    ))
+    .viewer(&ctx, egui::ViewportId::ROOT);
+    for (i, path) in [
+        "/A/X/Fall/",
+        "/B/X/Fall/",
+        "/A/Y/Fall/",
+        "/B/Y/Fall/",
+        "/Photos/Early summer photography collection curated portraits and landscapes 2022",
+        "/Photos/Early summer photography collection curated portraits and landscapes 2023",
+        "/Long identical parent folder containing summer photography and portraits alpha/Art",
+        "/Long identical parent folder containing summer photography and portraits omega/Art",
+    ]
+    .iter()
+    .enumerate()
+    {
+        if i > 0 {
+            viewer.apply_tab_command(&ctx, Command::New);
+        }
+        viewer.opening.remember_inputs(crate::OpenPaths::new(
+            (*path).into(),
+            vec![],
+            pureviewer::discovery::Depth::Shallow,
+        ));
+    }
+    let command = Command::Manager(None);
+    let mut manager = Manager::new(&viewer, &command);
+    viewer.open_saved(&ctx, command);
+    let mut dialog = viewer.tabs.saved.take().unwrap();
+    for width in [820., 405.] {
+        let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, width, vec![]);
+        for expected in [
+            "A / X / Fall",
+            "B / X / Fall",
+            "A / Y / Fall",
+            "B / Y / Fall",
+            "·",
+        ] {
+            assert!(visible(&frame, expected).is_some(), "missing {expected}");
+        }
+        let labels: Vec<_> = frame
+            .shapes
+            .iter()
+            .filter_map(|p| match &p.shape {
+                egui::Shape::Text(t)
+                    if t.pos.x < 100.
+                        && t.galley.text().contains('…')
+                        && p.clip_rect
+                            .expand(1.)
+                            .contains_rect(t.visual_bounding_rect()) =>
+                {
+                    Some(t.galley.text())
+                }
+                _ => None,
+            })
+            .collect();
+        for year in ["2022", "2023"] {
+            assert!(
+                labels
+                    .iter()
+                    .any(|s| s.starts_with("Early") && s.ends_with(year)),
+                "{labels:?}"
+            );
+        }
+        for suffix in ["pha / Art", "ega / Art"] {
+            assert!(
+                labels
+                    .iter()
+                    .any(|s| s.starts_with("Lo") && s.ends_with(suffix)),
+                "{labels:?}"
+            );
+        }
+    }
 }
