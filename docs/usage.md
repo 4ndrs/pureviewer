@@ -1031,13 +1031,16 @@ Select all the text and press Backspace to clear it.
 - **Type** keeps files with any of the checked extensions. Leave the
   field blank to filter by type alone. JPEG includes `.jpg`, `.jpeg`
   and `.jfif`, PNG includes `.apng`, HEIC includes `.heif`, and TIFF
-  includes `.tif`. **Other** includes missing and unrecognized extensions.
+  includes `.tif`. **Other** includes missing and unrecognized extensions,
+  including `.heic` and `.heif` when HEIC is unavailable. For example, a
+  PNG named `photo.heic` still opens and appears under **Other** in that build.
   With [video playback](#experimental-video-playback) enabled, you can
   select WebM, MP4, MKV and MOV individually or alongside images.
   The extension determines the group even if the file contents differ.
 
-**Clear types** removes all visible type selections. When playback is off,
-saved video filters stay inactive until you enable it again.
+**Clear types** removes all visible type selections. Saved filters for unavailable
+types stay inactive until you enable playback or switch to a build with
+[HEIC support](install.md#heic-on-linux).
 The × in the field clears
 only the text. Escape or a click outside the panel dismisses it and
 returns focus to the field. The sliders badge counts each enabled switch

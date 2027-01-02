@@ -20,7 +20,11 @@ pub enum FileType {
 
 impl FileType {
     pub fn available(&self) -> bool {
-        !matches!(self, Self::Webm | Self::Mp4 | Self::Mov | Self::Mkv) || crate::video::enabled()
+        match self {
+            Self::Heic => cfg!(heic_decoder),
+            Self::Webm | Self::Mp4 | Self::Mov | Self::Mkv => crate::video::enabled(),
+            _ => true,
+        }
     }
 
     fn of(path: &Path) -> Self {
@@ -28,7 +32,9 @@ impl FileType {
         let Some(ext) = path.extension() else {
             return Self::Other;
         };
-        if ext.eq_ignore_ascii_case("heic") || ext.eq_ignore_ascii_case("heif") {
+        if Self::Heic.available()
+            && (ext.eq_ignore_ascii_case("heic") || ext.eq_ignore_ascii_case("heif"))
+        {
             return Self::Heic;
         }
         match crate::video::format(path) {

@@ -301,7 +301,8 @@ fn gallery_search_video_types_combine_before_other() {
     key(&mut v, &[Key::Tab]);
     key(&mut v, &[Key::Enter]);
     key(&mut v, &[]);
-    for _ in 0..9 {
+    let tabs_to_ico = if cfg!(heic_decoder) { 9 } else { 8 };
+    for _ in 0..tabs_to_ico {
         key(&mut v, &[Key::Tab]);
     }
     for (i, label) in ["WebM", "MP4", "MOV", "MKV", "Other"]
@@ -365,7 +366,8 @@ fn gallery_search_tabs_through_scrolled_filters_and_back_to_the_field() {
     key(&[Key::Tab]);
     key(&[Key::Enter]);
     key(&[]);
-    for _ in 0..10 {
+    let tabs_to_other = if cfg!(heic_decoder) { 10 } else { 9 };
+    for _ in 0..tabs_to_other {
         key(&[Key::Tab]);
     }
     let out = key(&[]);

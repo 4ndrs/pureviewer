@@ -161,6 +161,10 @@ fn source(path: &Path) -> Result<std::fs::File, &'static str> {
             ),
             _ => false,
         };
+    #[cfg(all(not(heic_decoder), feature = "video"))]
+    if &header[4..] == b"ftyp" {
+        crate::loading::check_video_for_disabled_heic(&file, path)?;
+    }
     if !valid {
         return Err("Unsupported or corrupt video");
     }

@@ -2116,6 +2116,68 @@ mod tests {
         }
     }
 
+    #[cfg(not(heic_decoder))]
+    #[test]
+    fn disabled_heic_is_skipped_in_directories_even_when_renamed() {
+        let dir = Directory::new(&["a.HEIF", "b.HeIc", "photo.png"]);
+        fs::copy("tests/heic/split.heic", dir.0.join("c.data")).unwrap();
+        let session = dir.by_name();
+        assert_eq!(session.len(), 1);
+        assert_eq!(session.current(), dir.0.join("photo.png"));
+    }
+
+    #[cfg(not(heic_decoder))]
+    #[test]
+    fn disabled_heic_extensions_group_disguised_pngs_under_other() {
+        let dir = Directory::new(&["normal.png"]);
+        for name in ["photo.HEIC", "photo.heif"] {
+            fs::copy("tests/images/red.png", dir.0.join(name)).unwrap();
+        }
+        let mut session = dir.by_name();
+        assert_eq!(session.len(), 3);
+        session.set_filter(Filter {
+            types: vec![FileType::Other],
+            ..Default::default()
+        });
+        while session.searching() {
+            session.advance_search();
+        }
+        assert_eq!(session.matches().len(), 2);
+    }
+
+    #[cfg(not(heic_decoder))]
+    #[test]
+    fn disabled_heic_explicit_selection_keeps_errors_and_other_files() {
+        let dir = Directory::new(&[]);
+        let renamed = dir.0.join("photo.jpg");
+        fs::copy("tests/heic/split.heic", &renamed).unwrap();
+        let mut session = OpenPaths::new(
+            "tests/heic/split.heic".into(),
+            vec![renamed, "tests/images/red.png".into()],
+            Depth::Shallow,
+        )
+        .open(&false.into())
+        .unwrap();
+        for _ in 0..2 {
+            let path = session.current();
+            assert_eq!(
+                crate::loading::load(path, 8192).unwrap_err().reason,
+                "HEIC support is disabled in this build. Install a build with HEIC enabled."
+            );
+            let budget = crate::memory::Budget::new(crate::loading::BUDGET);
+            assert_eq!(crate::loading::display_dimensions(path, &budget), None);
+            assert_eq!(
+                crate::loading::load_thumbnail(path, 128, 8192, &budget, &false.into())
+                    .err()
+                    .unwrap()
+                    .reason,
+                "HEIC support is disabled in this build. Install a build with HEIC enabled."
+            );
+            assert!(session.navigate(Key::ArrowRight));
+        }
+        assert!(crate::loading::load(session.current(), 8192).is_ok());
+    }
+
     #[test]
     fn discovers_images_by_content_and_skips_hidden_files() {
         let dir = Directory::new(&["a.txt"]);
@@ -2125,6 +2187,10 @@ mod tests {
         fs::copy("tests/heic/split.heic", dir.0.join("b.data")).unwrap();
         let mut session = dir.by_name();
         assert_eq!(session.current(), dir.0.join("--help"));
+        if !cfg!(heic_decoder) {
+            assert_eq!(session.len(), 1);
+            return;
+        }
         assert!(session.navigate(Key::ArrowRight));
         assert_eq!(session.current(), dir.0.join("b.data"));
         assert_eq!(
@@ -2145,6 +2211,7 @@ mod tests {
         let session = dir.by_name();
         assert_eq!(session.current(), dir.0.join("photo2.JPG"));
     }
+    #[cfg(heic_decoder)]
     #[test]
     fn heic_drops_and_directories_keep_corrupt_entries_navigable() {
         let dir = Directory::new(&["a.HEIF", "b.HeIc"]);
@@ -3862,12 +3929,24 @@ mod search_tests {
                 .map(|i| matches.session_index(i))
                 .collect::<Vec<_>>()
         };
-        assert_eq!(results(filter.clone()), [0, 1, 4, 5, 7]);
+        if cfg!(heic_decoder) {
+            assert_eq!(results(filter.clone()), [0, 1, 4, 5, 7]);
+        } else {
+            assert_eq!(results(filter.clone()), [0, 1, 2, 4, 5, 6, 7]);
+        }
         filter.types = vec![FileType::Png, FileType::Heic, FileType::Jpeg];
         filter.text = "A/".into();
         filter.path = true;
         filter.case = true;
-        assert_eq!(results(filter), [0, 2, 3, 6, 7]);
+        if cfg!(not(heic_decoder)) {
+            assert_eq!(results(filter), [0, 3, 7]);
+            let saved =
+                serde_json::from_str(r#"{"text":"","types":["Heic"],"path":false,"case":false}"#)
+                    .unwrap();
+            assert_eq!(results(saved), [0, 1, 2, 3, 4, 5, 6, 7]);
+        } else {
+            assert_eq!(results(filter), [0, 2, 3, 6, 7]);
+        }
         assert_eq!(results(Filter::default()), [0, 1, 2, 3, 4, 5, 6, 7]);
     }
 

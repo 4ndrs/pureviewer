@@ -25,6 +25,15 @@ fn explicit_help_prints_usage_and_exits() {
     assert!(help.contains("--background black|white|checkerboard|transparent|'#RRGGBB'"));
     assert!(help.contains("pureviewer --version"));
     assert!(help.contains("NUL separators"));
+    assert!(help.contains("JPEG, PNG"));
+    assert_eq!(
+        help.contains("HEIC/HEIF"),
+        cfg!(any(target_os = "macos", feature = "heic"))
+    );
+    assert_eq!(
+        help.contains("WebM"),
+        cfg!(any(target_os = "macos", feature = "video"))
+    );
     assert!(help.contains("--sort original|name|folder|newest|oldest|shuffle"));
     assert!(help.contains("filesystem order"));
     assert!(help.contains("sorted batches"));
