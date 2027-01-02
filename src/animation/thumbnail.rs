@@ -499,19 +499,28 @@ fn apng_previews_reject_frame_counts_that_disagree_with_the_stream() {
     let budget = Budget::new(4 << 20);
     // The poster is followed by three frames. Keep the two plays and
     // use the correct acTL CRC for each altered frame count.
-    for (frames, crc) in [(2u32, 0x1d83_f25cu32), (4, 0x92c3_07fc)] {
+    for (frames, crc) in [(1u32, 0x5a23_888cu32), (2, 0x1d83_f25c), (4, 0x92c3_07fc)] {
         bytes[start..start + 4].copy_from_slice(&frames.to_be_bytes());
         bytes[start + 8..start + 12].copy_from_slice(&crc.to_be_bytes());
         std::fs::write(&path, &bytes).unwrap();
-        let result = Clip::decode(
-            &path,
-            Format::Apng { frames },
-            &budget,
-            &false.into(),
-            160,
-            true,
-        );
-        assert!(matches!(result, Err(Failure::Invalid)), "{frames}");
+        let cancelled = false.into();
+        let format = Format::Apng { frames };
+        // Ordinary loads can still show the first animation frame.
+        for (pixels, _, metadata) in [
+            crate::loading::load_thumbnail(&path, 256, 4096, &budget, &cancelled).unwrap(),
+            crate::loading::load_foreground(&path, 4096, &budget, &cancelled).unwrap(),
+        ] {
+            assert_eq!(pixels[(0, 0)].0, [255, 0, 0, 255]);
+            assert_eq!(metadata.animation.is_some(), frames > 1);
+        }
+        if frames == 2 {
+            let mut stream = Stream::new(&path, format, [4, 2], &budget, &cancelled).unwrap();
+            assert_eq!(stream.seek(Target::Last).unwrap().index, 1);
+        }
+        for limited in [true, false] {
+            let result = Clip::decode(&path, format, &budget, &cancelled, 160, limited);
+            assert!(matches!(result, Err(Failure::Invalid)), "{frames}");
+        }
         assert!(budget.reserve(budget.limit()).is_some());
     }
 }

@@ -102,7 +102,7 @@ impl<R: Read + Seek> Frames<R> {
         self.repeat
     }
 
-    pub(super) fn next(&mut self) -> Result<Frame, Failure> {
+    pub(super) fn next(&mut self, preview: bool) -> Result<Frame, Failure> {
         let out = self.decoder.next_frame(&mut self.buffer)?;
         let control = self.decoder.info().frame_control.ok_or(Failure::Invalid)?;
         let mut pixels = self.canvas.clone();
@@ -143,10 +143,12 @@ impl<R: Read + Seek> Frames<R> {
         self.remaining = self.remaining.checked_sub(1).ok_or(Failure::Invalid)?;
         let last = self.remaining == 0;
         if last {
-            // finish reads through IEND, including any undeclared frames.
+            // Only a preview needs a complete clip. Keep the ordinary
+            // thumbnail usable if finish encounters undeclared frames.
             self.decoder.finish()?;
-            if self.decoder.info().frame_control.map(|f| f.sequence_number)
-                != Some(control.sequence_number)
+            if preview
+                && self.decoder.info().frame_control.map(|f| f.sequence_number)
+                    != Some(control.sequence_number)
             {
                 return Err(Failure::Invalid);
             }
