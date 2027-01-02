@@ -179,6 +179,13 @@ Record any step you cannot observe as unverified.
    `pview -r`. Try a drop or close while the picker is pending. Check for
    stale results and verify [recursive refresh](#refresh-recursive-folders)
    behavior, including the warning when coverage is partial.
+7. Close a second tab, then open a file picker from the first tab’s gallery.
+   If the desktop lets you refocus the viewer, check that **Open → Reopen
+   Closed Tab** is disabled and the shortcut leaves the gallery in place.
+   Accept a file and verify that it opens in the first tab. Reopen the
+   closed tab and check its contents. Repeat with cancellation and with
+   the folder picker. Cancellation should leave the gallery unchanged.
+   Check both native and embedded context menus where available.
 
 ## Remember picker locations
 

@@ -409,6 +409,10 @@ impl Viewer {
     }
 
     pub(crate) fn apply_tab_command(&mut self, ctx: &egui::Context, command: Command) -> bool {
+        // A native menu may have captured Reopen before the picker opened.
+        if command == Command::Reopen && !self.can_reopen_tab() {
+            return false;
+        }
         let tabs = &mut self.tabs;
         tabs.recovery_available = None;
         let count = tabs.inactive.len() + 1;
