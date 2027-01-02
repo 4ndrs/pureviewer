@@ -131,6 +131,34 @@ pub struct Position {
     viewport: Vec2,
 }
 
+pub(crate) struct ClosedScroll {
+    path_match: Option<usize>,
+    anchor: Anchor,
+    path: std::path::PathBuf,
+    viewport: Vec2,
+}
+
+impl ClosedScroll {
+    pub fn observe_batch(&mut self, session: &Session, count: usize) {
+        if self.path_match.is_none() {
+            self.path_match = session.find_appended_path(&self.path, count);
+        }
+    }
+}
+
+impl Position {
+    pub fn closed_scroll(&self, session: &Session) -> Option<ClosedScroll> {
+        let anchor = self.anchor.filter(|_| self.visible && !self.follow_top)?;
+        let index = session.position_of(anchor.occurrence)?;
+        Some(ClosedScroll {
+            path_match: None,
+            anchor,
+            path: session.image(index).to_owned(),
+            viewport: self.viewport,
+        })
+    }
+}
+
 impl Default for Position {
     fn default() -> Self {
         Self {
@@ -812,6 +840,27 @@ impl Gallery {
             session.select(0);
         }
         self.restore_anchor(session);
+    }
+
+    pub fn restore_scroll(&mut self, session: &Session, mut scroll: ClosedScroll) {
+        // Prefer the same occurrence. An earlier file may have disappeared
+        // since close, so also try the path found during rediscovery.
+        let source = scroll.anchor.occurrence.1;
+        let occurrence = [Some(source), scroll.path_match]
+            .into_iter()
+            .flatten()
+            .map(|source| (session.session_id, source))
+            .find(|&id| {
+                session.match_position_of(id).is_some()
+                    && session.occurrence_path(id) == scroll.path
+            });
+        if let Some(id) = occurrence {
+            scroll.anchor.occurrence = id;
+            self.follow_top = false;
+            self.viewport = scroll.viewport;
+            self.anchor = Some(scroll.anchor);
+            self.restore_anchor(session);
+        }
     }
 
     fn restore_anchor(&mut self, session: &Session) {

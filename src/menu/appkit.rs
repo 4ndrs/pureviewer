@@ -62,7 +62,7 @@ pub(super) fn start<'a>(
                     } else if action == Action::ToggleHistory {
                         children.push(json!({}));
                     }
-                    let id = if action == Action::TogglePin && !can_pin {
+                    let id = if !action.enabled(can_pin) {
                         -1
                     } else {
                         index(action)

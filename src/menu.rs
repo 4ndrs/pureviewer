@@ -81,6 +81,7 @@ pub struct Menu {
     pin_row: bool,
     pub updates_paused: bool,
     pub can_add: bool,
+    pub can_reopen_tab: bool,
     position: Option<egui::Pos2>,
     pub previous_focus: Option<egui::Id>,
     hover: Option<(usize, f64)>,
@@ -102,6 +103,9 @@ pub struct Menu {
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub enum Action {
     Pick(crate::empty::Action),
+    ReopenClosedTab {
+        available: bool,
+    },
     FolderOptions,
     AddFolderOptions,
     Animation(Command),
@@ -129,6 +133,16 @@ pub enum Action {
     About,
     AboutClosed,
     Close,
+}
+
+impl Action {
+    fn enabled(self, can_pin: bool) -> bool {
+        match self {
+            Self::ReopenClosedTab { available } => available,
+            Self::TogglePin => can_pin,
+            _ => true,
+        }
+    }
 }
 
 fn pointer_tracking(event: &egui::Event) -> bool {
@@ -651,6 +665,13 @@ impl Menu {
                 (Action::AddFolderOptions, "Add Folders…", None),
             ]);
         }
+        open.push((
+            Action::ReopenClosedTab {
+                available: self.can_reopen_tab,
+            },
+            "Reopen Closed Tab",
+            None,
+        ));
         let choices = |submenu| match submenu {
             Submenu::Open => open.as_slice(),
             Submenu::Sort => orders,
@@ -710,7 +731,7 @@ impl Menu {
                             Key::ArrowUp | Key::ArrowDown => {
                                 self.option_selected =
                                     next_enabled(self.option_selected, *key, options.len(), |i| {
-                                        options[i].0 != Action::TogglePin || self.pin.is_some()
+                                        options[i].0.enabled(self.pin.is_some())
                                     });
                             }
                             Key::Enter => action = Some(options[self.option_selected].0),
@@ -858,67 +879,67 @@ impl Menu {
             } else {
                 parent.left() - width - 7.
             };
-            let submenu = egui::Area::new(egui::Id::unique(("viewer submenu", viewport, kind)))
-                .order(egui::Order::Foreground)
-                .fade_in(false)
-                .fixed_pos(egui::pos2(popup_left, anchor.top() - 5.))
-                .show(ctx, |ui| {
-                    surface(ui.visuals().dark_mode, overlaps_parent).show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 0.;
-                        ui.set_width(width);
-                        ui.set_max_height(size.y);
-                        egui::ScrollArea::vertical()
-                            .min_scrolled_height(1.)
-                            .show_styled(ui, |ui| {
-                                for (index, (choice, label, check)) in
-                                    options.iter().copied().enumerate()
-                                {
-                                    if matches!(
-                                        choice,
-                                        Action::SetAppearance {
-                                            requested: Appearance::Auto,
-                                            ..
+            let id = egui::Id::unique(("viewer submenu", viewport, kind));
+            let submenu =
+                egui::Area::new(id)
+                    .order(egui::Order::Foreground)
+                    .fade_in(false)
+                    .fixed_pos(egui::pos2(popup_left, anchor.top() - 5.))
+                    .show(ctx, |ui| {
+                        surface(ui.visuals().dark_mode, overlaps_parent).show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 0.;
+                            ui.set_width(width);
+                            ui.set_max_height(size.y);
+                            egui::ScrollArea::vertical()
+                                .min_scrolled_height(1.)
+                                .show_styled(ui, |ui| {
+                                    for (index, (choice, label, check)) in
+                                        options.iter().copied().enumerate()
+                                    {
+                                        if matches!(
+                                            choice,
+                                            Action::SetAppearance {
+                                                requested: Appearance::Auto,
+                                                ..
+                                            }
+                                        ) {
+                                            separator(ui);
+                                            appearance_heading(ui);
+                                        } else if choice == Action::ToggleHistory {
+                                            separator(ui);
                                         }
-                                    ) {
-                                        separator(ui);
-                                        appearance_heading(ui);
-                                    } else if choice == Action::ToggleHistory {
-                                        separator(ui);
+                                        let selected = self.option_selected == index;
+                                        let enabled = choice.enabled(self.pin.is_some());
+                                        let response = Row {
+                                            label,
+                                            hint: &shortcut_hint(&self.shortcuts, choice),
+                                            entry: if enabled {
+                                                Entry::Run(choice)
+                                            } else {
+                                                Entry::Disabled
+                                            },
+                                            checked: check,
+                                            swatch: (choice == Action::CustomColor)
+                                                .then_some(custom),
+                                        }
+                                        .show(ui, self.child_active && selected, highlight);
+                                        if track_hover && response.hovered() && enabled {
+                                            self.highlight =
+                                                Highlight::Pointer(response.interact_rect);
+                                            self.selected = parent_index;
+                                            self.option_selected = index;
+                                            self.child_active = true;
+                                        }
+                                        if moved && selected {
+                                            response.scroll_to_me(None);
+                                        }
+                                        if response.clicked() {
+                                            action = Some(choice);
+                                        }
                                     }
-                                    let selected = self.option_selected == index;
-                                    let enabled = choice != Action::TogglePin || self.pin.is_some();
-                                    let response = Row {
-                                        label,
-                                        hint: &shortcut_hint(&self.shortcuts, choice),
-                                        entry: if enabled {
-                                            Entry::Run(choice)
-                                        } else {
-                                            Entry::Disabled
-                                        },
-                                        checked: check,
-                                        swatch: (choice == Action::CustomColor).then_some(custom),
-                                    }
-                                    .show(
-                                        ui,
-                                        self.child_active && selected,
-                                        highlight,
-                                    );
-                                    if track_hover && response.hovered() && enabled {
-                                        self.highlight = Highlight::Pointer(response.interact_rect);
-                                        self.selected = parent_index;
-                                        self.option_selected = index;
-                                        self.child_active = true;
-                                    }
-                                    if moved && selected {
-                                        response.scroll_to_me(None);
-                                    }
-                                    if response.clicked() {
-                                        action = Some(choice);
-                                    }
-                                }
-                            });
+                                });
+                        });
                     });
-                });
             submenu_rect = Some(submenu.response.rect);
         }
         if previous_submenu != self.submenu {
@@ -931,7 +952,7 @@ impl Menu {
                         && submenu_rect.is_none_or(|rect| !rect.contains(p))
                 })
         });
-        if dismiss || (action == Some(Action::TogglePin) && self.pin.is_none()) {
+        if dismiss || action.is_some_and(|choice| !choice.enabled(self.pin.is_some())) {
             action = None;
         }
         if dismiss || action.is_some() {
@@ -1019,6 +1040,7 @@ pub(crate) fn separator(ui: &mut egui::Ui) {
 fn shortcut_hint(bindings: &Bindings, choice: Action) -> String {
     match choice {
         Action::Pick(crate::empty::Action::File) => bindings.hint(Shortcut::OpenFile, false),
+        Action::ReopenClosedTab { .. } => bindings.hint(Shortcut::ReopenClosedTab, false),
         Action::ToggleFileInfo => bindings.hint(Shortcut::FileInfo, false),
         Action::TogglePin => "Shift+T".into(),
         _ => String::new(),
@@ -1965,6 +1987,18 @@ mod tests {
     }
 
     #[test]
+    fn open_submenu_offers_reopen_closed_tab_only_with_history() {
+        assert_eq!(
+            click_option("Open", "Reopen Closed Tab", false, true, 540.),
+            Some(Action::ReopenClosedTab { available: true })
+        );
+        assert_eq!(
+            click_option("Open", "Reopen Closed Tab", true, true, 540.),
+            None
+        );
+    }
+
+    #[test]
     fn open_submenu_offers_additions() {
         for (label, action) in [
             ("Add Files…", Action::Pick(crate::empty::Action::AddFiles)),
@@ -2899,6 +2933,7 @@ mod tests {
         let ctx = Context::default();
         let mut menu = Menu {
             can_add: !empty,
+            can_reopen_tab: !empty,
             ..Default::default()
         };
         let mut draw = |events| {

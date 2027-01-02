@@ -54,6 +54,17 @@ impl Viewer {
             self.gallery.preserve_selection();
             self.gallery.reveal();
         }
+        if self.opening.closed_view.is_some()
+            && self.opening.selection.is_none()
+            && (!self.gallery.visible
+                || (!receiving
+                    && !session.searching()
+                    && session.pending_since().is_none()
+                    && session.all_entries_published()))
+            && let Some(view) = self.opening.closed_view.take()
+        {
+            view.restore(ctx, &mut self.tabs, &mut self.gallery, session);
+        }
         if !self.gallery.restoring_image() {
             self.gallery
                 .update_arrival_progress(ctx, session, arrived && !was_extending);

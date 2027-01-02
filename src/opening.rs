@@ -34,6 +34,7 @@ pub struct Update {
 }
 
 enum Message {
+    Unavailable(PathBuf),
     Folder,
     Adding(usize),
     Watch(Watch, Roots),
@@ -239,6 +240,7 @@ pub struct Opening {
     pub inputs_are_utf8: bool,
     pub restored: Option<u64>,
     pub restore_image_view: bool,
+    pub closed_view: Option<crate::tabs::ClosedView>,
     pub selection: Option<(usize, std::path::PathBuf)>,
     path_match: Option<usize>,
     pub name: Option<String>,
@@ -537,6 +539,7 @@ impl Opening {
         self.watch_workers.new_collection();
         self.current_addition_offset = None;
         self.restore_image_view = false;
+        self.closed_view = None;
         self.restored = restored;
         self.selection = selection;
         self.path_match = None;
@@ -588,6 +591,7 @@ impl Opening {
         let addition = self.current_addition_offset;
         let selection = self.selection.clone();
         let restored = self.restored.is_some();
+        let reopening = self.closed_view.is_some();
         let open_gallery = (selection.is_none() && !self.restore_image_view) || paths.gallery;
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
@@ -626,6 +630,11 @@ impl Opening {
             };
             let progress = |progress| {
                 match progress {
+                    DiscoveryProgress::Unavailable(path) => {
+                        if reopening {
+                            send(Message::Unavailable(path));
+                        }
+                    }
                     DiscoveryProgress::Folder => {
                         if open_gallery {
                             send(Message::Folder);
@@ -743,6 +752,11 @@ impl Opening {
             let mut received = 0;
             while received < limit && started.elapsed() < std::time::Duration::from_millis(1) {
                 match discovery.result.try_recv() {
+                    Ok(Message::Unavailable(path)) => {
+                        if let Some(view) = &mut self.closed_view {
+                            view.unavailable.get_or_insert(path);
+                        }
+                    }
                     Ok(Message::Folder) => update.folder = true,
                     Ok(Message::Adding(offset)) => {
                         self.current_addition_offset = Some(offset);
@@ -815,6 +829,14 @@ impl Opening {
                             && let Ok(Some(current)) = session
                         {
                             self.path_match = current.find_appended_path(path, count);
+                        }
+                        if let Some(scroll) = self
+                            .closed_view
+                            .as_mut()
+                            .and_then(|view| view.scroll.as_mut())
+                            && let Ok(Some(current)) = session
+                        {
+                            scroll.observe_batch(current, count);
                         }
                         update.appended = true;
                     }

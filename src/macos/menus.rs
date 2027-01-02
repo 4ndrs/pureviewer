@@ -119,6 +119,13 @@ pub(super) fn items(viewer: &Viewer, ctx: &Context) -> Vec<Item> {
         true,
         false,
     );
+    file.add(
+        "Reopen Closed Tab",
+        hint(Shortcut::ReopenClosedTab),
+        Tab(tabs::Command::Reopen),
+        viewer.can_reopen_tab(),
+        false,
+    );
     file.separator();
     file.add(
         "Open File…",

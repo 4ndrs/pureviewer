@@ -203,7 +203,7 @@ impl Bridge {
                         });
                     }
                     let separator = rows.len() == 1 || action == Action::ToggleHistory;
-                    let entry = if action == Action::TogglePin && pin.is_none() {
+                    let entry = if !action.enabled(pin.is_some()) {
                         Entry::Disabled
                     } else {
                         Entry::Run(action)
@@ -293,7 +293,7 @@ impl Bridge {
         }
         let _ = self.conn.flush();
         if let Some(result) = p.result {
-            let result = result.filter(|action| *action != Action::TogglePin || p.pin.is_some());
+            let result = result.filter(|action| action.enabled(p.pin.is_some()));
             self.input.panel = None;
             let _ = self.conn.flush();
             return Some(result);
