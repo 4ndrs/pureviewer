@@ -116,6 +116,21 @@ still accept tab commands. Cancel, then repeat and select a path. Check
 that the selection opens in the original tab and that tab commands work
 again after either outcome.
 
+On Wayland, compare tiled and floating viewers. Try the empty window,
+gallery and image view, including **Add Files…** and **Add Folders…**.
+Check light and dark themes with File Info off and on.
+
+1. Open a picker. Expect no hint during folder options, initial opening
+   or normal selection and cancellation.
+2. With the picker still open, focus its viewer. Only that viewer should
+   briefly suggest using the window switcher to return to the correct
+   picker. Check that the hint expires while you stay in the viewer and
+   leaves File Info and error messages readable.
+3. Use the desktop window switcher or move the floating viewer aside
+   and focus the picker. The hint should clear. Repeat the focus change,
+   then press Escape in the picker or finish selecting. Check that no
+   hint remains and no second picker opens.
+
 Record whether the picker stays above its parent when focus changes and
 whether unrelated applications can cover it. On Wayland, record only
 whether the portal received a nonempty parent identifier. Omit identifier

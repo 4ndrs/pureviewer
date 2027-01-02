@@ -40,7 +40,8 @@ fn loading(ctx: &egui::Context, tiled: bool) {
     );
 }
 
-pub fn show(ctx: &egui::Context, error: &LoadError, window: Rect, tiled: bool) {
+/// Return the top of the painted error for overlays sharing this window.
+pub fn show(ctx: &egui::Context, error: &LoadError, window: Rect, tiled: bool) -> f32 {
     drag_window(ctx, tiled);
     let visuals = &ctx.global_style().visuals;
     let painter = ctx.layer_painter(egui::LayerId::background());
@@ -82,14 +83,17 @@ pub fn show(ctx: &egui::Context, error: &LoadError, window: Rect, tiled: bool) {
     line(vec2(1., 4.), vec2(10., -6.));
     line(vec2(10., -6.), vec2(21., 6.));
     let slash = [icon + vec2(-13., 20.), icon + vec2(13., -20.)];
-    painter.line_segment(slash, Stroke::new(7_f32, visuals.panel_fill));
+    let outline = Stroke::new(7_f32, visuals.panel_fill);
+    painter.line_segment(slash, outline);
     painter.line_segment(slash, Stroke::new(2.5_f32, visuals.error_fg_color));
     let mut y = top + header;
+    let error_top = (slash[1].y - outline.width / 2.).min(y);
     for text in [reason, name] {
         let pos = egui::pos2(center.x - text.size().x / 2., y);
         y += text.size().y + gap;
         painter.galley(pos, text, visuals.strong_text_color());
     }
+    error_top
 }
 
 pub fn progress_due(ctx: &egui::Context, started: std::time::Instant) -> bool {
@@ -118,19 +122,35 @@ pub fn sort_cue(sort: pureviewer::discovery::Sort) -> &'static str {
 }
 
 pub fn status(ctx: &egui::Context, label: &str) {
+    paint_status(ctx, label, ctx.content_rect().with_max_y(f32::INFINITY));
+}
+
+fn status_layer() -> egui::LayerId {
+    egui::LayerId::new(egui::Order::Middle, egui::Id::unique("folder status"))
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub fn picker_hint(ctx: &egui::Context, label: &str, bounds: Rect) {
+    // Preference, tab and playback notices take priority.
+    if ctx.graphics(|g| g.get(status_layer()).is_none_or(|list| list.is_empty())) {
+        paint_status(ctx, label, bounds);
+    }
+}
+
+fn paint_status(ctx: &egui::Context, label: &str, bounds: Rect) {
     let visuals = &ctx.global_style().visuals;
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Middle,
-        egui::Id::unique("folder status"),
-    ));
-    let position = ctx.content_rect().right_top() + vec2(-10., 10.);
+    let painter = ctx.layer_painter(status_layer());
+    let position = bounds.right_top() + vec2(-10., 10.);
     let galley = painter.layout(
         label.to_owned(),
         FontId::proportional(14.),
         visuals.strong_text_color(),
-        (ctx.content_rect().width() - 20.).max(1.),
+        (bounds.width() - 20.).max(1.),
     );
     let rect = egui::Align2::RIGHT_TOP.anchor_size(position, galley.size());
+    if rect.bottom() + 5. > bounds.bottom() {
+        return;
+    }
     painter.rect_filled(
         rect.expand(5.),
         4.,
