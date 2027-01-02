@@ -49,7 +49,8 @@ loaded when another tab becomes active.
 
 **Gallery**:
 A grid of thumbnails for the images already in a viewing session.
-Thumbnails are still by default. GIF previews can animate in the grid.
+Thumbnails are still by default. GIF, animated WebP and APNG files can
+play as **animated thumbnails** in the grid.
 Each occurrence has its own cell. Opening the highlighted cell shows the
 **current image** in image view.
 

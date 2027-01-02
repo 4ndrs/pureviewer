@@ -34,7 +34,7 @@ impl From<png::DecodingError> for Failure {
 
 pub(super) struct Frames<R: Read + Seek> {
     decoder: png::Reader<BufReader<R>>,
-    canvas: RgbaImage,
+    pub(super) canvas: RgbaImage,
     buffer: Vec<u8>,
     remaining: u32,
     repeat: Repeat,
@@ -47,6 +47,7 @@ impl<R: Read + Seek> Frames<R> {
         max_side: usize,
         budget: &Budget,
         frames: u32,
+        preview_len: Option<u64>,
     ) -> Result<Self, Failure> {
         if budget.limit() < BASE {
             return Err(Failure::Large);
@@ -56,7 +57,13 @@ impl<R: Read + Seek> Frames<R> {
             png::Decoder::new_with_limits(BufReader::new(reader), png::Limits { bytes: METADATA });
         let header = decoder.read_header_info()?;
         let (w, h) = (header.width, header.height);
-        let bytes = workspace([w as usize, h as usize], frames);
+        // png can spend the cumulative row allowance on eXIf and clone
+        // it into Info while retaining its chunk buffer. Cover that copy
+        // through finish(), bounded by the preview reader's original EOF.
+        let extra = preview_len
+            .unwrap_or(0)
+            .min(decoder_allowance(w as usize, frames));
+        let bytes = workspace([w as usize, h as usize], frames).saturating_add(extra);
         if w.max(h) as usize > max_side || bytes > budget.limit() {
             return Err(Failure::Large);
         }
@@ -95,7 +102,7 @@ impl<R: Read + Seek> Frames<R> {
         self.repeat
     }
 
-    pub(super) fn next(&mut self) -> Result<Frame, Failure> {
+    pub(super) fn next(&mut self, preview: bool) -> Result<Frame, Failure> {
         let out = self.decoder.next_frame(&mut self.buffer)?;
         let control = self.decoder.info().frame_control.ok_or(Failure::Invalid)?;
         let mut pixels = self.canvas.clone();
@@ -136,7 +143,15 @@ impl<R: Read + Seek> Frames<R> {
         self.remaining = self.remaining.checked_sub(1).ok_or(Failure::Invalid)?;
         let last = self.remaining == 0;
         if last {
+            // Only a preview needs a complete clip. Keep the ordinary
+            // thumbnail usable if finish encounters undeclared frames.
             self.decoder.finish()?;
+            if preview
+                && self.decoder.info().frame_control.map(|f| f.sequence_number)
+                    != Some(control.sequence_number)
+            {
+                return Err(Failure::Invalid);
+            }
         } else {
             // Validate the next frame header before advertising playback.
             self.decoder.next_frame_info()?;

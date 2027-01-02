@@ -1,4 +1,4 @@
-//! Speculative GIF work lives only on the active page. A new still texture
+//! Speculative animation work lives only on the active page. A new still texture
 //! invalidates the corresponding animation even for a repeated path.
 use super::*;
 use crate::{
@@ -85,7 +85,7 @@ impl Previews {
         &mut self,
         ctx: &egui::Context,
         key: Target,
-        (path, version): (&std::path::Path, SourceVersion),
+        (path, version, format): (&std::path::Path, SourceVersion, Format),
         tiles_budget: &Budget,
         edge: u32,
         limited: bool,
@@ -109,7 +109,7 @@ impl Previews {
                     {
                         return Err(Failure::Invalid);
                     }
-                    let clip = Clip::decode(&path, &budget, &cancelled, edge, limited)?;
+                    let clip = Clip::decode(&path, format, &budget, &cancelled, edge, limited)?;
                     (!cancelled.load(Ordering::Relaxed)
                         && SourceVersion::read(&path) == Some(version))
                     .then_some(clip)
@@ -128,19 +128,23 @@ impl Previews {
 }
 
 impl Tiles {
-    fn keep_gifs(&mut self, ctx: &egui::Context, wanted: &HashSet<Target>) {
-        for (_, playing) in self.gifs.ready.extract_if(|key, _| !wanted.contains(key)) {
+    fn keep_previews(&mut self, ctx: &egui::Context, wanted: &HashSet<Target>) {
+        for (_, playing) in self
+            .previews
+            .ready
+            .extract_if(|key, _| !wanted.contains(key))
+        {
             if let Some(p) = playing {
                 self.retired.push((ctx.cumulative_frame_nr(), p.clip.hold));
                 ctx.request_repaint();
             }
         }
-        if self.gifs.ready.is_empty() {
-            self.gifs.due = None;
+        if self.previews.ready.is_empty() {
+            self.previews.due = None;
         }
-        self.gifs.retry.retain(|key| wanted.contains(key));
+        self.previews.retry.retain(|key| wanted.contains(key));
         // A cancelled read still occupies its slot until the worker returns.
-        self.gifs.jobs.retain(|job| {
+        self.previews.jobs.retain(|job| {
             if !wanted.contains(&job.key) {
                 job.cancelled.store(true, Ordering::Relaxed);
             }
@@ -148,7 +152,7 @@ impl Tiles {
                 Err(mpsc::TryRecvError::Empty) => return true,
                 other => other.unwrap_or(Err(Failure::Invalid)),
             };
-            // Recount next frame. A skipped GIF leaves room for another tile.
+            // Recount next frame. A skipped animation leaves room for another tile.
             ctx.request_repaint();
             if job.cancelled.load(Ordering::Relaxed) {
                 // Ordinary thumbnails may be waiting on this job's workspace.
@@ -158,13 +162,13 @@ impl Tiles {
             // Another worker's canvas may have occupied the remaining space.
             // Retry once in isolation. File limits and invalid data stay final.
             if job.parallel && matches!(result, Err(Failure::Busy(_))) {
-                self.gifs.retry.insert(job.key);
+                self.previews.retry.insert(job.key);
                 return false;
             }
-            self.gifs.retry.remove(&job.key);
+            self.previews.retry.remove(&job.key);
             let playing = result.ok().map(|clip| Playing {
                 texture: ctx.load_texture(
-                    "GIF thumbnail",
+                    "Animated thumbnail",
                     clip.image(0),
                     egui::TextureOptions::LINEAR,
                 ),
@@ -172,45 +176,48 @@ impl Tiles {
                 started: Instant::now(),
                 frame: 0,
             });
-            self.gifs.ready.insert(job.key, playing);
+            self.previews.ready.insert(job.key, playing);
             false
         });
     }
 
-    pub(super) fn stop_gifs(&mut self, ctx: &egui::Context) {
-        if self.gifs.busy() || !self.gifs.ready.is_empty() || !self.gifs.retry.is_empty() {
-            self.keep_gifs(ctx, &HashSet::new());
+    pub(super) fn stop_previews(&mut self, ctx: &egui::Context) {
+        if self.previews.busy()
+            || !self.previews.ready.is_empty()
+            || !self.previews.retry.is_empty()
+        {
+            self.keep_previews(ctx, &HashSet::new());
         }
     }
 }
 
 impl Gallery {
     #[cfg(test)]
-    pub(crate) fn gif_jobs(&self) -> usize {
-        self.tiles.gifs.jobs.len()
+    pub(crate) fn preview_jobs(&self) -> usize {
+        self.tiles.previews.jobs.len()
     }
 
     // Replace a worker result before the next poll, regardless of thread timing.
     #[cfg(test)]
-    pub(crate) fn fail_gif_for_memory(&mut self, slot: usize) -> Occurrence {
-        let job = &mut self.tiles.gifs.jobs[slot];
+    pub(crate) fn fail_preview_for_memory(&mut self, slot: usize) -> Occurrence {
+        let job = &mut self.tiles.previews.jobs[slot];
         let (send, result) = mpsc::channel();
         job.result = result;
         assert!(send.send(Err(Failure::Busy(1))).is_ok());
         job.key.0
     }
 
-    pub fn set_gif_limits(&mut self, ctx: &egui::Context, limited: bool, workers: u32) {
+    pub fn set_preview_limits(&mut self, ctx: &egui::Context, limited: bool, workers: u32) {
         if self.limit_large_gifs != limited || self.gif_workers != workers {
             // Retry skipped files and discard clips decoded under the old policy.
-            self.tiles.stop_gifs(ctx);
+            self.tiles.stop_previews(ctx);
             self.limit_large_gifs = limited;
             self.gif_workers = workers;
             ctx.request_repaint();
         }
     }
 
-    pub(super) fn update_gifs(
+    pub(super) fn update_previews(
         &mut self,
         ctx: &egui::Context,
         session: &Session,
@@ -225,7 +232,7 @@ impl Gallery {
             || !self.tiles.active.is_empty()
             || egui::Popup::is_any_open(ctx)
         {
-            self.tiles.stop_gifs(ctx);
+            self.tiles.stop_previews(ctx);
             return;
         }
         let (now, pointer, active) = ctx.input(|i| {
@@ -242,7 +249,7 @@ impl Gallery {
             if active {
                 ctx.request_repaint_after(Duration::from_secs_f64(wait));
             }
-            self.tiles.stop_gifs(ctx);
+            self.tiles.stop_previews(ctx);
             return;
         }
         let search = self.search_bounds();
@@ -300,7 +307,7 @@ impl Gallery {
             let Some(Tile::Image(still)) = self.tiles.loaded.get(&occurrence) else {
                 continue;
             };
-            let (Some(Format::Gif), Some(version)) = (still.animation, still.version) else {
+            let (Some(format), Some(version)) = (still.animation, still.version) else {
                 continue;
             };
             let tile = grid.tile(n, offset);
@@ -318,15 +325,15 @@ impl Gallery {
             }
             let key = (occurrence, still.texture.id());
             wanted.insert(key);
-            match self.tiles.gifs.ready.get(&key) {
+            match self.tiles.previews.ready.get(&key) {
                 Some(None) => continue,
-                None if self.tiles.gifs.retry.contains(&key) => {
-                    retry.get_or_insert((key, index, version));
+                None if self.tiles.previews.retry.contains(&key) => {
+                    retry.get_or_insert((key, index, version, format));
                 }
                 None if next.len() < workers
-                    && !self.tiles.gifs.jobs.iter().any(|job| job.key == key) =>
+                    && !self.tiles.previews.jobs.iter().any(|job| job.key == key) =>
                 {
-                    next.push((key, index, version));
+                    next.push((key, index, version, format));
                 }
                 _ => {}
             }
@@ -336,41 +343,41 @@ impl Gallery {
             }
         }
         let releases = self.tiles.releases;
-        self.tiles.keep_gifs(ctx, &wanted);
+        self.tiles.keep_previews(ctx, &wanted);
         if self.tiles.releases != releases {
             // A cancellation just freed memory after the ordinary jobs
             // were scheduled. Give their retries the next paint first.
             return;
         }
-        self.tiles.gifs.tick(ctx);
+        self.tiles.previews.tick(ctx);
         if self.tiles.retiring() > 0 {
             return;
         }
-        let gifs = &mut self.tiles.gifs;
-        let slots = if gifs.retry.is_empty() {
-            workers.saturating_sub(gifs.jobs.len())
+        let previews = &mut self.tiles.previews;
+        let slots = if previews.retry.is_empty() {
+            workers.saturating_sub(previews.jobs.len())
         } else {
             // Wait for the parallel batch to drain. Newly failed jobs enter
             // the visible candidate list on the repaint requested above.
-            if gifs.busy() {
+            if previews.busy() {
                 return;
             }
             next.clear();
-            next.extend(retry.filter(|(key, ..)| gifs.retry.contains(key)));
+            next.extend(retry.filter(|(key, ..)| previews.retry.contains(key)));
             1
         };
-        for (key, index, version) in next.into_iter().take(slots) {
-            gifs.start(
+        for (key, index, version, format) in next.into_iter().take(slots) {
+            previews.start(
                 ctx,
                 key,
-                (session.image(index), version),
+                (session.image(index), version, format),
                 &self.tiles.budget,
                 self.tiles.edge,
                 self.limit_large_gifs,
             );
         }
-        if gifs.jobs.len() > 1 {
-            for job in &mut gifs.jobs {
+        if previews.jobs.len() > 1 {
+            for job in &mut previews.jobs {
                 job.parallel = true;
             }
         }
@@ -384,7 +391,7 @@ fn gif_thumbnail_later_results_can_finish_while_an_earlier_read_is_blocked() {
     let mut launch = |index| {
         let (send, result) = mpsc::channel();
         let key = ((1, index), egui::TextureId::Managed(index as u64));
-        tiles.gifs.jobs.push(Job {
+        tiles.previews.jobs.push(Job {
             key,
             cancelled: Arc::new(AtomicBool::new(false)),
             result,
@@ -398,18 +405,18 @@ fn gif_thumbnail_later_results_can_finish_while_an_earlier_read_is_blocked() {
 
     // The later skip should leave room for another preview immediately.
     assert!(fast.send(Err(Failure::Large)).is_ok());
-    tiles.keep_gifs(&ctx, &wanted);
-    assert!(tiles.gifs.ready.contains_key(&second));
-    assert!(tiles.gifs.retry.is_empty());
-    assert_eq!(tiles.gifs.jobs.len(), 1);
+    tiles.keep_previews(&ctx, &wanted);
+    assert!(tiles.previews.ready.contains_key(&second));
+    assert!(tiles.previews.retry.is_empty());
+    assert_eq!(tiles.previews.jobs.len(), 1);
 
     // Cancelled reads still occupy a slot until they return. A late
     // memory failure must not enqueue another read after refocusing.
-    tiles.stop_gifs(&ctx);
-    assert!(tiles.gifs.busy());
+    tiles.stop_previews(&ctx);
+    assert!(tiles.previews.busy());
     assert!(slow.send(Err(Failure::Busy(1))).is_ok());
-    tiles.keep_gifs(&ctx, &wanted);
-    assert!(!tiles.gifs.busy());
-    assert!(tiles.gifs.retry.is_empty());
-    assert!(tiles.gifs.ready.is_empty());
+    tiles.keep_previews(&ctx, &wanted);
+    assert!(!tiles.previews.busy());
+    assert!(tiles.previews.retry.is_empty());
+    assert!(tiles.previews.ready.is_empty());
 }

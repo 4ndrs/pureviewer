@@ -62,8 +62,8 @@ pub fn grouped_count(count: usize) -> String {
     digits
 }
 
+mod animated_previews;
 mod folders;
-mod gif_previews;
 mod search;
 pub use search::Find;
 mod status;
@@ -236,7 +236,7 @@ impl Gallery {
             arrival_progress_at: None,
             preview: None,
             tiles: Tiles {
-                gifs: Default::default(),
+                previews: Default::default(),
                 filmstrips: budget.filmstrips().register(),
                 budget,
                 edge: 0,
@@ -386,13 +386,13 @@ impl Gallery {
         // The last cell can be removed with reads still in flight.
         // An empty watched folder draws a placeholder instead of the grid.
         if !self.visible || self.tiles.visible.is_empty() {
-            self.tiles.stop_gifs(ctx);
+            self.tiles.stop_previews(ctx);
             self.tiles.poll(ctx, None);
         }
     }
 
     pub fn draining(&self) -> bool {
-        !self.tiles.active.is_empty() || self.tiles.retiring() > 0 || self.tiles.gifs.busy()
+        !self.tiles.active.is_empty() || self.tiles.retiring() > 0 || self.tiles.previews.busy()
     }
 
     fn activate_thumbnail(&mut self, ctx: &egui::Context, session: &mut Session) {
@@ -450,7 +450,7 @@ impl Gallery {
     }
 
     pub fn cancel_pending(&mut self, ctx: &egui::Context) {
-        self.tiles.stop_gifs(ctx);
+        self.tiles.stop_previews(ctx);
         self.clear_preview(ctx);
         for job in &self.tiles.active {
             job.cancelled.store(true, Ordering::Relaxed);
@@ -1435,7 +1435,7 @@ impl Gallery {
         let scrubbing = self.scrollbar.scrubbing(ctx, moved, now);
         self.tiles
             .update(ctx, session, visible.clone(), pixels, draining, scrubbing);
-        self.update_gifs(ctx, session, &grid, &bar, menu_active || scrubbing);
+        self.update_previews(ctx, session, &grid, &bar, menu_active || scrubbing);
         let painter = ctx
             .layer_painter(egui::LayerId::background())
             .with_clip_rect(window);
@@ -1842,7 +1842,7 @@ impl Tiles {
         match self.loaded.get(&occurrence) {
             Some(Tile::Image(preview)) => {
                 let (texture, uv) = self
-                    .gifs
+                    .previews
                     .texture(occurrence, preview.texture.id())
                     .map_or_else(
                         || (preview.texture.id(), preview.crop()),
@@ -1965,7 +1965,7 @@ impl Drop for Active {
 }
 
 struct Tiles {
-    gifs: gif_previews::Previews,
+    previews: animated_previews::Previews,
     filmstrips: filmstrip::Filmstrips,
     budget: Budget,
     edge: u32,
@@ -2080,7 +2080,7 @@ impl Tiles {
                 job.cancelled.store(true, Ordering::Relaxed);
             }
         }
-        self.stop_gifs(ctx);
+        self.stop_previews(ctx);
         self.visible = visible;
         // Never start offscreen work. Keep nearby results from previous pages
         // within one eighth of the shared budget, capped at 64 MiB per window.
@@ -2290,7 +2290,7 @@ impl Tiles {
             {
                 continue;
             }
-            self.stop_gifs(ctx);
+            self.stop_previews(ctx);
             self.start(ctx, session, index, max_side, retry);
             started_retry |= retry;
             if self.active.len() >= MAX_THUMBNAIL_JOBS {
@@ -2298,7 +2298,7 @@ impl Tiles {
             }
         }
         // Permanent budget pressure must stay navigable and idle.
-        if self.active.is_empty() && !draining && !self.gifs.busy() {
+        if self.active.is_empty() && !draining && !self.previews.busy() {
             for tile in self.loaded.values_mut() {
                 if matches!(tile, Tile::Retry(Some(at)) if *at == self.releases) {
                     *tile = Tile::Failed;

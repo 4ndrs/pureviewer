@@ -38,7 +38,7 @@ pub(super) struct Frames<R> {
     input: io::Take<R>,
     pub(super) hold: Reservation,
     pub(super) repeat: Repeat,
-    canvas: RgbaImage,
+    pub(super) canvas: RgbaImage,
     background: image::Rgba<u8>,
     next_size: u32,
 }
@@ -83,7 +83,7 @@ impl<R: Read> Frames<R> {
             next_size,
         })
     }
-    pub(super) fn next(&mut self) -> Result<Frame, Failure> {
+    pub(super) fn next(&mut self, preview: Option<&Budget>) -> Result<Frame, Failure> {
         let size = self.next_size.checked_sub(16).ok_or(Failure::Invalid)?;
         let header = read::<16>(&mut self.input)?;
         let x = u24(&header) * 2;
@@ -96,7 +96,7 @@ impl<R: Read> Frames<R> {
         if u64::from(size) > compressed(u64::from(w) * u64::from(h)) {
             return Err(Failure::Large);
         }
-        let patch = decode(&mut self.input, size as usize, w, h)?;
+        let patch = decode(&mut self.input, size as usize, w, h, preview)?;
         if header[15] & 2 == 0 {
             for (i, j, pixel) in patch.enumerate_pixels() {
                 super::blend(&mut self.canvas[(x + i, y + j)], *pixel);
@@ -146,13 +146,48 @@ fn chunk(input: &mut io::Take<impl Read>, wanted: &[u8; 4]) -> Result<u32, Failu
     Ok(0)
 }
 
-// Enforce the frame boundary even if the decoder accepts a short read.
-// VP8X reports the outer dimensions, so check the lossy bitstream too.
-fn validate(data: &[u8], w: u32, h: u32) -> Result<(), Failure> {
+// image-webp 0.2.5 builds five Huffman trees per group, including for
+// compressed alpha. A group index is not bounded by the pixel count.
+// Allow 128 bytes per bit, including group storage (<=256 bytes/tree
+// even with Vec growth). Simple trees cost >=4 bits for <=2 entries.
+// Implicit trees with 10-bit primary tables need >=47 header bits for
+// 2048 bytes. Longer codes need >=50 bits. With a single length symbol
+// they can fill 2048 secondary entries (4096 bytes) at most. Otherwise
+// each bit describes at most two lengths including repeats. Canonical
+// order leaves at most one partially filled 32-entry subtable at each
+// depth 11..15, so even doubling capacity fits: 4 * (2 * bits + 160).
+// Recheck these bounds when changing image-webp's Huffman implementation.
+fn lossless_scratch(stream: &[u8]) -> u64 {
+    let bytes = stream.len() as u64 * 1024;
+    // Without transforms we can read the meta-code flag directly, after
+    // the optional four cache-size bits. No meta codes means one group.
+    if let Some(&flags) = stream.first()
+        && flags & 1 == 0
+    {
+        let meta_bit = if flags & 2 == 0 { 2 } else { 6 };
+        if flags & (1 << meta_bit) == 0 {
+            // Five 1024-entry primary and <=4096-entry secondary tables
+            // of u16, allowing for secondary table capacity growth.
+            return bytes.min(96 << 10);
+        }
+    }
+    bytes
+}
+
+// Return the end of the validated image chunk and its extra preview scratch.
+// Keep any trailing chunks out of the synthetic still, especially with VP8X.
+fn validate(data: &[u8], w: u32, h: u32) -> Result<(usize, u64), Failure> {
     let mut chunks = data;
     let alpha = data.starts_with(b"ALPH");
+    let mut scratch = 0;
     if alpha {
         let len = length(&read::<8>(&mut chunks)?) as usize;
+        let plane = chunks.get(..len).ok_or(Failure::Invalid)?;
+        if let Some((&flags, stream)) = plane.split_first()
+            && flags & 3 == 1
+        {
+            scratch = lossless_scratch(stream);
+        }
         chunks = chunks
             .get(len.next_multiple_of(2)..)
             .ok_or(Failure::Invalid)?;
@@ -162,27 +197,49 @@ fn validate(data: &[u8], w: u32, h: u32) -> Result<(), Failure> {
     if len.next_multiple_of(2) > chunks.len() {
         return Err(Failure::Invalid);
     }
+    let end = data.len() - chunks.len() + len.next_multiple_of(2);
     chunks = &chunks[..len];
     match &header[..4] {
-        b"VP8L" if !alpha => Ok(()),
+        b"VP8L" if !alpha => {
+            read::<5>(&mut chunks)?;
+            scratch = lossless_scratch(chunks);
+        }
         b"VP8 " => {
             let bits = read::<10>(&mut chunks)?;
             let width = u16::from_le_bytes([bits[6], bits[7]]) & 0x3fff;
             let height = u16::from_le_bytes([bits[8], bits[9]]) & 0x3fff;
-            if (width.into(), height.into()) != (w, h) {
+            if (width.into(), height.into()) != (w, h) || (u24(&bits) >> 5) as usize > chunks.len()
+            {
                 return Err(Failure::Invalid);
             }
-            Ok(())
+            // image-webp allocates each 24-bit partition before reading it.
+            // Only one can be short. Completed partitions fit in the payload,
+            // including the last partition's growing buffer and aligned copy.
+            // Also cover padded YUV planes and per-macroblock records.
+            let blocks = u64::from(w.div_ceil(16)) * u64::from(h.div_ceil(16));
+            scratch += (16 << 20) + 3 * len as u64 + 512 * blocks;
         }
-        _ => Err(Failure::Invalid),
+        _ => return Err(Failure::Invalid),
     }
+    Ok((end, scratch))
 }
 
 // Wrap the rectangle as a still WebP. A separate alpha plane needs VP8X.
-fn decode(reader: &mut impl Read, size: usize, w: u32, h: u32) -> Result<RgbaImage, Failure> {
+fn decode(
+    reader: &mut impl Read,
+    size: usize,
+    w: u32,
+    h: u32,
+    preview: Option<&Budget>,
+) -> Result<RgbaImage, Failure> {
     let mut data = vec![0; 30 + size];
     reader.read_exact(&mut data[30..])?;
-    validate(&data[30..], w, h)?;
+    let (end, scratch) = validate(&data[30..], w, h)?;
+    let _scratch = preview
+        .map(|budget| budget.try_reserve(scratch))
+        .transpose()
+        .map_err(Failure::Busy)?;
+    data.truncate(30 + end);
     let start = match data.get(30..34) {
         Some(b"VP8L" | b"VP8 ") => 18,
         Some(b"ALPH") => {

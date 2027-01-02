@@ -824,7 +824,7 @@ impl Draft {
                 );
                 choice(
                     ui,
-                    "GIF thumbnails",
+                    "Animated thumbnails",
                     &mut self.gif_thumbnails,
                     GifThumbnails::ALL,
                     |mode| {
@@ -837,6 +837,7 @@ impl Draft {
                         .into()
                     },
                 );
+                note(ui, "Applies to GIF, animated WebP and APNG files.");
                 if self.gif_thumbnails == GifThumbnails::Visible {
                     choice(
                         ui,
@@ -864,18 +865,18 @@ impl Draft {
                     );
                     note(
                         ui,
-                        "Each worker prepares one GIF at a time. More workers can increase CPU, memory and network use. Playing many GIFs uses CPU and memory even with one worker.",
+                        "Each worker prepares one preview at a time. More workers can increase CPU, memory and network use. Playing many previews uses CPU and memory even with one worker.",
                     );
                 }
                 if self.gif_thumbnails != GifThumbnails::Still {
                     ui.add_space(6.);
-                    style::switch(ui, &mut self.limit_large_gifs, "Limit large GIFs");
+                    style::switch(ui, &mut self.limit_large_gifs, "Limit large animations");
                     note(
                         ui,
                         if self.limit_large_gifs {
-                            "Keep GIFs still if they exceed 8 MiB, 1,024 px on either side, 64 frames or about 25 million pixels across frames."
+                            "Keep thumbnails still for animations over 8 MiB, 1,024 px on either side, 64 frames or about 25 million pixels across frames."
                         } else {
-                            "Larger GIFs may use more CPU and delay other previews. GIFs that exceed the memory budget stay still."
+                            "Larger animations may use more CPU and delay other previews. Thumbnails stay still if a preview exceeds the memory budget."
                         },
                     );
                     note(
