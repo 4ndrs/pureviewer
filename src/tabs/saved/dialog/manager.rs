@@ -1,5 +1,6 @@
 //! One manager per viewer. A row is inspected before the user commits a switch.
 mod detail;
+mod locations;
 mod sidebar;
 #[cfg(test)]
 mod tests;
@@ -13,6 +14,7 @@ pub(super) struct Manager {
     saved: bool,
     index: [usize; 2],
     filter: [String; 2],
+    locations: Vec<locations::Locations>,
     detail: bool,
     edit: Option<editor::Editor>,
     popup: Option<quick::Menu>,
@@ -92,6 +94,7 @@ impl Manager {
             saved: false,
             index: [i, 0],
             filter: Default::default(),
+            locations: Vec::new(),
             detail: false,
             edit: quick.then(|| Self::editor(viewer, i)),
             popup: None,
@@ -214,10 +217,12 @@ impl Manager {
             Step::CommitEdit => {
                 let e = self.edit.take().unwrap();
                 self.first = true;
-                if !e
-                    .name
-                    .to_lowercase()
-                    .contains(&self.filter[0].trim().to_lowercase())
+                if !self.quick
+                    && !self.locations[self.index[0]].matched()
+                    && !e
+                        .name
+                        .to_lowercase()
+                        .contains(&self.filter[0].trim().to_lowercase())
                 {
                     self.filter[0].clear();
                     self.reveal = true;
@@ -414,6 +419,12 @@ impl Manager {
         }
         if escape && self.popup.is_none() {
             return Step::Back;
+        }
+        if !self.quick {
+            self.locations.resize_with(v.tab_count(), Default::default);
+            for (i, locations) in self.locations.iter_mut().enumerate() {
+                locations.update(v.tab_details(i));
+            }
         }
         let mut step = Step::Wait;
         if !narrow || !(self.detail || editing) {

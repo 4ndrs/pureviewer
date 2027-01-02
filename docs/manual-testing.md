@@ -407,6 +407,25 @@ Wayland. Check both a floating window and a tiled window where available.
    counts, path hints and skipped tabs, then confirm one update and reopen.
    Check Quick search still works with Command+K or Ctrl+K.
 
+### Open tab locations
+
+1. Open a folder named `Fall 2023`, rename its tab, then open a second
+   folder with the same name under another parent. Check the parent names,
+   Current indicator and complete paths. Include a long mixed-script path,
+   an empty tab and an unloaded tab. Inspecting the latter must leave it
+   unloaded and show its stored paths without guessing their kind.
+2. Select files from several folders including `Fall 2023` last. Open its
+   parent recursively in another tab. Search for `fALL 2023` and check
+   the highlighted matches in tab order. Inspect the opened folder,
+   selected file counts and loaded subfolder with its recursive root.
+   Search for a late filename and page through the names. Check that the
+   previews, Locations, Contents and Position appear in that order.
+3. Rename a match and check the path search remains. Use Up, Down and
+   Enter in wide and narrow windows, then Back in the narrow layout.
+   Clear search and switch tabs. Check gallery filters and Saved Galleries
+   are unchanged. Add files and refresh a recursive folder after moving
+   its last image to another subfolder. Check the new locations.
+
 ### Reorder collection tabs
 
 1. Give three tabs distinct names and colors. Drag the active row to the

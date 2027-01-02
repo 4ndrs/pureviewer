@@ -21,6 +21,7 @@ impl Viewer {
         else {
             return;
         };
+        opening.inputs_changed();
         opening.inputs_are_utf8 &= paths.utf8_paths();
         self.gallery.preserve_selection();
         opening.selection = None;

@@ -4,6 +4,10 @@ See the [installation guide](docs/install.md) for setup and build instructions.
 
 ## Unreleased
 
+- Tab Manager now finds open tabs by path, even after renaming. Inspect
+  opened folders, selected files and subfolders discovered recursively
+  without switching tabs.
+
 - **Settings → Gallery → Animated thumbnails** now covers GIF, animated
   WebP and APNG. Your saved GIF settings apply immediately to all three,
   including **All** and any choice to turn off file limits. Mixed galleries

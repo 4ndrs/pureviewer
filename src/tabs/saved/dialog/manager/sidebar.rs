@@ -121,8 +121,13 @@ impl Manager {
                 })
                 .unwrap_or_default()
         } else {
+            for locations in &mut self.locations {
+                locations.search(&q);
+            }
             (0..v.tab_count())
-                .filter(|&i| v.tab_title(i).to_lowercase().contains(&q))
+                .filter(|&i| {
+                    v.tab_title(i).to_lowercase().contains(&q) || self.locations[i].matched()
+                })
                 .collect()
         };
         'rows: {
@@ -219,19 +224,29 @@ impl Manager {
                         if !ui.is_rect_visible(rect) {
                             continue;
                         }
-                        let (name, description, dot) = if self.saved {
+                        let (name, description, dot, status, role) = if self.saved {
                             let g = &d.library.as_ref().unwrap().items[i];
-                            (g.name.clone(), tab_count(g.group.tabs.len()), None)
+                            (
+                                g.name.clone(),
+                                tab_count(g.group.tabs.len()),
+                                None,
+                                "",
+                                String::new(),
+                            )
                         } else {
                             let row = v.tab_row(i);
-                            let mut n = row.contents();
-                            if row.active {
-                                n.push_str("  ·  Current");
-                            }
-                            if selected && let Some(e) = &self.edit {
-                                (e.name.clone(), n, Some(e.color))
+                            let (label, role) = self.locations[i].summary(&row);
+                            let status = if row.active {
+                                "Current"
+                            } else if row.count.is_none() {
+                                "Unloaded"
                             } else {
-                                (row.name, n, Some(row.marker))
+                                ""
+                            };
+                            if selected && let Some(e) = &self.edit {
+                                (e.name.clone(), label, Some(e.color), status, role)
+                            } else {
+                                (row.name, label, Some(row.marker), status, role)
                             }
                         };
                         if selected || res.hovered() {
@@ -281,20 +296,58 @@ impl Manager {
                             );
                         }
                         let painter = ui.painter().with_clip_rect(rect.shrink(3.));
-                        painter.text(
-                            point + vec2(16., -9.),
-                            Align2::LEFT_CENTER,
-                            name,
-                            FontId::proportional(14.),
-                            ink,
-                        );
-                        painter.text(
-                            point + vec2(16., 9.),
-                            Align2::LEFT_CENTER,
-                            description,
-                            FontId::proportional(12.),
-                            muted,
-                        );
+                        for (text, suffix, y, size, color) in [
+                            (name, status, -9., 14., ink),
+                            (description, role.as_str(), 9., 12., muted),
+                        ] {
+                            let mut start = point + vec2(16., y);
+                            if self.saved {
+                                painter.text(
+                                    start,
+                                    Align2::LEFT_CENTER,
+                                    text,
+                                    FontId::proportional(size),
+                                    color,
+                                );
+                                continue;
+                            }
+                            if y > 0. {
+                                start.x += self.locations[i].icon(&painter, start, color);
+                            }
+                            let mut right = rect.right() - 8.;
+                            if !suffix.is_empty() {
+                                right = painter
+                                    .text(
+                                        egui::pos2(right, start.y),
+                                        Align2::RIGHT_CENTER,
+                                        suffix,
+                                        FontId::proportional(12.),
+                                        muted,
+                                    )
+                                    .left()
+                                    - 6.;
+                            }
+                            let mut job =
+                                locations::marked(&text, &q, FontId::proportional(size), color);
+                            job.break_on_newline = false;
+                            let galley = painter.layout_job(job);
+                            let overflow = (galley.size().x - (right - start.x)).max(0.);
+                            let shift = if let Some(section) = galley.job.sections.get(1) {
+                                let index = text[..section.byte_range.start.0].chars().count();
+                                (galley
+                                    .pos_from_cursor(egui::text::CCursor::new(index))
+                                    .left()
+                                    - 10.)
+                                    .clamp(0., overflow)
+                            } else if y > 0. {
+                                overflow
+                            } else {
+                                0.
+                            };
+                            painter
+                                .with_clip_rect(rect.with_min_x(start.x).with_max_x(right))
+                                .galley(start - vec2(shift, galley.size().y / 2.), galley, color);
+                        }
                         if res.has_focus() {
                             dialog::blue_edge(ui, &res);
                         }

@@ -237,6 +237,7 @@ pub enum LoadTiming {
 pub struct Opening {
     unloaded: bool,
     pub inputs: Option<OpenPaths>,
+    input_revision: usize,
     pub inputs_are_utf8: bool,
     pub restored: Option<u64>,
     pub restore_image_view: bool,
@@ -522,7 +523,26 @@ impl Opening {
         self.queue(paths, Some(id), selection, timing);
     }
 
+    fn inputs_changed(&mut self) {
+        static NEXT: AtomicUsize = AtomicUsize::new(1);
+        self.input_revision = NEXT.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub fn input_revision(&self) -> (usize, usize) {
+        (self.input_revision, self.arrivals.len())
+    }
+
+    pub fn folder_inputs(&self) -> impl Iterator<Item = (usize, pureviewer::discovery::Depth)> {
+        self.arrivals.iter().flat_map(|group| {
+            group
+                .roots
+                .folder_inputs()
+                .map(|(i, _)| (i, group.roots.options.depth))
+        })
+    }
+
     pub fn remember_inputs(&mut self, paths: OpenPaths) {
+        self.inputs_changed();
         // Check a large selection once for menu availability.
         self.inputs_are_utf8 = paths.utf8_paths();
         self.inputs = Some(paths);

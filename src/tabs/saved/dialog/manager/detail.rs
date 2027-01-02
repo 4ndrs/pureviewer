@@ -181,11 +181,20 @@ impl Manager {
                         editor::marker(t.marker, ui.visuals()),
                     );
                 }
+                let title: egui::WidgetText = if self.saved {
+                    RichText::new(name).size(20.).into()
+                } else {
+                    locations::marked(
+                        &name,
+                        &self.filter[0].trim().to_lowercase(),
+                        FontId::proportional(20.),
+                        ui.visuals().text_color(),
+                    )
+                    .into()
+                };
                 ui.add_sized(
                     vec2((ui.available_width() - 49.).max(40.), 32.),
-                    egui::Label::new(RichText::new(name).size(20.))
-                        .halign(Align::Min)
-                        .truncate(),
+                    egui::Label::new(title).halign(Align::Min).truncate(),
                 );
                 if ui
                     .add(Role::Secondary.button(Button::new("•••").min_size(vec2(36., 28.))))
@@ -198,7 +207,13 @@ impl Manager {
             body.add_space(12.);
         }
         egui::ScrollArea::vertical()
-            .id_salt(("inspector", self.saved, i, self.edit.is_some()))
+            .id_salt((
+                "inspector",
+                self.saved,
+                i,
+                self.edit.is_some(),
+                (!self.saved).then_some(&self.filter[0]),
+            ))
             .show_styled(&mut body, |ui| {
                 if let Some(g) = group {
                     ui.weak(tab_count(g.group.tabs.len()));
@@ -230,6 +245,7 @@ impl Manager {
                         step = Self::edit_fields(ui, e);
                         return;
                     }
+                    self.locations[i].show(ui);
                     let position = format!(
                         "{} of {}{}",
                         i + 1,
