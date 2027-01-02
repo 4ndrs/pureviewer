@@ -431,12 +431,15 @@ priority. Each manager belongs to one viewer window.
   reorder them. Previews use images already available in memory.
 - Search **Open Tabs** by tab name, folder path or selected filename.
   Capitalization does not matter. The second line shows the matching
-  location, even for renamed tabs. **Locations** lists matches first.
+  location, even for renamed tabs. Hover over a shortened location to
+  read its path. Choose **×** to clear the search and keep the inspected
+  tab selected. **Locations** lists matches first.
   Expand **File names** to inspect selected files grouped by folder.
   Use **Next** and **Previous** for long lists.
 - **Loaded subfolder** means a recursive tab has discovered images there.
   Search uses only paths already in memory. An unloaded tab shows its
-  stored inputs as **Opened path** until you visit it. Searching here
+  stored inputs as **Opened path** until you visit it. Unavailable inputs
+  also keep this label when their type is unknown. Searching here
   leaves each tab’s gallery search unchanged.
 - In **Saved Galleries**, select a set to inspect its tabs. Choose **Open
   Gallery** to add it to this window or **Update…** to replace the saved

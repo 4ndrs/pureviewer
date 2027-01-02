@@ -89,18 +89,33 @@ impl Manager {
         });
         let search_id = search.make_persistent_id(("manager search", s));
         let had_focus = ctx.memory(|m| m.has_focus(search_id));
+        let clear = !self.saved && !self.filter[0].is_empty();
+        let width = search.available_width() - if clear { 36. } else { 0. };
         let field = search.add(
             egui::TextEdit::singleline(&mut self.filter[s])
                 .margin(7)
-                .desired_width(f32::INFINITY)
+                .desired_width(width - 14.)
                 .hint_text(if self.saved {
                     "Search saved galleries"
                 } else {
-                    "Search open tabs"
+                    "Search tabs or paths"
                 })
                 .id(search_id),
         );
         dialog::field_edge(&search, &field);
+        if clear {
+            let rect =
+                Rect::from_center_size(field.rect.right_center() + vec2(18., 0.), vec2(30., 30.));
+            if search
+                .put(rect, Button::new("×").frame(false))
+                .on_hover_text("Clear search")
+                .clicked()
+            {
+                self.filter[0].clear();
+                self.reveal = true;
+                field.request_focus();
+            }
+        }
         if field.changed() {
             self.reveal = true;
         }
@@ -167,6 +182,11 @@ impl Manager {
                     return (Step::Open, true);
                 }
             }
+            let depths = if self.saved {
+                Vec::new()
+            } else {
+                distinguishing_depths(&self.locations)
+            };
             let mut rows = area(
                 ui,
                 list.with_min_y(pill.bottom() + 48.)
@@ -235,7 +255,7 @@ impl Manager {
                             )
                         } else {
                             let row = v.tab_row(i);
-                            let (label, role) = self.locations[i].summary(&row);
+                            let (label, role) = self.locations[i].summary(&row, depths[i].max(1));
                             let status = if row.active {
                                 "Current"
                             } else if row.count.is_none() {
@@ -327,26 +347,21 @@ impl Manager {
                                     .left()
                                     - 6.;
                             }
-                            let mut job =
-                                locations::marked(&text, &q, FontId::proportional(size), color);
+                            let font = FontId::proportional(size);
+                            let text = elide(
+                                &painter,
+                                &text,
+                                &q,
+                                &font,
+                                (right - start.x - 2.).max(0.),
+                                y > 0. && depths[i] == 0,
+                            );
+                            let mut job = locations::marked(&text, &q, font, color);
                             job.break_on_newline = false;
                             let galley = painter.layout_job(job);
-                            let overflow = (galley.size().x - (right - start.x)).max(0.);
-                            let shift = if let Some(section) = galley.job.sections.get(1) {
-                                let index = text[..section.byte_range.start.0].chars().count();
-                                (galley
-                                    .pos_from_cursor(egui::text::CCursor::new(index))
-                                    .left()
-                                    - 10.)
-                                    .clamp(0., overflow)
-                            } else if y > 0. {
-                                overflow
-                            } else {
-                                0.
-                            };
                             painter
                                 .with_clip_rect(rect.with_min_x(start.x).with_max_x(right))
-                                .galley(start - vec2(shift, galley.size().y / 2.), galley, color);
+                                .galley(start - vec2(0., galley.size().y / 2.), galley, color);
                         }
                         if res.has_focus() {
                             dialog::blue_edge(ui, &res);
@@ -355,7 +370,12 @@ impl Manager {
                             self.index[s] = i;
                             self.actions(ui, d, v);
                         }
-                        res.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let res = res.on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if !self.saved
+                            && let Some(path) = self.locations[i].path()
+                        {
+                            res.on_hover_text(path);
+                        }
                     }
                 });
             if ctx.input(|i| !i.pointer.primary_down()) {
@@ -383,5 +403,116 @@ impl Manager {
         } else {
             Step::Wait
         }
+    }
+}
+
+// Neighbours in reversed component order have the longest common tails.
+// Compare each distinct pair once, even when several tabs share a path.
+fn distinguishing_depths(tabs: &[locations::Locations]) -> Vec<usize> {
+    let mut paths: Vec<_> = tabs.iter().filter_map(locations::Locations::path).collect();
+    paths.sort_unstable_by(|a, b| a.rsplit('/').cmp(b.rsplit('/')));
+    paths.dedup();
+    let mut depths = std::collections::HashMap::new();
+    for pair in paths.windows(2) {
+        let equal = pair[0]
+            .rsplit('/')
+            .zip(pair[1].rsplit('/'))
+            .take_while(|(a, b)| a == b)
+            .count();
+        for path in pair {
+            let depth = depths.entry(*path).or_insert(0);
+            *depth = equal.max(*depth);
+        }
+    }
+    tabs.iter()
+        .map(|tab| {
+            tab.path()
+                .and_then(|path| depths.get(path).copied())
+                .unwrap_or(0)
+        })
+        .collect()
+}
+
+fn elide(
+    painter: &egui::Painter,
+    text: &str,
+    q: &str,
+    font: &FontId,
+    width: f32,
+    unique_leaf: bool,
+) -> String {
+    let fits = |s: &str| {
+        painter
+            .layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE)
+            .size()
+            .x
+            <= width
+    };
+    if fits(text) {
+        return text.into();
+    }
+    let job = locations::marked(text, q, font.clone(), Color32::WHITE);
+    let focus = job
+        .sections
+        .get(1)
+        .map(|s| s.byte_range.start.0..s.byte_range.end.0);
+    // Keep both component starts. If the leaf fits, give it priority over
+    // extra characters in its parent. Never scroll a string under a clip.
+    if let Some((parent, leaf)) = text.rsplit_once(" / ") {
+        let parent = parent.trim_end_matches(" / …");
+        if focus
+            .as_ref()
+            .is_none_or(|m| m.start >= text.len() - leaf.len())
+        {
+            let prefix = if unique_leaf {
+                "…".into()
+            } else {
+                shorten(parent, |p| {
+                    painter
+                        .layout_no_wrap(p.to_owned(), font.clone(), Color32::WHITE)
+                        .size()
+                        .x
+                        <= width * 0.38
+                })
+            };
+            let separator = if text.contains(" / … / ") {
+                " / … / "
+            } else {
+                " / "
+            };
+            let suffix = shorten(leaf, |s| fits(&format!("{prefix}{separator}{s}")));
+            if focus
+                .as_ref()
+                .is_none_or(|m| suffix.contains(&text[m.clone()]))
+            {
+                return format!("{prefix}{separator}{suffix}");
+            }
+        }
+    }
+    if let Some(m) = focus
+        && !fits(&format!("{}…", &text[..m.end]))
+    {
+        let head = &text[..m.start];
+        let tail = &text[m.start..];
+        let prefix = shorten(head, |s| fits(&format!("{s}{}…", &text[m.clone()])));
+        let prefix = if prefix.is_empty() { "…" } else { &prefix };
+        return format!(
+            "{prefix}{}",
+            shorten(tail, |s| fits(&format!("{prefix}{s}")))
+        );
+    }
+    shorten(text, fits)
+}
+
+fn shorten(text: &str, fits: impl Fn(&str) -> bool) -> String {
+    if fits(text) {
+        return text.to_owned();
+    }
+    let boundaries: Vec<_> = text.char_indices().map(|(i, _)| i).collect();
+    let n = boundaries.partition_point(|&i| fits(&format!("{}…", &text[..i])));
+    if n == 0 {
+        String::new()
+    } else {
+        format!("{}…", &text[..boundaries[n - 1]])
     }
 }

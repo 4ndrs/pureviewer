@@ -425,6 +425,11 @@ Wayland. Check both a floating window and a tiled window where available.
    Clear search and switch tabs. Check gallery filters and Saved Galleries
    are unchanged. Add files and refresh a recursive folder after moving
    its last image to another subfolder. Check the new locations.
+4. Compare two paths ending in the same two folder names. Check the
+   distinguishing ancestors, ellipses and full paths on hover. Use the
+   **File names** triangle, then press Enter to collapse the names. Check
+   that a refresh keeps the current page when it still exists. In a wide
+   window, edit a tab directly and discard the draft.
 
 ### Reorder collection tabs
 

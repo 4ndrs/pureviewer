@@ -438,7 +438,7 @@ struct Addition {
 
 #[derive(Debug, PartialEq)]
 pub enum DiscoveryProgress {
-    Unavailable(PathBuf),
+    Unavailable(PathBuf, Vec<usize>),
     Folder,
     Watch(Roots),
     EmptyFolder(Sort),
@@ -660,8 +660,10 @@ impl OpenPaths {
         // A missing input in a mixed selection may be hidden by a filter.
         // Reuse the directory probes and report the first failure per group.
         let mut unavailable = None;
-        let mut probe = |path: &Path| {
+        let mut unknown = Vec::new();
+        let mut probe = |index, path: &Path| {
             crate::watch::try_directory_identity(path).unwrap_or_else(|_| {
+                unknown.push(index);
                 unavailable.get_or_insert_with(|| path.to_owned());
                 None
             })
@@ -681,7 +683,7 @@ impl OpenPaths {
                     LoadError::new(path, reason)
                 })?
             } else {
-                roots.is_none().then(|| probe(path)).flatten()
+                roots.is_none().then(|| probe(index, path)).flatten()
             };
             let directory = roots
                 .as_ref()
@@ -706,7 +708,7 @@ impl OpenPaths {
                     if devices.contains_key(candidate) {
                         repeated.insert(candidate.clone(), None);
                         folders.insert(i, candidate.clone());
-                    } else if let Some((device, _)) = probe(candidate) {
+                    } else if let Some((device, _)) = probe(i, candidate) {
                         devices.insert(candidate.clone(), device);
                         folders.insert(i, candidate.clone());
                     }
@@ -787,7 +789,7 @@ impl OpenPaths {
             }
         }
         if let Some(path) = unavailable {
-            progress(DiscoveryProgress::Unavailable(path));
+            progress(DiscoveryProgress::Unavailable(path, unknown));
         }
         if batches.pending.is_some() {
             return Ok(None);
@@ -1336,8 +1338,8 @@ impl Session {
 
     // Discovery appends in source order. A removal or rename changes the
     // already inspected prefix, while sorting and gallery filters leave it intact.
-    pub fn path_revision(&self) -> (u64, usize) {
-        (self.session_id, self.path_revision)
+    pub fn path_revision(&self) -> usize {
+        self.path_revision
     }
 
     pub fn discovered_paths(&self, from: usize) -> impl Iterator<Item = (usize, &Path)> {

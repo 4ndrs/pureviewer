@@ -34,7 +34,7 @@ pub struct Update {
 }
 
 enum Message {
-    Unavailable(PathBuf),
+    Unavailable(PathBuf, Vec<usize>),
     Folder,
     Adding(usize),
     Watch(Watch, Roots),
@@ -238,6 +238,7 @@ pub struct Opening {
     unloaded: bool,
     pub inputs: Option<OpenPaths>,
     input_revision: usize,
+    unknown_inputs: std::collections::HashSet<usize>,
     pub inputs_are_utf8: bool,
     pub restored: Option<u64>,
     pub restore_image_view: bool,
@@ -541,7 +542,12 @@ impl Opening {
         })
     }
 
+    pub fn input_unavailable(&self, index: usize) -> bool {
+        self.unknown_inputs.contains(&index)
+    }
+
     pub fn remember_inputs(&mut self, paths: OpenPaths) {
+        self.unknown_inputs.clear();
         self.inputs_changed();
         // Check a large selection once for menu availability.
         self.inputs_are_utf8 = paths.utf8_paths();
@@ -611,7 +617,6 @@ impl Opening {
         let addition = self.current_addition_offset;
         let selection = self.selection.clone();
         let restored = self.restored.is_some();
-        let reopening = self.closed_view.is_some();
         let open_gallery = (selection.is_none() && !self.restore_image_view) || paths.gallery;
         let cancelled = Arc::new(AtomicBool::new(false));
         let worker_cancelled = Arc::clone(&cancelled);
@@ -650,10 +655,8 @@ impl Opening {
             };
             let progress = |progress| {
                 match progress {
-                    DiscoveryProgress::Unavailable(path) => {
-                        if reopening {
-                            send(Message::Unavailable(path));
-                        }
+                    DiscoveryProgress::Unavailable(path, indices) => {
+                        send(Message::Unavailable(path, indices))
                     }
                     DiscoveryProgress::Folder => {
                         if open_gallery {
@@ -772,7 +775,8 @@ impl Opening {
             let mut received = 0;
             while received < limit && started.elapsed() < std::time::Duration::from_millis(1) {
                 match discovery.result.try_recv() {
-                    Ok(Message::Unavailable(path)) => {
+                    Ok(Message::Unavailable(path, indices)) => {
+                        self.unknown_inputs.extend(indices);
                         if let Some(view) = &mut self.closed_view {
                             view.unavailable.get_or_insert(path);
                         }

@@ -3,6 +3,8 @@ use pureviewer::discovery::Depth;
 use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
+const PAGE_SIZE: usize = 6;
+
 enum Kind {
     Path,
     Folder,
@@ -130,68 +132,118 @@ impl Source {
     }
 
     fn show(&mut self, ui: &mut Ui, query: &str) {
+        let dark = ui.visuals().dark_mode;
+        let accent = if dark {
+            Color32::from_rgb(152, 203, 255)
+        } else {
+            Colors::new(false).blue
+        };
+        ui.spacing_mut().interact_size.y = 19.;
         ui.horizontal(|ui| {
-            let (rect, _) = ui.allocate_exact_size(vec2(14., 16.), Sense::hover());
-            self.icon(ui.painter(), rect.center(), ui.visuals().weak_text_color());
-            ui.weak(self.role(false));
+            let (rect, _) = ui.allocate_exact_size(vec2(15., 16.), Sense::hover());
+            self.icon(ui.painter(), rect.center(), accent);
+            ui.label(RichText::new(self.role(false)).size(14.));
         });
-        let font = egui::TextStyle::Body.resolve(ui.style());
-        ui.add(
-            egui::Label::new(marked(
-                if self.path.is_empty() {
-                    "."
-                } else {
-                    &self.path
-                },
-                query,
-                font.clone(),
-                ui.visuals().text_color(),
-            ))
-            .wrap(),
-        );
+        let path = if self.path.is_empty() {
+            "."
+        } else {
+            &self.path
+        };
+        let secondary = if dark {
+            Color32::from_rgb(221, 221, 224)
+        } else {
+            Color32::from_gray(60)
+        };
+        wrapped(ui, path, query, secondary);
         if let Kind::Child(root) = &self.kind {
-            ui.weak(format!("Found under {root}"));
+            wrapped(
+                ui,
+                &format!("Found under {root}"),
+                "",
+                ui.visuals().weak_text_color(),
+            );
         }
         if let Kind::Files(files) = &self.kind {
-            if ui
-                .button(if self.expanded {
-                    "Hide file names"
-                } else {
-                    "File names"
-                })
-                .clicked()
-            {
+            if disclosure(ui, accent, self.expanded) {
                 self.expanded = !self.expanded;
             }
             if self.expanded {
-                for &i in page(ui, &self.names, &mut self.page, 12) {
-                    let full;
-                    let label = if self.file_hit && query.contains('/') {
-                        full = self.full_name(&files[i]);
-                        &full
-                    } else {
-                        &files[i]
-                    };
-                    ui.add(
-                        egui::Label::new(marked(
-                            label,
-                            query,
-                            font.clone(),
-                            ui.visuals().text_color(),
-                        ))
-                        .wrap(),
-                    );
-                }
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = 0.;
+                    ui.add_space(12.);
+                    ui.vertical(|ui| {
+                        ui.spacing_mut().item_spacing.y = 4.;
+                        for &i in page(ui, &self.names, &mut self.page, 12) {
+                            let full;
+                            let label = if self.file_hit && query.contains('/') {
+                                full = Path::new(&self.path).join(&files[i]).display().to_string();
+                                &full
+                            } else {
+                                &files[i]
+                            };
+                            wrapped(ui, label, query, ui.visuals().text_color());
+                        }
+                    });
+                });
             }
         }
     }
+}
+
+fn wrapped(ui: &mut Ui, text: &str, query: &str, color: Color32) {
+    let mut job = marked(text, query, FontId::proportional(13.), color);
+    for section in &mut job.sections {
+        section.format.line_height = Some(18.);
+    }
+    ui.add(egui::Label::new(job).wrap().selectable(true));
+}
+
+fn disclosure(ui: &mut Ui, color: Color32, expanded: bool) -> bool {
+    let label = "File names";
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.into(), FontId::proportional(13.), color);
+    let (rect, response) = ui.allocate_exact_size(vec2(galley.size().x + 13., 19.), Sense::click());
+    response.widget_info(|| {
+        egui::WidgetInfo::selected(
+            egui::Role::DisclosureTriangle,
+            ui.is_enabled(),
+            expanded,
+            label,
+        )
+    });
+    let center = rect.left_center() + vec2(4., 0.);
+    let offsets = if expanded {
+        [vec2(-4., -3.), vec2(4., -3.), vec2(0., 4.)]
+    } else {
+        [vec2(-3., -4.), vec2(4., 0.), vec2(-3., 4.)]
+    };
+    ui.painter().add(egui::Shape::convex_polygon(
+        offsets.map(|v| center + v).to_vec(),
+        color,
+        egui::Stroke::NONE,
+    ));
+    ui.painter().galley(
+        rect.left_center() + vec2(12., -galley.size().y / 2.),
+        galley,
+        color,
+    );
+    if response.clicked() {
+        response.request_focus();
+    }
+    if response.has_focus() {
+        dialog::blue_edge(ui, &response);
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 fn page<'a>(ui: &mut Ui, items: &'a [usize], start: &mut usize, size: usize) -> &'a [usize] {
     if items.len() > size {
         ui.horizontal_wrapped(|ui| {
             if ui
-                .add_enabled(*start > 0, Button::new("Previous"))
+                .add_enabled(*start > 0, Role::Secondary.button(Button::new("Previous")))
                 .clicked()
             {
                 *start -= size;
@@ -203,7 +255,10 @@ fn page<'a>(ui: &mut Ui, items: &'a [usize], start: &mut usize, size: usize) -> 
                 items.len()
             ));
             if ui
-                .add_enabled(*start + size < items.len(), Button::new("Next"))
+                .add_enabled(
+                    *start + size < items.len(),
+                    Role::Secondary.button(Button::new("Next")),
+                )
                 .clicked()
             {
                 *start += size;
@@ -216,7 +271,7 @@ fn page<'a>(ui: &mut Ui, items: &'a [usize], start: &mut usize, size: usize) -> 
 #[derive(PartialEq)]
 struct Revision {
     inputs: (usize, usize),
-    paths: Option<(u64, usize)>,
+    session: Option<u64>,
     loading: bool,
 }
 
@@ -226,6 +281,8 @@ pub(super) struct Locations {
     recursive: HashMap<usize, std::path::PathBuf>,
     seen: HashSet<std::path::PathBuf>,
     inspected: usize,
+    revision: usize,
+    direct: usize,
     sources: Vec<Source>,
     order: Vec<usize>,
     query: String,
@@ -239,7 +296,7 @@ impl Locations {
         let opening = tab.opening;
         let key = Revision {
             inputs: opening.input_revision(),
-            paths: tab.session.map(|s| s.path_revision()),
+            session: tab.session.map(|s| s.session_id),
             loading: opening.started_at().is_some(),
         };
         if self.key.as_ref() == Some(&key) {
@@ -267,7 +324,8 @@ impl Locations {
                     self.recursive.insert(i, path.clone());
                 }
                 self.sources.push(Source::new(path, kind));
-            } else if opening.started_at().is_none()
+            } else if !opening.input_unavailable(i)
+                && opening.started_at().is_none()
                 && tab
                     .session
                     .is_some_and(|session| session.is_file_input(i, path))
@@ -287,6 +345,7 @@ impl Locations {
             }
         }
         self.groups = groups.len();
+        self.direct = self.sources.len();
         self.reorder(&query);
         self.discover(tab.session);
     }
@@ -295,7 +354,20 @@ impl Locations {
         let Some(session) = session else {
             return;
         };
-        if self.recursive.is_empty() || self.inspected == session.source_count() {
+        if self.recursive.is_empty() {
+            return;
+        }
+        // Only descendants depend on changing image paths. Keep the direct
+        // groups, their disclosure states and the current inspector page.
+        if self.revision != session.path_revision() {
+            self.revision = session.path_revision();
+            self.inspected = 0;
+            self.sources.truncate(self.direct);
+            self.order.retain(|&i| i < self.direct);
+            self.seen.clear();
+        }
+        let mut matches = Vec::new();
+        if self.inspected == session.source_count() && self.page < self.order.len() {
             return;
         }
         for (input, path) in session.discovered_paths(self.inspected) {
@@ -313,14 +385,20 @@ impl Locations {
             source.search(&self.query);
             let index = self.sources.len();
             if source.hit {
-                let pos = self.order.partition_point(|&i| self.sources[i].hit);
-                self.order.insert(pos, index);
+                matches.push(index);
             } else {
                 self.order.push(index);
             }
             self.sources.push(source);
         }
+        if !matches.is_empty() {
+            let pos = self.order.partition_point(|&i| self.sources[i].hit);
+            self.order.splice(pos..pos, matches);
+        }
         self.inspected = session.source_count();
+        self.page = self
+            .page
+            .min(self.order.len().saturating_sub(1) / PAGE_SIZE * PAGE_SIZE);
     }
     pub(super) fn search(&mut self, query: &str) {
         if query != self.query {
@@ -348,7 +426,11 @@ impl Locations {
         }
     }
 
-    pub(super) fn summary(&self, row: &crate::tabs::Row) -> (String, String) {
+    pub(super) fn path(&self) -> Option<&str> {
+        self.order.first().map(|&i| self.sources[i].path.as_str())
+    }
+
+    pub(super) fn summary(&self, row: &crate::tabs::Row, depth: usize) -> (String, String) {
         let Some(&i) = self.order.first() else {
             return (row.contents(), String::new());
         };
@@ -372,16 +454,17 @@ impl Locations {
                 source.role(true),
             );
         }
-        let mut label = path
-            .parent()
-            .and_then(Path::file_name)
-            .zip(path.file_name())
-            .map_or_else(
-                || source.path.clone(),
-                |(parent, name)| {
-                    format!("{} / {}", parent.to_string_lossy(), name.to_string_lossy())
-                },
-            );
+        let mut label = match (path.iter().rev().nth(depth), path.file_name()) {
+            (Some(parent), Some(name)) if parent != "/" => {
+                let separator = if depth > 1 { " / … / " } else { " / " };
+                format!(
+                    "{}{separator}{}",
+                    parent.to_string_lossy(),
+                    name.to_string_lossy()
+                )
+            }
+            _ => source.path.clone(),
+        };
         if source.hit && !label.to_lowercase().contains(&self.query) {
             label = if let Kind::Files(files) = &source.kind
                 && source.file_hit
@@ -402,18 +485,24 @@ impl Locations {
         if self.sources.is_empty() {
             return;
         }
-        ui.strong("Locations");
+        ui.label(RichText::new("Locations").size(13.).weak());
+        ui.add_space(2.);
         let colors = Colors::new(ui.visuals().dark_mode);
         egui::Frame::new()
             .fill(colors.surface)
             .stroke((1., colors.line))
             .corner_radius(10)
-            .inner_margin(12)
+            .inner_margin(egui::Margin::symmetric(14, 10))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
-                for (n, &i) in page(ui, &self.order, &mut self.page, 6).iter().enumerate() {
+                for (n, &i) in page(ui, &self.order, &mut self.page, PAGE_SIZE)
+                    .iter()
+                    .enumerate()
+                {
                     if n > 0 {
+                        ui.add_space(6.);
                         ui.separator();
+                        ui.add_space(6.);
                     }
                     self.sources[i].show(ui, &self.query);
                 }

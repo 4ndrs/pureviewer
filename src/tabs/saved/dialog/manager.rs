@@ -427,7 +427,7 @@ impl Manager {
             }
         }
         let mut step = Step::Wait;
-        if !narrow || !(self.detail || editing) {
+        if !self.quick && (!narrow || !(self.detail || editing)) {
             let side = if narrow {
                 side
             } else {

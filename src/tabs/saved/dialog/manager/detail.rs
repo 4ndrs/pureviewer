@@ -257,13 +257,13 @@ impl Manager {
                         .fill(colors.surface)
                         .stroke((1., colors.line))
                         .corner_radius(10)
-                        .inner_margin(14)
+                        .inner_margin(egui::Margin::symmetric(14, 10))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
                             for (label, val) in [("Contents", count), ("Position", position)] {
                                 ui.horizontal(|ui| {
                                     ui.add_sized(
-                                        vec2(86., 24.),
+                                        vec2(84., 20.),
                                         egui::Label::new(RichText::new(label).weak())
                                             .halign(Align::Min),
                                     );

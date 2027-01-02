@@ -441,6 +441,7 @@ fn renamed_tab_matches_a_stored_location_without_opening_it() {
                 ..Default::default()
             },
             |ui| {
+                dialog::apply(ui);
                 manager.draw(ui, ui.ctx().content_rect(), &mut dialog, &viewer);
             },
         );
@@ -463,7 +464,7 @@ fn renamed_tab_matches_a_stored_location_without_opening_it() {
             }
             assert_eq!(viewer.active_tab(), 1);
             assert!(out.shapes.iter().any(|p| matches!(&p.shape, egui::Shape::Text(t)
-                if t.galley.text()=="Anime / Fall 2023" && t.galley.job.sections.iter().any(|s| s.format.background != Color32::TRANSPARENT))));
+                if t.galley.text()=="Anime / Fall 2023" && p.clip_rect.expand(1.).contains_rect(t.visual_bounding_rect()) && t.galley.job.sections.iter().any(|s| s.format.background != Color32::TRANSPARENT))));
         }
     }
     manager.apply(&ctx, &mut dialog, &mut viewer, Step::Edit(0));
@@ -549,9 +550,11 @@ fn recursive_matches_follow_discovery_and_refresh_without_promoting_selected_fil
     let root = dir.path().join("Anime");
     std::fs::create_dir(&root).unwrap();
     std::fs::write(root.join("cover.png"), b"image").unwrap();
+    std::fs::create_dir(dir.path().join("Selected")).unwrap();
+    std::fs::write(dir.path().join("Selected/pick.png"), b"image").unwrap();
     let paths = crate::OpenPaths::new(
         root.clone(),
-        vec![root.join("Selected/pick.png")],
+        vec![dir.path().join("Selected/pick.png")],
         pureviewer::discovery::Depth::Recursive,
     );
     viewer.opening.remember_inputs(paths.clone());
@@ -607,8 +610,7 @@ fn recursive_matches_follow_discovery_and_refresh_without_promoting_selected_fil
 
 #[cfg(target_os = "macos")]
 #[test]
-fn narrow_location_row_renders_mixed_scripts_with_file_info_off() {
-    use crate::test_ui::TestContext;
+fn location_row_renders_mixed_scripts_with_file_info_off() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = Context::default();
     let mut viewer = crate::tabs::recovery_tests::config(pureviewer::preferences::Store::new(
@@ -617,7 +619,7 @@ fn narrow_location_row_renders_mixed_scripts_with_file_info_off() {
     .viewer(&ctx, egui::ViewportId::ROOT);
     assert!(!viewer.show_file_info);
     viewer.opening.remember_inputs(crate::OpenPaths::new(
-        "/été/東京한".into(),
+        "/A very long collection of backgrounds/été東京한/very long photography archive/illustrations".into(),
         vec![],
         pureviewer::discovery::Depth::Shallow,
     ));
@@ -625,38 +627,53 @@ fn narrow_location_row_renders_mixed_scripts_with_file_info_off() {
     let mut manager = Manager::new(&viewer, &command);
     viewer.open_saved(&ctx, command);
     let mut dialog = viewer.tabs.saved.take().unwrap();
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
-    loop {
-        let out = ctx.test_ui(
-            egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(405., 358.))),
-                ..Default::default()
-            },
-            |ui| {
-                manager.draw(ui, ui.ctx().content_rect(), &mut dialog, &viewer);
-            },
-        );
-        let row = out
-            .shapes
-            .iter()
-            .find_map(|p| match &p.shape {
-                egui::Shape::Text(t) if t.galley.text() == "été / 東京한" => Some(t),
-                _ => None,
-            })
-            .unwrap();
-        let font = &row.galley.job.sections[0].format.font_id;
-        if ctx.fonts_mut(|f| "été東京한".chars().all(|c| f.has_glyph(font, c))) {
-            assert!(
-                row.galley.rows[0]
-                    .glyphs
-                    .iter()
-                    .filter(|g| !g.chr.is_whitespace())
-                    .all(|g| g.uv_rect.size.y > 0.)
-            );
-            break;
+    manager.filter[0] = "été東京한".into();
+    for width in [405., 820.] {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        loop {
+            let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, width, vec![]);
+            let (row, clip) = frame
+                .shapes
+                .iter()
+                .find_map(|p| match &p.shape {
+                    egui::Shape::Text(t)
+                        if t.galley.text().contains("été東京한")
+                            && t.galley.text().contains('…')
+                            && t.pos.x < 110. =>
+                    {
+                        Some((t, p.clip_rect))
+                    }
+                    _ => None,
+                })
+                .expect("mixed-script match in sidebar");
+            let font = &row.galley.job.sections[0].format.font_id;
+            if ctx.fonts_mut(|f| "été東京한".chars().all(|c| f.has_glyph(font, c))) {
+                assert!(
+                    row.galley
+                        .job
+                        .sections
+                        .iter()
+                        .any(|s| s.format.background != Color32::TRANSPARENT)
+                );
+                let line = &row.galley.rows[0];
+                for glyph in line.glyphs.iter().filter(|g| "été東京한".contains(g.chr)) {
+                    assert!(glyph.uv_rect.size.y > 0.);
+                    let start = glyph.first_vertex as usize;
+                    for v in &line.visuals.mesh.vertices[start..start + 4] {
+                        assert!(
+                            clip.expand(1.)
+                                .contains(row.pos + line.pos.to_vec2() + v.pos.to_vec2())
+                        );
+                    }
+                }
+                assert!(
+                    row.visual_bounding_rect().right() < visible(&frame, "Path").unwrap().x - 10.
+                );
+                break;
+            }
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
         }
-        assert!(std::time::Instant::now() < deadline);
-        std::thread::sleep(std::time::Duration::from_millis(10));
     }
 }
 
@@ -695,4 +712,352 @@ fn tabs_without_stored_paths_keep_their_contents_summary() {
             "missing {expected}"
         );
     }
+}
+
+#[test]
+fn wide_quick_edit_discard_shows_only_confirmation() {
+    use crate::test_ui::TestContext;
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut viewer = crate::tabs::recovery_tests::config(pureviewer::preferences::Store::new(
+        dir.path().join("preferences.toml"),
+    ))
+    .viewer(&ctx, egui::ViewportId::ROOT);
+    let command = Command::EditTab(0);
+    let mut manager = Manager::new(&viewer, &command);
+    viewer.open_saved(&ctx, command);
+    let mut dialog = viewer.tabs.saved.take().unwrap();
+    manager.edit.as_mut().unwrap().name = "Draft".into();
+    assert!(manager.apply(&ctx, &mut dialog, &mut viewer, Step::Close));
+    let frame = ctx.test_ui(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(820., 542.))),
+            ..Default::default()
+        },
+        |ui| {
+            dialog::apply(ui);
+            manager.draw(ui, ui.ctx().content_rect(), &mut dialog, &viewer);
+        },
+    );
+    let has = |label: &str| {
+        frame
+            .shapes
+            .iter()
+            .any(|p| matches!(&p.shape,egui::Shape::Text(t) if t.galley.text()==label))
+    };
+    assert!(has("Keep Editing") && !has("Open Tabs  1"));
+    assert!(!manager.apply(&ctx, &mut dialog, &mut viewer, Step::Discard));
+}
+
+fn manager_frame(
+    ctx: &Context,
+    viewer: &Viewer,
+    manager: &mut Manager,
+    dialog: &mut Dialog,
+    width: f32,
+    events: Vec<egui::Event>,
+) -> crate::test_ui::TestOutput {
+    use crate::test_ui::TestContext;
+    ctx.test_ui(
+        egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(width, 720.))),
+            events,
+            ..Default::default()
+        },
+        |ui| {
+            dialog::apply(ui);
+            manager.draw(ui, ui.ctx().content_rect(), dialog, viewer);
+        },
+    )
+}
+
+fn visible(frame: &crate::test_ui::TestOutput, label: &str) -> Option<egui::Pos2> {
+    frame.shapes.iter().find_map(|p| match &p.shape {
+        egui::Shape::Text(t)
+            if t.galley.text() == label
+                && p.clip_rect.contains(t.visual_bounding_rect().center()) =>
+        {
+            Some(t.visual_bounding_rect().center())
+        }
+        _ => None,
+    })
+}
+
+#[test]
+fn unavailable_selection_inputs_stay_neutral() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut viewer = crate::tabs::recovery_tests::config(pureviewer::preferences::Store::new(
+        dir.path().join("preferences.toml"),
+    ))
+    .viewer(&ctx, egui::ViewportId::ROOT);
+    let root = dir.path().join("photos");
+    std::fs::create_dir(&root).unwrap();
+    let file = dir.path().join("selected.png");
+    std::fs::write(&file, b"image").unwrap();
+    viewer.opening.submit(
+        crate::OpenPaths::new(
+            dir.path().join("offline"),
+            vec![root, file, dir.path().join("disconnected")],
+            pureviewer::discovery::Depth::Shallow,
+        ),
+        &ctx,
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while viewer.opening.started_at().is_some() {
+        viewer.opening.update(&ctx, &mut viewer.session);
+        assert!(std::time::Instant::now() < deadline);
+        std::thread::sleep(std::time::Duration::from_millis(1));
+    }
+    let command = Command::Manager(None);
+    let mut manager = Manager::new(&viewer, &command);
+    viewer.open_saved(&ctx, command);
+    let mut dialog = viewer.tabs.saved.take().unwrap();
+    for (query, role) in [
+        ("offline", "Path"),
+        ("disconnected", "Path"),
+        ("photos", "Folder"),
+        ("selected.png", "1 file"),
+    ] {
+        manager.filter[0] = query.into();
+        let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![]);
+        assert!(visible(&frame, role).is_some(), "{query} expected {role}");
+    }
+}
+
+fn click_at(pos: egui::Pos2) -> Vec<egui::Event> {
+    let button = |pressed| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: Default::default(),
+    };
+    vec![egui::Event::PointerMoved(pos), button(true), button(false)]
+}
+
+#[test]
+fn narrow_recursive_inspection_keeps_the_later_page_after_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut viewer = crate::tabs::recovery_tests::config(pureviewer::preferences::Store::new(
+        dir.path().join("preferences.toml"),
+    ))
+    .viewer(&ctx, egui::ViewportId::ROOT);
+    let root = dir.path().join("photos");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::write(root.join("cover.png"), b"image").unwrap();
+    let paths = crate::OpenPaths::new(
+        root.clone(),
+        vec![],
+        pureviewer::discovery::Depth::Recursive,
+    );
+    viewer.opening.remember_inputs(paths.clone());
+    let mut roots = None;
+    viewer.session = paths.discover(&false.into(), None, None, |progress| {
+        if let crate::session::DiscoveryProgress::Watch(r) = progress {
+            roots = Some(r)
+        }
+    });
+    let roots = roots.unwrap();
+    viewer.opening.silent_folders(roots.clone(), None);
+    let session = viewer.session.as_mut().unwrap().as_mut().unwrap();
+    session.enable_roots(roots.clone());
+    for i in 0..10 {
+        session.arrive_in_group(&root.join(format!("season{i}/pic.png")), &root, &roots);
+    }
+    let command = Command::Manager(None);
+    let mut manager = Manager::new(&viewer, &command);
+    viewer.open_saved(&ctx, command);
+    let mut dialog = viewer.tabs.saved.take().unwrap();
+    manager.filter[0] = "season".into();
+    let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 405., vec![]);
+    let row = visible(&frame, "photos / season0").unwrap();
+    manager_frame(
+        &ctx,
+        &viewer,
+        &mut manager,
+        &mut dialog,
+        405.,
+        click_at(row),
+    );
+    let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 405., vec![]);
+    let next = visible(&frame, "Next").unwrap();
+    manager_frame(
+        &ctx,
+        &viewer,
+        &mut manager,
+        &mut dialog,
+        405.,
+        click_at(next),
+    );
+    let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 405., vec![]);
+    assert!(visible(&frame, "7–11 of 11").is_some());
+    viewer
+        .session
+        .as_mut()
+        .unwrap()
+        .as_mut()
+        .unwrap()
+        .remove_in_group(&root.join("season9/pic.png"), &root, &roots)
+        .unwrap();
+    let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 405., vec![]);
+    assert!(visible(&frame, "7–10 of 10").is_some());
+}
+
+#[test]
+fn clearing_path_search_keeps_the_inspected_tab() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut viewer = crate::tabs::recovery_tests::config(pureviewer::preferences::Store::new(
+        dir.path().join("preferences.toml"),
+    ))
+    .viewer(&ctx, egui::ViewportId::ROOT);
+    viewer.opening.remember_inputs(crate::OpenPaths::new(
+        "/Archive/Anime/Fall 2023".into(),
+        vec![],
+        pureviewer::discovery::Depth::Shallow,
+    ));
+    viewer.apply_tab_command(&ctx, Command::New);
+    let command = Command::Manager(None);
+    let mut manager = Manager::new(&viewer, &command);
+    viewer.open_saved(&ctx, command);
+    let mut dialog = viewer.tabs.saved.take().unwrap();
+    let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![]);
+    assert!(visible(&frame, "Search tabs or paths").is_some());
+    manager.filter[0] = "archive".into();
+    let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![]);
+    let clear = visible(&frame, "×").unwrap();
+    assert!(visible(&frame, "Current").is_none());
+    manager_frame(
+        &ctx,
+        &viewer,
+        &mut manager,
+        &mut dialog,
+        820.,
+        click_at(clear),
+    );
+    let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![]);
+    assert!(visible(&frame, "Current").is_some());
+    assert_eq!(manager.index[0], 0);
+    assert_eq!(viewer.active_tab(), 1);
+}
+
+#[test]
+fn file_disclosure_keeps_its_label_and_indents_names() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut viewer = crate::tabs::recovery_tests::config(pureviewer::preferences::Store::new(
+        dir.path().join("preferences.toml"),
+    ))
+    .viewer(&ctx, egui::ViewportId::ROOT);
+    let folder = format!("/Studio/{}/City lights", "verylongcomponent".repeat(10));
+    let paths = crate::OpenPaths::new(
+        format!("{folder}/Night-01.png").into(),
+        vec![format!("{folder}/Night-02.png").into()],
+        pureviewer::discovery::Depth::Shallow,
+    );
+    viewer.session = Ok(Some(crate::session::Session::synthetic_paths(
+        paths.input_paths().cloned(),
+    )));
+    viewer.opening.remember_inputs(paths);
+    let command = Command::Manager(None);
+    let mut manager = Manager::new(&viewer, &command);
+    viewer.open_saved(&ctx, command);
+    let mut dialog = viewer.tabs.saved.take().unwrap();
+    let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![]);
+    assert!(frame.shapes.iter().any(|p|matches!(&p.shape,egui::Shape::Text(t) if t.galley.text()==folder && t.galley.rows.len()>1 && p.clip_rect.expand(1.).contains_rect(t.visual_bounding_rect()))),"wrapped inspector path");
+    let label = visible(&frame, "File names").unwrap();
+    assert!(visible(&frame, "Night-01.png").is_none());
+    manager_frame(
+        &ctx,
+        &viewer,
+        &mut manager,
+        &mut dialog,
+        820.,
+        click_at(label),
+    );
+    let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![]);
+    assert_eq!(visible(&frame, "File names"), Some(label));
+    let first = visible(&frame, "Night-01.png").unwrap();
+    assert!(first.x > label.x && visible(&frame, "Night-02.png").unwrap().y - first.y >= 21.);
+    let enter = egui::Event::Key {
+        key: Key::Enter,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Default::default(),
+    };
+    manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![enter]);
+    let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![]);
+    assert!(
+        visible(&frame, "Night-01.png").is_none(),
+        "keyboard collapse"
+    );
+}
+
+#[test]
+fn similar_locations_keep_their_distinguishing_ancestor_and_search_match_visible() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut viewer = crate::tabs::recovery_tests::config(pureviewer::preferences::Store::new(
+        dir.path().join("preferences.toml"),
+    ))
+    .viewer(&ctx, egui::ViewportId::ROOT);
+    for parent in ["Archive", "Studio"] {
+        if parent == "Studio" {
+            viewer.apply_tab_command(&ctx, Command::New);
+        }
+        viewer.opening.remember_inputs(crate::OpenPaths::new(
+            format!("/{parent}/Anime/Fall 2023 extra long photography collection").into(),
+            vec![],
+            pureviewer::discovery::Depth::Shallow,
+        ));
+    }
+    let command = Command::Manager(None);
+    let mut manager = Manager::new(&viewer, &command);
+    viewer.open_saved(&ctx, command);
+    let mut dialog = viewer.tabs.saved.take().unwrap();
+    for width in [820., 405.] {
+        for q in ["", "fall 2023"] {
+            manager.filter[0] = q.into();
+            let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, width, vec![]);
+            if width > 685. {
+                let (t, clip) = frame
+                    .shapes
+                    .iter()
+                    .find_map(|p| match &p.shape {
+                        egui::Shape::Text(t) if t.galley.text().starts_with("/Studio/Anime/") => {
+                            Some((t, p.clip_rect))
+                        }
+                        _ => None,
+                    })
+                    .unwrap();
+                assert!(clip.expand(1.).contains_rect(t.visual_bounding_rect()));
+            }
+            for parent in ["Archive", "Studio"] {
+                assert!(frame.shapes.iter().any(|p|matches!(&p.shape,egui::Shape::Text(t) if t.galley.text().contains(parent) && t.galley.text().contains("Fall 2023") && t.galley.text().contains('…') && p.clip_rect.expand(1.).contains_rect(t.visual_bounding_rect()))),"{width} {parent} {q}");
+            }
+        }
+    }
+}
+
+#[test]
+fn unique_leaf_outlives_an_oversized_parent() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = Context::default();
+    let mut viewer = crate::tabs::recovery_tests::config(pureviewer::preferences::Store::new(
+        dir.path().join("preferences.toml"),
+    ))
+    .viewer(&ctx, egui::ViewportId::ROOT);
+    viewer.opening.remember_inputs(crate::OpenPaths::new(
+        "/Recovered Background Illustrations and Night Photography/City lights".into(),
+        vec![],
+        pureviewer::discovery::Depth::Shallow,
+    ));
+    let command = Command::Manager(None);
+    let mut manager = Manager::new(&viewer, &command);
+    viewer.open_saved(&ctx, command);
+    let mut dialog = viewer.tabs.saved.take().unwrap();
+    let frame = manager_frame(&ctx, &viewer, &mut manager, &mut dialog, 820., vec![]);
+    assert!(visible(&frame, "… / City lights").is_some());
 }
