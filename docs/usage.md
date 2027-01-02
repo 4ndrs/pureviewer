@@ -332,7 +332,7 @@ Drag a dot, name or preview up or down to reorder tabs in this window.
 The other rows move aside to show where the tab will land. Hold near the
 top or bottom of the tab list to scroll. Press Escape or release outside
 the list to cancel. Moving a tab keeps the same collection active.
-Ctrl+Tab, saved tab sets and restored tabs follow the new order.
+Keyboard shortcuts, saved tab sets and restored tabs follow the new order.
 
 Click **…** or right-click a row for **Edit Tab…**, **Manage Tabs…** and
 **Close Tab**. The tab list stays visible while you choose. Editing or
@@ -357,13 +357,45 @@ field with Down or dismiss any open dialog first.
 | Open an empty tab at the end | Command+T | Ctrl+T |
 | Next tab, wrapping to the first | Ctrl+Tab | Ctrl+Tab |
 | Previous tab, wrapping to the last | Ctrl+Shift+Tab | Ctrl+Shift+Tab |
+| Switch to a tab by position | Command+1 through Command+8 | Alt+1 through Alt+8 |
+| Switch to the last tab | Command+9 | Alt+9 |
 | Close the active tab | Command+W | Ctrl+W |
+| Reopen the last closed tab | Command+Shift+T | Ctrl+Shift+T |
+
+Count from the top of the tab list. With ten tabs open, Command+9 on
+macOS or Alt+9 on Linux selects the tenth. Choosing the current tab or
+a position that doesn’t exist leaves your view unchanged. Selecting an
+[unloaded tab](#restore-previous-tabs) starts loading it.
+
+Search for **Tab** in [Settings → Shortcuts](#customize-keyboard-shortcuts)
+to change the shortcuts for opening, switching, closing and reopening
+tabs. They also work on empty tabs. Each position and **Switch to Last Tab** can
+have its own keys. If you already use a numbered shortcut for another
+action, that assignment takes priority. Removing a shortcut leaves the
+corresponding menu command available on macOS.
 
 Open a file, choose a recent image or drop a folder into the empty tab.
 Each tab keeps its order, search filters, scroll position, highlighted
 occurrence, view, rotations, zoom and pan. Switching keeps the window
 size and pin setting. Closing a tab selects the next tab, or the previous
 one at the end. Closing the final tab closes the window.
+
+To undo a close, right-click and choose **Open → Reopen Closed Tab**
+or use **File → Reopen Closed Tab** on macOS. Each press of the shortcut
+brings back one tab in its former position and selects it. If that position
+no longer exists, the tab goes at the end. The command is disabled when
+there are no more tabs to reopen.
+
+Each window remembers its last ten closed tabs, including empty tabs,
+until you close the window. Standard input streams cannot be reopened.
+This works even with [Restore previous tabs](#restore-previous-tabs) off.
+
+PureViewer reads files and folders again. It restores the tab name, color,
+sort mode, search and selected image, and keeps the scroll position or
+image rotation, zoom and pan when possible. A shuffled order can change.
+If some sources or the selected image have disappeared, a notice names
+the first one PureViewer could not restore. If the whole folder is empty
+or unavailable, the reopened tab shows an error.
 
 PureViewer keeps watching inactive tabs with Live Updates on. On return it checks
 the names that changed while you were away. Quiet, fully watched folders
@@ -800,10 +832,14 @@ image view and fullscreen in either view hide the whole frame. Turn off
 **Settings → Window → Show rounded window frame** to hide the outline and
 controls throughout the viewer and restore the gallery inset.
 
-Press `g` to switch views without changing the window size. In windowed
-image view, Escape also opens the gallery, even for a single file or an
-image that is still loading or failed to open. If a path appears more
-than once, the grid highlights the occurrence you were viewing.
+Press `g` to switch views without changing the window size. Escape returns
+from a photo or video to the gallery, keeping fullscreen, the current folder
+and any search. The grid highlights the occurrence you were viewing, even
+for repeated paths. This also works for an image still loading or one that
+failed to open. A file opened directly has a one-item gallery.
+
+Returning to the gallery stops video playback. To leave fullscreen and keep
+watching from the same point, press `f`.
 
 During discovery, the top-left overlay in both gallery and image view shows
 **Loading… 42 images**. The count includes repeated paths and updates
@@ -974,6 +1010,12 @@ The grid updates as you type. Repeated paths keep their separate cells in the
 [current order](#sort-a-collection). Search uses paths already in the
 session and picks up new matches as images arrive.
 
+As you edit or clear the text, the grid keeps the highlighted file or
+folder in view if it still matches. For repeated paths, it follows the
+same occurrence. If the item drops out, the highlight moves to the first
+result. With no matches, there’s nothing to open. Clearing the text with
+the field’s × leaves the field focused.
+
 In folder view, search also matches folder names. For example, type
 `sun` to find `Sunflowers` and open it to see its contents, even if the
 files have names like `01.png`. Type filters still apply. Switch back to
@@ -992,13 +1034,16 @@ Select all the text and press Backspace to clear it.
 - **Type** keeps files with any of the checked extensions. Leave the
   field blank to filter by type alone. JPEG includes `.jpg`, `.jpeg`
   and `.jfif`, PNG includes `.apng`, HEIC includes `.heif`, and TIFF
-  includes `.tif`. **Other** includes missing and unrecognized extensions.
+  includes `.tif`. **Other** includes missing and unrecognized extensions,
+  including `.heic` and `.heif` when HEIC is unavailable. For example, a
+  PNG named `photo.heic` still opens and appears under **Other** in that build.
   With [video playback](#experimental-video-playback) enabled, you can
   select WebM, MP4, MKV and MOV individually or alongside images.
   The extension determines the group even if the file contents differ.
 
-**Clear types** removes all visible type selections. When playback is off,
-saved video filters stay inactive until you enable it again.
+**Clear types** removes all visible type selections. Saved filters for unavailable
+types stay inactive until you enable playback or switch to a build with
+[HEIC support](install.md#heic-on-linux).
 The × in the field clears
 only the text. Escape or a click outside the panel dismisses it and
 returns focus to the field. The sliders badge counts each enabled switch
@@ -1029,7 +1074,7 @@ Info off. In narrow windows where the chevron is hidden, use Escape.
   filters. The × inside the expanded field clears only the text.
 
 Escape dismisses an open menu or filter panel first. An empty search
-without type filters closes in one step. Clearing a search returns you
+without type filters closes in one step. Closing the search returns you
 to your earlier position if you only typed. If you navigated, the gallery
 keeps the occurrence you selected when possible. A replacement collection
 starts with search closed.
@@ -1110,7 +1155,7 @@ applied before sizing and fitting.
 | Shift+T | [Keep a reference visible](#keep-a-reference-visible) where supported |
 | F5 | Refresh folders at the original depth in either view |
 | Ctrl+F5 (Linux), Command+Shift+R (macOS) | Hard Refresh in either view |
-| Escape | Dismiss the topmost submenu, menu, editor or dialog, leave fullscreen, or return to the gallery, in that order |
+| Escape | Dismiss the topmost menu (including Tracks), editor or dialog. Otherwise return to the gallery, dismiss gallery search, then leave fullscreen. |
 | Lowercase `q` | Close the focused window, including in fullscreen. Closing the last window quits the app |
 | Command+Q on macOS | Quit the app and close all its windows |
 
@@ -1310,7 +1355,8 @@ video shortcuts, even when you restore defaults for the other actions.
   Enter still advance, and Left still goes back.
 - Select an existing key and press another combination to **Replace** it.
   Choose **Remove** to drop it. An action can have no keys.
-- Press Escape to cancel capture. Use Tab to move to the dialog buttons.
+- Press Escape to cancel capture. Use Tab or Shift+Tab to move between
+  dialog buttons. Ctrl+Tab and Ctrl+Shift+Tab can be recorded.
   **Restore defaults** (**Reset** in narrow windows) resets all shortcut
   rows, including those hidden by a filter.
 
@@ -1323,8 +1369,9 @@ labels until you record them again.
 
 A key can open the highlighted thumbnail in the gallery and advance in
 image view. Actions in **Both views** need a free key in each view.
-Remove a conflicting assignment before reusing its key. Window, tab,
-GIF playback, thumbnail and text editing commands keep their reserved keys.
+Remove a conflicting assignment before reusing its key.
+Window controls, GIF playback, thumbnail size and text editing
+commands keep their reserved keys.
 Some combinations go directly to the desktop and never reach the viewer.
 **Open Folder** is the quick shortcut for opening a folder at the default
 depth. The menu still offers folder options.

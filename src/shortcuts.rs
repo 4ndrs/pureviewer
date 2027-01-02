@@ -10,11 +10,15 @@ pub struct Chord {
 }
 
 impl Chord {
-    pub fn new(key: Key, modifiers: Modifiers) -> Self {
+    pub const fn new(key: Key, modifiers: Modifiers) -> Self {
         let mut modifiers = modifiers;
         // A plus may require Shift, depending on keyboard layout.
-        if key == Key::Plus {
+        if matches!(key, Key::Plus) {
             modifiers.shift = false;
+        }
+        // A physical Ctrl+Tab may also carry the logical command flag.
+        if matches!(key, Key::Tab) && modifiers.ctrl && !modifiers.mac_cmd {
+            modifiers.command = false;
         }
         modifiers.command |= if cfg!(target_os = "macos") {
             modifiers.mac_cmd
@@ -132,6 +136,16 @@ const fn primary(key: Key) -> Chord {
     }
 }
 
+const fn ctrl_tab(shift: bool) -> Chord {
+    Chord::new(
+        Key::Tab,
+        Modifiers {
+            shift,
+            ..Modifiers::CTRL
+        },
+    )
+}
+
 macro_rules! actions {
     ($($action:ident, $scope:ident, $id:literal, $name:literal, [$($key:expr),+];)+) => {
         #[derive(Clone, Copy, Debug, Eq, PartialEq, PartialOrd, Ord, Hash)]
@@ -178,6 +192,20 @@ actions! {
     Gallery, Both, "toggle_gallery", "Toggle Gallery", [plain(Key::G)];
     OpenFile, Both, "open_file", "Open File", [primary(Key::O)];
     OpenFolder, Both, "open_folder", "Open Folder", [Chord { modifiers: Modifiers::COMMAND.plus(Modifiers::SHIFT), ..plain(Key::O) }];
+    NewTab, Both, "new_tab", "New Tab", [primary(Key::T)];
+    ReopenClosedTab, Both, "reopen_closed_tab", "Reopen Closed Tab", [Chord { modifiers: Modifiers::COMMAND.plus(Modifiers::SHIFT), ..plain(Key::T) }];
+    NextTab, Both, "next_tab", "Next Tab", [ctrl_tab(false)];
+    PreviousTab, Both, "previous_tab", "Previous Tab", [ctrl_tab(true)];
+    CloseTab, Both, "close_tab", "Close Tab", [primary(Key::W)];
+    Tab1, Both, "tab_1", "Switch to Tab 1", [navigation(Key::Num1)];
+    Tab2, Both, "tab_2", "Switch to Tab 2", [navigation(Key::Num2)];
+    Tab3, Both, "tab_3", "Switch to Tab 3", [navigation(Key::Num3)];
+    Tab4, Both, "tab_4", "Switch to Tab 4", [navigation(Key::Num4)];
+    Tab5, Both, "tab_5", "Switch to Tab 5", [navigation(Key::Num5)];
+    Tab6, Both, "tab_6", "Switch to Tab 6", [navigation(Key::Num6)];
+    Tab7, Both, "tab_7", "Switch to Tab 7", [navigation(Key::Num7)];
+    Tab8, Both, "tab_8", "Switch to Tab 8", [navigation(Key::Num8)];
+    LastTab, Both, "last_tab", "Switch to Last Tab", [navigation(Key::Num9)];
     Settings, Both, "settings", "Settings…", [primary(Key::Comma)];
     Refresh, Both, "refresh", "Refresh", [plain(Key::F5)];
     VideoPlayPause, Video, "video_play_pause", "Play/Pause", [plain(Key::Space)];
@@ -187,6 +215,19 @@ actions! {
     VideoNextFrame, Video, "video_next_frame", "Next Frame", [plain(Key::Period)];
     VideoMute, Video, "video_mute", "Mute", [plain(Key::M)];
     VideoSubtitles, Video, "video_subtitles", "Toggle Subtitles", [plain(Key::V)];
+}
+
+impl Action {
+    pub const NUMBERED_TABS: [Self; 8] = [
+        Self::Tab1,
+        Self::Tab2,
+        Self::Tab3,
+        Self::Tab4,
+        Self::Tab5,
+        Self::Tab6,
+        Self::Tab7,
+        Self::Tab8,
+    ];
 }
 
 #[derive(Clone, Default, PartialEq, Eq)]
@@ -214,17 +255,22 @@ impl Bindings {
         if result.is_default() {
             return result;
         }
-        // A valid older gallery or shared binding can already own a new default.
+        // An older binding can already own a new default.
         // Leave only that new default unassigned, preserving the user's keys.
         for action in [
             Action::ToggleFolderView,
             Action::GalleryBack,
             Action::GalleryForward,
             Action::GalleryUp,
-        ] {
+            Action::ReopenClosedTab,
+            Action::LastTab,
+        ]
+        .into_iter()
+        .chain(Action::NUMBERED_TABS)
+        {
             if doc["shortcuts"].get(action.id()).is_none()
                 && result.0.iter().any(|(other, keys)| {
-                    Scope::Gallery.accepts(other.scope())
+                    (action.scope() == Scope::Both || action.scope().accepts(other.scope()))
                         && keys.iter().any(|key| key.same_input(action.defaults()[0]))
                 })
             {
@@ -335,6 +381,7 @@ impl Chord {
             label.push('⌘');
         }
         label.push_str(match self.key {
+            Key::Tab if native => "⇥",
             Key::ArrowUp if native => "↑",
             Key::ArrowDown if native => "↓",
             Key::ArrowLeft if native => "←",
@@ -382,13 +429,14 @@ impl Chord {
         let mac = cfg!(target_os = "macos");
         match self.key {
             _ if self.modifier_only() => Some("combining with another key"),
+            Tab if m == ctrl_tab(m.shift).modifiers => None,
             Escape | Tab | F6 => Some("navigation and focus"),
             Copy | Paste | Cut => Some("text editing"),
             A | C | V | X | Y | Z if m.command => Some("text editing"),
             K if scope == Scope::Video && m == Modifiers::COMMAND.plus(Modifiers::SHIFT) => {
                 Some("Tab Manager")
             }
-            K | T | W if m == Modifiers::COMMAND => Some("tabs and saved galleries"),
+            K if m == Modifiers::COMMAND => Some("saved galleries"),
             T if m == Modifiers::SHIFT => Some("window pinning"),
             F | Q if m.is_none() => Some("window controls"),
             Q | M | H | Backtick | Space if mac && m.command => Some("macOS"),
@@ -518,10 +566,16 @@ impl Bindings {
             if !implicit && self.keys(action) == previous.keys(action) {
                 continue;
             }
-            let Some(keys) = self.0.get(&action) else {
+            // An explicitly restored default may overlap a hidden video
+            // key. Keep it explicit so migration won't unassign it again.
+            let keys = self.keys(action);
+            if keys == action.defaults()
+                && !(action.scope() == Scope::Both
+                    && keys.iter().any(|&key| self.video_action(key).is_some()))
+            {
                 table.remove(action.id());
                 continue;
-            };
+            }
             // Edit existing arrays in place. Replacing the whole table entry
             // discards both the key's leading comments and the array's suffix.
             let Some(array) = table
@@ -652,4 +706,64 @@ fn existing_gallery_shortcuts_keep_d_when_folder_view_is_added() {
         keys.resolve(Scope::Image, plain(Key::B)),
         Some(Action::RotateLeft)
     );
+}
+
+#[test]
+fn existing_shortcuts_keep_their_keys_when_tab_numbers_are_added() {
+    let (modifier, keys_down) = if cfg!(target_os = "macos") {
+        ("Mod", Modifiers::COMMAND)
+    } else {
+        ("Alt", Modifiers::ALT)
+    };
+    let mut doc = format!(
+        "[shortcuts]\nrotate_left = ['{modifier}+1']\nmove_down = ['{modifier}+2']\nvideo_mute = ['{modifier}+3']\nfile_info = ['{modifier}+9']"
+    ).parse().unwrap();
+    let keys = Bindings::read(&doc);
+    for (scope, key, owner) in [
+        (Scope::Image, Key::Num1, Action::RotateLeft),
+        (Scope::Gallery, Key::Num2, Action::Down),
+        (Scope::Video, Key::Num3, Action::VideoMute),
+        (Scope::Both, Key::Num9, Action::FileInfo),
+        (Scope::Both, Key::Num4, Action::Tab4),
+    ] {
+        assert_eq!(keys.resolve(scope, Chord::new(key, keys_down)), Some(owner));
+    }
+    for action in [Action::Tab1, Action::Tab2, Action::Tab3, Action::LastTab] {
+        assert!(keys.keys(action).is_empty());
+    }
+    let mut edited = keys.clone();
+    edited
+        .edit(Action::Down, Some(0), Some(plain(Key::ArrowDown)))
+        .unwrap();
+    edited.write(&keys, &mut doc).unwrap();
+    assert!(Bindings::read(&doc).keys(Action::Tab2).is_empty());
+}
+
+#[test]
+fn restoring_tab_defaults_with_video_disabled_keeps_hidden_shortcuts() {
+    let key = navigation(Key::Num1).storage();
+    let mut doc = format!("[shortcuts]\nvideo_mute = ['{key}']")
+        .parse()
+        .unwrap();
+    let previous = Bindings::read(&doc);
+    let restored = previous.restored(false);
+    restored.write(&previous, &mut doc).unwrap();
+    let saved = Bindings::read(&doc);
+    assert_eq!(saved.keys(Action::Tab1), Action::Tab1.defaults());
+    assert_eq!(saved.keys(Action::VideoMute), &[navigation(Key::Num1)]);
+    assert!(saved.video_conflict().is_some());
+}
+
+#[test]
+fn existing_assignment_wins_over_reopen_closed_tab() {
+    let doc = "[shortcuts]\nfile_info=['Mod+Shift+T']".parse().unwrap();
+    let bindings = Bindings::read(&doc);
+    assert_eq!(
+        bindings.resolve(
+            Scope::Image,
+            Chord::new(Key::T, Modifiers::COMMAND | Modifiers::SHIFT)
+        ),
+        Some(Action::FileInfo)
+    );
+    assert!(bindings.keys(Action::ReopenClosedTab).is_empty());
 }

@@ -7,7 +7,9 @@ Install Rust 1.95 or newer and a C compiler.
 - On macOS, install the Xcode Command Line Tools for the compiler and SDK.
   HEIC decoding uses the system Image I/O framework.
 - On Linux, run PureViewer in a Wayland session. Install the Wayland and
-  libxkbcommon development libraries, pkg-config, and libheif 1.17 or newer.
+  libxkbcommon development libraries and pkg-config. The default build
+  also needs libheif 1.17 or newer with its development files.
+  See [HEIC on Linux](#heic-on-linux) to omit this dependency.
   PureViewer dynamically links libheif and needs an HEVC decoder at runtime
   for HEIC photos. On Gentoo, install `media-libs/libheif` with the `de265`
   USE flag. For the file picker, run an XDG desktop portal with a
@@ -39,8 +41,32 @@ ln -s pureviewer "$HOME/.local/bin/pview"
 
 Both names run the same executable. To update an existing installation,
 repeat the build and executable install commands. The existing `pview` link
-points to the replacement. For development, run from the repository root
+points to the replacement. If you switch HEIC support on or off, repeat
+[desktop registration](#register-with-a-linux-file-manager) to update the
+file associations. For development, run from the repository root
 with `cargo run -- path/to/image.png`.
+
+### HEIC on Linux
+
+Choose one build command for the installation above. The default `heic`
+feature supports primary HEVC stills in HEIC/HEIF files. Disabling it
+removes PureViewer’s libheif and HEVC decoder requirements. On macOS,
+Image I/O and Finder support stay enabled with all feature combinations.
+
+| Linux support | Build command |
+| --- | --- |
+| HEIC (default) | `cargo build --release --locked` |
+| HEIC and video | `cargo build --release --locked --features video` |
+| Neither | `cargo build --release --locked --no-default-features` |
+| Video only | `cargo build --release --locked --no-default-features --features video` |
+
+For packaging, start with `--no-default-features` and enable `heic` and
+`video` independently. Map Gentoo’s `heif` USE flag to `heic` with
+`heif? ( >=media-libs/libheif-1.17[de265] )` at build time and runtime.
+Install `pureviewer.desktop` with `heif` enabled or
+`packaging/linux/no-heic/pureviewer.desktop` otherwise. Both install as
+`pureviewer.desktop`. Verify that `image/heic` and `image/heif` appear
+only when the packaged executable lists HEIC/HEIF in `--help`.
 
 ### Optional video support
 
@@ -53,9 +79,8 @@ On macOS, the standard build includes the loader. It checks for
 `/usr/local` on Intel. The app does not bundle mpv or register as a video
 player.
 
-On Linux, build with `cargo build --release --locked --features video`
-instead of the default build above. Install the libmpv 2 runtime from
-your distribution. On Gentoo, enable the `libmpv` USE flag on
+On Linux, choose a [build with video](#heic-on-linux) and install the
+libmpv 2 runtime from your distribution. On Gentoo, enable the `libmpv` USE flag on
 [`media-video/mpv`](https://packages.gentoo.org/packages/media-video/mpv).
 For **Open Externally**, install `xdg-utils`.
 
@@ -132,8 +157,11 @@ run `./scripts/check-macos-dmg.sh`.
 
 **Rust CI** runs Linux and macOS checks on owner-authored pull requests
 from this repository and on pushes to main. These checks cache Rust
-dependencies. On pull requests, CI also builds both disk images after
-the checks pass if the change affects packaging, scripts, workflows,
+dependencies. Linux runs strict Clippy and tests for all four
+[feature combinations](#heic-on-linux). The two reduced builds share the
+same job, block the libheif probe with `LIBHEIF_NO_PKG_CONFIG=1` and check
+the executable’s direct dependencies with `readelf -d`. On pull requests,
+CI also builds both disk images after the checks pass if the change affects packaging, scripts, workflows,
 Cargo or toolchain inputs, native sources, the app icon or the license.
 The [packaging input list](../scripts/dmg-inputs.py) covers deletions
 and both sides of renames.
@@ -160,19 +188,24 @@ Make sure `$HOME/.local/bin` is on your desktop session's `PATH`. From the
 repository root, install the launcher and icon.
 
 ```sh
-desktop-file-validate pureviewer.desktop
+formats=$("$HOME/.local/bin/pureviewer" --help) || exit 1
+case "$formats" in
+  *HEIC/HEIF*) entry=pureviewer.desktop ;;
+  *) entry=packaging/linux/no-heic/pureviewer.desktop ;;
+esac
+desktop-file-validate "$entry"
 data_dir="${XDG_DATA_HOME:-$HOME/.local/share}"
 apps="$data_dir/applications"
 install -Dm644 pureviewer.png "$data_dir/icons/hicolor/512x512/apps/pureviewer.png"
-install -Dm644 pureviewer.desktop "$apps/pureviewer.desktop"
+install -Dm644 "$entry" "$apps/pureviewer.desktop"
 update-desktop-database "$apps"
 ```
 
 Choose **Open With → PureViewer** on an image. The launcher passes one local
 path per invocation and opens without a terminal. To set PureViewer as
 your default PNG viewer, use `xdg-utils` to query and then change the
-association. Repeat for other MIME types in
-[pureviewer.desktop](../pureviewer.desktop) as needed.
+association. For other formats, use the MIME types listed on the
+`MimeType` line in the installed `"$apps/pureviewer.desktop"`.
 
 ```sh
 xdg-mime query default image/png

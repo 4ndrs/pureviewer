@@ -13,6 +13,7 @@ fn main() {
     jpeg.file("src/loading/reduced_jpeg.c")
         .compile("pureviewer_reduced_jpeg");
 
+    println!("cargo:rustc-check-cfg=cfg(heic_decoder)");
     let mut build = cc::Build::new();
     let source = match std::env::var("CARGO_CFG_TARGET_OS").unwrap().as_str() {
         "macos" => {
@@ -49,11 +50,14 @@ fn main() {
                     .file("src/menu/popup.c")
                     .compile("wayland_menu");
             }
+            if !cfg!(feature = "heic") {
+                return;
+            }
             let lib = pkg_config::Config::new()
                 .cargo_metadata(false)
                 .atleast_version("1.17")
                 .probe("libheif")
-                .unwrap();
+                .expect("HEIC requires libheif >= 1.17 development files. Install them or build with --no-default-features");
             build.includes(lib.include_paths);
             for path in lib.link_paths {
                 println!("cargo:rustc-link-search=native={}", path.display());
@@ -62,6 +66,7 @@ fn main() {
         }
         _ => return,
     };
+    println!("cargo:rustc-cfg=heic_decoder");
     println!("cargo:rerun-if-changed=src/loading/heic.h");
     println!("cargo:rerun-if-changed={source}");
     build.file(source).compile("heic");

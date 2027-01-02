@@ -77,6 +77,8 @@ pub(super) fn inspect(
         }
         let estimate = estimate.ok_or_else(invalid)?;
         let primary = primary_id(meta).ok_or_else(invalid)?;
+        #[cfg(not(heic_decoder))]
+        validate_primary(meta, primary, file).ok_or_else(invalid)?;
         let transformed = !transforms.is_empty()
             && boxes(iprp).any(|(kind, assoc)| {
                 kind == b"ipma" && has_transform(assoc, primary, &transforms).unwrap_or(true)
@@ -172,6 +174,41 @@ fn exif_orientation(
     {
         return None;
     }
+    let mut location = item_location(meta, id)?;
+    if location.method != 0 || location.reference != 0 || location.count != 1 {
+        return None;
+    }
+    let (pos, size) = location.extent()?;
+    if size > 256 * 1024 {
+        return None;
+    }
+    let mut bytes = vec![0; size as usize];
+    file.seek(SeekFrom::Start(pos)).ok()?;
+    file.read_exact(&mut bytes).ok()?;
+    let skip = u32_at(&bytes, 0)? as usize;
+    Orientation::from_exif_chunk(bytes.get(4usize.checked_add(skip)?..)?)
+}
+
+struct Location<'a> {
+    method: u64,
+    reference: u64,
+    start: u64,
+    count: usize,
+    index: usize,
+    offset: usize,
+    length: usize,
+    data: &'a [u8],
+}
+
+impl Location<'_> {
+    fn extent(&mut self) -> Option<(u64, u64)> {
+        take(&mut self.data, self.index)?;
+        let pos = self.start.checked_add(take(&mut self.data, self.offset)?)?;
+        Some((pos, take(&mut self.data, self.length)?))
+    }
+}
+
+fn item_location(meta: &[u8], id: u64) -> Option<Location<'_>> {
     let mut loc = child(meta, b"iloc")?;
     let version = take(&mut loc, 4)? >> 24;
     if version > 2 {
@@ -193,20 +230,39 @@ fn exif_orientation(
             loc = loc.get(count * (index + offset + length)..)?;
             continue;
         }
-        if method != 0 || reference != 0 || count != 1 {
-            return None;
-        }
-        take(&mut loc, index)?;
-        let pos = start.checked_add(take(&mut loc, offset)?)?;
-        let size = take(&mut loc, length)?;
-        if size > 256 * 1024 {
-            return None;
-        }
-        let mut bytes = vec![0; size as usize];
-        file.seek(SeekFrom::Start(pos)).ok()?;
-        file.read_exact(&mut bytes).ok()?;
-        let skip = u32_at(&bytes, 0)? as usize;
-        return Orientation::from_exif_chunk(bytes.get(4usize.checked_add(skip)?..)?);
+        return Some(Location {
+            method,
+            reference,
+            start,
+            count,
+            index,
+            offset,
+            length,
+            data: loc,
+        });
     }
     None
+}
+
+// Without a decoder we can still prove that local primary data is missing.
+// Other items and external references have their own address spaces.
+#[cfg(not(heic_decoder))]
+fn validate_primary(meta: &[u8], primary: u64, file: &mut impl Seek) -> Option<()> {
+    let mut location = item_location(meta, primary)?;
+    let limit = match (location.method, location.reference) {
+        (0, 0) => file.seek(SeekFrom::End(0)).ok()?,
+        (1, 0) => child(meta, b"idat")?.len() as u64,
+        _ => return Some(()),
+    };
+    if location.count == 0 {
+        return None;
+    }
+    for _ in 0..location.count {
+        let (pos, size) = location.extent()?;
+        // A zero length extends to the end of the data source.
+        if pos >= limit || size > limit - pos {
+            return None;
+        }
+    }
+    Some(())
 }

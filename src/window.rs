@@ -446,10 +446,13 @@ mod tests {
         let close = press(Key::W, Modifiers::MAC_CMD | Modifiers::COMMAND);
         let quit = press(Key::Q, Modifiers::MAC_CMD | Modifiers::COMMAND);
         assert_eq!(
-            crate::tabs::command(&close),
-            Some(crate::tabs::Command::Close)
+            crate::tabs::commands(&[close], &Default::default(), false),
+            [crate::tabs::Command::Close]
         );
-        assert_eq!(crate::tabs::command(&quit), None);
+        assert!(
+            crate::tabs::commands(std::slice::from_ref(&quit), &Default::default(), false)
+                .is_empty()
+        );
         for fullscreen in [false, true] {
             assert_eq!(command(&quit, fullscreen), None);
         }

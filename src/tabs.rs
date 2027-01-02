@@ -1,10 +1,13 @@
+mod closed;
 mod editor;
 mod panel;
 mod quick;
 mod recovery;
 mod saved;
 use crate::{Viewer, gallery, loading::LoadError, session::Session};
+pub(crate) use closed::ClosedView;
 use eframe::egui::{self, Event, Key, Modifiers};
+use pureviewer::shortcuts::{Action, Bindings, Chord, Scope};
 
 pub(crate) const SAVED_HEIGHT: f32 = crate::empty::BUTTON_HEIGHT + 16.;
 pub(crate) const RESTORE_HEIGHT: f32 = crate::empty::BUTTON_HEIGHT + 8.;
@@ -17,7 +20,9 @@ pub enum Command {
     Saved,
     SaveAll,
     New,
+    Reopen,
     Select(usize),
+    Last,
     Move(usize, usize),
     Customize(usize, String, egui::Color32),
     Next,
@@ -26,36 +31,72 @@ pub enum Command {
     CloseAt(usize),
 }
 
-pub fn command(event: &Event) -> Option<Command> {
-    let Event::Key {
-        key,
-        modifiers,
-        pressed: true,
-        repeat: false,
-        ..
-    } = event
-    else {
-        return None;
+impl Command {
+    pub fn from_shortcut(action: Action) -> Option<Self> {
+        match action {
+            Action::ReopenClosedTab => Some(Self::Reopen),
+            Action::NewTab => Some(Self::New),
+            Action::NextTab => Some(Self::Next),
+            Action::PreviousTab => Some(Self::Previous),
+            Action::CloseTab => Some(Self::Close),
+            Action::LastTab => Some(Self::Last),
+            _ => Action::NUMBERED_TABS
+                .iter()
+                .position(|&tab| tab == action)
+                .map(Self::Select),
+        }
+    }
+}
+
+pub fn commands(events: &[Event], shortcuts: &Bindings, gallery: bool) -> Vec<Command> {
+    let scope = if gallery {
+        Scope::Gallery
+    } else {
+        Scope::Image
     };
-    if modifiers.mac_cmd && modifiers.ctrl {
-        return None;
-    }
-    match key {
-        Key::K if modifiers.matches_exact(Modifiers::COMMAND | Modifiers::SHIFT) => {
-            Some(Command::Manager(None))
+    let mut commands = Vec::new();
+    for event in events {
+        // Find owns subsequent keystrokes, even before its field gains focus.
+        // Some keyboard layouts report the opening slash only as text.
+        if gallery
+            && matches!(event, Event::Text(text) if text == "/")
+            && shortcuts.resolve(scope, Chord::new(Key::Slash, Modifiers::NONE))
+                == Some(Action::Search)
+        {
+            break;
         }
-        Key::K if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::Saved),
-        Key::T if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::New),
-        Key::W if modifiers.matches_exact(Modifiers::COMMAND) => Some(Command::Close),
-        Key::Tab if modifiers.ctrl && !modifiers.mac_cmd && !modifiers.alt => {
-            Some(if modifiers.shift {
-                Command::Previous
-            } else {
-                Command::Next
-            })
+        let Event::Key {
+            key,
+            modifiers,
+            pressed: true,
+            repeat: false,
+            ..
+        } = *event
+        else {
+            continue;
+        };
+        if let Some(action) = shortcuts.resolve(scope, Chord::new(key, modifiers)) {
+            if action == Action::Search {
+                break;
+            }
+            if let Some(command) = Command::from_shortcut(action) {
+                commands.push(command);
+            }
+            continue;
         }
-        _ => None,
+        if modifiers.mac_cmd && modifiers.ctrl {
+            continue;
+        }
+        let command = match key {
+            Key::K if modifiers.matches_exact(Modifiers::COMMAND | Modifiers::SHIFT) => {
+                Command::Manager(None)
+            }
+            Key::K if modifiers.matches_exact(Modifiers::COMMAND) => Command::Saved,
+            _ => continue,
+        };
+        commands.push(command);
     }
+    commands
 }
 
 #[derive(Default)]
@@ -89,9 +130,10 @@ pub struct Tabs {
     actions: Option<quick::Menu>,
     saved: Option<saved::Dialog>,
     suppress_return: bool,
-    skipped: Option<(f64, usize)>,
+    notice: Option<(f64, String)>,
     pub(super) recovery_available: Option<bool>,
     appearance: Appearance,
+    closed: std::collections::VecDeque<closed::ClosedTab>,
     inactive: Vec<Tab>,
     active: usize,
 }
@@ -195,7 +237,6 @@ impl Row {
 
 impl Viewer {
     pub(crate) fn manager_shortcut_available(&self) -> bool {
-        use pureviewer::shortcuts::{Chord, Scope};
         let chord = Chord::new(Key::K, Modifiers::COMMAND | Modifiers::SHIFT);
         self.shortcuts.resolve(Scope::Both, chord).is_none()
     }
@@ -250,13 +291,13 @@ impl Viewer {
     }
 
     pub(super) fn update_inactive(&mut self, ctx: &egui::Context) {
-        if let Some((until, n)) = self.tabs.skipped {
+        if let Some((until, message)) = &self.tabs.notice {
             let left = until - ctx.input(|i| i.time);
             if left > 0. {
-                crate::placeholder::status(ctx, &format!("Restored previous tabs · Skipped {n}"));
+                crate::placeholder::status(ctx, message);
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(left));
             } else {
-                self.tabs.skipped = None;
+                self.tabs.notice = None;
             }
         }
         let workers = self.sort_workers.background();
@@ -330,7 +371,11 @@ impl Viewer {
         if let Some(action) = action {
             return self.apply_tab_command(ctx, action);
         }
-        let commands = ctx.input(|i| i.events.iter().filter_map(command).collect::<Vec<_>>());
+        #[cfg(target_os = "macos")]
+        if crate::macos::menus::find_pending(self, ctx) {
+            return false;
+        }
+        let commands = ctx.input(|i| commands(&i.events, &self.shortcuts, self.gallery.visible));
         if commands.is_empty()
             || self.picker.is_open()
             || self.settings.is_some()
@@ -407,12 +452,19 @@ impl Viewer {
                 }
                 let removed = tabs.inactive.remove(tabs.inactive_slot(index));
                 self.gallery.forget_tab(ctx, &removed.session);
+                tabs.remember_closed(index, removed);
                 tabs.active -= usize::from(index < tabs.active);
                 tabs.panel.selected(tabs.active);
                 return false;
             }
+            Command::Reopen => {
+                self.reopen_closed(ctx);
+                return false;
+            }
             Command::New => count,
+            Command::Select(index) if index >= count => return false,
             Command::Select(index) => index,
+            Command::Last => count - 1,
             Command::Previous => (tabs.active + count - 1) % count,
             Command::Next => (tabs.active + 1) % count,
             Command::Close if count == 1 => {
@@ -480,6 +532,7 @@ impl Viewer {
         };
         if command == Command::Close {
             self.gallery.forget_tab(ctx, &current.session);
+            tabs.remember_closed(tabs.active, current);
         } else {
             tabs.inactive
                 .insert(tabs.active - usize::from(index < tabs.active), current);

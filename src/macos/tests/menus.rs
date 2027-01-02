@@ -523,7 +523,7 @@ fn customized_hints_do_not_remap_native_menu_commands() {
     let path = dir.path().join("preferences.toml");
     std::fs::write(
         &path,
-        "[shortcuts]\nnext_image = ['N']\nprevious_image = ['Right']\nsettings = []",
+        "[shortcuts]\nnext_image = ['N']\nprevious_image = ['Right']\nsettings = []\nnew_tab = ['T']\nnext_tab = ['P']\nclose_tab = []",
     )
     .unwrap();
     let session =
@@ -549,6 +549,19 @@ fn customized_hints_do_not_remap_native_menu_commands() {
             .iter()
             .any(|row| row.title == "Settings…" && row.hint.is_empty())
     );
+    for (title, hint) in [
+        ("New Tab", "T"),
+        ("Next Tab", "P"),
+        ("Previous Tab", "⌃⇧⇥"),
+        ("Close Last Tab and Window", ""),
+    ] {
+        assert!(
+            entries
+                .iter()
+                .any(|row| row.title == title && row.hint == hint),
+            "{title}"
+        );
+    }
     click(&ctx, viewer, "Next Image");
     draw(&mut windows);
     let viewer = windows.root.as_ref().unwrap();
@@ -589,6 +602,14 @@ fn gallery_find_menu_works_once_with_changed_or_cleared_shortcuts() {
                 Some(Chord::new(egui::Key::N, egui::Modifiers::NONE)),
             )
             .unwrap();
+        viewer
+            .shortcuts
+            .edit(
+                Action::CloseTab,
+                Some(0),
+                Some(Chord::new(egui::Key::W, egui::Modifiers::NONE)),
+            )
+            .unwrap();
         let frame = |windows: &mut Windows, events| {
             let mut input = focused(ViewportId::ROOT);
             input.events = events;
@@ -615,6 +636,14 @@ fn gallery_find_menu_works_once_with_changed_or_cleared_shortcuts() {
                     modifiers: egui::Modifiers::NONE,
                 },
                 egui::Event::Text("n".into()),
+                egui::Event::Key {
+                    key: egui::Key::W,
+                    physical_key: Some(egui::Key::W),
+                    pressed: true,
+                    repeat: false,
+                    modifiers: egui::Modifiers::NONE,
+                },
+                egui::Event::Text("w".into()),
             ],
         );
         assert!(ctx.text_edit_focused());
@@ -623,7 +652,7 @@ fn gallery_find_menu_works_once_with_changed_or_cleared_shortcuts() {
             output
                 .shapes
                 .iter()
-                .any(|s| { matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "/n") })
+                .any(|s| { matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == "/nw") })
         );
         frame(
             &mut windows,
@@ -685,4 +714,66 @@ fn gallery_find_menu_precedes_a_thumbnail_click_in_the_same_batch() {
         viewer.session.as_ref().unwrap().as_ref().unwrap().index(),
         1
     );
+}
+
+#[test]
+fn window_menu_shows_the_current_shortcuts_for_tab_positions() {
+    use pureviewer::shortcuts::{Action, Chord};
+    let ctx = egui::Context::default();
+    let mut windows = app(&ctx, None, None);
+    let viewer = windows.root.as_mut().unwrap();
+    let hints = |viewer: &Viewer| {
+        menus::items(viewer, &ctx)
+            .into_iter()
+            .filter(|item| item.group == "Tabs")
+            .map(|item| item.hint.into_owned())
+            .collect::<Vec<_>>()
+    };
+    viewer.apply_tab_command(&ctx, crate::tabs::Command::New);
+    assert_eq!(hints(viewer), ["⌘1", "⌘2"]);
+    viewer.shortcuts.edit(Action::Tab2, Some(0), None).unwrap();
+    viewer
+        .shortcuts
+        .edit(
+            Action::LastTab,
+            Some(0),
+            Some(Chord::new(egui::Key::B, egui::Modifiers::NONE)),
+        )
+        .unwrap();
+    assert_eq!(hints(viewer), ["⌘1", "B"]);
+    for _ in 2..10 {
+        viewer.apply_tab_command(&ctx, crate::tabs::Command::New);
+    }
+    assert_eq!(
+        hints(viewer),
+        ["⌘1", "", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "", "B"]
+    );
+}
+
+#[test]
+fn reopen_closed_tab_menu_tracks_the_focused_windows_history() {
+    let ctx = egui::Context::default();
+    let mut windows = app(&ctx, None, None);
+    let frame =
+        |windows: &mut Windows| ctx.test_ui(focused(ViewportId::ROOT), |ui| run(windows, ui));
+    frame(&mut windows);
+    let enabled = |windows: &Windows| {
+        let entries = menus::items(windows.root.as_ref().unwrap(), &ctx);
+        let row = entries
+            .iter()
+            .find(|r| r.menu == "File" && r.title == "Reopen Closed Tab")
+            .unwrap();
+        assert_eq!(row.hint, "⇧⌘T");
+        row.enabled()
+    };
+    assert!(!enabled(&windows));
+    for action in ["New Tab", "Close Tab"] {
+        click(&ctx, windows.root.as_ref().unwrap(), action);
+        frame(&mut windows);
+    }
+    assert!(enabled(&windows));
+    click(&ctx, windows.root.as_ref().unwrap(), "Reopen Closed Tab");
+    frame(&mut windows);
+    assert_eq!(windows.root.as_ref().unwrap().tab_count(), 2);
+    assert!(!enabled(&windows));
 }

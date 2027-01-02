@@ -62,7 +62,7 @@ const LOADING_SIZE: [f32; 2] = [480., 280.];
 
 fn usage() -> String {
     let orders = Sort::ALL.map(Sort::name).join("|");
-    format!(
+    let mut text = format!(
         "Usage: pureviewer [-g|--gallery] [-r|--recursive] [image-or-directory ...]
        pureviewer [-g|--gallery] --max-depth N image-or-directory [...]
        pureviewer [-g|--gallery] [-0] -
@@ -106,8 +106,17 @@ Galleries show sorted batches for natural filename order (name), natural folder
 then filename order (folder), and modification time (newest or oldest).
 Items may move as more paths arrive.
 These orders wait for the full input or EOF when opening directly in image view.
-In all views, shuffle always waits for the full input or EOF."
-    )
+In all views, shuffle always waits for the full input or EOF.
+
+Image formats: JPEG, PNG, APNG, GIF, WebP, BMP, TIFF, ICO"
+    );
+    if cfg!(heic_decoder) {
+        text.push_str(", HEIC/HEIF (primary HEVC still)");
+    }
+    if pureviewer::preferences::VIDEO_SUPPORTED {
+        text.push_str("\nOptional video playback with libmpv: WebM, MKV, MP4, MOV");
+    }
+    text
 }
 
 #[derive(Debug, PartialEq)]
@@ -1177,6 +1186,7 @@ impl Viewer {
         self.menu.shortcuts = self.shortcuts.clone();
         self.menu.updates_paused = self.opening.updates_paused;
         self.menu.can_add = self.can_add_to_tab();
+        self.menu.can_reopen_tab = self.can_reopen_tab() && !ctx.text_edit_focused();
         let can_refresh = self.opening.can_refresh();
         let mode = if empty {
             Some(menu::Mode::Empty)
@@ -1292,6 +1302,10 @@ impl Viewer {
                     ctx.send_viewport_cmd(ViewportCommand::Fullscreen(!fullscreen))
                 }
                 Some(menu::Action::About) => self.menu.open_about(ctx),
+                Some(menu::Action::ReopenClosedTab { available: true }) => {
+                    self.apply_tab_command(ctx, tabs::Command::Reopen);
+                    return;
+                }
                 Some(menu::Action::Close) => close = true,
                 Some(menu::Action::Animation(command)) => self.loader.command(command),
                 Some(menu::Action::OpenExternally) => {
@@ -1335,7 +1349,8 @@ impl Viewer {
         }
         // Capture navigation before search consumes input. The first batch
         // can arrive in this very frame, before the grid processes the gesture.
-        let cancel_restore = self.opening.selection.is_some()
+        let cancel_restore = (self.opening.selection.is_some()
+            || self.opening.closed_view.is_some())
             && self.gallery.visible
             && !menu_was_open
             && !self.menu.is_open()
@@ -1381,13 +1396,20 @@ impl Viewer {
                 self.gallery.preserve_selection();
             }
             self.opening.selection = None;
+            self.opening.closed_view = None;
             session.choose_sort(sort, &mut self.directory_sort);
         }
+        // Claim Escape after overlays, before the window can leave fullscreen.
+        // On macOS this also cancels a held F before its release.
+        let return_to_gallery = shortcuts
+            && !self.gallery.visible
+            && matches!(self.session, Ok(Some(_)))
+            && gallery::take_switch_key(ctx, egui::Key::Escape);
         #[cfg(target_os = "macos")]
         let command = self.fullscreen_key.window_command(
             ctx,
             fullscreen,
-            shortcuts && native_action.is_none(),
+            shortcuts && native_action.is_none() && !(fullscreen && return_to_gallery),
         );
         #[cfg(not(target_os = "macos"))]
         let command = ctx.input(|input| {
@@ -1459,6 +1481,7 @@ impl Viewer {
         let update = self.opening.update(ctx, &mut self.session);
         if cancel_restore && matches!(self.session, Ok(Some(_))) {
             self.opening.selection = None;
+            self.opening.closed_view = None;
         }
         self.gallery.snapshot = self.show_file_info && self.opening.folder_status().is_some();
         neighbors_may_have_changed |= update.appended;
@@ -1627,9 +1650,9 @@ impl Viewer {
             return placeholder::drag_window(ctx, tiled);
         }
         let discovering = receiving || self.gallery.showing_sort_progress(ctx, session);
-        let switch = !menu_was_open
-            && !self.menu.is_open()
-            && gallery::switch_requested(ctx, self.gallery.visible);
+        let switch = shortcuts
+            && ((!self.gallery.visible && return_to_gallery)
+                || gallery::take_switch_key(ctx, egui::Key::G));
         // The gallery may reopen the image before its first draw if
         // retiring the texture takes a frame. Cancel image navigation now.
         if self.gallery.visible || switch {

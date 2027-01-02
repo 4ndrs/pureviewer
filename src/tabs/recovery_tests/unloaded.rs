@@ -370,3 +370,19 @@ fn exit_reports_a_settings_change_without_replacing_a_newer_record() {
     );
     assert_eq!(store.previous_tabs().unwrap().unwrap(), saved);
 }
+
+#[test]
+fn jumping_to_the_last_restored_tab_loads_only_that_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let config = previous_window(&ctx, dir.path());
+    let mut v = config.viewer(&ctx, egui::ViewportId::ROOT);
+    v.restore_previous_tabs(&ctx);
+    settle(&ctx, &mut v);
+    assert_eq!(v.tab_row(2).count, None);
+    update::modified_key(&ctx, &mut v, Key::Num9, crate::test_ui::tab_modifier());
+    settle(&ctx, &mut v);
+    assert_eq!(v.active_tab(), 2);
+    assert_eq!(v.tab_row(2).count, Some(1));
+    assert_eq!(v.tab_row(0).count, None);
+}

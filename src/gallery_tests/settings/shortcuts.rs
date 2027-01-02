@@ -740,3 +740,121 @@ fn folder_view_shortcut_can_be_reassigned_and_reopened() {
             .is_some()
     );
 }
+
+#[test]
+fn tab_shortcuts_are_searchable_and_can_be_reassigned_in_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = egui::Context::default();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let page = open(&ctx, &mut v);
+    let mut draw = |events| frame(&ctx, &mut v, LARGE, events);
+    draw(click(label(&page, "Find action or key").center()));
+    draw(vec![Event::Text("tab".into())]);
+    let mut page = draw(vec![]);
+    let (new, close) = if cfg!(target_os = "macos") {
+        ("⌘T", "⌘W")
+    } else {
+        ("Ctrl+T", "Ctrl+W")
+    };
+    button_in_row(&page, "Close Tab", close);
+    button_in_row(&page, "Previous Tab", "Ctrl+Shift+Tab");
+    for (action, old, replacement) in [("New Tab", new, Key::T), ("Next Tab", "Ctrl+Tab", Key::N)] {
+        draw(click(button_in_row(&page, action, old)));
+        draw(vec![]);
+        draw(key(replacement, Modifiers::NONE));
+        let capture = draw(vec![]);
+        draw(click(label(&capture, "Replace").center()));
+        page = draw(vec![]);
+        button_in_row(&page, action, replacement.name());
+    }
+    draw(click(button_in_row(&page, "Previous Tab", "+")));
+    draw(vec![]);
+    draw(key(Key::Tab, Modifiers::CTRL));
+    let capture = draw(vec![]);
+    draw(click(label(&capture, "Add").center()));
+    let page = draw(vec![]);
+    button_in_row(&page, "Previous Tab", "Ctrl+Tab");
+    draw(click(label(&page, "Save").center()));
+    let ctx = egui::Context::default();
+    let mut reopened = viewer(&ctx, Some(store));
+    frame(
+        &ctx,
+        &mut reopened,
+        LARGE,
+        key(Key::T, super::super::tabs::command()),
+    );
+    assert_eq!(reopened.tab_count(), 1);
+    for _ in 0..2 {
+        frame(&ctx, &mut reopened, LARGE, key(Key::T, Modifiers::NONE));
+    }
+    assert_eq!(reopened.active_tab(), 2);
+    frame(&ctx, &mut reopened, LARGE, key(Key::Tab, Modifiers::CTRL));
+    assert_eq!(reopened.active_tab(), 1);
+}
+
+#[test]
+fn typing_a_tab_shortcut_in_the_same_frame_as_find_keeps_the_tab_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "[shortcuts]\nclose_tab = ['W']").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(Store::new(path)));
+    draw(&ctx, &mut v, &[Key::G]);
+    let mut events = key(Key::Slash, Modifiers::NONE);
+    events.extend(key(Key::W, Modifiers::NONE));
+    events.push(Event::Text("w".into()));
+    frame(&ctx, &mut v, LARGE, events);
+    label(&frame(&ctx, &mut v, LARGE, vec![]), "w");
+}
+
+#[test]
+fn remapped_tab_position_survives_restart_and_leaves_search_and_settings_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(dir.path().join("preferences.toml"));
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store.clone()));
+    let page = open(&ctx, &mut v);
+    let mut render = |events| frame(&ctx, &mut v, LARGE, events);
+    render(click(label(&page, "Find action or key").center()));
+    render(vec![Event::Text("switch to tab 2".into())]);
+    let page = render(vec![]);
+    let default = if cfg!(target_os = "macos") {
+        "⌘2"
+    } else {
+        "Alt+2"
+    };
+    render(click(button_in_row(&page, "Switch to Tab 2", default)));
+    render(vec![]);
+    render(key(Key::B, Modifiers::NONE));
+    let capture = render(vec![]);
+    render(click(label(&capture, "Replace").center()));
+    let page = render(vec![]);
+    render(click(label(&page, "Save").center()));
+
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(store));
+    draw(&ctx, &mut v, &[Key::G]);
+    v.apply_tab_command(&ctx, crate::tabs::Command::New);
+    v.apply_tab_command(&ctx, crate::tabs::Command::Select(0));
+    frame(
+        &ctx,
+        &mut v,
+        LARGE,
+        key(Key::Num2, crate::test_ui::tab_modifier()),
+    );
+    assert_eq!(v.active_tab(), 0);
+    frame(&ctx, &mut v, LARGE, shortcut());
+    draw(&ctx, &mut v, &[Key::B]);
+    assert!(v.settings.is_some());
+    assert_eq!(v.active_tab(), 0);
+    draw(&ctx, &mut v, &[Key::Escape]);
+    draw(&ctx, &mut v, &[]);
+    draw(&ctx, &mut v, &[Key::Slash]);
+    assert!(ctx.text_edit_focused());
+    draw(&ctx, &mut v, &[Key::B]);
+    assert_eq!(v.active_tab(), 0);
+    draw(&ctx, &mut v, &[Key::ArrowDown]);
+    draw(&ctx, &mut v, &[Key::B]);
+    assert_eq!(v.active_tab(), 1);
+}

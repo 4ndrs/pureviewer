@@ -1079,6 +1079,14 @@ no extension. See [search controls](usage.md#search-the-gallery).
 5. On large synthetic collections, edit and clear the query rapidly
    while scrolling. Check for input delays, stale hits, and jumps when
    sorting finishes. Check that search and progress labels remain legible.
+   In both grids, select PNG and highlight a repeated match far down the
+   list. Refocus search and narrow and broaden the text while keeping
+   that match. Clear with the field ×, Backspace on the last character
+   and Select All followed by Delete. Each time, check the same occurrence
+   stays visible, the field stays focused and PNG remains selected.
+   Repeat with a folder tile. Exclude the highlight and check that the
+   first result is selected. After **No matches**, broaden the query and
+   check that the old highlight does not reappear farther down the list.
 6. Open an empty search and press Tab, then Space. The panel should
    slide and fade in below the sliders without shifting the grid.
    Use Space to toggle **Path**, then Tab and Shift+Tab to visit the
@@ -1468,19 +1476,29 @@ fullscreen and, on Wayland, a tiled window.
    gallery gap and check that the pointer keeps its original offset from
    the window corner. Repeat in a second viewer opened from Finder, then
    click an inactive thumbnail to focus and click again to open it.
-4. Toggle fullscreen with `f`, then use `f` again to leave it. Repeat
-   with Escape. Check restored bounds and square image corners on macOS.
-   On macOS, repeat several cycles in the initial window and a second
-   window opened from Finder. Wait for each animation to finish. Each
-   tap should toggle once, including the first tap after leaving with
-   Escape. Hold `f` and check that nothing changes until you release it.
-   While fullscreen, hold `f`, press Escape and wait for the window to
-   return. Releasing `f` should leave it windowed. Compare ordinary taps
-   with **Fullscreen** in the image context menu.
-   Hold Escape when leaving fullscreen and check that image view stays
-   open. Release and press again to highlight the current occurrence in
-   the gallery. Check that another press stays there and `g` opens the
-   image. Repeat with a single file, a duplicate and a failed image.
+4. On macOS and Wayland, toggle fullscreen with `f`, then use `f` again
+   to leave it with the same photo open. Check restored bounds and square
+   image corners on macOS. Enter fullscreen again and hold Escape. The
+   gallery should highlight the current occurrence without resizing, leaving
+   fullscreen or reloading the folder. Release and press again to leave
+   fullscreen. Another press should keep the gallery open. Repeat with a
+   duplicate, a failed image, a directly opened file and **Toggle Gallery**
+   reassigned. A direct open should show just one tile.
+   - Open a result with a nonempty search. Separate Escape presses should
+     return to the same filtered folder, collapse the bar, clear the pill
+     and leave fullscreen. Start with the pill collapsed and check that
+     the collapse step is skipped.
+   - With a playing video, check that `f` leaves fullscreen without a pause
+     or restart. Reenter fullscreen, change tracks and reopen **Tracks**.
+     Hold Escape to close only Tracks. Press again to stop playback in the
+     fullscreen gallery. Reopen the clip and check the start time and
+     initial tracks. Repeat with a directly opened video.
+   - On macOS repeat in a Finder window. Wait for each animation to finish.
+     Each `f` tap should toggle once on release. In fullscreen image view,
+     hold `f`, press Escape and release `f`. The gallery should stay
+     fullscreen. Compare ordinary taps with **Fullscreen** in the image
+     context menu.
+
    Check that Shift+Q leaves it open and lowercase `q` closes it. On
    macOS also try Command+Q. Test quitting from fullscreen and windowed mode.
 5. While zoomed, panned, and fullscreen, open the context menu near each
@@ -1730,6 +1748,54 @@ four images. Repeat in both themes on macOS and Linux.
 5. Check the quick Open Folder key still bypasses options. Restore defaults
    and Save. Check the original shortcuts and hints in both windows.
 
+### Tab shortcuts
+
+1. Open a gallery. In **Settings → Shortcuts**, search for **Tab**.
+   Replace **New Tab** with T, **Next Tab** with N and **Previous Tab**
+   with P. Remove the **Close Tab** shortcut and add W. Save.
+2. Press T twice to open two empty tabs. Check that the old shortcuts do
+   nothing. Use N and P to wrap around the tabs. Return to the gallery
+   tab and type tnpw in search. The tab count and active tab should stay
+   the same.
+   Press Down, then W. Only the active tab should close. On macOS, check
+   the File and Go menu hints, including the last tab.
+3. Restart, check that the edits persist, then restore defaults and save.
+   Check the [default tab shortcuts](usage.md#collection-tabs) again.
+
+### Switching to a tab by number
+
+1. Open a photo in the first tab and zoom in. Add two tabs and use the
+   [position shortcuts](usage.md#collection-tabs) for 1, 2 and 9. Expect
+   the photo, the second tab and the last tab. Press 1 with the same
+   modifier twice. The photo should keep its zoom. Plain 1 should still
+   select Actual Size.
+2. Try position 8 with three tabs. Expect no change. Move the first tab
+   to position 2 and check that the shortcut for 2 now opens the photo.
+   Add tabs until there are ten. The shortcut for 9 should open the tenth.
+3. In **Settings → Shortcuts**, replace **Switch to Tab 2** with B and
+   save. Restart with a gallery in the first tab. Add a second tab if
+   needed and return to the first. Press B to open the second tab.
+   Return to the gallery and type b in search. The tab should stay put.
+   On macOS, check that **Window → Tabs** shows B beside the second tab.
+   Restore defaults and save.
+
+### Reopening closed tabs
+
+1. Open three [collection tabs](usage.md#collection-tabs). Give the middle
+   tab a name and a color, then zoom in on an image in it. Close it with
+   Command+W on macOS or Ctrl+W on Linux. Close the next tab from the list.
+2. Press Command+Shift+T on macOS or Ctrl+Shift+T on Linux and hold it.
+   Only the last tab closed should return. Release and press again. Expect
+   the middle tab in its old position with its name, color, image and zoom.
+   Check **Open → Reopen Closed Tab** in the context menu is now disabled.
+3. Filter a folder gallery, scroll partway down and switch tabs. Close
+   that inactive gallery from Tab Manager, dismiss the manager, then reopen
+   from the context menu. Check the filter, selection and scroll position.
+4. Remap **Reopen Closed Tab** in Settings, save and close a tab. Check
+   the new key, the previous key and the menu hint. Restore defaults.
+   On macOS, check **File → Reopen Closed Tab** in a second window
+   stays disabled until you close a tab there.
+
 ### Video shortcuts
 
 1. With playback off, search for Video in Shortcuts. Check that no video
@@ -1875,6 +1941,8 @@ and press Enter in the gallery to start each image-view check.
 
 ## HEIC and HEIF
 
+Run these checks on the default build and on macOS with `--no-default-features`.
+
 1. Browse `tests/heic`. In the container and EXIF rotation fixtures,
    translucent red should appear above blue. In the two mirror fixtures,
    blue should appear on the left. The primary fixture should show red
@@ -1883,12 +1951,26 @@ and press Enter in the gallery to start each image-view check.
    for details.
 2. Open one HEIC file from the command line, then drop another onto it.
    On Linux, also try a file-manager launch using the installed desktop
-   entry.
+   entry. On macOS, use Finder to open a still in the default app bundle
+   produced by `scripts/package-macos.sh`. Test the macOS build without
+   default features from the command line and by dropping a file.
 3. Compare representative portrait, mirrored, wide-gamut, and HDR
    photos with a platform viewer. Check orientation and record color
    or tone differences against the [documented limits](technical-notes.md#heic-and-heif).
 4. On a Linux test setup with libheif installed but no HEVC decoder,
    open `tests/heic/portrait.heic` and check for the decoder error.
+
+Repeat the following checks on both [Linux builds without HEIC](install.md#heic-on-linux).
+
+1. Put `tests/images/red.png`, `tests/heic/split.heic` and a copy of the
+   latter named `split.data` in a fresh directory. Browse and refresh it.
+   Only the PNG should appear. Restore a saved HEIC-only filter and check
+   the PNG stays visible and the Type menu omits HEIC.
+2. Open all three paths explicitly. Check both stills explain how to
+   enable HEIC and the PNG remains viewable. Open `tests/heic/invalid.heif`
+   and check for a corrupt image error. Repeat with a copy of `split.heic`
+   truncated to 370 bytes (metadata only) and 532 bytes (incomplete data).
+3. Check `--help` and the installed desktop entry omit HEIC and HEIF.
 
 ## About PureViewer
 

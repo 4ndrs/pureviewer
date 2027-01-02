@@ -18,32 +18,23 @@ use std::{
 
 use pureviewer::preferences::{GifPreviewLimit, GifThumbnails, Store, THUMBNAIL_SIZES};
 
-pub fn switch_requested(ctx: &egui::Context, visible: bool) -> bool {
+pub fn take_switch_key(ctx: &egui::Context, shortcut: Key) -> bool {
     if ctx.egui_wants_keyboard_input()
         || egui::Popup::is_any_open(ctx)
         || ctx.memory(|m| m.top_modal_layer().is_some())
     {
         return false;
     }
-    ctx.input(|input| {
-        input.events.iter().any(|event| {
-            let Event::Key {
-                key,
-                pressed: true,
-                repeat: false,
-                modifiers,
-                ..
-            } = event
-            else {
-                return false;
-            };
-            modifiers.is_none()
-                && match key {
-                    Key::G => true,
-                    Key::Escape => !visible && !input.viewport().fullscreen.unwrap_or(false),
-                    _ => false,
-                }
-        })
+    ctx.input_mut(|input| {
+        // The gallery opens later in the frame. Don't let a second tap in
+        // this batch reach the window before search can handle Escape.
+        let before = input.events.len();
+        input.events.retain(|event| {
+            !matches!(event, Event::Key {
+                key, pressed: true, repeat: false, modifiers, ..
+            } if *key == shortcut && modifiers.is_none())
+        });
+        input.events.len() != before
     })
 }
 
@@ -138,6 +129,34 @@ pub struct Position {
     follow_top: bool,
     anchor: Option<Anchor>,
     viewport: Vec2,
+}
+
+pub(crate) struct ClosedScroll {
+    path_match: Option<usize>,
+    anchor: Anchor,
+    path: std::path::PathBuf,
+    viewport: Vec2,
+}
+
+impl ClosedScroll {
+    pub fn observe_batch(&mut self, session: &Session, count: usize) {
+        if self.path_match.is_none() {
+            self.path_match = session.find_appended_path(&self.path, count);
+        }
+    }
+}
+
+impl Position {
+    pub fn closed_scroll(&self, session: &Session) -> Option<ClosedScroll> {
+        let anchor = self.anchor.filter(|_| self.visible && !self.follow_top)?;
+        let index = session.position_of(anchor.occurrence)?;
+        Some(ClosedScroll {
+            path_match: None,
+            anchor,
+            path: session.image(index).to_owned(),
+            viewport: self.viewport,
+        })
+    }
 }
 
 impl Default for Position {
@@ -821,6 +840,27 @@ impl Gallery {
             session.select(0);
         }
         self.restore_anchor(session);
+    }
+
+    pub fn restore_scroll(&mut self, session: &Session, mut scroll: ClosedScroll) {
+        // Prefer the same occurrence. An earlier file may have disappeared
+        // since close, so also try the path found during rediscovery.
+        let source = scroll.anchor.occurrence.1;
+        let occurrence = [Some(source), scroll.path_match]
+            .into_iter()
+            .flatten()
+            .map(|source| (session.session_id, source))
+            .find(|&id| {
+                session.match_position_of(id).is_some()
+                    && session.occurrence_path(id) == scroll.path
+            });
+        if let Some(id) = occurrence {
+            scroll.anchor.occurrence = id;
+            self.follow_top = false;
+            self.viewport = scroll.viewport;
+            self.anchor = Some(scroll.anchor);
+            self.restore_anchor(session);
+        }
     }
 
     fn restore_anchor(&mut self, session: &Session) {

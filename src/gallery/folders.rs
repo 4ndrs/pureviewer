@@ -51,11 +51,17 @@ pub(super) struct Place {
     folder: Option<PathBuf>,
 }
 
+enum SearchTarget {
+    First,
+    Folder(PathBuf),
+    File(Occurrence),
+}
+
 #[derive(Default)]
 pub(super) struct Browser {
     pub(super) active: bool,
     pub(super) pressed: Option<Pos2>,
-    new_search: bool,
+    search_target: Option<SearchTarget>,
     root: PathBuf,
     here: PathBuf,
     version: Option<Version>,
@@ -81,9 +87,24 @@ struct Navigation {
 }
 
 impl Browser {
-    pub(super) fn begin_search(&mut self, first: bool) {
+    pub(super) fn begin_search(&mut self, first: bool, text_edited: bool) {
         self.resume = None;
-        self.new_search = self.active && !first;
+        self.search_target = (self.active && !first).then(|| {
+            if text_edited {
+                self.selection_visible = true;
+                // Further typing can arrive before the chosen folder does.
+                if let Some(SearchTarget::Folder(path)) = self.search_target.take() {
+                    return SearchTarget::Folder(path);
+                }
+                if let Some(path) = self.selected_folder() {
+                    return SearchTarget::Folder(path);
+                }
+                if let Some(file) = self.focus {
+                    return SearchTarget::File(file);
+                }
+            }
+            SearchTarget::First
+        });
     }
 
     pub(super) fn saved_selection(&self) -> Option<Occurrence> {
@@ -214,6 +235,9 @@ impl Browser {
             filter,
         };
         if self.version.as_ref() == Some(&version) {
+            if !session.searching() {
+                self.search_target = None;
+            }
             return;
         }
         if session.len() == 0 {
@@ -227,15 +251,42 @@ impl Browser {
             self.here.clone_from(&self.root);
         }
         self.cells = Listing::new(session, self.base(), &self.root, &self.here);
-        if self.new_search {
-            self.selected = usize::from(self.here != self.root);
-            self.offset = 0.;
+        if let Some(target) = self.search_target.take() {
+            let position = match &target {
+                SearchTarget::First => None,
+                SearchTarget::Folder(path) => self.cells.folder_position(path),
+                SearchTarget::File(id) => session
+                    .position_of(*id)
+                    .and_then(|i| self.cells.position(i)),
+            };
+            // An empty batch can leave no visible cell until the target arrives.
+            if position.is_some() {
+                self.selection_visible = true;
+            }
+            self.selected = position.unwrap_or_else(|| {
+                self.offset = 0.;
+                usize::from(self.here != self.root)
+            });
             self.focus = None;
-            self.new_search = self.cells.len() <= self.selected && session.searching();
-        } else if let Some(path) = focus
-            && let Some(n) = self.cells.folder_position(&path)
-        {
-            self.selected = n;
+            // A folder may only appear in a later batch. A selected file is
+            // already checked by the session, even beyond the scanned prefix.
+            if position.is_none() && session.searching() {
+                if matches!(target, SearchTarget::Folder(_)) {
+                    self.search_target = Some(target);
+                } else {
+                    // Later folders precede direct files. Follow the first tile
+                    // until the scan finishes or the user moves.
+                    self.search_target = Some(SearchTarget::First);
+                }
+            }
+        } else if let Some(path) = focus {
+            if let Some(n) = self.cells.folder_position(&path) {
+                self.selected = n;
+            } else if session.reordering_matches() {
+                // A sort can move this folder beyond the rebuilt prefix.
+                // Keep its identity until it returns or the user moves.
+                self.search_target = Some(SearchTarget::Folder(path));
+            }
         } else if let Some(id) = self.focus
             && let Some(index) = session.position_of(id)
             && let Some(n) = self.cells.position(index)
@@ -270,7 +321,7 @@ impl Browser {
         self.offset = place.offset;
         self.focus = place.file;
         self.restoring = place.folder;
-        self.new_search = false;
+        self.search_target = None;
         self.cells = Listing::default();
         self.version = None;
     }
@@ -476,6 +527,7 @@ impl Gallery {
         }
         if action.navigated || action.open || self.folders.offset != offset_before_input {
             self.folders.resume = None;
+            self.folders.search_target = None;
         }
         self.start_file_drag(ctx, session);
         if action.open

@@ -54,6 +54,20 @@ jobs:
           cargo clippy --locked --all-targets --features video -- -D warnings
           cargo test --locked --features video
 
+      - name: Check Linux without libheif
+        if: runner.os == 'Linux'
+        env:
+          LIBHEIF_NO_PKG_CONFIG: "1"
+        run: |
+          for features in "" video; do
+            cargo clippy --locked --all-targets --no-default-features --features "$features" -- -D warnings
+            cargo test --locked --no-default-features --features "$features"
+            readelf -d target/debug/pureviewer > "$RUNNER_TEMP/dynamic.txt"
+            if grep -F 'libheif' "$RUNNER_TEMP/dynamic.txt"; then
+              exit 1
+            fi
+          done
+
   dmg:
     needs: checks
     if: >-

@@ -1,19 +1,29 @@
 mod metadata;
-use super::{Budget, LoadError, Reservation, estimated_bytes, reserve};
-use image::{DynamicImage, RgbaImage, metadata::Orientation};
+use super::{LoadError, estimated_bytes};
+use image::metadata::Orientation;
 use std::{
-    ffi::{CString, c_char, c_void},
     io::{ErrorKind, Read},
     path::Path,
+};
+
+#[cfg(heic_decoder)]
+use super::{Budget, Reservation, reserve};
+#[cfg(heic_decoder)]
+use image::{DynamicImage, RgbaImage};
+#[cfg(heic_decoder)]
+use std::{
+    ffi::{CString, c_char, c_void},
     ptr::NonNull,
 };
 
+#[cfg(heic_decoder)]
 unsafe extern "C" {
     fn pv_open(path: *const c_char, info: &mut Info) -> *mut c_void;
     fn pv_close(source: *mut c_void);
     fn pv_decode(source: *mut c_void, width: u32, height: u32, rgba: *mut u8) -> i32;
 }
 
+#[cfg(heic_decoder)]
 #[repr(C)]
 #[derive(Default)]
 struct Info {
@@ -25,12 +35,14 @@ struct Info {
     coded_height: u32,
 }
 
+#[cfg(heic_decoder)]
 pub(super) struct Source {
     handle: NonNull<c_void>,
     info: Info,
     orientation: Orientation,
 }
 
+#[cfg(heic_decoder)]
 impl Drop for Source {
     fn drop(&mut self) {
         // SAFETY: this is the unique owner of the retained native source.
@@ -97,6 +109,51 @@ fn brand_probe_distinguishes_a_failed_read_from_truncated_or_unsupported_data() 
     );
 }
 
+// Video extensions route directly to the playback worker. Check its already
+// opened descriptor before passing a renamed HEIC still to libmpv.
+#[cfg(all(not(heic_decoder), feature = "video"))]
+pub(crate) fn check_video_for_disabled_heic(
+    mut file: &std::fs::File,
+    path: &Path,
+) -> Result<(), &'static str> {
+    use std::io::Seek;
+    if matches!(check_brand(&mut file), Ok(Brand::Heic)) {
+        metadata::inspect(&mut file, path, usize::MAX, u64::MAX).map_err(|error| error.reason)?;
+        return Err(super::HEIC_DISABLED);
+    }
+    file.rewind().map_err(|_| "Cannot read clip metadata")
+}
+
+// Keep container validation independent of the native decoder so a bad
+// extension or truncated header does not suggest installing another build.
+pub(super) fn inspect(
+    path: &Path,
+    max_side: usize,
+    budget_limit: u64,
+    cancelled: &super::AtomicBool,
+) -> Result<(Option<Orientation>, u64), LoadError> {
+    let file = std::fs::File::open(path).map_err(|error| {
+        LoadError::new(
+            path,
+            match error.kind() {
+                ErrorKind::NotFound => "File not found",
+                ErrorKind::PermissionDenied => "Permission denied",
+                _ => "Could not read image",
+            },
+        )
+    })?;
+    let mut file = super::CancelableFile { file, cancelled };
+    match check_brand(&mut file) {
+        Ok(Brand::Heic) => {}
+        Ok(Brand::Unsupported) => return Err(LoadError::new(path, "Unsupported image format")),
+        Ok(Brand::Invalid) | Err(_) => {
+            return Err(LoadError::new(path, "Invalid or corrupt image"));
+        }
+    }
+    metadata::inspect(&mut file, path, max_side, budget_limit)
+}
+
+#[cfg(heic_decoder)]
 impl Source {
     pub(super) fn open(
         path: &Path,
@@ -109,23 +166,7 @@ impl Source {
             super::check_cancelled(cancelled).map_err(|_| LoadError::new(path, "Decode cancelled"))
         };
         check()?;
-        let file = std::fs::File::open(path).map_err(|error| {
-            LoadError::new(
-                path,
-                match error.kind() {
-                    ErrorKind::NotFound => "File not found",
-                    ErrorKind::PermissionDenied => "Permission denied",
-                    _ => "Could not read image",
-                },
-            )
-        })?;
-        let mut file = super::CancelableFile { file, cancelled };
-        match check_brand(&mut file) {
-            Ok(Brand::Heic) => {}
-            Ok(Brand::Unsupported) => return Err(LoadError::new(path, "Unsupported image format")),
-            Ok(Brand::Invalid) | Err(_) => return Err(invalid()),
-        }
-        let (exif, mut estimate) = metadata::inspect(&mut file, path, max_side, budget.limit())?;
+        let (exif, mut estimate) = inspect(path, max_side, budget.limit(), cancelled)?;
         check()?;
         let mut reservation = reserve(path, budget, estimate)?;
         let name = CString::new(path.as_os_str().as_encoded_bytes()).map_err(|_| invalid())?;

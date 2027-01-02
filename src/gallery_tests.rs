@@ -765,6 +765,146 @@ fn escape_returns_to_the_current_occurrence_and_stops_in_the_gallery() {
     assert!(!v.gallery.visible);
 }
 
+fn fullscreen_key(ctx: &egui::Context, v: &mut Viewer, key: Key) -> bool {
+    fullscreen_input(ctx, v, key, egui::Modifiers::NONE, &[true, false])
+}
+
+fn fullscreen_input(
+    ctx: &egui::Context,
+    v: &mut Viewer,
+    key: Key,
+    modifiers: egui::Modifiers,
+    presses: &[bool],
+) -> bool {
+    let mut input = egui::RawInput::default();
+    input
+        .viewports
+        .get_mut(&egui::ViewportId::ROOT)
+        .unwrap()
+        .fullscreen = Some(true);
+    input
+        .events
+        .extend(presses.iter().map(|&pressed| Event::Key {
+            key,
+            pressed,
+            repeat: false,
+            physical_key: None,
+            modifiers,
+        }));
+    let out = ctx.test_ui(input, |ui| v.draw(ui, None));
+    out.viewport_output[&egui::ViewportId::ROOT]
+        .commands
+        .contains(&ViewportCommand::Fullscreen(false))
+}
+
+#[test]
+fn fullscreen_escape_returns_to_a_direct_open_even_without_a_gallery_binding() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("preferences.toml");
+    std::fs::write(&path, "[shortcuts]\ntoggle_gallery = []").unwrap();
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, Some(pureviewer::preferences::Store::new(path)));
+    v.session = Ok(Some(session::Session::single_file(
+        "tests/images/red.png".into(),
+    )));
+    draw(&ctx, &mut v, &[Key::G]);
+    assert!(!v.gallery.visible);
+    assert!(fullscreen_input(
+        &ctx,
+        &mut v,
+        Key::Escape,
+        egui::Modifiers::SHIFT,
+        &[true, false]
+    ));
+    assert!(!v.gallery.visible);
+    assert!(!fullscreen_key(&ctx, &mut v, Key::Escape));
+    assert!(v.gallery.visible);
+    assert_eq!(gallery_session(&v).matches().len(), 1);
+    v.session = Ok(None);
+    v.gallery.visible = false;
+    assert!(fullscreen_key(&ctx, &mut v, Key::Escape));
+    assert!(!v.gallery.visible);
+}
+
+#[test]
+fn fullscreen_escape_preserves_the_filtered_duplicate_before_dismissing_search() {
+    for (collapsed, taps) in [(false, 1), (true, 1), (false, 2), (true, 2)] {
+        let ctx = egui::Context::default();
+        let mut v = viewer(&ctx, None);
+        draw(&ctx, &mut v, &[Key::G]);
+        draw(&ctx, &mut v, &[Key::Slash]);
+        let _ = ctx.test_ui(
+            egui::RawInput {
+                events: vec![Event::Text("one".into())],
+                ..Default::default()
+            },
+            |ui| v.draw(ui, None),
+        );
+        assert_eq!(gallery_session(&v).matches().len(), 2);
+        if collapsed {
+            draw(&ctx, &mut v, &[Key::Escape]);
+        } else {
+            draw(&ctx, &mut v, &[Key::ArrowDown]);
+        }
+        draw(&ctx, &mut v, &[Key::End, Key::Enter]);
+        assert!(!v.gallery.visible);
+        assert!(!fullscreen_input(
+            &ctx,
+            &mut v,
+            Key::Escape,
+            egui::Modifiers::NONE,
+            &[true, false].repeat(taps)
+        ));
+        let escape = |v: &mut Viewer| fullscreen_key(&ctx, v, Key::Escape);
+        assert!(v.gallery.visible);
+        assert_eq!(gallery_session(&v).index(), 3);
+        assert_eq!(gallery_session(&v).matches().len(), 2);
+        if !collapsed {
+            assert!(!escape(&mut v));
+            assert_eq!(gallery_session(&v).matches().len(), 2);
+        }
+        assert!(!escape(&mut v));
+        assert_eq!(gallery_session(&v).matches().len(), 4);
+        assert!(escape(&mut v));
+    }
+}
+
+#[cfg(any(target_os = "macos", feature = "video"))]
+#[test]
+#[ignore = "requires libmpv and two-second bars.webm under PUREVIEWER_TEST_CLIPS"]
+fn fullscreen_video_continues_on_f_and_restarts_after_escape() {
+    if !crate::video::test_process(true) {
+        return;
+    }
+    let ctx = egui::Context::default();
+    let mut v = viewer(&ctx, None);
+    let path = PathBuf::from(std::env::var_os("PUREVIEWER_TEST_CLIPS").unwrap()).join("bars.webm");
+    v.session = Ok(Some(session::Session::single_file(path)));
+    let wait_for_position = |v: &mut Viewer, minimum| {
+        let start = Instant::now();
+        loop {
+            draw(&ctx, v, &[]);
+            assert!(!v.loader.showing_error());
+            if let Some(clip) = &v.loader.clip
+                && clip.playback_position() >= minimum
+            {
+                return clip.playback_position();
+            }
+            assert!(start.elapsed().as_secs() < 5);
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    };
+    let position = wait_for_position(&mut v, 0.5);
+    assert!(fullscreen_key(&ctx, &mut v, Key::F));
+    assert!(!v.gallery.visible);
+    assert!(v.loader.clip.as_ref().unwrap().playback_position() >= position);
+    assert!(!fullscreen_key(&ctx, &mut v, Key::Escape));
+    assert!(v.gallery.visible);
+    assert!(v.loader.clip.is_none());
+    draw(&ctx, &mut v, &[Key::Enter]);
+    assert!(wait_for_position(&mut v, 0.01) < position);
+}
+
 #[test]
 fn holding_escape_dismisses_one_layer_at_a_time() {
     let ctx = egui::Context::default();
@@ -772,23 +912,7 @@ fn holding_escape_dismisses_one_layer_at_a_time() {
     draw(&ctx, &mut v, &[Key::G]);
     open_sort_submenu(&ctx, &mut v);
     let escape = |v: &mut Viewer, pressed| {
-        let mut input = egui::RawInput::default();
-        input
-            .viewports
-            .get_mut(&egui::ViewportId::ROOT)
-            .unwrap()
-            .fullscreen = Some(true);
-        input.events.push(Event::Key {
-            key: Key::Escape,
-            pressed,
-            repeat: false,
-            physical_key: None,
-            modifiers: Default::default(),
-        });
-        let out = ctx.test_ui(input, |ui| v.draw(ui, None));
-        out.viewport_output[&egui::ViewportId::ROOT]
-            .commands
-            .contains(&ViewportCommand::Fullscreen(false))
+        fullscreen_input(&ctx, v, Key::Escape, egui::Modifiers::NONE, &[pressed])
     };
     assert!(!escape(&mut v, true));
     assert!(v.menu.is_open());
@@ -799,12 +923,11 @@ fn holding_escape_dismisses_one_layer_at_a_time() {
     assert!(!v.menu.is_open());
     assert!(!escape(&mut v, false));
     draw(&ctx, &mut v, &[Key::Enter]);
-    assert!(escape(&mut v, true));
-    assert!(!v.gallery.visible);
-    draw(&ctx, &mut v, &[Key::Escape]);
-    assert!(!v.gallery.visible);
-    draw(&ctx, &mut v, &[Key::Escape]);
+    assert!(!escape(&mut v, true));
     assert!(v.gallery.visible);
+    assert!(!escape(&mut v, true));
+    assert!(!escape(&mut v, false));
+    assert!(escape(&mut v, true));
 }
 
 #[test]
