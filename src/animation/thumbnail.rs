@@ -7,7 +7,7 @@ fn preview_reader<'a>(
     path: &Path,
     cancelled: &'a AtomicBool,
     limited: bool,
-) -> Result<Reader<'a>, Failure> {
+) -> Result<(Reader<'a>, u64), Failure> {
     let file = File::open(path)?;
     let len = file.metadata()?.len();
     if limited && len > 8 << 20 {
@@ -21,7 +21,10 @@ fn preview_reader<'a>(
         offset: 0,
         end: Some(len),
     };
-    Ok(Reader(std::rc::Rc::new(std::cell::RefCell::new(source))))
+    Ok((
+        Reader(std::rc::Rc::new(std::cell::RefCell::new(source))),
+        len,
+    ))
 }
 
 pub(crate) struct Clip {
@@ -62,12 +65,13 @@ impl Clip {
         limited: bool,
     ) -> Result<Self, Failure> {
         let budget = budget.with_headroom(budget.limit() / 2);
-        let reader = preview_reader(path, cancelled, limited)?;
+        let (reader, len) = preview_reader(path, cancelled, limited)?;
         if limited && matches!(format, Format::Apng { frames } if frames > 64) {
             return Err(Failure::Large);
         }
         let max_side = if limited { 1024 } else { u16::MAX as usize };
-        let mut decoder = Frames::open(format, reader, max_side, &budget)?;
+        let mut decoder =
+            Frames::open_with_preview_len(format, reader, max_side, &budget, Some(len))?;
         let (w, h) = decoder.dimensions();
         let side = w.min(h);
         let edge = side.min(160).min(max_edge);
@@ -318,7 +322,7 @@ fn previews_crop_composited_frames_and_hold_the_last_frame_after_all_plays() {
 #[test]
 fn preview_workspace_leaves_foreground_headroom_even_with_limits_off() {
     for (name, format, workspace) in [
-        ("poster.png", Format::Apng { frames: 3 }, (1 << 20) + 432),
+        ("poster.png", Format::Apng { frames: 3 }, (1 << 20) + 480),
         ("overlay.webp", Format::WebP, (320 << 10) + 176),
     ] {
         let path = Path::new("tests/animations").join(name);
@@ -344,7 +348,7 @@ fn preview_reads_and_seeks_stop_at_the_original_end_and_obey_cancellation() {
     let mut file = tempfile::NamedTempFile::new().unwrap();
     file.write_all(b"first").unwrap();
     let cancelled = AtomicBool::new(false);
-    let mut reader = preview_reader(file.path(), &cancelled, false).unwrap();
+    let (mut reader, _) = preview_reader(file.path(), &cancelled, false).unwrap();
     file.write_all(b" appended").unwrap();
     assert_eq!(reader.seek(SeekFrom::End(-2)).unwrap(), 3);
     let mut bytes = vec![];
@@ -443,5 +447,71 @@ fn webp_previews_reserve_decoder_scratch_and_release_it_between_frames() {
             drop(clip);
             assert!(budget.reserve(budget.limit()).is_some());
         }
+    }
+}
+
+#[test]
+fn apng_previews_keep_headroom_for_exif_even_with_file_limits_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("metadata.png");
+    let frames = 1024;
+    let mut encoder = png::Encoder::new(File::create(&path).unwrap(), 1024, 1);
+    encoder.set_animated(frames, 0).unwrap();
+    let mut writer = encoder.write_header().unwrap();
+    // A wide canvas and tiny patches leave most of the cumulative row
+    // allowance available for a large EXIF chunk and its retained copy.
+    writer
+        .write_chunk(png::chunk::eXIf, &vec![0; 4 << 20])
+        .unwrap();
+    writer.write_image_data(&[0; 1024]).unwrap();
+    writer.set_frame_dimension(1, 1).unwrap();
+    for _ in 1..frames {
+        writer.write_image_data(&[1]).unwrap();
+    }
+    writer.finish().unwrap();
+
+    let budget = Budget::new(24 << 20);
+    let decode = || {
+        Clip::decode(
+            &path,
+            Format::Apng { frames },
+            &budget,
+            &false.into(),
+            160,
+            false,
+        )
+    };
+    let pressure = budget.reserve(6 << 20).unwrap();
+    assert!(matches!(decode(), Err(Failure::Busy(_))));
+    drop(pressure);
+    let clip = decode().unwrap();
+    assert_eq!(clip.image(1).pixels()[0], egui::Color32::BLACK);
+    drop(clip);
+    assert!(budget.reserve(budget.limit()).is_some());
+}
+
+#[test]
+fn apng_previews_reject_frame_counts_that_disagree_with_the_stream() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("wrong-count.png");
+    let mut bytes = include_bytes!("../../tests/animations/poster.png").to_vec();
+    let start = bytes.windows(4).position(|w| w == b"acTL").unwrap() + 4;
+    let budget = Budget::new(4 << 20);
+    // The poster is followed by three frames. Keep the two plays and
+    // use the correct acTL CRC for each altered frame count.
+    for (frames, crc) in [(2u32, 0x1d83_f25cu32), (4, 0x92c3_07fc)] {
+        bytes[start..start + 4].copy_from_slice(&frames.to_be_bytes());
+        bytes[start + 8..start + 12].copy_from_slice(&crc.to_be_bytes());
+        std::fs::write(&path, &bytes).unwrap();
+        let result = Clip::decode(
+            &path,
+            Format::Apng { frames },
+            &budget,
+            &false.into(),
+            160,
+            true,
+        );
+        assert!(matches!(result, Err(Failure::Invalid)), "{frames}");
+        assert!(budget.reserve(budget.limit()).is_some());
     }
 }

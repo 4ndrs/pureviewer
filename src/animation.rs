@@ -158,10 +158,21 @@ enum Frames<R: Read + Seek> {
 }
 impl<R: Read + Seek> Frames<R> {
     fn open(format: Format, reader: R, max_side: usize, budget: &Budget) -> Result<Self, Failure> {
+        Self::open_with_preview_len(format, reader, max_side, budget, None)
+    }
+    fn open_with_preview_len(
+        format: Format,
+        reader: R,
+        max_side: usize,
+        budget: &Budget,
+        preview_len: Option<u64>,
+    ) -> Result<Self, Failure> {
         match format {
-            Format::Apng { frames } => apng::Frames::open(reader, max_side, budget, frames)
-                .map(Box::new)
-                .map(Self::Apng),
+            Format::Apng { frames } => {
+                apng::Frames::open(reader, max_side, budget, frames, preview_len)
+                    .map(Box::new)
+                    .map(Self::Apng)
+            }
             Format::WebP => webp::Frames::open(reader, max_side, budget).map(Self::WebP),
             Format::Gif => GifFrames::open(reader, max_side, budget)
                 .map(Box::new)

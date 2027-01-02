@@ -140,6 +140,11 @@ workers to finish and retries each affected preview once, one at a time.
 If it still cannot fit, the thumbnail stays still. Skipped previews leave
 room for later cells.
 
+The PNG decoder can use its cumulative row allowance for EXIF data and
+keep a second copy. APNG previews reserve up to one more row per declared
+frame for that copy, capped at the original file length. If the frame
+count disagrees with the stream, the gallery keeps the ordinary thumbnail.
+
 WebP previews also reserve temporary space for each frame before decoding
 its rectangle. Lossy frames allow 16 MiB for a pending partition, three
 times the compressed VP8 length for partition buffers and 512 bytes per
