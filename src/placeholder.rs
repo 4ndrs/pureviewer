@@ -118,19 +118,35 @@ pub fn sort_cue(sort: pureviewer::discovery::Sort) -> &'static str {
 }
 
 pub fn status(ctx: &egui::Context, label: &str) {
+    paint_status(ctx, label, ctx.content_rect().with_max_y(f32::INFINITY));
+}
+
+fn status_layer() -> egui::LayerId {
+    egui::LayerId::new(egui::Order::Middle, egui::Id::unique("folder status"))
+}
+
+#[cfg(any(target_os = "linux", test))]
+pub fn picker_hint(ctx: &egui::Context, label: &str, bounds: Rect) {
+    // Preference, tab and playback notices take priority.
+    if ctx.graphics(|g| g.get(status_layer()).is_none_or(|list| list.is_empty())) {
+        paint_status(ctx, label, bounds);
+    }
+}
+
+fn paint_status(ctx: &egui::Context, label: &str, bounds: Rect) {
     let visuals = &ctx.global_style().visuals;
-    let painter = ctx.layer_painter(egui::LayerId::new(
-        egui::Order::Middle,
-        egui::Id::unique("folder status"),
-    ));
-    let position = ctx.content_rect().right_top() + vec2(-10., 10.);
+    let painter = ctx.layer_painter(status_layer());
+    let position = bounds.right_top() + vec2(-10., 10.);
     let galley = painter.layout(
         label.to_owned(),
         FontId::proportional(14.),
         visuals.strong_text_color(),
-        (ctx.content_rect().width() - 20.).max(1.),
+        (bounds.width() - 20.).max(1.),
     );
     let rect = egui::Align2::RIGHT_TOP.anchor_size(position, galley.size());
+    if rect.bottom() + 5. > bounds.bottom() {
+        return;
+    }
     painter.rect_filled(
         rect.expand(5.),
         4.,

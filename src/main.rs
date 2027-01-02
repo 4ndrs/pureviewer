@@ -968,6 +968,21 @@ impl Viewer {
             self.gallery.hide_snapshot(ui.ctx());
         }
         self.gallery.paint_search_pill(ui.ctx());
+        #[cfg(any(target_os = "linux", test))]
+        if let Some(hint) = self.picker.recovery_hint(ui.ctx())
+            && let Ok(session) = &self.session
+            && (self.gallery.visible
+                || (!self.loader.showing_error()
+                    && session
+                        .as_ref()
+                        .is_none_or(|s| s.current_open_error().is_none())))
+        {
+            let window = ui.ctx().content_rect();
+            // Leave room for the window controls and top-center confirmations.
+            let top = self.gallery.overlay_bottom(window).max(window.top() + 40.);
+            let bottom = self.file_info_hud.top.unwrap_or(window.bottom());
+            placeholder::picker_hint(ui.ctx(), hint, window.with_min_y(top).with_max_y(bottom));
+        }
         // The overlays and empty prompt have now measured their content.
         self.paint_tab_dots(ui.ctx());
         self.idle_pointer.update(ui.ctx());

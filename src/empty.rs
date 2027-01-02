@@ -113,6 +113,16 @@ impl Probe {
     }
 }
 
+// Linux builds use Wayland exclusively. Keep the focus policy testable on macOS.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Default)]
+enum PickerFocus {
+    #[default]
+    Initial,
+    Away,
+    Returned(f64),
+}
+
 #[derive(Default)]
 pub struct Picker {
     store: Option<Store>,
@@ -120,6 +130,8 @@ pub struct Picker {
     probe: Option<Probe>,
     slots: [Arc<()>; 2],
     pending: Option<Dialog>,
+    #[cfg(any(target_os = "linux", test))]
+    focus: PickerFocus,
     retry_until: Option<Instant>,
     write_revision: Option<i64>,
     pub prompt_bounds: Option<PromptBounds>,
@@ -137,6 +149,27 @@ impl Picker {
 
     pub fn is_open(&self) -> bool {
         self.pending.is_some() || self.probe.is_some()
+    }
+
+    #[cfg(any(target_os = "linux", test))]
+    pub fn recovery_hint(&self, ctx: &egui::Context) -> Option<&'static str> {
+        let PickerFocus::Returned(start) = self.focus else {
+            return None;
+        };
+        let elapsed = ctx.input(|i| i.focused.then_some(i.time))? - start;
+        // The desktop can restore focus just before the portal sends its reply.
+        if elapsed < 0.25 {
+            ctx.request_repaint_after(Duration::from_secs_f64(0.25 - elapsed));
+            return None;
+        }
+        if elapsed >= 3. {
+            return None;
+        }
+        ctx.request_repaint_after(Duration::from_secs_f64(3. - elapsed));
+        Some(match self.action?.kind() {
+            PickerKind::File => "Use your window switcher to return to the file picker.",
+            PickerKind::Folder => "Use your window switcher to return to the folder picker.",
+        })
     }
 
     // A native sheet may outlive a drop. Drain it before accepting another request.
@@ -217,8 +250,22 @@ impl Picker {
             .as_mut()
             .poll(&mut std::task::Context::from_waker(&waker))
         {
-            Poll::Pending => None,
+            Poll::Pending => {
+                #[cfg(any(target_os = "linux", test))]
+                ctx.input(|i| {
+                    if !i.focused {
+                        self.focus = PickerFocus::Away;
+                    } else if matches!(self.focus, PickerFocus::Away) {
+                        self.focus = PickerFocus::Returned(i.time);
+                    }
+                });
+                None
+            }
             Poll::Ready(paths) => {
+                #[cfg(any(target_os = "linux", test))]
+                {
+                    self.focus = PickerFocus::Initial;
+                }
                 self.pending = None;
                 let action = self.action.take()?;
                 let paths = paths?;
@@ -1136,6 +1183,88 @@ mod tests {
             });
         });
         (viewer, send)
+    }
+
+    #[test]
+    fn picker_hint_only_appears_briefly_after_returning_to_the_waiting_viewer() {
+        for (theme, action) in [
+            (egui::Theme::Light, Action::File),
+            (egui::Theme::Dark, Action::AddFiles),
+        ] {
+            let ctx = egui::Context::default();
+            ctx.set_theme(theme);
+            let (mut viewer, sender) = waiting_viewer(&ctx, None, action);
+            if action.adds() {
+                install_file(&mut viewer, std::path::Path::new("tests/images/red.png"));
+            }
+            viewer.show_file_info = false;
+            let mut draw = |time, focused| {
+                ctx.test_ui(
+                    RawInput {
+                        time: Some(time),
+                        focused,
+                        events: vec![Event::WindowFocused(focused)],
+                        ..Default::default()
+                    },
+                    |ui| viewer.draw(ui, None),
+                )
+            };
+            let hint = "Use your window switcher to return to the file picker.";
+            let absent =
+                |out: crate::test_ui::TestOutput| {
+                    assert!(!out.shapes.iter().any(
+                        |s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == hint)
+                    ));
+                };
+            absent(draw(1., true));
+            absent(draw(2., false));
+            absent(draw(3., true));
+            draw(3.5, true).assert_contrast(theme, &[hint]);
+            absent(draw(4., false));
+            absent(draw(4.5, true));
+            draw(5., true).assert_contrast(theme, &[hint]);
+            absent(draw(7.9, true));
+            absent(draw(8., false));
+            absent(draw(9., true));
+            drop(sender);
+            absent(draw(9.5, true));
+            assert!(!viewer.picker.is_open());
+        }
+    }
+
+    #[test]
+    fn folder_picker_hint_yields_to_notices_and_clears_on_selection() {
+        let ctx = egui::Context::default();
+        let (mut viewer, sender) =
+            waiting_viewer(&ctx, None, Action::AddFolders(Default::default()));
+        install_file(&mut viewer, std::path::Path::new("tests/images/red.png"));
+        viewer.gallery.visible = true;
+        viewer.show_file_info = false;
+        viewer.preference_notice = Some((2., "Cannot save appearance."));
+        let mut draw = |time, focused| {
+            ctx.test_ui(
+                RawInput {
+                    time: Some(time),
+                    focused,
+                    ..Default::default()
+                },
+                |ui| viewer.draw(ui, None),
+            )
+        };
+        let hint = "Use your window switcher to return to the folder picker.";
+        let has_hint = |out: &crate::test_ui::TestOutput| {
+            out.shapes
+                .iter()
+                .any(|s| matches!(&s.shape, egui::Shape::Text(t) if t.galley.text() == hint))
+        };
+        draw(0.5, false);
+        draw(1., true);
+        assert!(!has_hint(&draw(1.5, true)));
+        assert!(has_hint(&draw(2.5, true)));
+        let dir = tempfile::tempdir().unwrap();
+        sender.send(vec![dir.path().to_owned()]).unwrap();
+        assert!(!has_hint(&draw(3., true)));
+        assert!(!viewer.picker.is_open());
     }
 
     fn install_file(viewer: &mut crate::Viewer, path: &std::path::Path) {

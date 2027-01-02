@@ -109,6 +109,13 @@ Cancel the folder options or native picker to keep your current image,
 zoom, gallery position and search. Leave the search field before using
 the shortcuts.
 
+On Wayland, a floating viewer can cover the file or folder picker.
+If you switch back to the viewer while the picker is open, a brief hint
+points you to the desktop window switcher. Use it to focus the picker,
+or move the floating viewer aside and click the picker. Finish your
+selection or press Escape in the picker to cancel. Tab commands in the
+original viewer stay blocked until you finish or cancel.
+
 To suggest a starting folder across launches, enable **Settings → Folders →
 Remember picker locations** and choose **Save**. This is off by default.
 All windows share two directory paths in [preferences.toml](#preferences-file).
